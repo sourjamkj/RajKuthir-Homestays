@@ -9,16 +9,22 @@ import { logger } from "./logger";
 export const FLOW_CONFIRMATION =
   "Thank you! 🌿 Your enquiry has been received. We're checking your dates and preparing your quotation. We'll contact you on WhatsApp shortly.";
 
-let migrated = false;
-async function ensureFlowMigration() {
-  if (migrated) return;
-  await pool.query(
-    `ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS whatsapp_submission_id text`,
-  );
-  await pool.query(
-    `CREATE UNIQUE INDEX IF NOT EXISTS enquiries_whatsapp_submission_id_unique ON enquiries (whatsapp_submission_id)`,
-  );
-  migrated = true;
+let migration: Promise<void> | null = null;
+// Also run at startup (index.ts): every read of `enquiries` selects this column, so it must exist before the first request.
+// One shared promise, so the startup call and a Flow submission never run CREATE INDEX at the same time; a failure is retried.
+export function ensureFlowMigration(): Promise<void> {
+  if (!migration) {
+    migration = (async () => {
+      await pool.query(`ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS whatsapp_submission_id text`);
+      await pool.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS enquiries_whatsapp_submission_id_unique ON enquiries (whatsapp_submission_id)`,
+      );
+    })().catch((error: unknown) => {
+      migration = null;
+      throw error;
+    });
+  }
+  return migration;
 }
 
 /** Saves the Meta-authenticated sender's enquiry exactly once; Flow fields never supply a phone number. */

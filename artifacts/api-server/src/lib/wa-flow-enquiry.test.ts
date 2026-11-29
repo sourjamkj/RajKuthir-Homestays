@@ -57,3 +57,10 @@ test("Hermes enquiry tool takes a Meta message id, never a caller-supplied phone
   );
   assert.doesNotMatch(mcp, /inputSchema: \{[^}]*phone:/s);
 });
+
+test("the enquiries.whatsapp_submission_id column is added at startup, not only on the first Flow submission", () => {
+  const index = readFileSync(path.join(here, "../index.ts"), "utf8");
+  assert.match(source, /export function ensureFlowMigration/);
+  assert.match(source, /ADD COLUMN IF NOT EXISTS whatsapp_submission_id/);
+  assert.match(index, /void ensureFlowMigration\(\)/);
+});

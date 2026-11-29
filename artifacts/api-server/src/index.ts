@@ -18,6 +18,7 @@ import { ensureOwnerAppTables } from "./lib/owner-devices";
 import { ensureCaretakerMessagesTable } from "./lib/caretaker-messages";
 import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
 import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
+import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
 import { ensureComplianceTables } from "./lib/compliance-repo";
@@ -104,6 +105,8 @@ app.listen(port, (err) => {
   void ensureOwnerAlertsTable();
   // The owner's extra enquiry details (ages, note, agreed price): additive.
   void ensureEnquiryTermsTable();
+  // Adds enquiries.whatsapp_submission_id (the code selects it on every enquiry read): additive, idempotent.
+  void ensureFlowMigration().catch((error: unknown) => logger.error({ err: error }, "Could not add enquiries.whatsapp_submission_id"));
   void ensureEnquiryOffersTable();
   // Which guest and side each uploaded ID file is: additive.
   void ensureGuestDocumentSlots();
