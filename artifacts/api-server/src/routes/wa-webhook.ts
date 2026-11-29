@@ -13,6 +13,7 @@
  */
 
 import { Router, type IRouter } from "express";
+import { createHmac } from "node:crypto";
 import { logger } from "../lib/logger";
 import {
   verifySignature,
@@ -22,6 +23,7 @@ import {
   shouldAutoReply,
   getOrCreateConversation,
 } from "../lib/wa-webhook";
+import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
 
 const router: IRouter = Router();
 
@@ -102,7 +104,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
 
   res.sendStatus(200);
   if (newMessages.length) {
-    void dispatchNewMessages(newMessages, parsed.messages.length, rawBody, signature!);
+    void dispatchNewMessages(newMessages, parsed.messages.length, req.body, rawBody, signature!);
   }
 });
 
@@ -115,6 +117,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
 async function dispatchNewMessages(
   messages: ReturnType<typeof parseWebhookPayload>["messages"],
   payloadMessageCount: number,
+  body: unknown,
   rawBody: Buffer,
   signature: string,
 ): Promise<void> {
@@ -137,14 +140,17 @@ async function dispatchNewMessages(
   if (!eligible.length) return;
 
   if (hermesUrl) {
-    if (eligible.length !== payloadMessageCount || messages.length !== payloadMessageCount) {
-      logger.warn(
-        { eligible: eligible.length, newMessages: messages.length, payloadMessages: payloadMessageCount },
-        "Hermes dispatch skipped for mixed or partially duplicated webhook delivery",
-      );
+    if (eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
+      await forwardToHermes(hermesUrl, rawBody, signature);
       return;
     }
-    await forwardToHermes(hermesUrl, rawBody, signature);
+    // Mixed batch (a human-owned chat or a duplicate alongside): forward only the eligible
+    // messages, re-signed with the same app secret, so no guest is silently dropped.
+    const filtered = Buffer.from(
+      JSON.stringify(filterWebhookForHermes(body, new Set(eligible.map((msg) => msg.waId)))),
+    );
+    const secret = process.env["WHATSAPP_APP_SECRET"]?.trim() ?? "";
+    await forwardToHermes(hermesUrl, filtered, `sha256=${createHmac("sha256", secret).update(filtered).digest("hex")}`);
     return;
   }
 

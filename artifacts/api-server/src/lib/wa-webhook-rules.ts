@@ -187,3 +187,23 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
 
   return result;
 }
+
+/** The webhook body with only the given inbound messages (no statuses), for Hermes. */
+export function filterWebhookForHermes(body: unknown, allowedIds: ReadonlySet<string>, includeFlowReplies = false): unknown {
+  if (!body || typeof body !== "object" || !Array.isArray((body as { entry?: unknown }).entry)) return { object: "whatsapp_business_account", entry: [] };
+  const input = body as { [key: string]: unknown; entry: Array<{ [key: string]: unknown; changes?: Array<{ [key: string]: unknown; value?: Record<string, unknown> }> }> };
+  return {
+    ...input,
+    entry: input.entry.map((entry) => ({
+      ...entry,
+      changes: entry.changes?.map((change) => {
+        const value = change.value ?? {};
+        const messages = Array.isArray(value.messages) ? value.messages.filter((raw) => {
+          const msg = raw as { id?: string; type?: string; interactive?: { type?: string } };
+          return Boolean(msg.id && allowedIds.has(msg.id) && (includeFlowReplies || !(msg.type === "interactive" && msg.interactive?.type === "nfm_reply")));
+        }) : [];
+        return { ...change, value: { ...value, messages, statuses: [] } };
+      }).filter((change) => change.value?.messages && (change.value.messages as unknown[]).length),
+    })).filter((entry) => entry.changes?.length),
+  };
+}
