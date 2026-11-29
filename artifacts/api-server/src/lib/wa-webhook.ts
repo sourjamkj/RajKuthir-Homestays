@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS wa_conversations (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+-- Guests who wrote before conversations were created with each message (pre-#96) get a row,
+-- so the inbox lists them too. Idempotent: existing conversations are left alone.
+INSERT INTO wa_conversations (phone, last_inbound_at)
+SELECT phone, max(created_at) FROM wa_inbound_messages WHERE direction = 'inbound' GROUP BY phone
+ON CONFLICT (phone) DO NOTHING;
 `;
 
 let migrated = false;
