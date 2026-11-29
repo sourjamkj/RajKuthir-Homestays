@@ -30,7 +30,7 @@ test("Flow enquiry uses the existing enquiry, availability and quote paths only"
 test("guest confirmation is exact, after durable insert, and duplicate submissions do not resend", () => {
   assert.match(
     source,
-    /Thank you! 🌿 Your enquiry has been received\. We're checking your dates and preparing your quotation\. We'll contact you on WhatsApp shortly\./,
+    /Thank you! 🌿 Your enquiry has been received\. We're checking your dates and preparing your quotation\. We'll contact you on WhatsApp shortly\.\\n\\nRefundable security deposit: ₹2,500/,
   );
   assert.ok(
     source.indexOf("createWhatsappEnquiry(") <
@@ -56,4 +56,10 @@ test("Hermes enquiry tool takes a Meta message id, never a caller-supplied phone
     /SELECT phone, payload FROM wa_inbound_messages WHERE wa_id = \$1/,
   );
   assert.doesNotMatch(mcp, /inputSchema: \{[^}]*phone:/s);
+});
+
+test("Flow keywords reach Hermes until the Flow is published, and Meta's ack never waits on outbound sends", () => {
+  const intercept = webhook.slice(webhook.indexOf("Only once the Flow is published"));
+  assert.ok(intercept.indexOf('process.env["WHATSAPP_BOOKING_FLOW_ID"]') < intercept.indexOf("sendBookingEnquiryFlow("));
+  assert.doesNotMatch(webhook, /await (forwardToHermes|sendBookingEnquiryFlow)\(/);
 });

@@ -164,18 +164,22 @@ async function processPayload(body: unknown): Promise<void> {
 
     // Pilot numbers only, until auto-reply is switched on in Settings.
     if (isFlow) continue; // Never forward the Flow payload or unrelated batch members with it.
+    // Only once the Flow is published (WHATSAPP_BOOKING_FLOW_ID); until then these words go to Hermes like any message.
     if (
+      process.env["WHATSAPP_BOOKING_FLOW_ID"]?.trim() &&
       shouldAutoReply(msg.phone) &&
       /^(enquiry|booking enquiry|check dates|availability|plan (my|a) stay)$/i.test(
         msg.text?.trim() ?? "",
       )
     ) {
-      const result = await sendBookingEnquiryFlow({ to: msg.phone });
-      if (!result.ok)
-        logger.warn(
-          { retryable: result.retryable },
-          "Could not launch the WhatsApp booking Flow",
-        );
+      // After the 200: Meta's ack must not wait on our outbound sends.
+      void sendBookingEnquiryFlow({ to: msg.phone }).then((result) => {
+        if (!result.ok)
+          logger.warn(
+            { retryable: result.retryable },
+            "Could not launch the WhatsApp booking Flow",
+          );
+      });
       continue;
     }
     if (shouldAutoReply(msg.phone) && hermesUrl) {
@@ -220,7 +224,7 @@ async function processPayload(body: unknown): Promise<void> {
 
   if (permittedMessageIds.length && hermesUrl) {
     const filtered = filterWebhookForHermes(body, new Set(permittedMessageIds));
-    await forwardToHermes(hermesUrl, filtered);
+    void forwardToHermes(hermesUrl, filtered);
   }
   if (permittedFlowIds.length && hermesUrl) {
     const filtered = filterWebhookForHermes(
@@ -228,7 +232,7 @@ async function processPayload(body: unknown): Promise<void> {
       new Set(permittedFlowIds),
       true,
     );
-    await forwardToHermes(hermesUrl, filtered);
+    void forwardToHermes(hermesUrl, filtered);
   }
 
   // Update statuses
