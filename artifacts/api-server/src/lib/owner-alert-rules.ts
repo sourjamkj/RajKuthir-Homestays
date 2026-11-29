@@ -91,3 +91,14 @@ export function isEveningRun(now: Date): boolean {
   const ist = new Date(now.getTime() + 330 * 60_000);
   return ist.getUTCHours() >= 18;
 }
+
+/** Hermes handed a guest over (or could not reply): one alert per guest per hour. */
+export function handoffAlert(input: { phone: string; reason: "handoff" | "error"; lastText: string | null; now: Date }) {
+  const guest = `+${input.phone}`;
+  const said = input.lastText?.trim() ? ` They said: "${input.lastText.trim().slice(0, 140)}"` : "";
+  return {
+    title: input.reason === "error" ? "WhatsApp assistant couldn't reply" : "Guest wants to talk to you",
+    body: `${guest} on WhatsApp.${said} Open the inbox and take over.`,
+    dedupeKey: `handoff:${input.phone}:${input.now.toISOString().slice(0, 13)}`,
+  };
+}
