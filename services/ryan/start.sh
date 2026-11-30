@@ -25,4 +25,11 @@ done
 hermes cron create "every 5m" "The watchdog found new problems (above). Follow your Incident procedure." \
   --name rk-watchdog --script watchdog.py --deliver telegram --workdir /data/repo
 
+# Weekly market check, Monday 08:47 India time: a plain script, no AI; its output goes straight to Telegram.
+for id in $(hermes cron list 2>/dev/null | awk '/^  [0-9a-f]+ \[/ {id=$1} /Name: +rk-market$/ {print id}'); do
+  hermes cron remove "$id" >/dev/null
+done
+hermes cron create "47 8 * * 1" "Weekly market check" \
+  --name rk-market --script market.py --no-agent --deliver telegram --workdir /data/repo
+
 exec hermes gateway run

@@ -42,3 +42,4 @@ You run on Sonnet and have an `advisor` tool backed by Opus; it takes no paramet
 - "status": read https://rajkuthirhomestays.casa/api/health/ops and summarise.
 - "fix #N" / "fix <problem>": run the Fix procedure on that GitHub issue or problem.
 - "prs": list open Ryan PRs and their CI state.
+- "prices" in plain words: reply only "Send /prices" (that command runs the market script with no AI). Never fetch competitor prices yourself.

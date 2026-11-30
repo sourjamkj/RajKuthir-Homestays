@@ -12,6 +12,7 @@ every 5 min  watchdog.py (no AI)  ──GET /api/ops/digest (Bearer RYAN_TOKEN)�
                 branch → failing test → minimal fix → typecheck + tests → reviewer subagent
                 → gh pr create → Telegram message to the owner with the PR link
 owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approve; deploys)
+             /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
 ```
 
 The digest (`/api/ops/digest`) holds open incidents and the last warnings/errors, already sanitised by the site (no secrets, emails, phone numbers); 404 without the token.
@@ -60,6 +61,12 @@ Also on the **api-server**: `RYAN_TOKEN` (the same value). That switches on `/ap
 5. Message the bot "status". A first-run "digest unreachable" message means the two `RYAN_TOKEN` values differ.
 
 **Pause it:** Railway → ryan → Settings → remove the service's deployment (or scale to 0). Nothing on the site depends on it.
+
+## Market check (no AI, no Anthropic tokens)
+
+`scripts/market.py`: for the next weekday, weekend and peak night (4 guests, 1 night) it reads similar whole homes near Santiniketan from trivago's public MCP server (`https://mcp.trivago.com/mcp`, prices from Booking.com, Agoda, Airbnb…), compares the median and range with our direct price (`/api/book/quote`), and adds a fixed-rule hint. Runs as a Hermes `--no-agent` cron job (Mon 08:47 IST) and as the `/prices` quick command; neither wakes the AI. Read-only.
+
+Optional: set `RK_GEMINI_KEY` (your paid Gemini API key, secret, Railway dashboard) on agent-ryan and the weekly report adds two lines of Gemini advice (`RK_GEMINI_MODEL`, default `gemini-2.5-flash`). `/prices` skips Gemini (30-second limit). The name is not `GEMINI_API_KEY` on purpose: Hermes would treat that as a model key and strip it.
 
 ## Models
 

@@ -58,3 +58,9 @@ approvals:
     - "*railway*"
     - "*psql*"
     - "*DATABASE_URL*"
+
+# /prices on Telegram: the market check script, run directly with no AI (no tokens).
+quick_commands:
+  prices:
+    type: exec
+    command: python3 /data/hermes/scripts/market.py --fast
