@@ -68,10 +68,7 @@ function addressOf(envelopeFrom: Array<{ address?: string | null }> | undefined)
   return envelopeFrom?.[0]?.address ?? "";
 }
 
-export async function readMailbox(
-  account: SyncableAccount,
-  sinceUid: number,
-): Promise<MailboxRead> {
+export function imapClient(account: SyncableAccount): ImapFlow {
   const client = new ImapFlow({
     host: account.host,
     port: account.port,
@@ -81,6 +78,19 @@ export async function readMailbox(
     logger: false,
     socketTimeout: CONNECT_TIMEOUT_MS,
   });
+  // An 'error' event with no listener kills the whole process (Node's rule). imapflow emits one on
+  // a failed login or a dropped socket, even when the awaited call also rejects; the sync just fails this run.
+  client.on("error", (error: Error & { code?: string }) => {
+    logger.warn({ code: error.code ?? null, err: error.message }, "Mailbox connection error");
+  });
+  return client;
+}
+
+export async function readMailbox(
+  account: SyncableAccount,
+  sinceUid: number,
+): Promise<MailboxRead> {
+  const client = imapClient(account);
 
   await client.connect();
 
@@ -151,14 +161,7 @@ export async function readBySender(
   senderDomain: string,
   limit = 1000,
 ): Promise<MailMessage[]> {
-  const client = new ImapFlow({
-    host: account.host,
-    port: account.port,
-    secure: account.secure,
-    auth: { user: account.username, pass: account.password },
-    logger: false,
-    socketTimeout: CONNECT_TIMEOUT_MS,
-  });
+  const client = imapClient(account);
 
   await client.connect();
 

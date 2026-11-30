@@ -168,8 +168,11 @@ router.post("/mcp/guest/handoff", async (req, res) => {
     )
     .catch(() => ({ rows: [] as Array<{ body_text: string | null }> }));
   const alert = handoffAlert({ phone, reason, lastText: rows[0]?.body_text ?? null, now: new Date() });
-  const sent = await notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
-  res.json({ ok: true, alerted: sent.id !== null });
+  // Answer at once: Hermes gives up after 10 s, and the email leg can hang on a
+  // blocked SMTP port long after Telegram has been sent. Delivery carries on in the background.
+  const sending = notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
+  void sending.catch((error) => logger.error({ err: error }, "Guest handoff alert failed"));
+  res.json({ ok: true, queued: true });
 });
 
 router.all(["/mcp", "/mcp/guest"], (_req, res) => {

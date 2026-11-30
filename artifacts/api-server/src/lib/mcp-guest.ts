@@ -4,6 +4,7 @@ import { z } from "zod";
 import { priceCheck, readParty, startGuestBookingHold } from "../routes/book";
 import { pool } from "@workspace/db";
 import { acceptWaFlowSubmission } from "./wa-flow-enquiry";
+import { logger } from "./logger";
 import {
   expectedPhoneNumberIdMatches,
   parseWaFlowAnswers,
@@ -113,6 +114,7 @@ export function buildGuestMcpServer(): McpServer {
         acceptedQuote.children !== input.children ||
         acceptedQuote.pets !== input.pets
       ) {
+        logger.warn({ reason: "quote_mismatch" }, "WhatsApp hold refused");
         return { content: [{ type: "text" as const, text: "The stay details do not match the accepted quote. Re-check availability and ask the guest to accept the current quote." }], isError: true };
       }
 
@@ -122,10 +124,16 @@ export function buildGuestMcpServer(): McpServer {
       );
       const phone = rows[0]?.phone;
       if (!phone || !shouldAutoReply(phone)) {
+        // Only the id's shape is logged (a real Meta id starts "wamid."), never the guest's number.
+        logger.warn(
+          { reason: phone ? "auto_reply_off" : "message_not_found", idLooksLikeMeta: messageId.startsWith("wamid."), idLength: messageId.length },
+          "WhatsApp hold refused",
+        );
         return { content: [{ type: "text" as const, text: "No recent WhatsApp message from this guest was found. Hand off to the host." }], isError: true };
       }
       const result = await startGuestBookingHold({ ...input, phone, acceptedQuote });
       if (!result.ok) {
+        logger.warn({ reason: result.reason }, "WhatsApp hold refused");
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result) }],
           isError: true,
