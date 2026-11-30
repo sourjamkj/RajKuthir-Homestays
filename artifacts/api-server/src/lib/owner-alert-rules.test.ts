@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   checkinTomorrowAlert,
   eventForActivity,
+  handoffAlert,
   holdAlert,
   isEveningRun,
   istTomorrow,
@@ -74,4 +75,16 @@ test("alert settings: today's emails stay on by default; quiet hours validated",
   assert.ok(!applySettingsPatch({}, { quietHours: { start: "25:00", end: "07:00" } }, {}).ok);
   const off = applySettingsPatch({ quietHours: { start: "22:00", end: "07:00" } }, { quietHours: null }, {});
   assert.ok(off.ok && off.next.quietHours === null);
+});
+
+test("handoffAlert: one per guest per hour, quotes what they said, error has its own title", () => {
+  const now = new Date("2026-11-29T09:20:00Z");
+  const a = handoffAlert({ phone: "919800000000", reason: "handoff", lastText: " Can I talk to the owner? ", now });
+  assert.equal(a.title, "Guest wants to talk to you");
+  assert.match(a.body, /^\+919800000000 on WhatsApp\. They said: "Can I talk to the owner\?"/);
+  assert.equal(a.dedupeKey, "handoff:919800000000:2026-11-29T09");
+  assert.equal(handoffAlert({ phone: "919800000000", reason: "handoff", lastText: null, now: new Date("2026-11-29T09:59:00Z") }).dedupeKey, a.dedupeKey);
+  const e = handoffAlert({ phone: "919800000000", reason: "error", lastText: null, now });
+  assert.equal(e.title, "WhatsApp assistant couldn't reply");
+  assert.doesNotMatch(e.body, /They said/);
 });

@@ -63,13 +63,12 @@ export function verifySignature(rawBody: Buffer, signatureHeader: string | undef
   if (!signatureHeader) return false;
 
   const parts = signatureHeader.split("=");
-  if (parts.length !== 2 || parts[0] !== "sha256") return false;
+  if (parts.length !== 2 || parts[0] !== "sha256" || !/^[a-f0-9]{64}$/i.test(parts[1]!)) return false;
 
-  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
-  const received = parts[1]!;
-
-  if (expected.length !== received.length) return false;
-  return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(received, "hex"));
+  const expected = createHmac("sha256", secret).update(rawBody).digest();
+  const received = Buffer.from(parts[1]!, "hex");
+  if (received.length !== expected.length) return false;
+  return timingSafeEqual(expected, received);
 }
 
 /* ------------------------------------------------------------------ *
@@ -79,7 +78,8 @@ export function verifySignature(rawBody: Buffer, signatureHeader: string | undef
 /** True if the last inbound is within the 24h window. */
 export function isWithin24h(lastInbound: Date | null, now = new Date()): boolean {
   if (!lastInbound) return false;
-  return now.getTime() - lastInbound.getTime() < 24 * 60 * 60 * 1000;
+  const age = now.getTime() - lastInbound.getTime();
+  return age >= 0 && age < 24 * 60 * 60 * 1000;
 }
 
 /* ------------------------------------------------------------------ *
@@ -93,6 +93,7 @@ export type InboundMessage = {
   text: string | null;
   payload: unknown;
   timestamp: number;
+  phoneNumberId: string | null;
 };
 
 type WaWebhookEntry = {
@@ -106,7 +107,7 @@ type WaWebhookEntry = {
         timestamp?: string;
         type?: string;
         text?: { body?: string };
-        interactive?: { type?: string; button_reply?: { id?: string; title?: string }; list_reply?: { id?: string; title?: string } };
+        interactive?: { type?: string; button_reply?: { id?: string; title?: string }; list_reply?: { id?: string; title?: string }; nfm_reply?: { name?: string; response_json?: unknown } };
         [key: string]: unknown;
       }>;
       statuses?: Array<{
@@ -122,12 +123,13 @@ type WaWebhookEntry = {
 export type ParsedInbound = {
   messages: InboundMessage[];
   statuses: Array<{ waId: string; status: string; timestamp: number; errorCode?: string; errorTitle?: string }>;
+  flows: Array<{ waId: string; phone: string; timestamp: number; phoneNumberId: string | null; responseJson: unknown }>;
 };
 
 export function parseWebhookPayload(body: unknown): ParsedInbound {
-  const result: ParsedInbound = { messages: [], statuses: [] };
-  const payload = body as { entry?: WaWebhookEntry[] };
-  if (!payload.entry) return result;
+  const result: ParsedInbound = { messages: [], statuses: [], flows: [] };
+  if (!body || typeof body !== "object" || !Array.isArray((body as { entry?: unknown }).entry)) return result;
+  const payload = body as { entry: WaWebhookEntry[] };
 
   for (const entry of payload.entry) {
     if (!entry.changes) continue;
@@ -139,6 +141,8 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
       if (value.messages) {
         for (const msg of value.messages) {
           if (!msg.id || !msg.from || !msg.timestamp) continue;
+          const timestamp = Number(msg.timestamp);
+          if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
           const phone = toWhatsappNumber(msg.from);
           if (!phone) continue;
 
@@ -159,9 +163,14 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
             phone,
             type: msg.type ?? "unknown",
             text,
-            payload: msg,
-            timestamp: Number(msg.timestamp),
+            payload: { ...msg, phone_number_id: value.metadata?.phone_number_id ?? null },
+            timestamp,
+            phoneNumberId: value.metadata?.phone_number_id ?? null,
           });
+          const nfm = msg.type === "interactive" && msg.interactive?.type === "nfm_reply" ? msg.interactive.nfm_reply : undefined;
+          if (nfm?.name === "flow" && typeof nfm.response_json !== "undefined") {
+            result.flows.push({ waId: msg.id, phone, timestamp, phoneNumberId: value.metadata?.phone_number_id ?? null, responseJson: nfm.response_json });
+          }
         }
       }
 
@@ -169,10 +178,12 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
       if (value.statuses) {
         for (const st of value.statuses) {
           if (!st.id || !st.status || !st.timestamp) continue;
+          const timestamp = Number(st.timestamp);
+          if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
           result.statuses.push({
             waId: st.id,
             status: st.status,
-            timestamp: Number(st.timestamp),
+            timestamp,
             errorCode: st.errors?.[0]?.code?.toString(),
             errorTitle: st.errors?.[0]?.title,
           });
@@ -182,4 +193,24 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
   }
 
   return result;
+}
+
+/** The webhook body with only the approved inbound message ids (no statuses), for Hermes. */
+export function filterWebhookForHermes(body: unknown, allowedIds: ReadonlySet<string>, includeFlowReplies = false): unknown {
+  if (!body || typeof body !== "object" || !Array.isArray((body as { entry?: unknown }).entry)) return { object: "whatsapp_business_account", entry: [] };
+  const input = body as { [key: string]: unknown; entry: Array<{ [key: string]: unknown; changes?: Array<{ [key: string]: unknown; value?: Record<string, unknown> }> }> };
+  return {
+    ...input,
+    entry: input.entry.map((entry) => ({
+      ...entry,
+      changes: entry.changes?.map((change) => {
+        const value = change.value ?? {};
+        const messages = Array.isArray(value.messages) ? value.messages.filter((raw) => {
+          const msg = raw as { id?: string; type?: string; interactive?: { type?: string } };
+          return Boolean(msg.id && allowedIds.has(msg.id) && (includeFlowReplies || !(msg.type === "interactive" && msg.interactive?.type === "nfm_reply")));
+        }) : [];
+        return { ...change, value: { ...value, messages, statuses: [] } };
+      }).filter((change) => change.value?.messages && (change.value.messages as unknown[]).length),
+    })).filter((entry) => entry.changes?.length),
+  };
 }

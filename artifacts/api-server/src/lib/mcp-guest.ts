@@ -2,6 +2,25 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { priceCheck, readParty, startGuestBookingHold } from "../routes/book";
+import { pool } from "@workspace/db";
+import { acceptWaFlowSubmission } from "./wa-flow-enquiry";
+import {
+  expectedPhoneNumberIdMatches,
+  parseWaFlowAnswers,
+} from "./wa-flow-rules.ts";
+import { shouldAutoReply } from "./wa-webhook-rules.ts";
+
+const flowResponseSchema = z
+  .object({
+    flow_token: z.string().max(512).optional(),
+    check_in: z.string(),
+    check_out: z.string(),
+    adults: z.union([z.string(), z.number()]),
+    children: z.union([z.string(), z.number()]),
+    bringing_pets: z.union([z.boolean(), z.string()]),
+    pet_count: z.union([z.string(), z.number()]).optional(),
+  })
+  .strict();
 
 /**
  * The guest-facing connector for the WhatsApp agent (Hermes) at /mcp/guest.
@@ -13,7 +32,9 @@ import { priceCheck, readParty, startGuestBookingHold } from "../routes/book";
  */
 
 const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
-const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
+const json = (value: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(value) }],
+});
 
 export function buildGuestMcpServer(): McpServer {
   const server = new McpServer({ name: "raj-kuthir-guest", version: "1.0.0" });
@@ -60,10 +81,11 @@ export function buildGuestMcpServer(): McpServer {
     {
       title: "Hold dates and create a payment link",
       description:
-        "Use ONLY after the guest has explicitly accepted the exact quote from quote_stay. Copy the acceptedQuote object exactly from that tool result, and use the guest's current WhatsApp number as phone. This creates a temporary hold and secure Book & Pay link, NOT a confirmed booking. The server rechecks dates, party and price; if anything changed it refuses and returns the updated quote for the guest to accept again. Verified Cashfree/Razorpay online payment confirms automatically through the existing payment service. UPI QR/UTR or a screenshot is NOT verified payment and stays pending for owner verification. Never claim the booking is confirmed merely because a payment claim or screenshot was sent.",
+        "Use ONLY after the guest has explicitly accepted the exact quote from quote_stay. Copy the acceptedQuote object exactly from that tool result, and pass messageId: the id of the guest's latest inbound WhatsApp message in this chat (the server takes the guest's number from it; never supply a phone number). This creates a temporary hold and secure Book & Pay link, NOT a confirmed booking. The server rechecks dates, party and price; if anything changed it refuses and returns the updated quote for the guest to accept again. Verified Cashfree/Razorpay online payment confirms automatically through the existing payment service. UPI QR/UTR or a screenshot is NOT verified payment and stays pending for owner verification. Never claim the booking is confirmed merely because a payment claim or screenshot was sent.",
       inputSchema: {
         name: z.string().trim().min(2).max(120),
-        phone: z.string().trim().min(8).max(20),
+        // The guest's number comes from Meta's signed message, never from the agent (same rule as create_guest_enquiry).
+        messageId: z.string().min(5).max(128),
         email: z.string().trim().email().max(200).optional(),
         requests: z.string().trim().max(1000).optional(),
         checkIn: ISO,
@@ -83,7 +105,7 @@ export function buildGuestMcpServer(): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ acceptedQuote, ...input }) => {
+    async ({ acceptedQuote, messageId, ...input }) => {
       if (
         acceptedQuote.checkIn !== input.checkIn ||
         acceptedQuote.checkOut !== input.checkOut ||
@@ -94,7 +116,15 @@ export function buildGuestMcpServer(): McpServer {
         return { content: [{ type: "text" as const, text: "The stay details do not match the accepted quote. Re-check availability and ask the guest to accept the current quote." }], isError: true };
       }
 
-      const result = await startGuestBookingHold({ ...input, acceptedQuote });
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
+        [messageId],
+      );
+      const phone = rows[0]?.phone;
+      if (!phone || !shouldAutoReply(phone)) {
+        return { content: [{ type: "text" as const, text: "No recent WhatsApp message from this guest was found. Hand off to the host." }], isError: true };
+      }
+      const result = await startGuestBookingHold({ ...input, phone, acceptedQuote });
       if (!result.ok) {
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -116,6 +146,75 @@ export function buildGuestMcpServer(): McpServer {
           upiUtrOrScreenshotNeedsOwnerVerification: result.upiAvailable,
         },
       });
+    },
+  );
+
+  server.registerTool(
+    "create_guest_enquiry",
+    {
+      title: "Accept a WhatsApp booking enquiry",
+      description:
+        "Accept a validated Meta WhatsApp booking Flow response by its inbound WhatsApp message id. The server verifies that the submitted answers match the stored signed-webhook response and derives the guest phone from that record; never supply or infer a guest phone number. Returns an enquiry reference and current availability/quotation status. This records an enquiry only and never books or blocks dates.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128),
+        response: flowResponseSchema,
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    async ({ messageId, response }) => {
+      const { rows } = await pool.query<{ phone: string; payload: unknown }>(
+        `SELECT phone, payload FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' LIMIT 1`,
+        [messageId],
+      );
+      const stored = rows[0];
+      const payload = stored?.payload as
+        | {
+            type?: string;
+            phone_number_id?: string | null;
+            interactive?: {
+              type?: string;
+              nfm_reply?: { name?: string; response_json?: unknown };
+            };
+          }
+        | undefined;
+      const responseJson = payload?.interactive?.nfm_reply?.response_json;
+      const storedAnswers = parseWaFlowAnswers(responseJson);
+      const suppliedAnswers = parseWaFlowAnswers(response);
+      if (
+        !stored ||
+        !expectedPhoneNumberIdMatches(payload?.phone_number_id) ||
+        payload?.type !== "interactive" ||
+        payload.interactive?.type !== "nfm_reply" ||
+        payload.interactive.nfm_reply?.name !== "flow" ||
+        !storedAnswers ||
+        !suppliedAnswers ||
+        JSON.stringify(storedAnswers) !== JSON.stringify(suppliedAnswers) ||
+        !shouldAutoReply(stored.phone)
+      ) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                accepted: false,
+                error: "No eligible booking enquiry was found.",
+              }),
+            },
+          ],
+          isError: true,
+        };
+      }
+      const result = await acceptWaFlowSubmission({
+        messageId,
+        senderPhone: stored.phone,
+        responseJson,
+      });
+      const { newlyCreated: _newlyCreated, ...publicResult } = result;
+      return json(publicResult);
     },
   );
 

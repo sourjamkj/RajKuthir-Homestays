@@ -19,6 +19,7 @@ import { ensureCaretakerMessagesTable } from "./lib/caretaker-messages";
 import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
 import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
+import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
 import { ensureComplianceTables } from "./lib/compliance-repo";
 import { applySalePlanOnce } from "./lib/rate-plan-sale-nov-2026";
@@ -105,6 +106,8 @@ app.listen(port, (err) => {
   // The owner's extra enquiry details (ages, note, agreed price): additive.
   void ensureEnquiryTermsTable();
   void ensureEnquiryOffersTable();
+  // WhatsApp Flow enquiries: retry-safe submission id on enquiries (additive).
+  void ensureFlowMigration().catch(() => undefined);
   // Which guest and side each uploaded ID file is: additive.
   void ensureGuestDocumentSlots();
   void ensureComplianceTables();

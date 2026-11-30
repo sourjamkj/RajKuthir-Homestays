@@ -44,6 +44,7 @@ import BasantaUtsavStay from '@/pages/BasantaUtsavStay';
 import CafeSoi from '@/pages/CafeSoi';
 import Rates from '@/pages/Rates';
 import Welcome from '@/pages/Welcome';
+import CafeOrder from '@/pages/CafeOrder';
 import AdminGuestInfo from '@/pages/AdminGuestInfo';
 import AdminCaretakerConsole from '@/pages/AdminCaretakerConsole';
 import PreArrival from '@/pages/PreArrival';
@@ -1775,6 +1776,8 @@ function Router() {
         <Route path="/rates" component={Rates} />
         {/* Guest arrival pack, unlocked with a booking reference. */}
         <Route path="/welcome" component={Welcome} />
+        {/* The printed QR: build a Cafe Soi order and send it from the guest's own WhatsApp. */}
+        <Route path="/order" component={CafeOrder} />
         {/* Capability links. The token rides in the URL fragment, not the
             path, so it never reaches the server, the proxy access log or a
             Referer header — see the note in PreArrival.tsx. The path itself

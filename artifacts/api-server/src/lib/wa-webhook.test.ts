@@ -1,7 +1,7 @@
-import { describe, it } from "node:test";
+import test, { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { verifySignature, parseWebhookPayload, isWithin24h, shouldAutoReply } from "./wa-webhook-rules.ts";
+import { verifySignature, parseWebhookPayload, isWithin24h, shouldAutoReply, filterWebhookForHermes } from "./wa-webhook-rules.ts";
 
 /* ------------------------------------------------------------------ *
  * verifySignature
@@ -71,6 +71,16 @@ describe("verifySignature", () => {
       const body = Buffer.from('{"entry":[]}');
       const hmac = createHmac("sha256", SECRET).update(body).digest("hex");
       assert.equal(verifySignature(body, `sha1=${hmac}`), false);
+    } finally {
+      setSecret(origSecret);
+    }
+  });
+
+  it("rejects a malformed hexadecimal signature without throwing", () => {
+    setSecret(SECRET);
+    try {
+      const body = Buffer.from('{"entry":[]}');
+      assert.equal(verifySignature(body, "sha256=" + "z".repeat(64)), false);
     } finally {
       setSecret(origSecret);
     }
@@ -225,6 +235,33 @@ describe("parseWebhookPayload", () => {
  * isWithin24h
  * ------------------------------------------------------------------ */
 
+describe("WhatsApp Flow batch handling", () => {
+  it("parses a native Flow response and binds it to Meta's sender and phone id", () => {
+    const payload = { entry: [{ changes: [{ value: {
+      messaging_product: "whatsapp", metadata: { phone_number_id: "business-1" },
+      messages: [{ id: "wamid.flow1", from: "919876543210", timestamp: "1700000001", type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { name: "flow", response_json: JSON.stringify({ check_in: "2027-01-10" }) } } }],
+    } }] }] };
+    const result = parseWebhookPayload(payload);
+    assert.equal(result.flows.length, 1);
+    assert.equal(result.flows[0]!.waId, "wamid.flow1");
+    assert.equal(result.flows[0]!.phone, "919876543210");
+    assert.equal(result.flows[0]!.phoneNumberId, "business-1");
+  });
+
+  it("filters mixed batches and can pass one validated Flow message alone", () => {
+    const body = { entry: [{ changes: [{ value: { messaging_product: "whatsapp", messages: [
+      { id: "allowed", type: "text", text: { body: "hello" } },
+      { id: "other", type: "text", text: { body: "private" } },
+      { id: "flow", type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { response_json: "private" } } },
+    ], statuses: [{ id: "status" }] } }] }] };
+    const ordinary = filterWebhookForHermes(body, new Set(["allowed", "flow"])) as typeof body;
+    assert.deepEqual(ordinary.entry[0]!.changes[0]!.value.messages.map((msg) => msg.id), ["allowed"]);
+    assert.deepEqual(ordinary.entry[0]!.changes[0]!.value.statuses, []);
+    const flowOnly = filterWebhookForHermes(body, new Set(["flow"]), true) as typeof body;
+    assert.deepEqual(flowOnly.entry[0]!.changes[0]!.value.messages.map((msg) => msg.id), ["flow"]);
+  });
+});
+
 describe("isWithin24h", () => {
   it("returns true for a message 1h ago", () => {
     const now = new Date();
@@ -240,6 +277,12 @@ describe("isWithin24h", () => {
 
   it("returns false for null", () => {
     assert.equal(isWithin24h(null), false);
+  });
+
+  it("returns false for a future inbound timestamp", () => {
+    const now = new Date();
+    const inTheFuture = new Date(now.getTime() + 60_000);
+    assert.equal(isWithin24h(inTheFuture, now), false);
   });
 });
 
@@ -285,4 +328,20 @@ describe("shouldAutoReply", () => {
       if (origNumbers !== undefined) process.env["WHATSAPP_TEST_NUMBERS"] = origNumbers;
     }
   });
+});
+
+test("filterWebhookForHermes keeps only the allowed guest's message and drops statuses", () => {
+  const body = {
+    object: "whatsapp_business_account",
+    entry: [{ id: "w", changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: "p" },
+      messages: [{ id: "a", from: "911", type: "text" }, { id: "b", from: "912", type: "text" }],
+      statuses: [{ id: "s" }],
+    } }] }],
+  };
+  const out = filterWebhookForHermes(body, new Set(["b"])) as typeof body;
+  const value = out.entry[0]!.changes[0]!.value;
+  assert.deepEqual(value.messages.map((m) => m.id), ["b"]);
+  assert.deepEqual(value.statuses, []);
+  assert.deepEqual((filterWebhookForHermes(body, new Set(["z"])) as typeof body).entry, []);
 });
