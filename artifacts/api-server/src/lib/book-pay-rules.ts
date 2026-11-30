@@ -44,6 +44,11 @@ export type BookPaySettings = {
    * 0 = no fee. Not refundable.
    */
   cardFeePercent: number;
+  /**
+   * The most the WhatsApp agent may take off a non-peak stay to win a direct
+   * booking, as a whole percentage (0 = no offers). Server-enforced.
+   */
+  agentOfferMaxPercent: number;
 };
 
 export const DEFAULT_BOOK_PAY_SETTINGS: BookPaySettings = {
@@ -51,7 +56,11 @@ export const DEFAULT_BOOK_PAY_SETTINGS: BookPaySettings = {
   // Ten minutes on the payment page, like a cinema seat hold. The owner can change it in the console.
   holdMinutes: 10,
   cardFeePercent: 0,
+  agentOfferMaxPercent: 0,
 };
+
+/** The highest WhatsApp-agent offer the console accepts. */
+export const MAX_AGENT_OFFER_PERCENT = 20;
 
 /** The highest convenience fee the console accepts. */
 export const MAX_CARD_FEE_PERCENT = 5;
@@ -77,6 +86,11 @@ export function settingsProblem(settings: BookPaySettings): string | null {
     Math.abs(Math.round(fee * 100) - fee * 100) > 1e-9
   ) {
     return `The card convenience fee must be between 0 and ${MAX_CARD_FEE_PERCENT}%, with at most two decimals.`;
+  }
+  // Older saved settings have no offer cap: that is 0 (no offers).
+  const offer = settings.agentOfferMaxPercent ?? 0;
+  if (!Number.isInteger(offer) || offer < 0 || offer > MAX_AGENT_OFFER_PERCENT) {
+    return `The WhatsApp offer cap must be a whole percentage between 0 and ${MAX_AGENT_OFFER_PERCENT}.`;
   }
   return null;
 }

@@ -250,7 +250,11 @@ test("advance percentage is a setting, default 50, never above the total", () =>
   assert.equal(settingsProblem(DEFAULT_BOOK_PAY_SETTINGS), null);
   assert.match(settingsProblem({ advancePercent: 5, holdMinutes: 30 }) ?? "", /advance/);
   assert.match(settingsProblem({ advancePercent: 50, holdMinutes: 2 }) ?? "", /hold/);
-  assert.deepEqual(parseSettings('{"advancePercent":40}'), { advancePercent: 40, holdMinutes: 10, cardFeePercent: 0 });
+  assert.deepEqual(parseSettings('{"advancePercent":40}'), { advancePercent: 40, holdMinutes: 10, cardFeePercent: 0, agentOfferMaxPercent: 0 });
+  // The WhatsApp offer cap: whole percent, 0–20.
+  assert.equal(settingsProblem({ ...DEFAULT_BOOK_PAY_SETTINGS, agentOfferMaxPercent: 10 }), null);
+  assert.match(settingsProblem({ ...DEFAULT_BOOK_PAY_SETTINGS, agentOfferMaxPercent: 25 }) ?? "", /offer/);
+  assert.match(settingsProblem({ ...DEFAULT_BOOK_PAY_SETTINGS, agentOfferMaxPercent: 7.5 }) ?? "", /offer/);
   assert.deepEqual(parseSettings("garbage"), DEFAULT_BOOK_PAY_SETTINGS);
   assert.deepEqual(parseSettings('{"advancePercent":3}'), DEFAULT_BOOK_PAY_SETTINGS);
 });

@@ -49,30 +49,36 @@ export function buildGuestMcpServer(): McpServer {
         "Is Raj Kuthir Homestays – Sobuj Potro (the whole 2-bedroom villa) free for these dates, and what does the stay cost? " +
         "Same answer as the website's booking page. checkOut is the day the guest leaves. Up to 5 guests. " +
         "Money is in paise (₹1 = 100 paise). When not available, nextFree lists the nearest free dates and reason says why " +
-        "(taken, or a peak period's minimum stay). When available, bookUrl opens the website's Book & Pay with this stay filled in.",
+        "(taken, or a peak period's minimum stay). When available, bookUrl opens the website's Book & Pay with this stay filled in (list price only). " +
+        "offerStep (0, 1 or 2) asks for the owner's direct-booking offer: agentOffer gives the price at that step and canOffer says whether a higher step " +
+        "would cost the guest less. At step 1 or 2 the price in acceptedQuote is the offer price, which only the WhatsApp hold (start_stay_booking) honours.",
       inputSchema: {
         checkIn: ISO,
         checkOut: ISO,
         adults: z.number().int().min(1).max(5),
         children: z.number().int().min(0).max(5).optional(),
         pets: z.number().int().min(0).max(4).optional(),
+        offerStep: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
       },
       annotations: { readOnlyHint: true },
     },
-    async (args) => {
+    async ({ offerStep = 0, ...args }) => {
       const read = readParty(args);
       if (!read.ok) return { content: [{ type: "text" as const, text: read.error }], isError: true };
-      const quote = await priceCheck(read.party);
+      const quote = await priceCheck(read.party, offerStep);
+      const offer = quote.available ? quote.agentOffer : null;
       return json({
         ...quote,
-        ...(quote.available
+        ...(quote.available && offer
           ? {
               acceptedQuote: {
                 ...read.party,
-                totalPaise: quote.totalPaise,
-                advancePaise: quote.advancePaise,
+                totalPaise: offer.totalPaise,
+                advancePaise: offer.advancePaise,
+                offerStep,
               },
-              bookUrl: bookUrlFor(read.party),
+              // The website charges the list price, so it is only offered at step 0.
+              ...(offer.percent === 0 ? { bookUrl: bookUrlFor(read.party) } : {}),
             }
           : {}),
       });
@@ -104,6 +110,7 @@ export function buildGuestMcpServer(): McpServer {
           pets: z.number().int().min(0).max(4),
           totalPaise: z.number().int().positive().safe(),
           advancePaise: z.number().int().nonnegative().safe(),
+          offerStep: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
         }),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
