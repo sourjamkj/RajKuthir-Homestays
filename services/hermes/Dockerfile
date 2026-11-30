@@ -4,6 +4,9 @@ FROM python:3.12-slim
 RUN pip install --no-cache-dir "hermes-agent[anthropic,messaging,mcp]==0.19.0"
 COPY patch_errors.py /opt/rk/patch_errors.py
 RUN python /opt/rk/patch_errors.py
+# The agent sees each WhatsApp message id, which the booking tools need (patch_message_id.py).
+COPY patch_message_id.py /opt/rk/patch_message_id.py
+RUN python /opt/rk/patch_message_id.py
 # Advisor tool for the guest agent; stays off until ADVISOR_MODEL is set (README.md).
 COPY patch_advisor.py /opt/rk/patch_advisor.py
 RUN python /opt/rk/patch_advisor.py
