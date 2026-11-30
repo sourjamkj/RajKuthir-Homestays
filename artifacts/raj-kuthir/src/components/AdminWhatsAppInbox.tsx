@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, MessageSquare, RefreshCw, Send, UserRound } from 'lucide-react';
+import { Bot, MessageSquare, RefreshCw, Send, SendHorizontal, UserRound } from 'lucide-react';
 
 import { adminFetch } from '@/lib/admin-api';
+import { AdminWhatsAppOutbox, OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
 
 type Conversation = {
   phone: string;
@@ -54,6 +55,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [selectedPhone, setSelectedPhone] = useState('');
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<'chats' | 'outbox'>('chats');
 
   const conversations = useQuery({
     queryKey: CONVERSATIONS_KEY,
@@ -86,6 +88,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
     if (selectedPhone) void queryClient.invalidateQueries({ queryKey: ['wa-inbox-messages', selectedPhone] });
+    void queryClient.invalidateQueries({ queryKey: OUTBOX_KEY });
   };
 
   const reply = useMutation({
@@ -125,7 +128,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-serif text-2xl text-primary">Guest inbox</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">Incoming guest chats, message history and human takeover. Owner access only.</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">Guest chats with takeover, and the outbox: every message the site sends, scheduled or sent.</p>
         </div>
         <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching}>
           <RefreshCw size={14} className={conversations.isFetching || messages.isFetching ? 'animate-spin' : ''} />
@@ -133,14 +136,31 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         </button>
       </div>
 
-      {notice && (
+      {notice && tab === 'chats' && (
         <p role="status" className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
         </p>
       )}
 
-      <div className="mt-4 grid min-h-[520px] overflow-hidden rounded-2xl border border-border bg-card md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
+      <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="flex border-b border-border bg-secondary/40" role="tablist" aria-label="Inbox view">
+        {([['chats', 'Chats', MessageSquare], ['outbox', 'Outbox', SendHorizontal]] as const).map(([key, label, Icon]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={'inline-flex items-center gap-2 border-b-2 px-5 py-3 text-xs font-bold uppercase tracking-[.08em] transition-colors ' + (tab === key ? 'border-primary bg-card text-primary' : 'border-transparent text-muted-foreground hover:text-primary')}
+          >
+            <Icon size={14} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'outbox' ? <AdminWhatsAppOutbox enabled={enabled} /> : (
+      <div className="grid min-h-[520px] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <aside className="border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
@@ -241,6 +261,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             </>
           )}
         </div>
+      </div>
+      )}
       </div>
     </section>
   );
