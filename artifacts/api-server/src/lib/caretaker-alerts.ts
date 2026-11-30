@@ -55,7 +55,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS caretaker_alert_uniq ON caretaker_alerts (book
 
 let migrated = false;
 
-async function ensureTable(): Promise<void> {
+export async function ensureAlertsTable(): Promise<void> {
   if (migrated) return;
   await pool.query(MIGRATION);
   migrated = true;
@@ -95,7 +95,7 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
   let failed = 0;
 
   try {
-    await ensureTable();
+    await ensureAlertsTable();
     const recipients = caretakerRecipients();
     if (recipients.length === 0) return { sent, failed };
 
@@ -211,7 +211,7 @@ export type CaretakerQueueItem = {
 export async function caretakerQueue(now = new Date()): Promise<CaretakerQueueItem[]> {
   // Sent automatically: nothing for the owner to tap (no double sends).
   if (caretakerAlertsEnabled()) return [];
-  await ensureTable();
+  await ensureAlertsTable();
   const yesterday = istDate(new Date(now.getTime() - 86_400_000));
   const rows = (await db
     .select({
@@ -284,7 +284,7 @@ export type CaretakerBookingCard = BookingCaretakerCard & {
  * booking, whenever the owner chooses; nothing is sent from here.
  */
 export async function caretakerBookings(now = new Date()): Promise<{ caretaker: string | null; cards: CaretakerBookingCard[] }> {
-  await ensureTable();
+  await ensureAlertsTable();
   const today = istDate(now);
   const rows = (await db.select(ALERT_COLUMNS).from(bookings).where(gte(bookings.checkOut, today))) as AlertBooking[];
 
@@ -321,7 +321,7 @@ export async function markCaretakerItem(
   now = new Date(),
 ): Promise<boolean> {
   if (!(KINDS as string[]).includes(kind)) return false;
-  await ensureTable();
+  await ensureAlertsTable();
   const result = await pool.query(
     `insert into caretaker_alerts (booking_id, kind, recipient, status, attempts, sent_at)
      values ($1, $2, $3, $4, 1, $5)

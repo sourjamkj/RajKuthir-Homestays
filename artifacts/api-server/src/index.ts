@@ -4,6 +4,7 @@ import { startCalendarCron } from "./lib/calendar-cron";
 import { startNotificationsCron } from "./lib/notifications-cron";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
+import { startManagementPack } from "./lib/management-pack";
 import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
@@ -71,6 +72,7 @@ app.listen(port, (err) => {
   // WhatsApp alerts to the caretaker (and the owner): new booking, the day
   // before check-in, the day before check-out. Manual queue until WHATSAPP_CARETAKER_TEMPLATE is set.
   startCaretakerAlerts();
+  startManagementPack();
 
   // One-off: import every Booking.com email already in the mailbox (bookings,
   // guest names, cancellations). Skips itself once it has completed.
