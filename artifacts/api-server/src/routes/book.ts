@@ -8,6 +8,7 @@ import { createLimiter } from "../lib/rate-limit";
 import { quoteForEnquiry, nightsOf, type QuoteResult } from "../lib/enquiry-quote";
 import { getRatePlan, minimumStay, rateForNight, stayNightPrices, type RatePlan } from "../lib/rates-repo";
 import { isWeekendNight, peakFor } from "../lib/pricing";
+import { applyOffer, offerPercent, type OfferStep } from "../lib/agent-offer-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 import { getEnquiry, setEnquiryStatus } from "../lib/enquiries-repo";
 import { SECURITY_DEPOSIT_PAISE } from "../lib/party";
@@ -163,6 +164,18 @@ function priceParty(plan: RatePlan, party: Party, settings: BookPaySettings): Qu
   );
 }
 
+/** The WhatsApp agent's offer on a priced stay (step 0 = list price). Peak stays never get one. */
+function agentOffer(plan: RatePlan, quote: Extract<QuoteResult, { ok: true }>, settings: BookPaySettings, step: OfferStep) {
+  const nightly = quote.nightly;
+  if (!nightly) {
+    // No per-night prices to discount: list price.
+    const { roomPaise, totalPaise, advancePaise, balancePaise } = quote;
+    return { percent: 0, roomPaise, totalPaise, advancePaise, balancePaise, savedPaise: 0 };
+  }
+  const peak = quote.peak !== null || nightly.some((n) => peakFor(plan.peaks, n.date) !== null);
+  return applyOffer({ ...quote, nightly }, offerPercent(step, settings.agentOfferMaxPercent ?? 0), plan.ladder.floorPaise, peak);
+}
+
 /** Each night as the guest should see it: date, price, weekend, peak. */
 function perNight(plan: RatePlan, party: Party, quote: QuoteResult) {
   if (!quote.ok) return [];
@@ -184,7 +197,7 @@ function perNight(plan: RatePlan, party: Party, quote: QuoteResult) {
  * windows, with no guest data. Shared by /book/quote and the WhatsApp agent's
  * guest connector (mcp-guest.ts).
  */
-export async function priceCheck(party: Party) {
+export async function priceCheck(party: Party, step: OfferStep = 0) {
   const [plan, settings, taken] = await Promise.all([
     getRatePlan(),
     getBookPaySettings(),
@@ -230,6 +243,12 @@ export async function priceCheck(party: Party) {
     peak: quote.peak,
     holdMinutes: settings.holdMinutes,
     onlineBooking: upiDetails() !== null || onlinePaymentMode() !== null,
+    // The WhatsApp agent's offer: what the guest pays at this step. canOffer: a higher step would cost less.
+    agentOffer: (() => {
+      const at = agentOffer(plan, quote, settings, step);
+      const top = agentOffer(plan, quote, settings, 2);
+      return { step, ...at, canOffer: top.savedPaise > at.savedPaise };
+    })(),
   };
 }
 
@@ -257,6 +276,8 @@ export async function startGuestBookingHold(input: {
     pets: number;
     totalPaise: number;
     advancePaise: number;
+    /** The agent's offer step the guest accepted (0 = list price). */
+    offerStep?: OfferStep;
   };
 }): Promise<
   | {
@@ -291,8 +312,12 @@ export async function startGuestBookingHold(input: {
 
   try {
     const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
-    const quote = priceParty(plan, read.party, settings);
-    if (!quote.ok) return { ok: false, reason: "unavailable", message: quote.reason };
+    const listed = priceParty(plan, read.party, settings);
+    if (!listed.ok) return { ok: false, reason: "unavailable", message: listed.reason };
+    // The accepted offer is re-priced here from the step alone; the agent never supplies the discount.
+    const step = input.acceptedQuote.offerStep ?? 0;
+    const offered = agentOffer(plan, listed, settings, step);
+    const quote = { ...listed, roomPaise: offered.roomPaise, totalPaise: offered.totalPaise, advancePaise: offered.advancePaise, balancePaise: offered.balancePaise };
     const currentAcceptedShape = {
       checkIn: read.party.checkIn,
       checkOut: read.party.checkOut,
@@ -325,7 +350,16 @@ export async function startGuestBookingHold(input: {
     const now = new Date();
     const result = await startHold(
       pgStartStore,
-      { ...read.party, name, phone, email, requests },
+      {
+        ...read.party,
+        name,
+        phone,
+        email,
+        // The owner sees the agent's offer on the enquiry.
+        requests: offered.percent > 0
+          ? [requests, `WhatsApp offer: ${offered.percent}% off (₹${offered.savedPaise / 100} saved)`].filter(Boolean).join(" · ")
+          : requests,
+      },
       quote,
       settings,
       now,
@@ -382,7 +416,9 @@ router.post("/book/quote", async (req, res) => {
   const { party } = read;
 
   try {
-    res.json(await priceCheck(party));
+    // The WhatsApp agent's offer is not for the public site.
+    const { agentOffer: _offer, ...quote } = (await priceCheck(party)) as Awaited<ReturnType<typeof priceCheck>> & { agentOffer?: unknown };
+    res.json(quote);
   } catch (error) {
     logger.error({ err: error }, "Book & Pay quote failed");
     res.status(500).json({ error: "Could not price those dates just now. Please try again." });
@@ -1203,6 +1239,11 @@ router.put("/admin/book-pay/settings", requireAdmin, async (req, res) => {
     advancePercent: Number(req.body?.advancePercent),
     holdMinutes: Number(req.body?.holdMinutes),
     cardFeePercent: req.body?.cardFeePercent === undefined ? 0 : Number(req.body?.cardFeePercent),
+    // A client that doesn't send the offer cap (e.g. the owner app) keeps the saved one.
+    agentOfferMaxPercent:
+      req.body?.agentOfferMaxPercent === undefined
+        ? (await getBookPaySettings()).agentOfferMaxPercent ?? 0
+        : Number(req.body?.agentOfferMaxPercent),
   };
   const problem = settingsProblem(settings);
   if (problem) {

@@ -65,7 +65,7 @@ const refundable = (online: OnlinePayment) =>
   Math.max(0, online.amountPaise - (online.feePaise ?? 0) - online.refunds.filter((r) => LIVE_REFUND.includes(r.status)).reduce((sum, r) => sum + r.amountPaise, 0));
 
 type Response = {
-  settings: { advancePercent: number; holdMinutes: number; cardFeePercent?: number };
+  settings: { advancePercent: number; holdMinutes: number; cardFeePercent?: number; agentOfferMaxPercent?: number };
   upiReady: boolean;
   onlinePayment?: 'sandbox' | 'production' | null;
   payments: Row[];
@@ -100,7 +100,7 @@ export function AdminBookPay() {
   });
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [showSettings, setShowSettings] = useState(false);
-  const [draft, setDraft] = useState<{ advancePercent: string; holdMinutes: string; cardFeePercent: string } | null>(null);
+  const [draft, setDraft] = useState<{ advancePercent: string; holdMinutes: string; cardFeePercent: string; agentOfferMaxPercent: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const refresh = () => {
@@ -204,7 +204,7 @@ export function AdminBookPay() {
   });
 
   const saveSettings = useMutation({
-    mutationFn: (values: { advancePercent: number; holdMinutes: number; cardFeePercent: number }) =>
+    mutationFn: (values: { advancePercent: number; holdMinutes: number; cardFeePercent: number; agentOfferMaxPercent: number }) =>
       adminFetch('/api/admin/book-pay/settings', { method: 'PUT', body: JSON.stringify(values) }),
     onSuccess: () => {
       setShowSettings(false);
@@ -355,6 +355,7 @@ export function AdminBookPay() {
               advancePercent: String(data?.settings.advancePercent ?? 50),
               holdMinutes: String(data?.settings.holdMinutes ?? 10),
               cardFeePercent: String(data?.settings.cardFeePercent ?? 0),
+              agentOfferMaxPercent: String(data?.settings.agentOfferMaxPercent ?? 0),
             });
             setShowSettings((value) => !value);
           }}
@@ -383,6 +384,7 @@ export function AdminBookPay() {
               advancePercent: Number(draft.advancePercent),
               holdMinutes: Number(draft.holdMinutes),
               cardFeePercent: Number(draft.cardFeePercent || 0),
+              agentOfferMaxPercent: Number(draft.agentOfferMaxPercent || 0),
             });
           }}
           className="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-4"
@@ -399,8 +401,15 @@ export function AdminBookPay() {
             Card / net banking fee %
             <input id="bookpay-card-fee" type="number" min={0} max={5} step={0.01} value={draft.cardFeePercent} onChange={(e) => setDraft({ ...draft, cardFeePercent: e.target.value })} className="mt-1 block w-28 rounded-lg border border-border bg-background px-3 py-2 text-primary" data-testid="input-bookpay-card-fee" />
           </label>
+          <label className="text-[12px] text-muted-foreground">
+            WhatsApp offer, max % off
+            <input id="bookpay-agent-offer" type="number" min={0} max={20} step={1} value={draft.agentOfferMaxPercent} onChange={(e) => setDraft({ ...draft, agentOfferMaxPercent: e.target.value })} className="mt-1 block w-28 rounded-lg border border-border bg-background px-3 py-2 text-primary" data-testid="input-bookpay-agent-offer" />
+          </label>
           <button type="submit" className="rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground">Save</button>
           <p className="w-full text-[11px] text-muted-foreground">Applies to new bookings. A hold stretches to 12 hours once the guest submits a UTR.</p>
+          <p className="w-full text-[11px] text-muted-foreground">
+            WhatsApp offer: the most the WhatsApp assistant may take off room nights to win a direct booking (it offers half first, then the full amount). Never on peak dates, never below the nightly floor. 0 = no offers.
+          </p>
           <p className="w-full text-[11px] text-muted-foreground">
             Convenience fee: added only when a guest pays online by card or net banking, as a % of the advance (use your Cashfree rate, e.g. 2.30 for 1.95% + 18% GST). UPI is always free. Shown to the guest before they pay; not refundable. 0 = no fee.
           </p>
