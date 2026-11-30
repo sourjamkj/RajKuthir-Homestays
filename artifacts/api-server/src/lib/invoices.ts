@@ -39,6 +39,9 @@ import {
   type InvoiceContent,
 } from "./invoice-rules";
 import { guestApiSendingOn } from "./whatsapp-mode";
+import { onlinePaymentMode } from "./cashfree-service";
+import { showManualUpi } from "./owner-settings-rules";
+import { manualUpiEnabled } from "./owner-settings-state";
 
 /**
  * Guest invoices: issued once per booking with a number that never changes,
@@ -278,7 +281,8 @@ export async function buildBookingSummary(
     email: enquiry.email,
   });
 
-  const upi = upiDetails();
+  // Same rule as the pay page: no manual QR in the summary while the fallback is hidden.
+  const upi = showManualUpi(manualUpiEnabled(), onlinePaymentMode() !== null) ? upiDetails() : null;
   const payment = upi
     ? {
         upiId: upi.id,

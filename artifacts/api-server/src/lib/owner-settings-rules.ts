@@ -65,6 +65,8 @@ export type StoredOwnerSettings = {
   /** Quiet hours for phone alerts (IST, "HH:MM"): alerts still arrive, without sound. */
   quietHours?: { start: string; end: string } | null;
   whatsappAutoreply?: boolean | null;
+  /** The pay page's manual UPI option (QR + transaction ID). Off: shown only while online payment is down. */
+  manualUpi?: boolean | null;
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
@@ -160,6 +162,17 @@ export function resolveAutoreply(stored: StoredOwnerSettings, env: Env): Resolve
   const railway = env["WHATSAPP_AUTOREPLY_ENABLED"];
   return railway !== undefined ? { value: railway === "true", source: "railway" } : { value: false, source: "default" };
 }
+
+export function resolveManualUpi(stored: StoredOwnerSettings): Resolved<boolean> {
+  return typeof stored.manualUpi === "boolean" ? { value: stored.manualUpi, source: "console" } : { value: false, source: "default" };
+}
+
+/** Business continuity: with online payment down, the manual UPI option always shows, whatever the toggle. */
+export const showManualUpi = (manualOn: boolean, onlineOn: boolean): boolean => manualOn || !onlineOn;
+
+/** After a failed online checkout the gateway counts as down this long, so the QR shows meanwhile. */
+const ONLINE_FALLBACK_MS = 30 * 60_000;
+export const onlineRecentlyFailed = (failedAt: number | null, now: number): boolean => failedAt !== null && now - failedAt < ONLINE_FALLBACK_MS;
 
 /** What the WhatsApp Business API needs before the owner may switch to it. */
 export type WhatsappReadiness = { ready: boolean; missing: string[]; warnings: string[] };
@@ -275,6 +288,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   const quiet = quietFrom(data.quietHours);
   if (quiet) out.quietHours = quiet;
   if (typeof data.whatsappAutoreply === "boolean") out.whatsappAutoreply = data.whatsappAutoreply;
+  if (typeof data.manualUpi === "boolean") out.manualUpi = data.manualUpi;
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
@@ -286,7 +300,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -303,7 +317,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -341,6 +355,12 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     if (v === null) next.whatsappAutoreply = null;
     else if (typeof v === "boolean") next.whatsappAutoreply = v;
     else return { ok: false, status: 400, error: "Auto-reply must be on or off." };
+  }
+  if ("manualUpi" in input) {
+    const v = input.manualUpi;
+    if (v === null) next.manualUpi = null;
+    else if (typeof v === "boolean") next.manualUpi = v;
+    else return { ok: false, status: 400, error: "Manual UPI must be on or off." };
   }
   if ("whatsappMode" in input) {
     const v = input.whatsappMode;
@@ -442,6 +462,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env) {
       autoSend: resolveAutoSend(stored, env),
       autoSendOptions: AUTO_SEND_KINDS.map((kind) => ({ kind, ...AUTO_SEND_INFO[kind] })),
     },
+    payments: { manualUpi: resolveManualUpi(stored) },
     alerts: {
       push: events(stored.pushEvents, "push"),
       email: events(stored.emailEvents, "email"),

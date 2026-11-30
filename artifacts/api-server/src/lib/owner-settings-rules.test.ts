@@ -11,9 +11,12 @@ import {
   resolveAutoreply,
   resolveAutoSend,
   resolveCaretakerWhatsapp,
+  resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
   settingsView,
+  onlineRecentlyFailed,
+  showManualUpi,
   whatsappReadiness,
 } from "./owner-settings-rules.ts";
 
@@ -146,4 +149,23 @@ test("auto-send: per message kind, falls back to the old Railway switch, sensiti
   assert.equal(view.whatsapp.requireApproval, false);
   assert.equal(view.whatsapp.autoSendOptions.length, 8);
   assert.ok(!resolveAutoSend({}, { WHATSAPP_REQUIRE_APPROVAL: "false" }).value.includes("checkin_welcome"), "a new kind never switches itself on");
+});
+
+test("manual UPI: hidden by default, shown when switched on, and always shown while online payment is down", () => {
+  assert.equal(resolveManualUpi({}).value, false);
+  assert.equal(showManualUpi(false, true), false);
+  assert.equal(showManualUpi(true, true), true);
+  assert.equal(showManualUpi(false, false), true, "business continuity: no online payment, the QR must show");
+  const patched = applySettingsPatch({}, { manualUpi: true }, {});
+  assert.ok(patched.ok && patched.next.manualUpi === true && patched.sensitive, "changing it needs the password");
+  assert.equal(applySettingsPatch({}, { manualUpi: "yes" }, {}).ok, false);
+  assert.equal(parseStoredSettings(JSON.stringify({ manualUpi: true })).manualUpi, true);
+  assert.equal(settingsView({ manualUpi: true }, {}).payments.manualUpi.value, true);
+});
+
+test("a failed online checkout counts as 'online down' for 30 minutes", () => {
+  const t = 1_800_000_000_000;
+  assert.equal(onlineRecentlyFailed(null, t), false);
+  assert.equal(onlineRecentlyFailed(t - 29 * 60_000, t), true);
+  assert.equal(onlineRecentlyFailed(t - 31 * 60_000, t), false);
 });
