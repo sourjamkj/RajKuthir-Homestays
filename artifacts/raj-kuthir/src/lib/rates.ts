@@ -65,6 +65,8 @@ export type Ladder = {
   floorPaise: number;
   weeklyDiscountPercent: number;
   weeklyMinNights: number;
+  lastMinuteDays?: number;
+  lastMinutePercent?: number;
 };
 
 /** Mirrors the server's pricing.ts PeakPeriod. endDate is exclusive. */
@@ -284,6 +286,24 @@ export function applyWeeklyDiscount(plan: RatePlan | undefined, nightly: number[
   return nightly.map((paise) => Math.max(ladder.floorPaise, wholeRupees(paise * factor)));
 }
 
+/** Today in India, as the server prices it. */
+const todayInIndia = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+/** Last-minute discount on free non-peak nights under lastMinuteDays away; mirrors pricing.ts applyLastMinute. */
+export function applyLastMinute(plan: RatePlan | undefined, nights: string[], nightly: number[], today = todayInIndia()): number[] {
+  const ladder = plan?.ladder;
+  const pct = ladder?.lastMinutePercent ?? 0;
+  if (!ladder || pct <= 0) return nightly;
+  const days = ladder.lastMinuteDays ?? 7;
+  return nightly.map((paise, i) => {
+    const night = nights[i]!;
+    const away = Math.round((Date.parse(`${night}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    if (away < 0 || away >= days || peakFor(plan, night)) return paise;
+    return Math.max(ladder.floorPaise, wholeRupees(paise * (1 - pct / 100)));
+  });
+}
+
 function nightsBetween(checkIn: string, checkOut: string): string[] {
   const start = Date.parse(`${checkIn}T00:00:00Z`);
   const end = Date.parse(`${checkOut}T00:00:00Z`);
@@ -336,7 +356,7 @@ export function totalForStay(
   if (!plan || !checkIn || !checkOut) return { nights: 0, totalPaise: 0, discounted: false };
   const nights = nightsBetween(checkIn, checkOut);
   const full = nights.map((isoDate) => rateForNight(plan, isoDate, guests) ?? 0);
-  const prices = applyWeeklyDiscount(plan, full);
+  const prices = applyLastMinute(plan, nights, applyWeeklyDiscount(plan, full));
   const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
   return {
     nights: nights.length,

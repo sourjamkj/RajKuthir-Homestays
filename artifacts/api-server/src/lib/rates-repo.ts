@@ -10,12 +10,14 @@ import {
 import {
   DEFAULT_LADDER,
   DEFAULT_PEAKS,
+  applyLastMinute,
   applyWeeklyDiscount,
   minimumStayFor,
   nightPrice,
   type Ladder,
   type PeakPeriod,
 } from "./pricing.ts";
+import { todayInIndia } from "./guest-lookup.ts";
 
 export type RateMode = "fixed" | "percent" | "demand";
 
@@ -367,15 +369,19 @@ export function rateForNight(
   return nightPrice(plan.ladder, plan.peaks, isoDate, occupancy, adjust);
 }
 
-/** Each night's price for a stay, after the weekly discount. */
+/** Each night's price for a stay, after the weekly and last-minute discounts. */
 export function stayNightPrices(
   plan: RatePlan,
   nights: string[],
   guests: number,
+  today: string = todayInIndia(),
 ): number[] {
-  return applyWeeklyDiscount(
+  return applyLastMinute(
     plan.ladder,
-    nights.map((isoDate) => rateForNight(plan, isoDate, guests)),
+    plan.peaks,
+    nights,
+    applyWeeklyDiscount(plan.ladder, nights.map((isoDate) => rateForNight(plan, isoDate, guests))),
+    today,
   );
 }
 
