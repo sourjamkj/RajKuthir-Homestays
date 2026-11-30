@@ -8,8 +8,9 @@
  *   GET  /webhooks/whatsapp   — verification handshake
  *   POST /webhooks/whatsapp   — inbound messages and status callbacks
  *
- * The POST handler verifies the signature and waits for durable storage
- * before acknowledging. Bot/agent dispatch happens after the 200 response.
+ * The POST handler verifies the signature and waits for durable storage (and
+ * acceptance of any booking Flow submission) before acknowledging, so Meta
+ * retries failures. Bot/agent dispatch happens after the 200 response.
  */
 
 import { Router, type IRouter } from "express";
@@ -24,6 +25,9 @@ import {
   getOrCreateConversation,
 } from "../lib/wa-webhook";
 import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
+import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow-rules.ts";
+import { acceptWaFlowSubmission } from "../lib/wa-flow-enquiry";
+import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
 
 const router: IRouter = Router();
 
@@ -88,13 +92,31 @@ router.post("/webhooks/whatsapp", async (req, res) => {
   // Meta is acknowledged only after every message and status update in this
   // delivery is durable. ON CONFLICT makes Meta retries safe and idempotent.
   const newMessages: ReturnType<typeof parseWebhookPayload>["messages"] = [];
+  const acceptedFlowIds = new Set<string>();
   try {
     for (const msg of parsed.messages) {
+      if (!expectedPhoneNumberIdMatches(msg.phoneNumberId)) {
+        logger.warn({ waId: msg.waId }, "WhatsApp event did not match configured business phone number");
+        continue;
+      }
       const isNew = await storeInbound(msg);
       if (isNew) newMessages.push(msg);
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
+    }
+    // Booking Flow submissions: sender from Meta, never a Flow field. Retries re-enter the
+    // idempotent enquiry service, so a failure here returns 503 and Meta tries again.
+    for (const flow of parsed.flows) {
+      if (!expectedPhoneNumberIdMatches(flow.phoneNumberId) || !shouldAutoReply(flow.phone)) continue;
+      if (!parseWaFlowAnswers(flow.responseJson)) {
+        logger.warn({ waId: flow.waId }, "Malformed WhatsApp booking Flow response");
+        continue;
+      }
+      const accepted = await acceptWaFlowSubmission({ messageId: flow.waId, senderPhone: flow.phone, responseJson: flow.responseJson });
+      // The enquiry is always recorded; a chat the owner has taken over never goes to the AI.
+      const humanOwned = (await getOrCreateConversation(flow.phone)).state === "human";
+      if (accepted.newlyCreated && !humanOwned) acceptedFlowIds.add(flow.waId);
     }
   } catch (error) {
     logger.error({ err: error }, "WhatsApp webhook persistence failed; asking Meta to retry");
@@ -106,6 +128,10 @@ router.post("/webhooks/whatsapp", async (req, res) => {
   if (newMessages.length) {
     void dispatchNewMessages(newMessages, parsed.messages.length, req.body, rawBody, signature!);
   }
+  // Hermes sees only newly accepted, validated Flow submissions, so it can answer with the
+  // matching quote; the API already sent the acknowledgement and Hermes must not repeat it.
+  const hermesUrl = process.env["HERMES_WEBHOOK_URL"]?.trim();
+  if (acceptedFlowIds.size && hermesUrl) void forwardSigned(hermesUrl, filterWebhookForHermes(req.body, acceptedFlowIds, true));
 });
 
 /**
@@ -131,7 +157,19 @@ async function dispatchNewMessages(
         logger.info({ phone: msg.phone }, "WhatsApp AI dispatch skipped: conversation is human-owned");
         continue;
       }
-      if (shouldAutoReply(msg.phone)) eligible.push(msg);
+      if (!shouldAutoReply(msg.phone)) continue;
+      // A Flow reply never goes to the AI raw; accepted ones are forwarded after validation (POST handler).
+      if (msg.type === "interactive" && (msg.payload as { interactive?: { type?: string } })?.interactive?.type === "nfm_reply") continue;
+      // Only once the Flow is published (WHATSAPP_BOOKING_FLOW_ID); until then these words go to the AI like any message.
+      if (
+        process.env["WHATSAPP_BOOKING_FLOW_ID"]?.trim() &&
+        /^(enquiry|booking enquiry|check dates|availability|plan (my|a) stay)$/i.test(msg.text?.trim() ?? "")
+      ) {
+        const result = await sendBookingEnquiryFlow({ to: msg.phone });
+        if (result.ok) continue;
+        logger.warn({ retryable: result.retryable }, "Could not launch the WhatsApp booking Flow; passing the message on");
+      }
+      eligible.push(msg);
     } catch (error) {
       logger.error({ err: error, phone: msg.phone }, "Could not check WhatsApp conversation ownership");
     }
@@ -146,11 +184,7 @@ async function dispatchNewMessages(
     }
     // Mixed batch (a human-owned chat or a duplicate alongside): forward only the eligible
     // messages, re-signed with the same app secret, so no guest is silently dropped.
-    const filtered = Buffer.from(
-      JSON.stringify(filterWebhookForHermes(body, new Set(eligible.map((msg) => msg.waId)))),
-    );
-    const secret = process.env["WHATSAPP_APP_SECRET"]?.trim() ?? "";
-    await forwardToHermes(hermesUrl, filtered, `sha256=${createHmac("sha256", secret).update(filtered).digest("hex")}`);
+    await forwardSigned(hermesUrl, filterWebhookForHermes(body, new Set(eligible.map((msg) => msg.waId))));
     return;
   }
 
@@ -164,6 +198,13 @@ async function dispatchNewMessages(
       logger.error({ err: error, phone: msg.phone }, "Failed to dispatch to WhatsApp bot");
     }
   }
+}
+
+/** Forwards a filtered webhook body to Hermes, re-signed with the same Meta app secret. */
+async function forwardSigned(url: string, body: unknown): Promise<void> {
+  const raw = Buffer.from(JSON.stringify(body));
+  const secret = process.env["WHATSAPP_APP_SECRET"]?.trim() ?? "";
+  await forwardToHermes(url, raw, `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`);
 }
 
 async function forwardToHermes(url: string, rawBody: Buffer, signature: string): Promise<void> {
