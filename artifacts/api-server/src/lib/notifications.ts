@@ -332,6 +332,18 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
      FROM bookings b
      WHERE m.booking_id = b.id AND b.status = 'cancelled' AND m.status IN ('draft', 'pending')`,
   );
+  // Nothing stays scheduled from before today (IST). The confirmation PDF is the exception
+  // while the stay is still on: it waits for a verified ID, however late that comes.
+  await pool.query(
+    `UPDATE whatsapp_messages m
+       SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
+     WHERE m.status IN ('draft', 'pending')
+       AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+       AND NOT (m.kind = 'booking_confirmed' AND EXISTS (
+         SELECT 1 FROM bookings b WHERE b.id = m.booking_id
+           AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
+    [now],
+  );
 
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
