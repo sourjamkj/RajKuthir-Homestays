@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { guestTokenMatches } from "./mcp-guest-rules.ts";
+import { bookUrlFor, guestTokenMatches } from "./mcp-guest-rules.ts";
 
 const token = "a".repeat(32);
 
@@ -15,4 +15,11 @@ test("guest connector: only the exact bearer token gets in", () => {
 test("guest connector: closed when the token is unset or too short", () => {
   assert.equal(guestTokenMatches("Bearer anything", undefined), false);
   assert.equal(guestTokenMatches("Bearer short", "short"), false);
+});
+
+test("bookUrlFor fills the website's Book & Pay", () => {
+  assert.equal(
+    bookUrlFor({ checkIn: "2026-12-03", checkOut: "2026-12-04", adults: 2, children: 1, pets: 0 }),
+    "https://rajkuthirhomestays.casa/rates?in=2026-12-03&out=2026-12-04&adults=2&children=1&pets=0#rates-book-online",
+  );
 });

@@ -1,6 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertIcon, CalendarIcon, SpinnerIcon, WhatsappIcon } from '@/components/icons';
 
+import { stayFromLink } from '@/lib/book-link';
 import { formatRupees, useRatePlan } from '@/lib/rates';
 import { basePath, track } from '@/lib/site';
 
@@ -113,19 +114,19 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
   const bookingPaused = Boolean(quote && quote.available && !quote.onlineBooking);
   const bookByMessage = (enquiryOnly && stayNights > 0) || bookingPaused;
 
-  const checkPrice = async (event?: FormEvent, override?: { checkIn: string; checkOut: string }) => {
+  const checkPrice = async (event?: FormEvent, override?: Partial<typeof stay>) => {
     event?.preventDefault();
-    const dates = override ?? stay;
-    if (override) setStay((current) => ({ ...current, ...override }));
+    const dates = override ? { ...stay, ...override } : stay;
+    if (override) setStay(dates);
     setBusy('quote');
     setError(null);
     try {
       const { ok, data } = await postJson<(QuoteOk | QuoteNo) & { error?: string }>('/api/book/quote', {
         checkIn: dates.checkIn,
         checkOut: dates.checkOut,
-        adults: Number(stay.adults),
-        children: Number(stay.children),
-        pets: Number(stay.pets),
+        adults: Number(dates.adults),
+        children: Number(dates.children),
+        pets: Number(dates.pets),
       });
       if (!ok) {
         setError(data.error ?? 'Could not price those dates.');
@@ -140,6 +141,13 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
       setBusy(null);
     }
   };
+
+  // A link from the WhatsApp assistant fills the form and prices it straight away (after hydration).
+  useEffect(() => {
+    const linked = stayFromLink(window.location.search, todayIso());
+    if (linked) void checkPrice(undefined, linked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const start = async (event: FormEvent) => {
     event.preventDefault();

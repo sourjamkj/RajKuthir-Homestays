@@ -10,6 +10,7 @@ import {
   parseWaFlowAnswers,
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
+import { bookUrlFor } from "./mcp-guest-rules.ts";
 
 const flowResponseSchema = z
   .object({
@@ -48,7 +49,7 @@ export function buildGuestMcpServer(): McpServer {
         "Is Raj Kuthir Homestays – Sobuj Potro (the whole 2-bedroom villa) free for these dates, and what does the stay cost? " +
         "Same answer as the website's booking page. checkOut is the day the guest leaves. Up to 5 guests. " +
         "Money is in paise (₹1 = 100 paise). When not available, nextFree lists the nearest free dates and reason says why " +
-        "(taken, or a peak period's minimum stay).",
+        "(taken, or a peak period's minimum stay). When available, bookUrl opens the website's Book & Pay with this stay filled in.",
       inputSchema: {
         checkIn: ISO,
         checkOut: ISO,
@@ -71,6 +72,7 @@ export function buildGuestMcpServer(): McpServer {
                 totalPaise: quote.totalPaise,
                 advancePaise: quote.advancePaise,
               },
+              bookUrl: bookUrlFor(read.party),
             }
           : {}),
       });
