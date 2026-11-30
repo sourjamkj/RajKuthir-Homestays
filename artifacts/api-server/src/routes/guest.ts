@@ -7,7 +7,7 @@ import {
   hasGuestInfo,
   setGuestInfo,
 } from "../lib/guest-info-repo";
-import { lookupBooking } from "../lib/guest-lookup";
+import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
 import { PACK_CANDIDATES, findPackPdf } from "../lib/arrival-pack";
 
 const router: IRouter = Router();
@@ -159,6 +159,41 @@ router.post("/guest/pack.pdf", async (req, res) => {
   );
   res.setHeader("Content-Length", String(statSync(file).size));
   createReadStream(file).pipe(res);
+});
+
+/**
+ * Public. The Cafe Soi order page (/order): the guest's booking ID (our RK-
+ * reference, confirmation number, or the OTA's own number) fills in their
+ * name for an order they then send from their own WhatsApp. Only while they
+ * are staying; returns nothing beyond what the order message needs.
+ */
+router.post("/guest/order-lookup", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const key = req.ip ?? "unknown";
+  if (tooMany(key)) {
+    res.status(429).json({ error: "Too many attempts. Please wait a few minutes, or call the caretaker." });
+    return;
+  }
+  const raw = req.body?.reference;
+  const reference = typeof raw === "string" ? raw : "";
+  if (!reference.trim()) {
+    res.status(400).json({ error: "Enter your booking ID." });
+    return;
+  }
+  const today = todayInIndia();
+  const result = await lookupBooking(reference, null, today, { checkPhone: false, channelRef: true });
+  if (!result.ok || result.booking.checkIn > today) {
+    recordMiss(key);
+    const error = !result.ok && result.reason === "ended"
+      ? "That stay has already ended. Hope to see you again!"
+      : result.ok
+        ? "Ordering opens on your check-in day."
+        : "We could not find a current stay with that booking ID. Check it against your confirmation, or call the caretaker.";
+    res.status(404).json({ error });
+    return;
+  }
+  const { guestName, reference: ref, checkOut, guests } = result.booking;
+  res.json({ guestName, reference: ref, checkOut, guests });
 });
 
 router.get("/admin/guest-info", requireAdmin, async (_req, res) => {
