@@ -16,7 +16,7 @@ The booking site, owner console, owner app and guest automation for one homestay
 - Read variable **names** only. Never print, log, echo, commit or paste a secret value, and never ask me to paste one into chat.
 - You may set a Railway variable yourself only if its value is **not secret** (template name, true/false switch, public ID). For anything secret, give me exact Railway dashboard steps and I enter it.
 - No payment-gateway keys of any kind until I say KYC is approved. Never type card numbers into the live site.
-- Never enter passwords. Never bypass bot detection or CAPTCHAs. No logged-in scraping of OTA extranets.
+- Never enter passwords. Never bypass bot detection or CAPTCHAs. No logged-in reading or scraping of OTA extranets unless I allow it for that task, in my own words; even then I sign in, you change nothing there without asking, and you copy out no guest data.
 
 ## Coding standard: lazy senior dev
 
