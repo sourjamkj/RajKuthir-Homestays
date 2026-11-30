@@ -465,6 +465,11 @@ export const PAGES: Record<string, PageMeta> = {
     description: "Arrival details for guests with a confirmed booking.",
     noindex: true,
   },
+  "/stay": {
+    title: "Your stay | Raj Kuthir Homestays",
+    description: "Cafe Soi orders and requests for guests staying in the villa.",
+    noindex: true,
+  },
 
   /**
    * Pre-arrival verification. The capability that opens it travels in the URL
@@ -533,6 +538,7 @@ const PRIVATE_PREFIXES = [
   "/admin",
   "/sign-in",
   "/welcome",
+  "/stay",
   "/pre-arrival",
   "/management-documents",
   "/pay",
@@ -568,6 +574,7 @@ const CLIENT_ROUTES = new Set([
   "/pet-friendly-homestay-shantiniketan",
   "/rates",
   "/welcome",
+  "/stay",
   "/admin",
   "/admin/login",
   "/admin/earnings",

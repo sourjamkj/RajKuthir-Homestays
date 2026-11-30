@@ -44,6 +44,7 @@ import BasantaUtsavStay from '@/pages/BasantaUtsavStay';
 import CafeSoi from '@/pages/CafeSoi';
 import Rates from '@/pages/Rates';
 import Welcome from '@/pages/Welcome';
+import VillaStay from '@/pages/VillaStay';
 import AdminGuestInfo from '@/pages/AdminGuestInfo';
 import AdminCaretakerConsole from '@/pages/AdminCaretakerConsole';
 import PreArrival from '@/pages/PreArrival';
@@ -1769,12 +1770,14 @@ function Router() {
             rate plan's peak periods. */}
         <Route path="/poush-mela-stay-shantiniketan" component={PoushMelaStay} />
         <Route path="/basanta-utsav-stay-shantiniketan" component={BasantaUtsavStay} />
-        {/* The café on the grounds, open to everyone; menu from content/cafe-menu.ts. */}
+        {/* The café on the grounds, open to everyone; menu from lib/admin-client cafe-menu.ts. */}
         <Route path="/cafe-soi-shantiniketan" component={CafeSoi} />
         {/* Public rate card, read live from /api/rates. */}
         <Route path="/rates" component={Rates} />
         {/* Guest arrival pack, unlocked with a booking reference. */}
         <Route path="/welcome" component={Welcome} />
+        {/* The printed villa QR: Cafe Soi orders and caretaker requests for whoever is staying today. */}
+        <Route path="/stay" component={VillaStay} />
         {/* Capability links. The token rides in the URL fragment, not the
             path, so it never reaches the server, the proxy access log or a
             Referer header — see the note in PreArrival.tsx. The path itself

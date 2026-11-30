@@ -44,7 +44,7 @@ const MUTED = rgb(0.42, 0.45, 0.43);
 const RULE = rgb(0.85, 0.83, 0.78);
 const RED = rgb(0.62, 0.16, 0.12);
 
-/** Cafe Soi's hours, as the owner gave them. Same as CAFE_HOURS in raj-kuthir content/cafe-menu.ts. */
+/** Cafe Soi's hours, as the owner gave them. Same as CAFE_HOURS in lib/admin-client cafe-menu.ts. */
 export const CAFE_HOURS = "10 am to 9 pm";
 
 export const EMERGENCY_NUMBERS: Array<[string, string]> = [

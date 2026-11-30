@@ -22,6 +22,9 @@
   ],
   "references": [
     {
+      "path": "../../lib/admin-client"
+    },
+    {
       "path": "../../lib/db"
     },
     {
