@@ -7,13 +7,13 @@ const lines = [
   { name: "Luchi Combo", price: 100, qty: 2 },
   { name: "Coffee with Milk", price: 70, qty: 1 },
 ];
-const details = { name: " Partha ", reference: "RK-01DEC-XWS7R", bungalow: " Raj Kuthir, Sobuj Potro ", note: "less spicy" };
+const details = { name: " Partha ", reference: "RK-01DEC-XWS7R", bungalow: " 148 (Raj Kuthir, Sobuj Potro) ", note: "less spicy" };
 
 test("the message lists every item, the total, name, booking ID and bungalow", () => {
   assert.equal(orderTotal(lines), 270);
   assert.equal(
     orderMessage(lines, details),
-    "Cafe Soi order\nName: Partha\nBooking ID: RK-01DEC-XWS7R\nBungalow: Raj Kuthir, Sobuj Potro\n\n• 2 × Luchi Combo – ₹200\n• 1 × Coffee with Milk – ₹70\n\nTotal: ₹270\nNote: less spicy",
+    "Cafe Soi order\nName: Partha\nBooking ID: RK-01DEC-XWS7R\nBungalow: 148 (Raj Kuthir, Sobuj Potro)\n\n• 2 × Luchi Combo – ₹200\n• 1 × Coffee with Milk – ₹70\n\nTotal: ₹270\nNote: less spicy",
   );
   assert.doesNotMatch(orderMessage(lines, { ...details, note: "  " }), /Note:/);
 });

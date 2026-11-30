@@ -6,8 +6,8 @@
 export type OrderLine = { name: string; price: number; qty: number };
 export type OrderDetails = { name: string; reference: string; bungalow: string; note: string };
 
-/** Where the café brings it: the bungalow's own name on the Sobuj Potro grounds. */
-export const BUNGALOW = 'Raj Kuthir, Sobuj Potro';
+// shortcut: one bungalow today (owner, 30 Nov 2026); store a number per booking when more bungalows are added.
+export const BUNGALOW = '148 (Raj Kuthir, Sobuj Potro)';
 
 const rupee = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
