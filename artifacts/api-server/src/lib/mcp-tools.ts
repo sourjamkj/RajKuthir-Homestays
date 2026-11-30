@@ -33,6 +33,8 @@ import {
   PET_SHORT_STAY_PAISE,
 } from "./party";
 import { manualWhatsappLinkFor } from "./mcp-whatsapp";
+import { getBookPaySettings, saveBookPaySettings } from "./book-pay-repo";
+import { MAX_AGENT_OFFER_PERCENT, settingsProblem } from "./book-pay-rules";
 
 /**
  * The Claude connector's tools: enquiries, bookings and (since Nov 2026, at
@@ -370,6 +372,26 @@ export function buildMcpServer(): McpServer {
       await saveLadder(next.ladder);
       await logChange("rates.ladder", { before: current, after: next.ladder });
       return json({ saved: true, now: ladderTable(next.ladder) });
+    },
+  );
+
+  server.registerTool(
+    "set_whatsapp_offer",
+    {
+      title: "Set the WhatsApp agent's direct-booking offer cap",
+      description:
+        "The most the WhatsApp assistant may take off room nights (non-peak, never below the floor) to win a direct booking, as a whole percentage 0–20 (0 = no offers). It offers half first, then the full cap. Previews unless apply: true.",
+      inputSchema: { maxPercent: z.number().int().min(0).max(MAX_AGENT_OFFER_PERCENT), apply: APPLY },
+    },
+    async ({ maxPercent, apply }) => {
+      const current = await getBookPaySettings();
+      const next = { ...current, agentOfferMaxPercent: maxPercent };
+      const problem = settingsProblem(next);
+      if (problem) return fail(problem);
+      if (!apply) return preview({ maxPercent: current.agentOfferMaxPercent ?? 0 }, { maxPercent });
+      await saveBookPaySettings(next);
+      await logChange("bookpay.agent_offer", { before: current.agentOfferMaxPercent ?? 0, after: maxPercent });
+      return json({ saved: true, maxPercent });
     },
   );
 
