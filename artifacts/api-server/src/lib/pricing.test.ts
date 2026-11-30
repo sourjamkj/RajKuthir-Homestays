@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   DEFAULT_LADDER,
   DEFAULT_PEAKS,
+  applyLastMinute,
   applyWeeklyDiscount,
   isWeekendNight,
   ladderProblem,
@@ -87,4 +88,16 @@ test("validation: weekly discount capped at 10%, bases cannot sit under the floo
   assert.match(ladderProblem({ ...L, weekdayBasePaise: 250_000 }) ?? "", /floor/);
   assert.equal(peakProblem(PEAK), null);
   assert.match(peakProblem({ ...PEAK, endDate: PEAK.startDate }) ?? "", /last night/);
+});
+
+test("last-minute: free non-peak nights under N days away take the discount, floor holds, peaks and later nights don't", () => {
+  const ladder = { ...DEFAULT_LADDER, lastMinutePercent: 10, lastMinuteDays: 7 };
+  const peaks = [{ id: "p", label: "Peak", startDate: "2027-02-03", endDate: "2027-02-04", bookingComPaise: null, discountPercent: 10, minNights: 2 }];
+  const nights = ["2027-02-01", "2027-02-02", "2027-02-03", "2027-02-08", "2027-02-09"];
+  const nightly = [320_000, 300_000, 320_000, 320_000, 320_000];
+  // today 2027-02-01: 0 and 1 days away discounted; 3 Feb is peak; 8 Feb is 7 days away (not < 7).
+  assert.deepEqual(applyLastMinute(ladder, peaks, nights, nightly, "2027-02-01"), [290_000, 290_000, 320_000, 320_000, 320_000]);
+  assert.deepEqual(applyLastMinute({ ...ladder, lastMinutePercent: 0 }, peaks, nights, nightly, "2027-02-01"), nightly);
+  assert.equal(ladderProblem({ ...ladder, lastMinutePercent: 25 })?.includes("last-minute"), true);
+  assert.equal(ladderProblem(ladder), null);
 });
