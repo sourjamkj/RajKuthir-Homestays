@@ -73,6 +73,20 @@ function isUniqueViolation(error: unknown): boolean {
 const REFERENCE_ATTEMPTS = 5;
 
 /**
+ * Queue the booking's guest messages now rather than at the next 15-minute run, so every new
+ * booking (and every phone added to one) has its flow scheduled at once. Fire-and-forget:
+ * a scheduling problem must never fail the booking write. Lazy import avoids a module cycle.
+ */
+function scheduleMessagesNow(): void {
+  void import("./notifications")
+    .then(async ({ runNotifications }) => {
+      const { isWhatsappConfigured } = await import("./whatsapp-client");
+      if (isWhatsappConfigured()) await runNotifications();
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Every booking gets a Raj Kuthir reference, whichever way it arrived — typed
  * in, imported, or synced from a channel. It is the guest's key to /welcome and
  * the id an online payment would later be raised against, so there is no such
@@ -96,6 +110,7 @@ export async function createBooking(input: BookingInput): Promise<Booking> {
         })
         .returning();
 
+      scheduleMessagesNow();
       return created!;
     } catch (error) {
       lastError = error;
@@ -252,6 +267,7 @@ export async function upsertImportedBooking(
     })
     .returning();
 
+  scheduleMessagesNow();
   return saved!;
 }
 
@@ -265,6 +281,7 @@ export async function updateBooking(
     .where(eq(bookings.id, id))
     .returning();
 
+  if (updated) scheduleMessagesNow();
   return updated ?? null;
 }
 

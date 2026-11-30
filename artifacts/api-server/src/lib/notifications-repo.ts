@@ -157,12 +157,23 @@ export async function hasOptedOutOfMarketing(
   return row?.optOut ?? false;
 }
 
+/**
+ * Every message still to come or needing the owner (draft, pending, failed), however old,
+ * plus the latest `limit` others, so a scheduled message never drops off the console list.
+ */
 export async function listRecentMessages(limit = 100): Promise<WhatsappMessage[]> {
-  return db
+  const open = await db
     .select()
     .from(whatsappMessages)
+    .where(sql`${whatsappMessages.status} in ('draft', 'pending', 'failed')`)
+    .orderBy(sql`${whatsappMessages.sendAfter} asc`);
+  const recent = await db
+    .select()
+    .from(whatsappMessages)
+    .where(sql`${whatsappMessages.status} not in ('draft', 'pending', 'failed')`)
     .orderBy(sql`${whatsappMessages.createdAt} desc`)
     .limit(limit);
+  return [...open, ...recent];
 }
 
 export async function setMessageStatus(
