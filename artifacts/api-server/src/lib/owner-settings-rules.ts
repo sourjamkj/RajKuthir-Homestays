@@ -32,6 +32,7 @@ export const OWNER_EVENTS = [
   "review_received",
   "guest_feedback",
   "ops_incident",
+  "guest_wants_host",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 
@@ -50,6 +51,7 @@ export const OWNER_EVENT_INFO: Record<OwnerEvent, { label: string; description: 
   invoice_check_failed: { label: "Invoices failing", description: "The hourly test of the invoice and confirmation PDFs failed, or recovered.", push: true, email: true },
   review_received: { label: "New Google review", description: "A new review, with a reply drafted for you.", push: true, email: true },
   guest_feedback: { label: "Complaints & suggestions book", description: "A guest wrote in the online complaints & suggestions book.", push: true, email: true },
+  guest_wants_host: { label: "Guest wants you on WhatsApp", description: "The WhatsApp assistant handed a guest over to you (a request for a person, a complaint, a refund or change, or it could not reply). Open the WhatsApp inbox and take over.", push: true, email: true },
   ops_incident: { label: "System problem", description: "The database, a background job or the WhatsApp outbox stopped working, recovered, or is still broken (daily).", push: true, email: true },
 };
 

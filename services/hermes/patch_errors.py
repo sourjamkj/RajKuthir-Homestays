@@ -80,12 +80,41 @@ _RK_ERROR_TEXT = re.compile(
 _rk_last_handoff: dict = {{}}
 
 
+# The SOUL.md hand-off line ("I'll pass this to our host, Sourja, who will reply shortly").
+_RK_HOST_HANDOFF = re.compile(r"pass (this|it|your [a-z ]{{1,30}}) (on )?to our host|our host,? sourja,? who will", re.IGNORECASE)
+
+
+def _rk_tell_owner(chat_id, reason):
+    """Fire-and-forget: the website alerts the owner (deduped there, one per guest per hour)."""
+    import json, os, threading, urllib.request
+    url = (os.environ.get("RAJ_KUTHIR_GUEST_MCP_URL") or "").rstrip("/")
+    token = (os.environ.get("HERMES_MCP_TOKEN") or "").strip()
+    if not url or not token:
+        return
+
+    def post():
+        try:
+            req = urllib.request.Request(
+                url + "/handoff",
+                data=json.dumps({{"phone": str(chat_id), "reason": reason}}).encode(),
+                headers={{"Content-Type": "application/json", "Authorization": "Bearer " + token}},
+            )
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception as exc:
+            logger.warning("RK_HANDOFF_ALERT_FAILED %s", exc)
+
+    threading.Thread(target=post, daemon=True).start()
+
+
 def _rk_guest_safe(chat_id, content):
     """Return the text to send: unchanged, the polite hand-off, or "" (already sent)."""
     import json, time
     text = str(content).strip()
     if text != _RK_HANDOFF and not text.startswith(_RK_NOTICE_START) and not _RK_ERROR_TEXT.search(text):
+        if _RK_HOST_HANDOFF.search(text):
+            _rk_tell_owner(chat_id, "handoff")
         return content
+    _rk_tell_owner(chat_id, "error")
     if text != _RK_HANDOFF:
         logger.error("RK_GUEST_ERROR %s", json.dumps({{"chat": str(chat_id), "text": text[:2000]}}, ensure_ascii=False))
     now = time.time()

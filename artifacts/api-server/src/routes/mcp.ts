@@ -17,6 +17,9 @@ import {
 } from "../lib/mcp-oauth";
 import { consentPage, MCP_SCOPE, readConsent, redirectWith } from "../lib/mcp-oauth-rules";
 import { audit } from "../lib/owner-devices";
+import { notifyOwner } from "../lib/owner-alerts";
+import { handoffAlert } from "../lib/owner-alert-rules";
+import { pool } from "@workspace/db";
 
 /**
  * The Raj Kuthir connector for Claude: an MCP server at /mcp, behind OAuth.
@@ -144,6 +147,29 @@ router.post("/mcp/guest", async (req, res) => {
     logger.error({ err: error }, "Guest connector request failed");
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
   }
+});
+
+/** Hermes tells the owner a guest was handed over to him (same token as the guest connector). */
+router.post("/mcp/guest/handoff", async (req, res) => {
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const phone = String(req.body?.phone ?? "").replace(/\D/g, "");
+  const reason = req.body?.reason === "error" ? "error" : "handoff";
+  if (!/^\d{8,15}$/.test(phone)) {
+    res.status(400).json({ error: "phone must be 8 to 15 digits." });
+    return;
+  }
+  const { rows } = await pool
+    .query<{ body_text: string | null }>(
+      `SELECT body_text FROM wa_inbound_messages WHERE phone = $1 AND direction = 'inbound' ORDER BY created_at DESC LIMIT 1`,
+      [phone],
+    )
+    .catch(() => ({ rows: [] as Array<{ body_text: string | null }> }));
+  const alert = handoffAlert({ phone, reason, lastText: rows[0]?.body_text ?? null, now: new Date() });
+  const sent = await notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
+  res.json({ ok: true, alerted: sent.id !== null });
 });
 
 router.all(["/mcp", "/mcp/guest"], (_req, res) => {
