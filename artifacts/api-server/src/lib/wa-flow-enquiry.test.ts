@@ -61,5 +61,10 @@ test("Hermes enquiry tool takes a Meta message id, never a caller-supplied phone
 test("Flow keywords reach Hermes until the Flow is published, and Meta's ack never waits on outbound sends", () => {
   const intercept = webhook.slice(webhook.indexOf("Only once the Flow is published"));
   assert.ok(intercept.indexOf('process.env["WHATSAPP_BOOKING_FLOW_ID"]') < intercept.indexOf("sendBookingEnquiryFlow("));
-  assert.doesNotMatch(webhook, /await (forwardToHermes|sendBookingEnquiryFlow)\(/);
+  // Everything the handler does before its 200 must be storage/acceptance only: no outbound sends.
+  const handler = webhook.slice(webhook.indexOf('router.post("/webhooks/whatsapp"'));
+  const beforeAck = handler.slice(0, handler.indexOf("res.sendStatus(200)"));
+  assert.doesNotMatch(beforeAck, /(forwardToHermes|forwardSigned|sendBookingEnquiryFlow|dispatchNewMessages)\(/);
+  assert.match(handler, /humanOwned = \(await getOrCreateConversation\(flow\.phone\)\)\.state === "human"[\s\S]*?!humanOwned\) acceptedFlowIds\.add/);
+  assert.match(handler, /res\.sendStatus\(200\);\s*if \(newMessages\.length\) \{\s*void dispatchNewMessages\(/);
 });

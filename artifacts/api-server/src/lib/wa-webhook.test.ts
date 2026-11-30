@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import test, { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { verifySignature, parseWebhookPayload, isWithin24h, shouldAutoReply, filterWebhookForHermes } from "./wa-webhook-rules.ts";
@@ -71,6 +71,16 @@ describe("verifySignature", () => {
       const body = Buffer.from('{"entry":[]}');
       const hmac = createHmac("sha256", SECRET).update(body).digest("hex");
       assert.equal(verifySignature(body, `sha1=${hmac}`), false);
+    } finally {
+      setSecret(origSecret);
+    }
+  });
+
+  it("rejects a malformed hexadecimal signature without throwing", () => {
+    setSecret(SECRET);
+    try {
+      const body = Buffer.from('{"entry":[]}');
+      assert.equal(verifySignature(body, "sha256=" + "z".repeat(64)), false);
     } finally {
       setSecret(origSecret);
     }
@@ -268,6 +278,12 @@ describe("isWithin24h", () => {
   it("returns false for null", () => {
     assert.equal(isWithin24h(null), false);
   });
+
+  it("returns false for a future inbound timestamp", () => {
+    const now = new Date();
+    const inTheFuture = new Date(now.getTime() + 60_000);
+    assert.equal(isWithin24h(inTheFuture, now), false);
+  });
 });
 
 /* ------------------------------------------------------------------ *
@@ -312,4 +328,20 @@ describe("shouldAutoReply", () => {
       if (origNumbers !== undefined) process.env["WHATSAPP_TEST_NUMBERS"] = origNumbers;
     }
   });
+});
+
+test("filterWebhookForHermes keeps only the allowed guest's message and drops statuses", () => {
+  const body = {
+    object: "whatsapp_business_account",
+    entry: [{ id: "w", changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: "p" },
+      messages: [{ id: "a", from: "911", type: "text" }, { id: "b", from: "912", type: "text" }],
+      statuses: [{ id: "s" }],
+    } }] }],
+  };
+  const out = filterWebhookForHermes(body, new Set(["b"])) as typeof body;
+  const value = out.entry[0]!.changes[0]!.value;
+  assert.deepEqual(value.messages.map((m) => m.id), ["b"]);
+  assert.deepEqual(value.statuses, []);
+  assert.deepEqual((filterWebhookForHermes(body, new Set(["z"])) as typeof body).entry, []);
 });

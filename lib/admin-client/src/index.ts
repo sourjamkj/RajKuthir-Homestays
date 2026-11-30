@@ -105,6 +105,7 @@ export const OWNER_EVENTS = [
   'review_received',
   'guest_feedback',
   'ops_incident',
+  'guest_wants_host',
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
