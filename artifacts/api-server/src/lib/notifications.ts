@@ -324,6 +324,15 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
      WHERE kind = 'owner_new_booking' AND status IN ('draft', 'pending')`,
   );
 
+  // A cancelled booking's guest flow stops: every unsent message is cancelled
+  // before anything is claimed, whichever path cancelled it (console, OTA sync, mail).
+  await pool.query(
+    `UPDATE whatsapp_messages m
+       SET status = 'cancelled', error = 'Not sent: booking cancelled', updated_at = now()
+     FROM bookings b
+     WHERE m.booking_id = b.id AND b.status = 'cancelled' AND m.status IN ('draft', 'pending')`,
+  );
+
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
