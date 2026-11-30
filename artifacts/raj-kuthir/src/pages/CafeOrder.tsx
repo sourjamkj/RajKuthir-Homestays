@@ -1,20 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AlertIcon, LeafIcon, WhatsappIcon } from '@/components/icons';
 
 import { CAFE_HOURS, CAFE_MENU, CAFE_PHONE } from '@/content/cafe-menu';
 import { basePath } from '@/lib/site';
-import { cafeOpenAt, orderLink, orderTotal, type OrderLine } from '@/lib/cafe-order';
+import { BUNGALOW, cafeOpenAt, orderLink, orderTotal, type OrderLine } from '@/lib/cafe-order';
 import { LightsSwitch } from '@/components/LightsSwitch';
 
 /**
  * The page behind the printed Cafe Soi QR (/order).
  *
- * Open to anyone who scans: pick dishes, add a name and bungalow number, tap
- * Place order, and the guest's own WhatsApp opens with the order addressed to
- * the café manager. Nothing goes through our server or the business number.
+ * The guest enters their booking ID first; the server fills in their name
+ * while they are staying. Then they pick dishes, tap Place order, and their
+ * own WhatsApp opens with the order addressed to the café manager. The order
+ * itself never goes through our server or the business number.
  */
 
-const DETAILS_KEY = 'cafe-order-details';
+const REFERENCE_KEY = 'cafe-order-booking-id';
+
+type Guest = { guestName: string | null; reference: string; checkOut: string; guests: number | null };
 const rupee = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const keyOf = (name: string, price: number) => `${name}|${price}`;
 const INPUT =
@@ -25,12 +28,11 @@ const ITEMS = CAFE_MENU.flatMap((s) => s.groups.flatMap((g) => g.items)).filter(
   (item, i, all) => all.findIndex((x) => keyOf(x.name, x.price) === keyOf(item.name, item.price)) === i,
 );
 
-function readDetails(): { name: string; bungalow: string } {
+function readReference(): string {
   try {
-    const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) ?? '{}');
-    return { name: String(saved.name ?? ''), bungalow: String(saved.bungalow ?? '') };
+    return localStorage.getItem(REFERENCE_KEY) ?? '';
   } catch {
-    return { name: '', bungalow: '' };
+    return '';
   }
 }
 
@@ -60,7 +62,9 @@ function Stepper({ qty, label, onChange }: { qty: number; label: string; onChang
 
 export default function CafeOrder() {
   const [cart, setCart] = useState<Record<string, number>>({});
-  const [details, setDetails] = useState(readDetails);
+  const [reference, setReference] = useState(readReference);
+  const [guest, setGuest] = useState<Guest | null>(null);
+  const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -71,11 +75,43 @@ export default function CafeOrder() {
     meta.name = 'robots';
     meta.content = 'noindex, nofollow';
     document.head.appendChild(meta);
+    if (readReference()) void findBooking();
     return () => {
       document.title = previous;
       meta.remove();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function findBooking(event?: FormEvent) {
+    event?.preventDefault();
+    const wanted = (reference || readReference()).trim();
+    if (checking || !wanted) return;
+    setChecking(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/guest/order-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: wanted }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(body?.error ?? 'Something went wrong. Please try again.');
+        return;
+      }
+      setGuest(body as Guest);
+      try {
+        localStorage.setItem(REFERENCE_KEY, wanted);
+      } catch {
+        // Storage is blocked in some in-app browsers; they just type it again next time.
+      }
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+    } finally {
+      setChecking(false);
+    }
+  }
 
   const lines: OrderLine[] = ITEMS.filter((i) => (cart[keyOf(i.name, i.price)] ?? 0) > 0).map((i) => ({
     ...i,
@@ -85,22 +121,14 @@ export default function CafeOrder() {
   const open = cafeOpenAt(new Date());
 
   const placeOrder = () => {
-    if (!details.name.trim() || !details.bungalow.trim()) {
-      setError('Please add your name and bungalow number so the café knows where to bring it.');
-      document.getElementById('order-details')?.scrollIntoView({ behavior: 'smooth' });
-      return;
-    }
+    if (!guest) return;
     if (!open) {
       setError(`Cafe Soi takes orders ${CAFE_HOURS}. Please order again when it opens.`);
       return;
     }
     setError(null);
-    try {
-      localStorage.setItem(DETAILS_KEY, JSON.stringify(details));
-    } catch {
-      // Storage is blocked in some in-app browsers; they just type it again next time.
-    }
-    window.location.href = orderLink(CAFE_PHONE, lines, { ...details, note });
+    const name = guest.guestName?.trim() || 'Guest';
+    window.location.href = orderLink(CAFE_PHONE, lines, { name, reference: guest.reference, bungalow: BUNGALOW, note });
   };
 
   return (
@@ -122,11 +150,42 @@ export default function CafeOrder() {
 
       <main className="section-shell py-10 md:py-16">
         <h1 className="font-journal text-[clamp(2.4rem,7vw,4rem)] leading-[.94] tracking-[-.03em] text-primary">
-          Hungry? <em className="text-accent">Order here.</em>
+          {guest ? <>Hello, <em className="text-accent">{guest.guestName?.trim().split(/\s+/)[0] || 'there'}</em>.</> : <>Hungry? <em className="text-accent">Order here.</em></>}
         </h1>
+
+        {!guest ? (
+          <form onSubmit={findBooking} className="mt-8 max-w-[560px]">
+            <p className="text-[15px] leading-7 text-muted-foreground">
+              Enter your booking ID and we will fill in your details. It is on your booking confirmation: our RK- reference, or the
+              booking number from Booking.com, Airbnb or MakeMyTrip.
+            </p>
+            <label className="mt-8 block">
+              <span className="eyebrow text-muted-foreground">Booking ID</span>
+              <input
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                placeholder="e.g. RK-17SEP-7K4MQ"
+                className={`${INPUT} font-mono-ui tracking-[.06em]`}
+              />
+            </label>
+            {error && (
+              <div className="mt-6 flex items-start gap-3 rounded-[1.1rem] border border-accent/40 bg-accent/10 px-5 py-4" role="alert">
+                <AlertIcon className="mt-0.5 shrink-0 text-accent" />
+                <p className="text-sm leading-6 text-primary">{error}</p>
+              </div>
+            )}
+            <button type="submit" disabled={checking} className="mt-8 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">
+              {checking ? 'Checking…' : 'Continue'}
+            </button>
+          </form>
+        ) : (
+          <>
         <p className="mt-5 text-[15px] leading-7 text-muted-foreground">
-          Pick your dishes, add your bungalow number and tap Place order. Your WhatsApp opens with the order ready to send to the
-          café. Open {CAFE_HOURS}; pay Cafe Soi directly.
+          Booking {guest.reference} · {BUNGALOW}. Pick your dishes and tap Place order: your WhatsApp opens with the order ready to
+          send to the café. Open {CAFE_HOURS}; pay Cafe Soi directly.
           {!open && <strong className="block text-accent">The café is closed right now.</strong>}
         </p>
 
@@ -154,20 +213,10 @@ export default function CafeOrder() {
           </details>
         ))}
 
-        <div id="order-details" className="mt-10 grid gap-6 md:grid-cols-3">
-          <label className="block">
-            <span className="eyebrow text-muted-foreground">Your name</span>
-            <input value={details.name} onChange={(e) => setDetails((d) => ({ ...d, name: e.target.value }))} autoComplete="name" maxLength={60} className={INPUT} />
-          </label>
-          <label className="block">
-            <span className="eyebrow text-muted-foreground">Bungalow number</span>
-            <input value={details.bungalow} onChange={(e) => setDetails((d) => ({ ...d, bungalow: e.target.value }))} maxLength={30} className={INPUT} />
-          </label>
-          <label className="block">
-            <span className="eyebrow text-muted-foreground">Note (optional)</span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. less spicy" className={INPUT} />
-          </label>
-        </div>
+        <label className="mt-10 block max-w-[560px]">
+          <span className="eyebrow text-muted-foreground">Note for the café (optional)</span>
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. less spicy" className={INPUT} />
+        </label>
 
         {error && (
           <div className="mt-6 flex items-start gap-3 rounded-[1.1rem] border border-accent/40 bg-accent/10 px-5 py-4" role="alert">
@@ -175,9 +224,11 @@ export default function CafeOrder() {
             <p className="text-sm leading-6 text-primary">{error}</p>
           </div>
         )}
+          </>
+        )}
       </main>
 
-      {count > 0 && (
+      {guest && count > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-foreground/10 bg-background/95 backdrop-blur">
           <div className="section-shell flex items-center justify-between gap-4 py-4">
             <p className="text-sm text-primary">
