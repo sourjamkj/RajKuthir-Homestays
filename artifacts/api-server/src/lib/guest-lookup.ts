@@ -103,7 +103,11 @@ export async function lookupBooking(
   rawReference: string,
   rawPhone?: string | null,
   today = todayInIndia(),
+  // The Cafe Soi order page (owner, 30 Nov 2026): the booking ID alone opens it, and
+  // OTA guests only know the channel's number, so it may also match externalRef.
+  options: { checkPhone?: boolean; channelRef?: boolean } = {},
 ): Promise<LookupResult> {
+  const { checkPhone = true, channelRef = false } = options;
   const reference = normaliseReference(rawReference);
 
   if (reference.length < MIN_REFERENCE_LENGTH) {
@@ -151,6 +155,24 @@ export async function lookupBooking(
     if (reference) rows = await byReference(normaliseReference(reference));
   }
 
+  if (rows.length === 0 && channelRef) {
+    rows = await db
+      .select({
+        reference: bookings.reference,
+        guestName: bookings.guestName,
+        guestPhone: bookings.guestPhone,
+        checkIn: bookings.checkIn,
+        checkOut: bookings.checkOut,
+        guests: bookings.guests,
+        source: bookings.source,
+        status: bookings.status,
+      })
+      .from(bookings)
+      .where(sql`upper(regexp_replace(${bookings.externalRef}, '[^A-Za-z0-9]', '', 'g')) = ${reference}`)
+      .orderBy(desc(bookings.checkOut))
+      .limit(5);
+  }
+
   if (rows.length === 0) return { ok: false, reason: "not_found" };
 
   const live = rows.filter((row) => row.status !== "cancelled");
@@ -165,7 +187,7 @@ export async function lookupBooking(
 
   const onFile = normalisePhone(current.guestPhone);
 
-  if (onFile !== null && onFile !== normalisePhone(rawPhone)) {
+  if (checkPhone && onFile !== null && onFile !== normalisePhone(rawPhone)) {
     return { ok: false, reason: "phone_mismatch" };
   }
 

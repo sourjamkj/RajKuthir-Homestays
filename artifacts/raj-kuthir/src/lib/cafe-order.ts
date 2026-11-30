@@ -4,7 +4,10 @@
  */
 
 export type OrderLine = { name: string; price: number; qty: number };
-export type OrderDetails = { name: string; bungalow: string; note: string };
+export type OrderDetails = { name: string; reference: string; bungalow: string; note: string };
+
+/** Where the café brings it: the bungalow's own name on the Sobuj Potro grounds. */
+export const BUNGALOW = 'Raj Kuthir, Sobuj Potro';
 
 const rupee = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
@@ -22,6 +25,7 @@ export function orderMessage(lines: OrderLine[], details: OrderDetails): string 
   return [
     'Cafe Soi order',
     `Name: ${details.name.trim()}`,
+    `Booking ID: ${details.reference.trim()}`,
     `Bungalow: ${details.bungalow.trim()}`,
     '',
     ...lines.map((l) => `• ${l.qty} × ${l.name} – ${rupee(l.price * l.qty)}`),
