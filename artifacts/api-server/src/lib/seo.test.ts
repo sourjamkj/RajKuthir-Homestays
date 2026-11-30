@@ -73,7 +73,7 @@ const PUBLIC_ROUTES = Object.entries(PAGES)
   .map(([route]) => route);
 const PRIVATE_ROUTES = [
   "/welcome",
-  "/stay",
+  "/order",
   "/admin",
   "/admin/login",
   "/admin/earnings",

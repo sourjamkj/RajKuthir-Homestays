@@ -465,9 +465,9 @@ export const PAGES: Record<string, PageMeta> = {
     description: "Arrival details for guests with a confirmed booking.",
     noindex: true,
   },
-  "/stay": {
-    title: "Your stay | Raj Kuthir Homestays",
-    description: "Cafe Soi orders and requests for guests staying in the villa.",
+  "/order": {
+    title: "Order from Cafe Soi | Raj Kuthir Homestays",
+    description: "Order from Cafe Soi on WhatsApp.",
     noindex: true,
   },
 
@@ -538,7 +538,7 @@ const PRIVATE_PREFIXES = [
   "/admin",
   "/sign-in",
   "/welcome",
-  "/stay",
+  "/order",
   "/pre-arrival",
   "/management-documents",
   "/pay",
@@ -574,7 +574,7 @@ const CLIENT_ROUTES = new Set([
   "/pet-friendly-homestay-shantiniketan",
   "/rates",
   "/welcome",
-  "/stay",
+  "/order",
   "/admin",
   "/admin/login",
   "/admin/earnings",

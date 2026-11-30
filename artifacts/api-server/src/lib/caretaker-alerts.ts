@@ -69,7 +69,7 @@ export function caretakerRecipients(): string[] {
   return [...new Set(list)];
 }
 
-export function caretakerTemplate(): string | null {
+function caretakerTemplate(): string | null {
   return process.env["WHATSAPP_CARETAKER_TEMPLATE"]?.trim() || null;
 }
 
