@@ -62,6 +62,8 @@ import { RazorpayError, razorpayConfig } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { cancellationRefund } from "../lib/cancellation-rules";
 import { cardFeeFor, onlinePaymentMode, refundOnline, settleOrder, startCheckout } from "../lib/cashfree-service";
+import { onlineRecentlyFailed, showManualUpi } from "../lib/owner-settings-rules";
+import { manualUpiEnabled } from "../lib/owner-settings-state";
 import { notifyOwner } from "../lib/owner-alerts";
 import { holdAlert, utrAlert } from "../lib/owner-alert-rules";
 
@@ -706,7 +708,12 @@ router.post("/book/pay", async (req, res) => {
     const live = holdBlocks(request, now);
     const expired = request.status === "awaiting_payment" && !live;
     const upi = upiDetails();
-    const payable = request.status === "awaiting_payment" && live && upi !== null;
+    // The manual QR is a fallback: hidden unless the owner switches it on, or online payment is down.
+    const payable =
+      request.status === "awaiting_payment" &&
+      live &&
+      upi !== null &&
+      showManualUpi(manualUpiEnabled(), onlinePaymentMode() !== null && !onlineRecentlyFailed(onlineFailedAt, Date.now()));
 
     const upiUrl = payable
       ? upiIntentUrl({
@@ -973,6 +980,10 @@ router.post("/book/pay/cancel", async (req, res) => {
 
 const checkoutLimiter = createLimiter(20, HOUR);
 
+// When the gateway last failed to open a checkout (process memory): the manual QR shows for a while after.
+// shortcut: resets on deploy and is per instance; fine with one api-server instance.
+let onlineFailedAt: number | null = null;
+
 /** Opens a Cashfree checkout for the advance. Bearer token in the body. */
 router.post(["/book/pay/order", "/book/pay/cashfree/order"], async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -994,6 +1005,7 @@ router.post(["/book/pay/order", "/book/pay/cashfree/order"], async (req, res) =>
     // "upi" (free) or "card" (cards + net banking, with the convenience fee).
     const result = await startCheckout(found, checkoutMethod(req.body?.method));
     if (!result.ok) {
+      if (result.status >= 500) onlineFailedAt = Date.now();
       res.status(result.status).json({ error: result.error });
       return;
     }
@@ -1008,6 +1020,7 @@ router.post(["/book/pay/order", "/book/pay/cashfree/order"], async (req, res) =>
   } catch (error) {
     if (error instanceof RazorpayError && error.status === 401) {
       logger.error("Razorpay rejected the API keys");
+      onlineFailedAt = Date.now();
       res.status(401).json({ error: "Online payment is not available just now. Please pay by UPI below." });
       return;
     }
@@ -1016,6 +1029,7 @@ router.post(["/book/pay/order", "/book/pay/cashfree/order"], async (req, res) =>
       return;
     }
     logger.error({ err: error }, "Could not open a Cashfree checkout");
+    onlineFailedAt = Date.now();
     res.status(502).json({ error: "Online payment is not available just now. Please pay by UPI below, or try again in a minute." });
   }
 });

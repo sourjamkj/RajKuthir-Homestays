@@ -331,7 +331,8 @@ export default function Pay() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         setOnlineNote(body.error ?? 'Online payment is not available just now. Please pay by UPI below.');
-        if (response.status === 410) void load();
+        // Reload: after a gateway failure the server brings back the manual UPI option.
+        void load();
         return;
       }
       try {
@@ -474,7 +475,7 @@ export default function Pay() {
           `Check-in: ${pretty(data.checkIn)} · Check-out: ${pretty(data.checkOut)}`,
           `Guests: ${data.guests}${data.pets ? ` · Pets: ${data.pets}` : ''}`,
           `Advance: ${formatRupees(data.advancePaise)} of ${formatRupees(data.totalPaise)}`,
-          data.status === 'awaiting_payment' ? "I'm paying the advance with the QR now and will send the payment screenshot here." : '',
+          data.status === 'awaiting_payment' && data.upiUrl ? "I'm paying the advance with the QR now and will send the payment screenshot here." : '',
           data.status === 'submitted' ? "I've paid the advance — the payment screenshot is attached." : '',
         ]
           .filter(Boolean)

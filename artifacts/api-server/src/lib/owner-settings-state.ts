@@ -3,6 +3,7 @@ import {
   inQuietHours,
   resolveAlertEmail,
   resolveAutoreply,
+  resolveManualUpi,
   resolveCaretakerName,
   resolveCaretakerWhatsapp,
   resolveOwnerSignature,
@@ -43,6 +44,7 @@ export const caretakerWhatsappNumber = (): string => resolveCaretakerWhatsapp(cu
 export const caretakerName = (): string | null => resolveCaretakerName(current).value;
 export const ownerSignature = (): string => resolveOwnerSignature(current).value;
 export const autoreplyEnabled = (): boolean => resolveAutoreply(current, process.env).value;
+export const manualUpiEnabled = (): boolean => resolveManualUpi(current).value;
 export const whatsappMode = (): WhatsappMode => resolveWhatsappMode(current, process.env).value;
 export const autoSendKinds = (): readonly string[] => resolveAutoSend(current, process.env).value;
 export const pushEnabledFor = (event: OwnerEvent): boolean => eventEnabled(current.pushEvents, event, "push");

@@ -88,6 +88,23 @@ export default function Settings({ onSignOut }: { onSignOut: () => void }) {
           </Card>
 
           <Card>
+            <Heading>Manual UPI on the pay page</Heading>
+            <Row>
+              <Body style={{ flex: 1 }}>{s.payments.manualUpi.value ? 'Shown to guests' : 'Hidden (backup only)'}</Body>
+              <Switch
+                value={s.payments.manualUpi.value}
+                disabled={busy !== null}
+                trackColor={{ true: color.brand, false: color.line }}
+                onValueChange={(on) => void save('manualUpi', { manualUpi: on }, true)}
+                accessibilityLabel="Manual UPI on the pay page"
+              />
+            </Row>
+            <Body muted style={{ marginTop: space(2) }}>
+              Hidden: guests pay through the secure checkout only. If online payment stops working, the QR option comes back by itself.
+            </Body>
+          </Card>
+
+          <Card>
             <Heading>Where alerts go</Heading>
             <Body>Email: {s.contacts.alertEmail.value ?? 'not set'}</Body>
             <Body>Your WhatsApp: {s.contacts.ownerWhatsapp.value}</Body>
