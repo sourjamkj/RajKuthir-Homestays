@@ -13,8 +13,10 @@
  *      stay.
  *   4. A stay of `weeklyMinNights` or more takes `weeklyDiscountPercent` off
  *      every night.
- *   5. Nothing — peak, older percentage rules, weekly discount — can take a
- *      night below `floorPaise`. The floor is applied last, every time.
+ *   5. A non-peak night less than `lastMinuteDays` away that is still free
+ *      takes `lastMinutePercent` off (0 = off), so empty nights sell.
+ *   6. Nothing — peak, older percentage rules, weekly or last-minute discount —
+ *      can take a night below `floorPaise`. The floor is applied last, every time.
  *
  * Money is paise throughout; computed prices are rounded to whole rupees.
  * Dates are ISO calendar dates; ranges are half-open (end exclusive), the
@@ -36,6 +38,10 @@ export type Ladder = {
   weeklyDiscountPercent: number;
   /** Stays of at least this many nights get the weekly discount. */
   weeklyMinNights: number;
+  /** Nights less than this many days away get the last-minute discount. */
+  lastMinuteDays: number;
+  /** Last-minute discount on non-peak nights, whole percent; 0 = off. */
+  lastMinutePercent: number;
 };
 
 export type PeakPeriod = {
@@ -71,6 +77,8 @@ export const DEFAULT_LADDER: Ladder = {
   floorPaise: 290_000, // ₹2,900
   weeklyDiscountPercent: 10,
   weeklyMinNights: 7,
+  lastMinuteDays: 7,
+  lastMinutePercent: 0,
 };
 
 /** Seeded peak periods. Editable from /admin/rates once saved. */
@@ -193,6 +201,27 @@ export function applyWeeklyDiscount(ladder: Ladder, nightly: number[]): number[]
   return nightly.map((paise) => withFloor(ladder, toWholeRupees(paise * factor)));
 }
 
+/** Whole days from `today` to a night (both ISO dates). */
+function daysUntil(today: string, isoDate: string): number {
+  return Math.round((Date.parse(`${isoDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * Last-minute pricing: a quoted night is free by definition, so a non-peak
+ * night less than `lastMinuteDays` from today takes `lastMinutePercent` off.
+ * Night by night, floor on each.
+ */
+export function applyLastMinute(ladder: Ladder, peaks: PeakPeriod[], nights: string[], nightly: number[], today: string): number[] {
+  const pct = ladder.lastMinutePercent ?? 0;
+  if (pct <= 0) return nightly;
+  return nightly.map((paise, i) => {
+    const night = nights[i]!;
+    const days = daysUntil(today, night);
+    if (days < 0 || days >= ladder.lastMinuteDays || peakFor(peaks, night)) return paise;
+    return withFloor(ladder, toWholeRupees(paise * (1 - pct / 100)));
+  });
+}
+
 /**
  * The longest minimum stay among the peak periods a stay touches, or null if
  * it touches none. A stay of 31 Dec – 1 Jan is one night of a two-night peak:
@@ -237,6 +266,11 @@ export function ladderProblem(ladder: Ladder): string | null {
     ladder.weeklyDiscountPercent > 10
   ) {
     return "The weekly discount must be between 0% and 10%.";
+  }
+  const lmPct = ladder.lastMinutePercent ?? 0;
+  const lmDays = ladder.lastMinuteDays ?? 7;
+  if (!Number.isInteger(lmPct) || lmPct < 0 || lmPct > 20 || !Number.isInteger(lmDays) || lmDays < 1 || lmDays > 30) {
+    return "The last-minute discount must be 0–20%, for nights 1–30 days away.";
   }
   return null;
 }

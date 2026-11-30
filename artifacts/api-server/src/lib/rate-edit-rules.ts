@@ -30,6 +30,7 @@ export function ladderTable(ladder: Ladder) {
     "Fri–Sat": row((n) => withFloor(ladder, ladder.weekendBasePaise + extraGuestCharge(ladder, n))),
     floor: rupeeText(ladder.floorPaise),
     weeklyDiscount: `${ladder.weeklyDiscountPercent}% from ${ladder.weeklyMinNights} nights`,
+    lastMinute: ladder.lastMinutePercent > 0 ? `${ladder.lastMinutePercent}% off free non-peak nights under ${ladder.lastMinuteDays} days away` : "off",
   };
 }
 
@@ -54,6 +55,8 @@ export type LadderArgs = {
   extraGuestRupees?: number;
   floorRupees?: number;
   weeklyDiscountPercent?: number;
+  lastMinutePercent?: number;
+  lastMinuteDays?: number;
 };
 
 export function nextLadder(current: Ladder, args: LadderArgs): { ok: true; ladder: Ladder } | { ok: false; error: string } {
@@ -69,6 +72,8 @@ export function nextLadder(current: Ladder, args: LadderArgs): { ok: true; ladde
     extraGuestPaise: (extra as number | undefined) ?? current.extraGuestPaise,
     floorPaise: (floor as number | undefined) ?? current.floorPaise,
     weeklyDiscountPercent: args.weeklyDiscountPercent === undefined ? current.weeklyDiscountPercent : Math.round(args.weeklyDiscountPercent),
+    lastMinutePercent: args.lastMinutePercent === undefined ? current.lastMinutePercent : args.lastMinutePercent,
+    lastMinuteDays: args.lastMinuteDays === undefined ? current.lastMinuteDays : args.lastMinuteDays,
   };
   const problem = ladderProblem(ladder);
   return problem ? { ok: false, error: problem } : { ok: true, ladder };

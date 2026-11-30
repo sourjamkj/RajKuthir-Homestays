@@ -354,13 +354,15 @@ export function buildMcpServer(): McpServer {
     {
       title: "Set the normal-night rates",
       description:
-        "Changes the website's normal-night rate ladder: weekday (Sun–Thu) and Fri–Sat price for 1–2 guests, the charge per extra guest for the 3rd–5th, the floor, and the weekly discount. Rupees. Only the fields given change. Returns old and new prices by party size; saves only with apply: true.",
+        "Changes the website's normal-night rate ladder: weekday (Sun–Thu) and Fri–Sat price for 1–2 guests, the charge per extra guest for the 3rd–5th, the floor, the weekly discount, and the last-minute discount (lastMinutePercent off free non-peak nights fewer than lastMinuteDays away; 0 = off). Rupees. Only the fields given change. Returns old and new prices by party size; saves only with apply: true.",
       inputSchema: {
         weekdayBaseRupees: z.number().int().positive().optional(),
         weekendBaseRupees: z.number().int().positive().optional(),
         extraGuestRupees: z.number().int().min(0).optional(),
         floorRupees: z.number().int().positive().optional(),
         weeklyDiscountPercent: z.number().int().min(0).max(50).optional(),
+        lastMinutePercent: z.number().int().min(0).max(20).optional(),
+        lastMinuteDays: z.number().int().min(1).max(30).optional(),
         apply: APPLY,
       },
     },
