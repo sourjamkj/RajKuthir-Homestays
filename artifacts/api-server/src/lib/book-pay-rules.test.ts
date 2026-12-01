@@ -221,7 +221,8 @@ test("iCal export includes live holds and drops expired ones", () => {
   assert.ok(ics.includes("DTSTART;VALUE=DATE:20261120"));
   assert.ok(ics.includes("DTEND;VALUE=DATE:20261122"));
   assert.ok(ics.includes("DTSTART;VALUE=DATE:20261125"));
-  assert.ok(!ics.includes("20261201"));
+  // DTSTART only: DTSTAMP is the real current time, which can fall on any date.
+  assert.ok(!ics.includes("DTSTART;VALUE=DATE:20261201"));
   assert.ok(ics.includes("UID:live-hold@rajkuthirhomestays"));
   // Feed shows no guest detail for a hold, same as for a booking.
   assert.ok(!/Test Guest|payment/i.test(ics.split("BEGIN:VEVENT")[1]!.replace("Reserved - Raj Kuthir", "")));

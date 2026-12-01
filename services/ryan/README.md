@@ -70,7 +70,7 @@ Optional: set `RK_GEMINI_KEY` (your paid Gemini API key, secret, Railway dashboa
 
 ## Models
 
-Sonnet (`config.yaml`) does the work. Opus advises through Anthropic's advisor tool (beta `advisor-tool-2026-03-01`), added by `patch_advisor.py` at build time to Ryan's main loop and subagents only. Ryan consults it before planning, fixing and finishing (see `SOUL.md`). Set the Railway variable `ADVISOR_MODEL` to empty to switch the advisor off, or to another model to change it.
+Haiku (`config.yaml`) does the work, to keep cost down (1 Dec 2026). The Opus advisor (`patch_advisor.py`) is off: Railway variable `ADVISOR_MODEL` is empty; set it to a model id to switch it back on. The watchdog wakes the AI at most `RYAN_WAKE_CAP` times a day (2). Telegram chats reset after 2 idle hours (`session_reset`).
 
 ## Cost
 
