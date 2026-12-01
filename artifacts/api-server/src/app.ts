@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import router from "./routes";
 import waWebhookRouter from "./routes/wa-webhook";
+import waHermesSyncRouter from "./routes/wa-hermes-sync";
 import mcpRouter from "./routes/mcp";
 import { logger } from "./lib/logger";
 import { prerenderFileFor, staticCacheControl, withPrerender, wwwRedirectTarget } from "./lib/site-host";
@@ -129,6 +130,8 @@ app.use(express.urlencoded({ extended: true }));
 // WhatsApp Cloud API webhook — outside /api because Meta's verification
 // handshake is a plain GET that must return hub.challenge directly.
 app.use(waWebhookRouter);
+// Authenticated internal callback from Hermes after Meta accepts an outbound message.
+app.use(waHermesSyncRouter);
 
 // The Claude connector (MCP + its OAuth sign-in): /mcp, /authorize, /token,
 // /register, /revoke, /oauth/consent and /.well-known/*. See routes/mcp.ts.
