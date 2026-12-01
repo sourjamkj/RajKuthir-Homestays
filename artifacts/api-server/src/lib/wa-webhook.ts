@@ -183,16 +183,16 @@ export async function updateMessageStatus(
           OR (
             EXCLUDED.status_at = wa_message_status_events.status_at
             AND CASE EXCLUDED.status
-              WHEN 'sent' THEN 1
-              WHEN 'delivered' THEN 2
-              WHEN 'read' THEN 3
-              WHEN 'failed' THEN 4
+              WHEN 'failed' THEN 1
+              WHEN 'sent' THEN 2
+              WHEN 'delivered' THEN 3
+              WHEN 'read' THEN 4
               ELSE 0
-            END >= CASE wa_message_status_events.status
-              WHEN 'sent' THEN 1
-              WHEN 'delivered' THEN 2
-              WHEN 'read' THEN 3
-              WHEN 'failed' THEN 4
+            END > CASE wa_message_status_events.status
+              WHEN 'failed' THEN 1
+              WHEN 'sent' THEN 2
+              WHEN 'delivered' THEN 3
+              WHEN 'read' THEN 4
               ELSE 0
             END
           )
