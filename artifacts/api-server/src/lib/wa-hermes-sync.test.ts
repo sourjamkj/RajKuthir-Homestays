@@ -47,7 +47,7 @@ test("outbound mirroring is attached only after Meta returns a wamid and retries
 test("provider wamid is the idempotency key and early status webhooks are reconciled", () => {
   assert.match(store, /wa_id\s+text PRIMARY KEY,[\s\S]*?status_at\s+timestamptz NOT NULL/);
   assert.match(store, /ON CONFLICT \(wa_id\) DO NOTHING/);
-  assert.match(store, /FROM wa_message_status_events AS event/);
+  assert.match(store, /LEFT JOIN wa_message_status_events AS event/);
   assert.match(store, /INSERT INTO wa_message_status_events/);
 });
 
