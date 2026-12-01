@@ -115,14 +115,11 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
       return istMoment(booking.checkOut, 10);
 
-    case "verification_reminder": {
-      // Every 24 hours (nextSendOf) while the ID is unverified. A website
-      // booking's payment message already carried the upload link, so its
-      // first reminder is a day later; a channel booking's goes now.
+    case "verification_reminder":
+      // The initial ID request accompanies booking confirmation. Later
+      // repeats are scheduled by nextSendOf: first at T-48h, then every 18h.
       if (booking.checkIn < istDateOf(now)) return null;
-      const dayAfterBooking = new Date(booking.createdAt.getTime() + 24 * 60 * 60 * 1000);
-      return booking.source === "direct" && dayAfterBooking > now ? dayAfterBooking : now;
-    }
+      return now;
 
     case "owner_new_booking":
       return null; // routed to the owner-only Telegram alert outbox
@@ -187,7 +184,11 @@ export async function scheduleForBooking(
       templateName: spec.name,
       templateParams: spec.params,
       preview: spec.preview,
-      sendAfter: respectQuietHours(at),
+      // Last-minute verification is urgent: do not defer it to the next
+      // quiet-hours window. Other guest messages continue to respect quiet hours.
+      sendAfter: kind === "verification_reminder" && booking.checkIn <= addDays(istDateOf(now), 2)
+        ? at
+        : respectQuietHours(at),
       // Marketing always waits for a human, whatever the owner allowed.
       status: spec.category !== "marketing" && autoSendKinds().includes(kind) ? "pending" : "draft",
     });
