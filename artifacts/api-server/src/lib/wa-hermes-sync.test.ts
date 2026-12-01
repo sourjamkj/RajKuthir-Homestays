@@ -26,7 +26,7 @@ test("Hermes callback is mounted and requires a constant-time bearer secret", ()
 
 test("callback validates provider message id, recipient, text and timestamp before persistence", () => {
   assert.match(route, /\^wamid\\\./);
-  assert.match(route, /A-Za-z0-9\\._=-/);
+  assert.match(route, /A-Za-z0-9\._=-/);
   assert.match(route, /normalizePhone\(body\?\.phone\)/);
   assert.match(route, /text\.length > 4096/);
   assert.match(route, /Number\.isFinite\(timestamp\)/);
