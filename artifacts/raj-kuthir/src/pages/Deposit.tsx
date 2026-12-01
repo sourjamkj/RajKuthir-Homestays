@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { CheckCircleIcon, SpinnerIcon } from '@/components/icons';
+import { formatRupees } from '@/lib/rates';
+import { CONFIG, phoneHref } from '@/lib/site';
+
+/**
+ * The ₹2,500 refundable security deposit, paid before arrival. Reached from the
+ * check-in WhatsApp message's "Pay deposit" button, which builds
+ * /deposit/<token>. On load the token moves out of the path into the fragment
+ * (so it isn't in later Referer headers) and goes to the API in POST bodies only.
+ * Not indexed (seo.ts PRIVATE_PREFIXES).
+ */
+
+type View = {
+  firstName: string;
+  reference: string | null;
+  checkIn: string;
+  checkOut: string;
+  amountPaise: number;
+  paid: boolean;
+  online: boolean;
+  upiUrl: string | null;
+  qrSvg: string | null;
+  payee: { upiId: string; name: string } | null;
+};
+
+type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
+type RazorpayCheckout = { open: () => void; on: (event: 'payment.failed', handler: (r: { error?: { description?: string } }) => void) => void };
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckout;
+  }
+}
+
+const RAZORPAY_SDK = 'https://checkout.razorpay.com/v1/checkout.js';
+
+function readToken(): string {
+  if (typeof window === 'undefined') return '';
+  const fromPath = window.location.pathname.match(/^\/deposit\/([A-Za-z0-9_-]{24})\/?$/)?.[1];
+  if (fromPath) {
+    window.history.replaceState(null, '', `/deposit#${fromPath}`);
+    return fromPath;
+  }
+  return window.location.hash.replace(/^#/, '').trim();
+}
+
+function loadRazorpay(): Promise<NonNullable<Window['Razorpay']>> {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = RAZORPAY_SDK;
+    script.async = true;
+    script.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Checkout did not load')));
+    script.onerror = () => reject(new Error('Checkout did not load'));
+    document.head.appendChild(script);
+  });
+}
+
+async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`/api/deposit/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.');
+  return data;
+}
+
+const pretty = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+export default function Deposit() {
+  const [token] = useState(readToken);
+  const [view, setView] = useState<View | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!token) {
+      setError('This deposit link is incomplete. Please open it again from your WhatsApp message.');
+      return;
+    }
+    try {
+      setView(await post<View>('view', { token }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const pay = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const order = await post<{ keyId: string; orderId: string; amountPaise: number; name: string }>('order', { token });
+      const Razorpay = await loadRazorpay();
+      const checkout = new Razorpay({
+        key: order.keyId,
+        order_id: order.orderId,
+        amount: order.amountPaise,
+        currency: 'INR',
+        name: 'Raj Kuthir Homestays – Sobuj Potro',
+        description: 'Refundable security deposit',
+        theme: { color: '#2F4A3A' },
+        modal: { ondismiss: () => setBusy(false) },
+        handler: async (response: RazorpaySuccess) => {
+          try {
+            await post('verify', { token, ...response });
+            await load();
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        },
+      });
+      checkout.on('payment.failed', (r) => {
+        setError(r.error?.description ?? 'The payment did not go through. Please try again.');
+        setBusy(false);
+      });
+      checkout.open();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Shell>
+      <div className="max-w-[560px]">
+        <p className="eyebrow text-muted-foreground">Refundable security deposit</p>
+        {!view && !error && (
+          <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><SpinnerIcon /> Opening your deposit…</p>
+        )}
+        {view && (
+          <>
+            <h1 className="mt-3 font-journal text-4xl text-primary md:text-5xl">
+              {view.paid ? `Thank you, ${view.firstName}.` : `Hello ${view.firstName},`}
+            </h1>
+            <p className="mt-4 text-sm leading-6 text-muted-foreground">
+              Your stay: {pretty(view.checkIn)} to {pretty(view.checkOut)}{view.reference ? ` · ref ${view.reference}` : ''}.
+            </p>
+            {view.paid ? (
+              <div className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7" data-testid="text-deposit-paid">
+                <CheckCircleIcon size="md" className="text-olive-ink" />
+                <h2 className="mt-4 font-journal text-3xl text-primary">Deposit received.</h2>
+                <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                  {formatRupees(view.amountPaise)} is held safely and refunded to the same account after check-out, once the caretaker has checked the villa with you.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-8 space-y-5">
+                <p className="text-sm leading-6 text-primary">
+                  A refundable security deposit of <strong>{formatRupees(view.amountPaise)}</strong> is paid before arrival. It is refunded to the same account after check-out, once the caretaker has checked the villa with you.
+                </p>
+                {view.online && (
+                  <button
+                    type="button"
+                    onClick={() => void pay()}
+                    disabled={busy}
+                    className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                    data-testid="button-pay-deposit"
+                  >
+                    {busy && <SpinnerIcon />} Pay {formatRupees(view.amountPaise)} securely
+                  </button>
+                )}
+                {!view.online && view.upiUrl && (
+                  <section className="space-y-4" aria-label="Pay by UPI">
+                    <a href={view.upiUrl} className="flex w-full items-center justify-center rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground md:hidden">
+                      Open my UPI app to pay {formatRupees(view.amountPaise)}
+                    </a>
+                    {view.qrSvg && (
+                      <div className="hidden flex-col items-center rounded-2xl border border-border bg-white p-5 md:flex">
+                        <div className="h-56 w-56" dangerouslySetInnerHTML={{ __html: view.qrSvg }} />
+                        <p className="mt-3 text-center text-xs text-pine">Scan with any UPI app. The amount fills itself.</p>
+                      </div>
+                    )}
+                    {view.payee && (
+                      <p className="text-center text-xs text-muted-foreground">
+                        Or pay {formatRupees(view.amountPaise)} to <span className="font-mono text-primary">{view.payee.upiId}</span> ({view.payee.name}), then send the screenshot to us on WhatsApp.
+                      </p>
+                    )}
+                  </section>
+                )}
+                <p className="text-xs leading-5 text-muted-foreground">
+                  Payments are processed by Razorpay. We never see your card details or UPI PIN.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+        {error && (
+          <p className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-primary" role="alert">
+            {error} Need help? Call or WhatsApp{' '}
+            <a href={phoneHref(CONFIG.hostPhone)} className="font-semibold underline underline-offset-2">{CONFIG.hostPhone}</a>.
+          </p>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-[100dvh] bg-background text-foreground">
+      <header className="border-b border-foreground/10">
+        <div className="mx-auto max-w-[1180px] px-5 py-5">
+          <a href="/" className="font-mono-ui text-xs tracking-[.18em] text-muted-foreground">RAJ KUTHIR HOMESTAYS</a>
+          <span className="ml-2 font-journal text-xl text-primary">Sobuj Potro</span>
+        </div>
+      </header>
+      <main className="mx-auto max-w-[1180px] px-5 py-12 md:py-20">{children}</main>
+    </div>
+  );
+}

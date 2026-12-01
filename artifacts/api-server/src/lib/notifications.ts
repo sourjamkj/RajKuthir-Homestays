@@ -13,6 +13,8 @@ import {
   type SendResult,
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
+import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
+import { depositTokenFor } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -375,6 +377,16 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       idLinkToken = issued;
     }
 
+    // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.
+    let checkinTemplate = message.templateName;
+    if (message.kind === "checkin_reminder" && message.bookingId && depositTemplatesOn(process.env)) {
+      const deposit = await depositTokenFor(message.bookingId);
+      if (deposit && !deposit.paid) {
+        checkinTemplate = checkinTemplateFor("checkin_reminder", false, true);
+        idLinkToken = deposit.token;
+      }
+    }
+
     result.attempted += 1;
 
     const outcome =
@@ -389,7 +401,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
             ? reviewTemplateForSend(message.templateName)
             : message.kind === "checkout_today"
               ? checkoutTemplateName()
-              : message.templateName,
+              : checkinTemplate,
         languageCode: "en",
         params: message.templateParams,
         urlButtonParam: idLinkToken,

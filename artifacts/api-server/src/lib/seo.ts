@@ -545,6 +545,7 @@ const PRIVATE_PREFIXES = [
   "/offer",
   "/invoice",
   "/feedback",
+  "/deposit",
 ];
 
 /**
@@ -593,7 +594,8 @@ const CLIENT_ROUTES = new Set([
   "/feedback",
 ]);
 
-const CLIENT_ROUTE_PREFIXES = ["/sign-in"];
+// /deposit/:token: the security-deposit page; the token is in the path (Meta URL buttons append it there).
+const CLIENT_ROUTE_PREFIXES = ["/sign-in", "/deposit"];
 
 export function isPrivatePath(pathname: string): boolean {
   const path = normalisePath(pathname);
