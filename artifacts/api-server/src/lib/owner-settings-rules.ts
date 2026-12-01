@@ -425,6 +425,8 @@ export const RAILWAY_STATUS_VARS = [
   { name: "HERMES_MCP_TOKEN", group: "WhatsApp agent" },
   { name: "MAIL_ENCRYPTION_KEY", group: "Mail" },
   { name: "WHATSAPP_CARETAKER_TEMPLATE", group: "Caretaker alerts", showValue: true },
+  { name: "WHATSAPP_MANAGEMENT_TEMPLATE", group: "Caretaker alerts", showValue: true },
+  { name: "MANAGEMENT_WHATSAPP", group: "Caretaker alerts", showValue: true },
   { name: "ANTHROPIC_API_KEY", group: "Review drafts" },
   { name: "RAJ_KUTHIR_CALENDAR_FEED_TOKEN", group: "Calendars" },
   { name: "GA4_MEASUREMENT_ID", group: "Analytics", showValue: true },
