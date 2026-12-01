@@ -36,7 +36,7 @@ router.post("/internal/whatsapp/hermes-outbound", async (req, res) => {
   const timestamp = typeof body?.timestamp === "number" ? body.timestamp : undefined;
 
   if (
-    !/^wamid\.[A-Za-z0-9._-]{8,512}$/.test(waId) ||
+    !/^wamid\.[A-Za-z0-9._=-]{8,512}$/.test(waId) ||
     !phone ||
     text === null ||
     text.length === 0 ||
