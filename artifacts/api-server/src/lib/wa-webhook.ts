@@ -139,21 +139,15 @@ export async function storeOutbound(input: {
 }): Promise<void> {
   await ensureWaInboundTables();
   await pool.query(
-    `WITH inserted AS (
-       INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload)
-       VALUES ($1, $2, 'outbound', $3, $4, $5)
-       ON CONFLICT (wa_id) DO NOTHING
-       RETURNING wa_id
+    `INSERT INTO wa_inbound_messages (
+       wa_id, phone, direction, msg_type, body_text, payload,
+       status, status_at, error_code, error_title
      )
-     UPDATE wa_inbound_messages AS message
-     SET status = event.status,
-         status_at = event.status_at,
-         error_code = event.error_code,
-         error_title = event.error_title
-     FROM wa_message_status_events AS event
-     WHERE message.wa_id = $1
-       AND event.wa_id = message.wa_id
-       AND (message.status_at IS NULL OR event.status_at >= message.status_at)`,
+     SELECT $1, $2, 'outbound', $3, $4, $5,
+            event.status, event.status_at, event.error_code, event.error_title
+     FROM (SELECT 1) AS seed
+     LEFT JOIN wa_message_status_events AS event ON event.wa_id = $1
+     ON CONFLICT (wa_id) DO NOTHING`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
 }
