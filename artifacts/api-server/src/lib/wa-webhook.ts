@@ -176,25 +176,37 @@ export async function updateMessageStatus(
        VALUES ($1, $2, to_timestamp($3), $4, $5)
        ON CONFLICT (wa_id) DO UPDATE
          SET status = EXCLUDED.status,
-             status_at = EXCLUDED.status_at,
+             status_at = GREATEST(EXCLUDED.status_at, wa_message_status_events.status_at),
              error_code = EXCLUDED.error_code,
              error_title = EXCLUDED.error_title
-       WHERE EXCLUDED.status_at > wa_message_status_events.status_at
+       WHERE CASE EXCLUDED.status
+               WHEN 'sent' THEN 1
+               WHEN 'failed' THEN 2
+               WHEN 'delivered' THEN 3
+               WHEN 'read' THEN 4
+               ELSE 0
+             END > CASE wa_message_status_events.status
+               WHEN 'sent' THEN 1
+               WHEN 'failed' THEN 2
+               WHEN 'delivered' THEN 3
+               WHEN 'read' THEN 4
+               ELSE 0
+             END
           OR (
-            EXCLUDED.status_at = wa_message_status_events.status_at
-            AND CASE EXCLUDED.status
-              WHEN 'failed' THEN 1
-              WHEN 'sent' THEN 2
+            CASE EXCLUDED.status
+              WHEN 'sent' THEN 1
+              WHEN 'failed' THEN 2
               WHEN 'delivered' THEN 3
               WHEN 'read' THEN 4
               ELSE 0
-            END > CASE wa_message_status_events.status
-              WHEN 'failed' THEN 1
-              WHEN 'sent' THEN 2
+            END = CASE wa_message_status_events.status
+              WHEN 'sent' THEN 1
+              WHEN 'failed' THEN 2
               WHEN 'delivered' THEN 3
               WHEN 'read' THEN 4
               ELSE 0
             END
+            AND EXCLUDED.status_at > wa_message_status_events.status_at
           )
        RETURNING wa_id, status, status_at, error_code, error_title
      )
