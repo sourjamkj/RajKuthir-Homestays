@@ -4,7 +4,14 @@
 
 model:
   provider: anthropic
-  default: claude-sonnet-5-5
+  # Haiku: about a third of Sonnet's price; enough for status, triage and small fixes.
+  default: claude-haiku-5-5
+
+# A Telegram chat idle for 2 hours starts fresh, so old messages aren't re-sent on every turn.
+session_reset:
+  mode: idle
+  idle_minutes: 120
+  notify: false
 
 # Ryan works on code in its own container: terminal + files to clone, test
 # and open PRs; delegation for the bugfix team (triage/fix/review subagents).
