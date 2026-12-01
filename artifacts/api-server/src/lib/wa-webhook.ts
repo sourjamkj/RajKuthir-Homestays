@@ -179,7 +179,23 @@ export async function updateMessageStatus(
              status_at = EXCLUDED.status_at,
              error_code = EXCLUDED.error_code,
              error_title = EXCLUDED.error_title
-       WHERE EXCLUDED.status_at >= wa_message_status_events.status_at
+       WHERE EXCLUDED.status_at > wa_message_status_events.status_at
+          OR (
+            EXCLUDED.status_at = wa_message_status_events.status_at
+            AND CASE EXCLUDED.status
+              WHEN 'sent' THEN 1
+              WHEN 'delivered' THEN 2
+              WHEN 'read' THEN 3
+              WHEN 'failed' THEN 4
+              ELSE 0
+            END >= CASE wa_message_status_events.status
+              WHEN 'sent' THEN 1
+              WHEN 'delivered' THEN 2
+              WHEN 'read' THEN 3
+              WHEN 'failed' THEN 4
+              ELSE 0
+            END
+          )
        RETURNING wa_id, status, status_at, error_code, error_title
      )
      UPDATE wa_inbound_messages AS message
