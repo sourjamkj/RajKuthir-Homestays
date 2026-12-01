@@ -18,6 +18,7 @@ import ownerAppRouter from "./owner-app";
 import caretakerConsoleRouter from "./caretaker-console";
 import complianceRouter from "./compliance";
 import waInboxRouter from "./wa-inbox";
+import depositRouter from "./deposit";
 
 const router: IRouter = Router();
 
@@ -36,6 +37,7 @@ router.use(guestOnboardingRouter);
 router.use(mailRouter);
 router.use(activityRouter);
 router.use(bookRouter);
+router.use(depositRouter);
 router.use(caretakerRouter);
 router.use(reviewsRouter);
 router.use(invoicesRouter);

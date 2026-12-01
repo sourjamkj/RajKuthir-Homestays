@@ -50,6 +50,7 @@ import AdminCaretakerConsole from '@/pages/AdminCaretakerConsole';
 import PreArrival from '@/pages/PreArrival';
 import Offer from '@/pages/Offer';
 import Pay from '@/pages/Pay';
+import Deposit from '@/pages/Deposit';
 import GuestInvoice from '@/pages/GuestInvoice';
 import ManagementDocuments from '@/pages/ManagementDocuments';
 import Feedback from '@/pages/Feedback';
@@ -1785,6 +1786,8 @@ function Router() {
         <Route path="/pre-arrival" component={PreArrival} />
         <Route path="/pay" component={Pay} />
         <Route path="/offer" component={Offer} />
+        {/* Security deposit: Meta's URL button puts the token in the path; the page moves it to the fragment. */}
+        <Route path="/deposit/*?" component={Deposit} />
         <Route path="/invoice" component={GuestInvoice} />
         <Route path="/management-documents" component={ManagementDocuments} />
         {/* The complaints & suggestions book (notice-board QR). Not indexed. */}
