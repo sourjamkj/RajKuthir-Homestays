@@ -67,6 +67,19 @@ Leave `WHATSAPP_CLOUD_WEBHOOK_HOST` unset (listens on all interfaces). If the fo
 
 For the Flow rollout steps, `WHATSAPP_BOOKING_FLOW_ID`, migration and Railway settings, see [`docs/whatsapp-flow-01.md`](../../docs/whatsapp-flow-01.md).
 
+## Claude on Amazon Bedrock (AWS credits, off until set)
+
+Same Claude, billed to AWS instead of Anthropic, so guest replies keep going if the Anthropic balance runs out or Anthropic is down. Hermes switches on its own on billing errors (credit exhausted), rate limits, overload and connection failures (`fallback_providers`, written by `start.sh`).
+
+| Variable (hermes service) | Value | Secret? |
+|---|---|---|
+| `AWS_BEARER_TOKEN_BEDROCK` | a **long-term** Bedrock API key (Bedrock console → API keys) | **yes — owner enters** |
+| `AWS_REGION` | the region the key and model are in, e.g. `ap-south-1` (Mumbai) | no |
+| `BEDROCK_MODEL` | the Claude Sonnet **inference profile ID** from Bedrock → Model catalog (starts `apac.` / `us.` / `global.`; a bare `anthropic.…` ID fails) | no |
+| `BEDROCK_PRIMARY` | unset = Bedrock is the fallback; `true` = Bedrock first while AWS credits last, Anthropic the fallback | no |
+
+Unset `BEDROCK_MODEL` = today's behaviour (Anthropic only). Before guests depend on it: set the variables at a quiet hour with `BEDROCK_PRIMARY=true`, run the 15 test messages below from your own WhatsApp, then decide primary or fallback. AWS credits expire (free plan: 6 months): never run Bedrock without Anthropic behind it.
+
 ## Cheaper model with an advisor (off until tested)
 
 Hermes runs on Sonnet. To cut tokens it can run on Haiku and consult Sonnet through Anthropic's advisor tool (`patch_advisor.py`, same file as `services/ryan`), only for hard turns: price pressure, refunds/cancellations/complaints, anything the tools and house rules don't answer (`advisor.txt`, appended to the persona only while the advisor is on).
