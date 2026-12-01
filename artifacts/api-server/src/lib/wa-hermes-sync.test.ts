@@ -52,6 +52,6 @@ test("provider wamid is the idempotency key and early status webhooks are reconc
 });
 
 test("same-time delivery ordering cannot let failed regress delivered or read", () => {
-  assert.match(store, /WHEN 'failed' THEN 1[\s\S]*?WHEN 'sent' THEN 2[\s\S]*?WHEN 'delivered' THEN 3[\s\S]*?WHEN 'read' THEN 4/);
+  assert.match(store, /WHEN 'sent' THEN 1[\\s\\S]*?WHEN 'failed' THEN 2[\\s\\S]*?WHEN 'delivered' THEN 3[\\s\\S]*?WHEN 'read' THEN 4/);
   assert.match(store, /END > CASE wa_message_status_events\.status/);
 });
