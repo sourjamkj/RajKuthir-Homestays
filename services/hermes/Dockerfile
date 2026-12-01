@@ -7,6 +7,9 @@ RUN python /opt/rk/patch_errors.py
 # The agent sees each WhatsApp message id, which the booking tools need (patch_message_id.py).
 COPY patch_message_id.py /opt/rk/patch_message_id.py
 RUN python /opt/rk/patch_message_id.py
+# Mirror successful Meta sends into the Raj Kuthir admin inbox (wamid-idempotent).
+COPY patch_inbox_sync.py /opt/rk/patch_inbox_sync.py
+RUN python /opt/rk/patch_inbox_sync.py
 # Advisor tool for the guest agent; stays off until ADVISOR_MODEL is set (README.md).
 COPY patch_advisor.py /opt/rk/patch_advisor.py
 RUN python /opt/rk/patch_advisor.py
