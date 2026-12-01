@@ -18,7 +18,7 @@ Meta ──webhook──▶ api-server /webhooks/whatsapp   (stores it, handles 
                       │ Cashfree/Razorpay provider verification
                       ▼
                   existing confirmPaymentRequest   (booking confirmation + outbox)
-Hermes ──Graph API──▶ guest                        (free-form replies inside the 24-hour window)
+Hermes ──Graph API──▶ guest                        (free-form replies inside the 24-hour window)\n       └─ successful text wamid ──private callback──▶ api-server /internal/whatsapp/hermes-outbound (idempotent inbox mirror)
 ```
 
 Templates (confirmations, reminders) stay with the api-server outbox; Hermes cannot send them.
@@ -34,7 +34,7 @@ Templates (confirmations, reminders) stay with the api-server outbox; Hermes can
 - Slash commands work only for the numbers in `allow_admin_from` (`config.yaml`); guests get none, not even /help, and a blocked command gets a plain reply (`patch_errors.py`); the owner's chat is the home channel (Dockerfile), so guests never get Hermes setup prompts.
 - Guests never get Hermes housekeeping messages: no restart pings (`gateway_restart_notification: false`), no "⚡ Interrupting" ack (`HERMES_GATEWAY_BUSY_ACK_ENABLED=false`), no session-reset notice (`patch_errors.py`); idle chats reset quietly after 24h.
 - Catch-all: every WhatsApp text passes `_rk_guest_safe` (patched into the adapter's `send`). Any error or system notice becomes the polite hand-off (once per chat per 2 min) and the original is logged as `RK_GUEST_ERROR {"chat":…,"text":…}` in the hermes logs, for the bug-fix agent (Railway logs filter `RK_GUEST_ERROR`).
-- Hand-offs alert the owner: when Hermes sends the SOUL.md hand-off line, or the polite error hand-off, the same send guard posts `{phone, reason}` to the website's `/mcp/guest/handoff` (HERMES_MCP_TOKEN), which pushes and emails "Guest wants to talk to you" (setting *Guest wants you on WhatsApp*), at most once per guest per hour.
+- Successful Hermes text sends are mirrored into the admin inbox only after Meta returns a `wamid`. The private callback uses a dedicated bearer secret, is idempotent on that provider ID, and retries transient API failures without failing an already-delivered guest message. Delivery statuses arriving before the mirror are retained and reconciled; older/equal-time events cannot downgrade `read` or `delivered`. The build-time hook is pinned to Hermes 0.19.0's send path and fails the image build if that source moves.\n- Hand-offs alert the owner: when Hermes sends the SOUL.md hand-off line, or the polite error hand-off, the same send guard posts `{phone, reason}` to the website's `/mcp/guest/handoff` (HERMES_MCP_TOKEN), which pushes and emails "Guest wants to talk to you" (setting *Guest wants you on WhatsApp*), at most once per guest per hour.
 - After upgrading `hermes-agent` in the Dockerfile, re-check that WhatsApp still resolves to exactly `clarify, raj-kuthir-guest`.
 - `patch_errors.py` (run at build time) replaces Hermes's technical failure text ("model provider failed… check gateway logs") with a polite hand-off to the host (sent once: the interim status copy is dropped), and drops the "♻️ Recovered reply" prefix. The build fails if an upgrade moves the patched code.
 
@@ -52,9 +52,9 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 | `WHATSAPP_CLOUD_ALLOWED_USERS` | `916290399165` (pilot) | no |
 | `WHATSAPP_CLOUD_WABA_ID` | `1219328664284114` | no |
 | `HERMES_MCP_TOKEN` | same long random value as on the api-server (24+ chars) | **yes** |
-| `RAJ_KUTHIR_GUEST_MCP_URL` | `http://<api-server>.railway.internal:<PORT>/mcp/guest` | no |
+| `RAJ_KUTHIR_GUEST_MCP_URL` | `http://<api-server>.railway.internal:<PORT>/mcp/guest` | no |\n| `RAJ_KUTHIR_INBOX_SYNC_URL` | `http://<api-server>.railway.internal:<PORT>/internal/whatsapp/hermes-outbound` | no |\n| `HERMES_INBOX_SYNC_TOKEN` | dedicated random secret; same value on Hermes and api-server | **yes** |
 
-On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`.
+On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_INBOX_SYNC_TOKEN` (same dedicated value as Hermes), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`.
 
 Leave `WHATSAPP_CLOUD_WEBHOOK_HOST` unset (listens on all interfaces). If the forward fails with connection refused, set it to `::` (Railway's private network is IPv6).
 
