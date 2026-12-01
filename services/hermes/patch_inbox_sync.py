@@ -66,7 +66,7 @@ async def _rk_mirror_outbound(adapter, chat_id, wamid, text):
             )
             if 200 <= response.status_code < 300:
                 return
-            if 400 <= response.status_code < 500:
+            if 400 <= response.status_code < 500 and response.status_code not in (408, 425, 429):
                 logger.error(
                     "RK_INBOX_MIRROR_REJECTED status=%s wamid=%s",
                     response.status_code, wamid,
