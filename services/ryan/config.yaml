@@ -58,6 +58,9 @@ approvals:
     - "*git push*--delete*"
     - "*gh pr review*--approve*"
     - "*gh api*merge*"
+    # Refunds only through the owner's typed /refunds + /refundok, never by the AI.
+    - "*deposits/refund*"
+    - "*deposit.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"
@@ -71,3 +74,10 @@ quick_commands:
   prices:
     type: exec
     command: python3 /data/hermes/scripts/market.py --fast
+  # Deposit refunds: /refunds lists and picks the oldest, /refundok refunds that one. No AI.
+  refunds:
+    type: exec
+    command: python3 /data/hermes/scripts/deposit.py --list
+  refundok:
+    type: exec
+    command: python3 /data/hermes/scripts/deposit.py --approve

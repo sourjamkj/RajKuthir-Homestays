@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -25,4 +25,10 @@ test("deposit: the page is open until check-out day, never for a cancelled stay"
   assert.equal(depositPageOpen({ status: "confirmed", checkOut: "2026-12-03" }, "2026-12-03"), true);
   assert.equal(depositPageOpen({ status: "confirmed", checkOut: "2026-12-03" }, "2026-12-04"), false);
   assert.equal(depositPageOpen({ status: "cancelled", checkOut: "2026-12-10" }, "2026-12-01"), false);
+});
+
+test("refundDue · after check-out or cancellation, never before", () => {
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-04"), false);
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-05"), true, "check-out day counts");
+  assert.equal(refundDue({ status: "cancelled", checkOut: "2026-12-20" }, "2026-12-04"), true);
 });

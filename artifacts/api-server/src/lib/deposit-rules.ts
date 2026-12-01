@@ -33,3 +33,8 @@ export function checkinTemplateFor(kind: "checkin_reminder" | "checkin_welcome",
 export function depositPageOpen(input: { status: string; checkOut: string }, todayIst: string): boolean {
   return input.status !== "cancelled" && input.checkOut >= todayIst;
 }
+
+/** A paid, not-yet-refunded deposit is due back once the guest has checked out or the stay was cancelled. */
+export function refundDue(input: { status: string; checkOut: string }, todayIst: string): boolean {
+  return input.status === "cancelled" || input.checkOut <= todayIst;
+}

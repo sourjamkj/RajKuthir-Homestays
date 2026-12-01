@@ -67,10 +67,11 @@ export type RazorpayRefund = { id: string; amount: number; status: string };
 export function createRazorpayRefund(
   config: RazorpayConfig,
   paymentId: string,
-  input: { amountPaise: number; receipt: string; note: string },
+  input: { amountPaise: number; receipt: string; note: string; speed?: "optimum" },
 ): Promise<RazorpayRefund> {
   return call(config, "POST", `/payments/${encodeURIComponent(paymentId)}/refund`, {
     amount: input.amountPaise,
+    ...(input.speed ? { speed: input.speed } : {}),
     receipt: input.receipt.slice(0, 40),
     notes: { note: input.note.slice(0, 250) },
   });

@@ -88,3 +88,37 @@ export async function markDepositPaid(token: string, orderId: string, paymentId:
   );
   return (rowCount ?? 0) > 0;
 }
+
+export type DueRefund = { bookingId: string; reference: string | null; guestName: string | null; checkOut: string; status: string; amountPaise: number };
+
+/** Paid deposits with no refund started yet, oldest check-out first (refundDue filters further). */
+export async function unrefundedDeposits(): Promise<DueRefund[]> {
+  if (!(await ensureDepositsTable())) return [];
+  const { rows } = await pool.query<DueRefund>(
+    `SELECT d.booking_id AS "bookingId", b.reference, b.guest_name AS "guestName", b.check_out::text AS "checkOut",
+            b.status::text AS status, d.amount_paise AS "amountPaise"
+     FROM booking_deposits d JOIN bookings b ON b.id = d.booking_id
+     WHERE d.paid_at IS NOT NULL AND d.refund_status IS NULL ORDER BY b.check_out`,
+  );
+  return rows;
+}
+
+/** Claims the refund so it can only start once. Returns the payment to refund, or null if already claimed/unpaid. */
+export async function claimDepositRefund(bookingId: string): Promise<{ paymentId: string; amountPaise: number } | null> {
+  const { rows } = await pool.query<{ paymentId: string; amountPaise: number }>(
+    `UPDATE booking_deposits SET refund_status = 'processing'
+     WHERE booking_id = $1 AND paid_at IS NOT NULL AND payment_id IS NOT NULL AND refund_status IS NULL
+     RETURNING payment_id AS "paymentId", amount_paise AS "amountPaise"`,
+    [bookingId],
+  );
+  return rows[0] ?? null;
+}
+
+export async function finishDepositRefund(bookingId: string, refundId: string, status: string): Promise<void> {
+  await pool.query("UPDATE booking_deposits SET refund_id = $2, refund_status = $3 WHERE booking_id = $1", [bookingId, refundId, status]);
+}
+
+/** Razorpay refused: release the claim so the owner can approve again. */
+export async function releaseDepositRefund(bookingId: string): Promise<void> {
+  await pool.query("UPDATE booking_deposits SET refund_status = NULL WHERE booking_id = $1 AND refund_id IS NULL", [bookingId]);
+}
