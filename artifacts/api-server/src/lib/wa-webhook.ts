@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS wa_inbound_messages (
 );
 CREATE INDEX IF NOT EXISTS wa_inbound_phone_idx ON wa_inbound_messages (phone, created_at DESC);
 
+-- Keep the newest provider status even when Meta's status webhook arrives
+-- before the corresponding outbound message has been mirrored from Hermes.
+CREATE TABLE IF NOT EXISTS wa_message_status_events (
+  wa_id         text PRIMARY KEY,
+  status        text NOT NULL,
+  status_at     timestamptz NOT NULL,
+  error_code    text,
+  error_title   text
+);
+
 CREATE TABLE IF NOT EXISTS wa_conversations (
   phone         text PRIMARY KEY,
   state         text NOT NULL DEFAULT 'bot',
@@ -129,9 +139,21 @@ export async function storeOutbound(input: {
 }): Promise<void> {
   await ensureWaInboundTables();
   await pool.query(
-    `INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload)
-     VALUES ($1, $2, 'outbound', $3, $4, $5)
-     ON CONFLICT (wa_id) DO NOTHING`,
+    `WITH inserted AS (
+       INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload)
+       VALUES ($1, $2, 'outbound', $3, $4, $5)
+       ON CONFLICT (wa_id) DO NOTHING
+       RETURNING wa_id
+     )
+     UPDATE wa_inbound_messages AS message
+     SET status = event.status,
+         status_at = event.status_at,
+         error_code = event.error_code,
+         error_title = event.error_title
+     FROM wa_message_status_events AS event
+     WHERE message.wa_id = $1
+       AND event.wa_id = message.wa_id
+       AND (message.status_at IS NULL OR event.status_at >= message.status_at)`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
 }
@@ -149,9 +171,25 @@ export async function updateMessageStatus(
 ): Promise<void> {
   await ensureWaInboundTables();
   await pool.query(
-    `UPDATE wa_inbound_messages
-     SET status = $2, status_at = to_timestamp($3), error_code = COALESCE($4, error_code), error_title = COALESCE($5, error_title)
-     WHERE wa_id = $1`,
+    `WITH latest AS (
+       INSERT INTO wa_message_status_events (wa_id, status, status_at, error_code, error_title)
+       VALUES ($1, $2, to_timestamp($3), $4, $5)
+       ON CONFLICT (wa_id) DO UPDATE
+         SET status = EXCLUDED.status,
+             status_at = EXCLUDED.status_at,
+             error_code = EXCLUDED.error_code,
+             error_title = EXCLUDED.error_title
+       WHERE EXCLUDED.status_at >= wa_message_status_events.status_at
+       RETURNING wa_id, status, status_at, error_code, error_title
+     )
+     UPDATE wa_inbound_messages AS message
+     SET status = latest.status,
+         status_at = latest.status_at,
+         error_code = latest.error_code,
+         error_title = latest.error_title
+     FROM latest
+     WHERE message.wa_id = latest.wa_id
+       AND (message.status_at IS NULL OR latest.status_at >= message.status_at)`,
     [waId, status, timestamp, errorCode ?? null, errorTitle ?? null],
   );
 }
