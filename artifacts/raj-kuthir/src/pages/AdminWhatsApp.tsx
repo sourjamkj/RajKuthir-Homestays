@@ -25,7 +25,7 @@ const GROUPS = ['WhatsApp', 'WhatsApp agent', 'Caretaker alerts'];
 /** The Meta templates the site sends, for reference. Approval is checked in WhatsApp Manager. */
 const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_payment_received_id', use: 'Website payment received: booking confirmed + Upload ID button (immediately, any hour)' },
-  { name: 'rk_verification_reminder', use: 'ID still pending: every 24 hours until the day before check-in' },
+  { name: 'rk_verification_reminder', use: 'ID still pending: first follow-up 48 hours before check-in, then every 18 hours until check-in' },
   { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, once the ID is verified' },
   { name: 'rk_checkin_reminder', use: 'Day before check-in, 10 am (after verification)' },
   { name: 'rk_checkin_welcome', use: 'Check-in day, 12 noon, with the Wi-Fi poster and house rules PDF' },
