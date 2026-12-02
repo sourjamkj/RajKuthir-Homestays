@@ -89,7 +89,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
   verification_reminder: {
     label: "ID verification reminder",
-    description: "Right after booking, then every 24 hours until the day before check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
+    description: "Immediately after booking, then from 48 hours before check-in every 18 hours until check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
   },
   enquiry_quote: {
     label: "Enquiry quote",
