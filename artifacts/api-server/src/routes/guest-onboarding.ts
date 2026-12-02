@@ -186,6 +186,10 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     return;
   }
   res.json({ saved: true, status: "verified" });
+  // Upload completion verifies the onboarding record. Release the held
+  // confirmation/arrival messages and cancel all outstanding ID reminders
+  // immediately, rather than waiting for the next cron tick.
+  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-upload verification send failed"));
 });
 
 router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, async (req, res) => {
