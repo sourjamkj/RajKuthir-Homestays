@@ -186,7 +186,7 @@ export async function scheduleForBooking(
       preview: spec.preview,
       // Last-minute verification is urgent: do not defer it to the next
       // quiet-hours window. Other guest messages continue to respect quiet hours.
-      sendAfter: kind === "verification_reminder" && booking.checkIn <= addDays(istDateOf(now), 2)
+      sendAfter: kind === "verification_reminder"
         ? at
         : respectQuietHours(at),
       // Marketing always waits for a human, whatever the owner allowed.
