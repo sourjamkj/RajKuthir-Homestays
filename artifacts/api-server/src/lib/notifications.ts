@@ -279,7 +279,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
 
 /**
  * When a message that repeats goes out again, or null when it is done.
- *  - ID reminder: every 24 hours, the last one on the day before check-in.
+ *  - ID reminder: first follow-up at 48 hours before check-in, then every 18 hours until check-in.
  *    (Verification stops it sooner: the send is cancelled once verified.)
  *  - Review request: one reminder at 6 pm the day after check-out, only
  *    after the first ask on check-out day.
