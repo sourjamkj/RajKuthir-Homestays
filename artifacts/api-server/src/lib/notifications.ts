@@ -239,7 +239,7 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
   await pool.query(
     `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID verified or check-in reached', updated_at = now()
      FROM bookings b
-     WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending')
+     WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending', 'failed')
        AND (b.check_in <= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
          OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified'))`,
     [now],
