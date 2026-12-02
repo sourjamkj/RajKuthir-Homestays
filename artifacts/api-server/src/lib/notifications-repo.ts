@@ -85,8 +85,8 @@ export async function claimDueMessages(
         eq(whatsappMessages.status, "pending"),
         lte(whatsappMessages.sendAfter, now),
         onlyKinds ? inArray(whatsappMessages.kind, onlyKinds) : undefined,
-        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome') and exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+        sql`(${whatsappMessages.kind} not in ('checkin_reminder', 'checkin_welcome') or exists (
+          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
         // The confirmation PDF goes only after a verified ID check, never before one exists.
         sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
           select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
