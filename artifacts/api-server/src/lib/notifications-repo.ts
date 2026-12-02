@@ -32,30 +32,40 @@ export type QueueInput = {
  * so manual/draft and auto-send/pending controls are never bypassed.
  */
 export async function queueMessage(input: QueueInput): Promise<boolean> {
-  const saved = await db
+  const insert = db
     .insert(whatsappMessages)
-    .values({ ...input, updatedAt: new Date() })
-    .onConflictDoUpdate({
-      target: [whatsappMessages.bookingId, whatsappMessages.kind],
-      set: {
-        toPhone: input.toPhone,
-        templateName: input.templateName,
-        templateParams: input.templateParams,
-        preview: input.preview,
-        sendAfter: input.sendAfter,
-        updatedAt: new Date(),
-      },
-      setWhere: and(
-        inArray(whatsappMessages.status, ["draft", "pending"]),
-        isNull(whatsappMessages.sentAt),
-        eq(whatsappMessages.attempts, 0),
-      ),
-    })
-    .returning({ id: whatsappMessages.id });
+    .values({ ...input, updatedAt: new Date() });
+
+  // Only the initial verification request is refreshable. All other kinds
+  // retain the original insert-once behaviour, and a delivered verification
+  // reminder (sentAt set) is never moved: its 18-hour repeat is authoritative.
+  const saved = input.kind === "verification_reminder"
+    ? await insert
+        .onConflictDoUpdate({
+          target: [whatsappMessages.bookingId, whatsappMessages.kind],
+          set: {
+            toPhone: input.toPhone,
+            templateName: input.templateName,
+            templateParams: input.templateParams,
+            preview: input.preview,
+            sendAfter: input.sendAfter,
+            updatedAt: new Date(),
+          },
+          setWhere: and(
+            inArray(whatsappMessages.status, ["draft", "pending"]),
+            isNull(whatsappMessages.sentAt),
+            eq(whatsappMessages.attempts, 0),
+          ),
+        })
+        .returning({ id: whatsappMessages.id })
+    : await insert
+        .onConflictDoNothing({
+          target: [whatsappMessages.bookingId, whatsappMessages.kind],
+        })
+        .returning({ id: whatsappMessages.id });
 
   return saved.length > 0;
 }
-
 /**
  * Messages that are ready to go out right now, oldest first. The arrival
  * reminder and check-in welcome wait while the stay has an ID check that is
