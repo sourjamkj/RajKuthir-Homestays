@@ -110,7 +110,7 @@ export function buildTemplate(
         languageCode: "en",
         params: [guest, booking.reference ?? ""],
         preview:
-          `Hello ${guest}, thank you — your ID is verified. Your booking confirmation for ${arrive} to ${depart} ` +
+          `Hello ${guest}, thank you for your booking. Your confirmation for ${arrive} to ${depart} ` +
           `is attached, with the house rules. See you soon!`,
       };
 
