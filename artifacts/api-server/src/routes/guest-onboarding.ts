@@ -19,7 +19,6 @@ import {
 import { documentDownloadHeaders } from "../lib/document-security";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
-import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
