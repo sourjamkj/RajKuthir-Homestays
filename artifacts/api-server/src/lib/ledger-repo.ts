@@ -79,11 +79,12 @@ const REFERENCE_ATTEMPTS = 5;
  */
 function scheduleMessagesNow(): void {
   void import("./notifications")
-    .then(async ({ runNotifications }) => {
-      const { isWhatsappConfigured } = await import("./whatsapp-client");
-      if (isWhatsappConfigured()) await runNotifications();
-    })
-    .catch(() => undefined);
+    .then(({ runNotifications }) => runNotifications())
+    .catch((error) => {
+      // The booking write has already committed. The normal scheduler sweep
+      // retries queue creation; keep the failure observable rather than silent.
+      logger.warn({ err: error }, "Immediate booking notification scheduling failed");
+    });
 }
 
 /**
@@ -234,6 +235,7 @@ export async function mergeIntoBooking(
     .where(eq(bookings.id, id))
     .returning();
 
+  if (updated) scheduleMessagesNow();
   return updated ?? null;
 }
 
@@ -558,6 +560,7 @@ export async function applyChannelNotice(input: {
       .update(bookings)
       .set({ status: "cancelled", updatedAt: new Date() })
       .where(eq(bookings.id, existing.id));
+    scheduleMessagesNow();
     return;
   }
 
@@ -592,6 +595,7 @@ export async function applyChannelNotice(input: {
         updatedAt: new Date(),
       })
       .where(eq(bookings.id, existing.id));
+    scheduleMessagesNow();
     return;
   }
 
@@ -635,6 +639,7 @@ export async function applyChannelDetails(input: {
         updatedAt: new Date(),
       })
       .where(eq(bookings.id, existing.id));
+    scheduleMessagesNow();
     return;
   }
 
@@ -681,5 +686,6 @@ export async function reconcileAssumedCheckouts(source: ChannelSource): Promise<
       .where(eq(bookings.id, row.id));
     fixed += 1;
   }
+  if (fixed) scheduleMessagesNow();
   return fixed;
 }
