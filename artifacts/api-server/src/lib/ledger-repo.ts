@@ -1,3 +1,4 @@
+import { logger } from "./logger";
 import { and, asc, desc, eq, gt, gte, isNull, lt, lte, sql } from "drizzle-orm";
 import {
   db,
