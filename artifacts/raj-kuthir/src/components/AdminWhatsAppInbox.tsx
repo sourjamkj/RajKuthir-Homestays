@@ -58,10 +58,6 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [selectedPhone, setSelectedPhone] = useState('');
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const outbox = useQuery({ queryKey: OUTBOX_KEY, queryFn: () => adminFetch<OutboxResponse>('/api/notifications'), enabled, refetchInterval: 30_000, retry: false });
-  const outboxMessages = outbox.data?.messages ?? [];
-  const phones = [...new Set([...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
-
   const conversations = useQuery({
     queryKey: CONVERSATIONS_KEY,
     queryFn: () => adminFetch<ConversationsResponse>('/api/admin/whatsapp/conversations'),
@@ -69,8 +65,11 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     refetchInterval: 15_000,
     retry: false,
   });
-
   const rows = conversations.data?.conversations ?? [];
+  const outbox = useQuery({ queryKey: OUTBOX_KEY, queryFn: () => adminFetch<OutboxResponse>('/api/notifications'), enabled, refetchInterval: 30_000, retry: false });
+  const outboxMessages = outbox.data?.messages ?? [];
+  const phones = [...new Set([...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
+
   const selected = rows.find((row) => row.phone === selectedPhone) ?? null;
 
   useEffect(() => {
@@ -256,6 +255,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             </>
           )}
         </div>
+      </div>
       </div>
     </section>
   );
