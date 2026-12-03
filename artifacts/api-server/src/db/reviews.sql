@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   attempts             integer NOT NULL DEFAULT 0,
   error                text,
   provider_message_id  text,
+  delivery_status      text,
   sent_at              timestamptz,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now()
