@@ -2,12 +2,21 @@ import { Router, type IRouter } from "express";
 import QRCode from "qrcode";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { DEPOSIT_PAISE, depositPageOpen, looksLikeDepositToken } from "../lib/deposit-rules";
-import { depositByToken, markDepositPaid, recordDepositOrder } from "../lib/deposit-repo";
+import { DEPOSIT_PAISE, depositPageOpen, looksLikeDepositToken, refundDue } from "../lib/deposit-rules";
+import {
+  claimDepositRefund,
+  depositByToken,
+  finishDepositRefund,
+  markDepositPaid,
+  recordDepositOrder,
+  releaseDepositRefund,
+  unrefundedDeposits,
+} from "../lib/deposit-repo";
+import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
-import { createRazorpayOrder, getRazorpayOrder, razorpayConfig } from "../lib/razorpay";
+import { createRazorpayOrder, createRazorpayRefund, getRazorpayOrder, razorpayConfig } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 
@@ -130,6 +139,55 @@ router.post("/deposit/verify", async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Deposit verify failed");
     res.status(502).json({ error: "Could not confirm the payment just now. If money left your account, it is safe; please refresh in a minute." });
+  }
+});
+
+// ---- Refunds, approved by the owner through Agent Ryan's /refunds then /refundok (typed commands, no AI).
+// Bearer RYAN_TOKEN; 404 for everyone else and while it is unset.
+const ryan = (authorization: string | undefined) => guestTokenMatches(authorization, process.env["RYAN_TOKEN"]?.trim() ?? "");
+
+router.get("/ops/deposits/due", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const today = todayInIndia();
+  const due = (await unrefundedDeposits()).filter((d) => refundDue(d, today));
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ due: due.map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
+});
+
+router.post("/ops/deposits/refund", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  const config = razorpayConfig();
+  const deposit = (await unrefundedDeposits()).find((d) => d.bookingId === bookingId);
+  if (!config || !deposit || !refundDue(deposit, todayInIndia())) {
+    res.status(409).json({ error: "Nothing to refund for that booking (not paid online, not due yet, or already refunded)." });
+    return;
+  }
+  const claim = await claimDepositRefund(bookingId);
+  if (!claim) {
+    res.status(409).json({ error: "That refund has already been started." });
+    return;
+  }
+  try {
+    const made = await createRazorpayRefund(config, claim.paymentId, {
+      amountPaise: claim.amountPaise,
+      receipt: `dep-${deposit.reference ?? bookingId}`,
+      note: `Security deposit refund ${deposit.reference ?? ""}`.trim(),
+      speed: "optimum",
+    });
+    await finishDepositRefund(bookingId, made.id, made.status);
+    logger.info({ bookingId, refundId: made.id, status: made.status }, "Deposit refunded");
+    res.json({ ok: true, reference: deposit.reference, amountPaise: claim.amountPaise, status: made.status });
+  } catch (error) {
+    await releaseDepositRefund(bookingId);
+    logger.error({ err: error, bookingId }, "Deposit refund failed");
+    res.status(502).json({ error: "Razorpay refused the refund. Nothing was sent; try again later or refund from the Razorpay dashboard." });
   }
 });
 
