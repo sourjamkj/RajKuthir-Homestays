@@ -18,7 +18,6 @@ export const securityDepositPayments = pgTable("security_deposit_payments", {
   id: uuid("id").primaryKey().defaultRandom(),
   depositId: uuid("deposit_id").notNull().references(() => bookingSecurityDeposits.id, { onDelete: "cascade" }),
   provider: text("provider").notNull().default("razorpay"),
-  legacyBookingId: uuid("legacy_booking_id").references(() => bookings.id, { onDelete: "set null" }),
   orderId: text("order_id"),
   paymentId: text("payment_id"),
   amountPaise: integer("amount_paise").notNull(),
