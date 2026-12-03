@@ -133,13 +133,13 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
           <h2 className="font-serif text-2xl text-primary">Guest inbox</h2>
           <p className="mt-1 text-[13px] text-muted-foreground">Guest chats with takeover, and the outbox: every message the site sends, scheduled or sent.</p>
         </div>
-        <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching}>
-          <RefreshCw size={14} className={conversations.isFetching || messages.isFetching ? 'animate-spin' : ''} />
+        <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching || outbox.isFetching}>
+          <RefreshCw size={14} className={conversations.isFetching || messages.isFetching || outbox.isFetching ? 'animate-spin' : ''} />
           Refresh
         </button>
       </div>
 
-      {notice && tab === 'chats' && (
+      {notice && (
         <p role="status" className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
@@ -148,7 +148,6 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
 
       <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
       <div className="border-b border-border bg-secondary/40 px-5 py-3 text-xs font-bold uppercase tracking-[.08em] text-primary">All conversations · incoming, outgoing & scheduled</div>
-      {(
       <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <aside className="min-h-0 min-w-0 overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -188,7 +187,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-          {!selected && <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Choose a conversation to view its messages.</div>}
+          {!selectedPhone && <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Choose a conversation to view its messages.</div>}
           {selectedPhone && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
@@ -257,8 +256,6 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             </>
           )}
         </div>
-      </div>
-      )}
       </div>
     </section>
   );
