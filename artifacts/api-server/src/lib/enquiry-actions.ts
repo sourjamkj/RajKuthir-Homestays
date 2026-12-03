@@ -90,13 +90,16 @@ export async function sendEnquiryQuote(
     return refuse(502, auto.error);
   }
 
-  // Recorded either way: the hold is measured from quoteSentAt. On the manual
-  // path DELETE /enquiries/:id/quote undoes it if it never went out.
-  const updated = await markQuoteSent(id, { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise }, sentAt);
+  // A successful Business API response means Meta accepted the message.
+  // A wa.me URL only opens a prefilled chat: it cannot prove the owner pressed
+  // Send. Keep the enquiry unquoted until the owner explicitly confirms.
+  const updated = auto
+    ? await markQuoteSent(id, { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise }, sentAt)
+    : enquiry;
 
   logger.info(
     { enquiryId: id, nights: quote.nights, guests: quote.guests, delivery: auto ? "api" : "manual_whatsapp" },
-    auto ? "Enquiry quote sent" : "Enquiry quote prepared for manual WhatsApp send",
+    auto ? "Enquiry quote accepted by WhatsApp API" : "Enquiry quote prepared for manual WhatsApp send",
   );
 
   return {
@@ -106,9 +109,34 @@ export async function sendEnquiryQuote(
       quote,
       preview: template.preview,
       delivery: (auto ? "api" : "manual_whatsapp") as "api" | "manual_whatsapp",
+      quoteState: auto ? "sent" : "prepared",
       whatsappUrl: auto ? null : `https://wa.me/${to}?text=${encodeURIComponent(template.preview)}`,
     },
   };
+}
+
+
+/**
+ * The owner explicitly confirms that a manually prepared WhatsApp quote was
+ * sent. Opening wa.me is not evidence of sending; this is the only manual
+ * path that starts the 24-hour quote hold.
+ */
+export async function confirmManualEnquiryQuote(id: string) {
+  const enquiry = await getEnquiry(id);
+  if (!enquiry) return refuse(404, "That enquiry no longer exists.");
+  if (enquiry.quoteSentAt) {
+    return { ok: true as const, body: { enquiry, quoteState: "sent", alreadyConfirmed: true } };
+  }
+  const quote = (await loadPricer())(enquiry, await termsOf(id));
+  if (!quote.ok) return refuse(422, quote.reason);
+  const updated = await markQuoteSent(
+    id,
+    { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise },
+    new Date(),
+  );
+  if (!updated) return refuse(404, "That enquiry no longer exists.");
+  logger.info({ enquiryId: id }, "Owner confirmed manual enquiry quote was sent");
+  return { ok: true as const, body: { enquiry: updated, quoteState: "sent", alreadyConfirmed: false } };
 }
 
 /**
