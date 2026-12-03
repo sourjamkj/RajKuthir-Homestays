@@ -11,6 +11,7 @@ import {
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
 import { bookUrlFor } from "./mcp-guest-rules.ts";
+import { approvedKnowledgeText } from "./whatsapp-knowledge";
 
 const flowResponseSchema = z
   .object({
@@ -233,6 +234,16 @@ export function buildGuestMcpServer(): McpServer {
       const { newlyCreated: _newlyCreated, ...publicResult } = result;
       return json(publicResult);
     },
+  );
+
+  server.registerTool(
+    "get_business_knowledge",
+    {
+      title: "Retrieve approved Raj Kuthir policies",
+      description: "Retrieve current owner-approved business policies before answering questions about pets, occupancy, check-in/check-out, food, amenities or house rules. This shared knowledge applies across guest conversations. Only approved facts are returned; if a policy is absent, hand off rather than guessing.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => json({ approvedFacts: await approvedKnowledgeText() }),
   );
 
   return server;
