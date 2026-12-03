@@ -30,9 +30,9 @@ export function packDue(b: PackBooking, verified: boolean, now: Date): boolean {
 const day = (iso: string) =>
   new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
 
-/** Keep the existing five template slots; the last two are deliberately blank. */
+/** Match the management WhatsApp template: guest name, check-in, check-out. */
 export function packTemplateParams(b: PackBooking): string[] {
-  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut), "—", "—"];
+  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut)];
 }
 
 export function packFilename(b: PackBooking): string {
