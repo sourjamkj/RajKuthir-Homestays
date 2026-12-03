@@ -210,7 +210,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {selected ? (selected.replyWindowOpen ? '24-hour reply window open' : '24-hour reply window closed') : 'No incoming messages yet'}
                     {' · '}
-                    {selected ? (selected.state === 'human' ? 'AI replies paused' : 'AI may respond') : 'Scheduled messages only'}{selected?.bookingReference ? ' · Booking ' + selected.bookingReference : ''}
+                    {selected ? (selected.state === 'human' ? 'AI replies paused' : 'AI may respond') : 'Scheduled messages only'}
                   </p>
                 </div>
                 <button
