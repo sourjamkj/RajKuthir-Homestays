@@ -21,6 +21,7 @@
  */
 
 import { pool } from "@workspace/db";
+import { toWhatsappNumber } from "./whatsapp-client";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -345,6 +346,17 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
      LIMIT $1`,
     [safeLimit],
   );
+  // Backfill the display projection for conversations that pre-date booking assignment.
+  // Match using the same E.164 normalization used by WhatsApp sends; do not create a second thread.
+  const linked = await pool.query<{ phone: string; converted_booking_id: string }>(
+    "SELECT phone, converted_booking_id FROM enquiries WHERE converted_booking_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1000",
+  );
+  const bookingByPhone = new Map<string, string>();
+  for (const item of linked.rows) {
+    const phone = toWhatsappNumber(item.phone);
+    if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item.converted_booking_id);
+  }
+
   return rows.map((row) => ({
     phone: row.phone,
     state: row.state === "human" ? "human" : "bot",
@@ -353,7 +365,7 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     lastMessageDirection: row.last_message_direction,
     lastMessageText: row.last_message_text,
     lastMessageType: row.last_message_type,
-    assignedBookingId: row.assigned_booking_id,
+    assignedBookingId: row.assigned_booking_id ?? bookingByPhone.get(row.phone) ?? null,
     bookingReference: row.booking_reference,
     bookingStatus: row.booking_status,
     bookingCheckIn: row.booking_check_in,
