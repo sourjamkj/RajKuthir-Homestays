@@ -24,7 +24,6 @@ export const ALLOWED_DOCUMENT_MIME_TYPES = [
   "application/pdf",
   "image/jpeg",
   "image/png",
-  "image/webp",
 ] as const;
 
 export type AllowedDocumentMime = (typeof ALLOWED_DOCUMENT_MIME_TYPES)[number];
@@ -33,7 +32,6 @@ const EXTENSION: Record<AllowedDocumentMime, string> = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
   "image/png": "png",
-  "image/webp": "webp",
 };
 
 export function normaliseDocumentMime(value: unknown): AllowedDocumentMime | null {
@@ -56,8 +54,6 @@ export function bytesMatchMime(bytes: Uint8Array, mime: AllowedDocumentMime): bo
       return starts(0xff, 0xd8, 0xff);
     case "image/png":
       return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    case "image/webp":
-      return starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
     case "application/pdf": {
       // The PDF spec lets "%PDF-" appear anywhere in the first 1024 bytes.
       const head = Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
