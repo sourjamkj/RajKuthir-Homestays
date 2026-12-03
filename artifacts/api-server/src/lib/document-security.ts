@@ -47,14 +47,14 @@ export function normaliseDocumentMime(value: unknown): AllowedDocumentMime | nul
  * type is the uploader's word; the first few bytes are not. A file that
  * claims to be a PNG and starts with `<html>` is refused.
  */
-export function bytesMatchMime(bytes: Uint8Array, mime: AllowedDocumentMime): boolean {
+export function bytesMatchMime(bytes: Uint8Array, mime: AllowedDocumentMime | "image/webp"): boolean {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
   switch (mime) {
     case "image/jpeg":
       return starts(0xff, 0xd8, 0xff);
     case "image/png":
       return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    case "application/pdf": {
+    // Used by payment screenshots only. WebP remains disallowed for guest IDs\n    // because pdf-lib cannot embed it in the management PDF.\n    case "image/webp":\n      return starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;\n    case "application/pdf": {
       // The PDF spec lets "%PDF-" appear anywhere in the first 1024 bytes.
       const head = Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
       return head.includes("%PDF-");
