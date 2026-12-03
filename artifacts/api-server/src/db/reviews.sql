@@ -8,7 +8,8 @@
 -- 3. booking_issues: "issue during stay" flags. A new table, so no existing
 --    query on bookings can be affected by it.
 --
--- Additive only: nothing is altered or dropped. Applied at boot by
+-- Additive and non-destructive: only guarded enum/column additions and
+-- CREATE IF NOT EXISTS statements; no data is dropped or rewritten. Applied at boot by
 -- reviews-migrate.ts; review-migrate.test.ts keeps the two copies identical.
 
 DO $$
