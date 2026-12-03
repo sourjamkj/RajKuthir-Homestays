@@ -79,7 +79,7 @@ export async function checkDocumentUpload(doc: {
   documentType?: string | null;
   mimeType?: unknown;
   dataBase64?: unknown;
-}): DocumentUploadCheck {
+}): Promise<DocumentUploadCheck> {
   if (!doc.documentType?.trim() || typeof doc.dataBase64 !== "string" || !doc.dataBase64) {
     return { ok: false, reason: "invalid_document" };
   }
