@@ -303,6 +303,11 @@ export type WaInboxConversation = {
   lastMessageDirection: string | null;
   lastMessageText: string | null;
   lastMessageType: string | null;
+  assignedBookingId: string | null;
+  bookingReference: string | null;
+  bookingStatus: string | null;
+  bookingCheckIn: string | null;
+  bookingCheckOut: string | null;
 };
 
 export async function listWaConversations(limit = 100): Promise<WaInboxConversation[]> {
@@ -316,11 +321,19 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     last_message_direction: string | null;
     last_message_text: string | null;
     last_message_type: string | null;
+    assigned_booking_id: string | null;
+    booking_reference: string | null;
+    booking_status: string | null;
+    booking_check_in: string | null;
+    booking_check_out: string | null;
   }>(
-    `SELECT c.phone, c.state, c.last_inbound_at,
+    `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id,
+            b.reference AS booking_reference, b.status AS booking_status,
+            b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
             m.body_text AS last_message_text, m.msg_type AS last_message_type
      FROM wa_conversations c
+     LEFT JOIN bookings b ON b.id = c.assigned_booking_id
      LEFT JOIN LATERAL (
        SELECT created_at, direction, body_text, msg_type
        FROM wa_inbound_messages
@@ -340,6 +353,11 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     lastMessageDirection: row.last_message_direction,
     lastMessageText: row.last_message_text,
     lastMessageType: row.last_message_type,
+    assignedBookingId: row.assigned_booking_id,
+    bookingReference: row.booking_reference,
+    bookingStatus: row.booking_status,
+    bookingCheckIn: row.booking_check_in,
+    bookingCheckOut: row.booking_check_out,
   }));
 }
 
