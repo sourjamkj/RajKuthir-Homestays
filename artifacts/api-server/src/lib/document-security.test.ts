@@ -97,7 +97,7 @@ test("upload · malformed PDFs are rejected as corrupt", async () => {
 
 test("upload · PDF parser is never told to ignore encryption", () => {
   const security = strip(read("./document-security.ts"));
-  assert.match(security, /PDFDocument\\.load\\(bytes\\)/);
+  assert.match(security, /PDFDocument\.load\(bytes\)/);
   assert.doesNotMatch(security, /ignoreEncryption\\s*:\\s*true/);
 });
 
