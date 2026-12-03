@@ -343,7 +343,7 @@ router.post("/admin/guest-stays/:bookingId/management-pack/send", requireAdmin, 
   }
 
   await ensureAlertsTable();
-  const key = [bookingId, "id_pack", to] as const;
+  const key = [bookingId, "id_pack", to];
   const existing = (await pool.query<{ status: string; attempts: number }>(
     "select status, attempts from caretaker_alerts where booking_id = $1 and kind = $2 and recipient = $3",
     key,
