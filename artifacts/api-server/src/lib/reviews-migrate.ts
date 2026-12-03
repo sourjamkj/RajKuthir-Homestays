@@ -68,6 +68,10 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
+-- The table above may predate these two columns; add them before the indexes use them.
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text;
+
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
 
@@ -121,9 +125,6 @@ export function ensureReviewTables(): Promise<boolean> {
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'verification_reminder'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'owner_new_booking'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'enquiry_quote'"))
-      .then(() => pool.query("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid"))
-      .then(() => pool.query("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text"))
-      .then(() => pool.query("CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx ON whatsapp_messages (enquiry_id)"))
       .then(() => {
         logger.info("Review tables are in place");
         return true;

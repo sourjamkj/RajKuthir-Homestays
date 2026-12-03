@@ -17,7 +17,10 @@ test("reviews migration: the boot copy matches src/db/reviews.sql", () => {
 
 test("reviews migration: additive only", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
-  assert.doesNotMatch(sql, /\b(DROP|ALTER|DELETE|TRUNCATE|UPDATE)\b/i);
+  assert.doesNotMatch(sql, /\b(DROP|DELETE|TRUNCATE|UPDATE)\b/i);
+  for (const statement of sql.match(/ALTER [^\n]*/g) ?? []) {
+    assert.match(statement, /^ALTER TABLE \S+ ADD COLUMN IF NOT EXISTS /, statement);
+  }
   for (const statement of sql.match(/CREATE (UNIQUE )?(TABLE|INDEX)[^\n]*/g) ?? []) {
     assert.match(statement, /IF NOT EXISTS/, statement);
   }

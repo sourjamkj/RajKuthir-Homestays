@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
+-- The table above may predate these two columns; add them before the indexes use them.
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text;
+
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
 
