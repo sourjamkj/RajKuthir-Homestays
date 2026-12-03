@@ -15,6 +15,7 @@ export type PackBooking = {
   checkIn: string;
   checkOut: string;
   guestName: string | null;
+  guestPhone?: string | null;
   guests: number | null;
   reference: string | null;
 };
