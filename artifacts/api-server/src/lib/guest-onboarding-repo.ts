@@ -348,7 +348,7 @@ export async function submitGuestOnboarding(input: {
   // See document-security.ts.
   const checked: Array<{ doc: GuestDocumentInput; bytes: Buffer; mimeType: AllowedDocumentMime }> = [];
   for (const doc of input.documents) {
-    const check = checkDocumentUpload(doc);
+    const check = await checkDocumentUpload(doc);
     if (!check.ok) return { ok: false as const, reason: check.reason as string };
     checked.push({ doc, bytes: check.bytes, mimeType: check.mimeType });
   }

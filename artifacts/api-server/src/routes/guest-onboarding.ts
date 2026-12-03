@@ -182,7 +182,11 @@ router.post("/guest/onboarding/submit", async (req, res) => {
 
   if (!result.ok) {
     const status = result.reason === "invalid_link" ? 404 : 400;
-    res.status(status).json({ error: result.reason.replaceAll("_", " ") });
+    const uploadErrors: Record<string, string> = {
+      corrupt_document: "One of the ID files is damaged or unreadable. The entire submission was rejected. Please upload a fresh, clear scan or photo.",
+      password_protected_document: "Password-protected PDFs are not accepted. Please remove the password and upload the ID again, or upload clear photos instead.",
+    };
+    res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
   }
   res.json({ saved: true, status: "verified" });

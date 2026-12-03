@@ -68,18 +68,18 @@ export function bytesMatchMime(bytes: Uint8Array, mime: AllowedDocumentMime): bo
 
 export type DocumentUploadCheck =
   | { ok: true; mimeType: AllowedDocumentMime; bytes: Buffer }
-  | { ok: false; reason: "invalid_document" | "unsupported_document_type" | "document_too_large" };
+  | { ok: false; reason: "invalid_document" | "unsupported_document_type" | "document_too_large" | "corrupt_document" | "password_protected_document" };
 
 /**
  * The one gate every uploaded document passes through. MIME type is
  * mandatory: missing, empty or unlisted is refused, and so are bytes that do
  * not match the type they claim.
  */
-export function checkDocumentUpload(doc: {
+export async function checkDocumentUpload(doc: {
   documentType?: string | null;
   mimeType?: unknown;
   dataBase64?: unknown;
-}): DocumentUploadCheck {
+}): Promise<DocumentUploadCheck> {
   if (!doc.documentType?.trim() || typeof doc.dataBase64 !== "string" || !doc.dataBase64) {
     return { ok: false, reason: "invalid_document" };
   }
@@ -94,6 +94,26 @@ export function checkDocumentUpload(doc: {
   if (!bytes.length) return { ok: false, reason: "invalid_document" };
   if (bytes.length > MAX_DOCUMENT_BYTES) return { ok: false, reason: "document_too_large" };
   if (!bytesMatchMime(bytes, mimeType)) return { ok: false, reason: "unsupported_document_type" };
+
+  // A PDF must be parseable without bypassing encryption. Never use
+  // ignoreEncryption here: a password-protected ID is not acceptable input.
+  if (mimeType === "application/pdf") {
+    try {
+      const { PDFDocument } = await import("pdf-lib");
+      const pdf = await PDFDocument.load(bytes);
+      // An ID PDF must contain at least one readable page. pdf-lib can
+      // permissively load a header-only/empty pseudo-PDF as a zero-page file.
+      if (pdf.getPageCount() < 1) {
+        return { ok: false, reason: "corrupt_document" };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/encrypted|password/i.test(message)) {
+        return { ok: false, reason: "password_protected_document" };
+      }
+      return { ok: false, reason: "corrupt_document" };
+    }
+  }
 
   return { ok: true, mimeType, bytes };
 }
