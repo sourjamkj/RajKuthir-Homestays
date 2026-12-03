@@ -271,7 +271,7 @@ test("management · the endpoint returns the DTO alongside the access link", () 
     /const management = await buildManagementDto\(bookingId\);/,
     "the management-access route does not build the whitelisted DTO",
   );
-  assert.match(ONBOARDING_ROUTES_TS, /management,\s*\}\);/);
+  assert.match(ONBOARDING_ROUTES_TS, /management,\s*\/\/ Never fall back[\s\S]*managementWhatsapp: toE164\(process\.env\["MANAGEMENT_WHATSAPP"\]\),\s*\}\);/);
 });
 
 // ============================================== THE GUEST MESSAGE (OPPOSITE)

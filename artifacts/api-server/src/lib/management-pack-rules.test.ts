@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules.ts";
+import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules.ts";
 
-const b: PackBooking = { status: "confirmed", checkIn: "2026-12-17", checkOut: "2026-12-19", guestName: "Rajarshi Ghosh", guests: 5, reference: "RK-17DEC-RSMAH" };
+const b: PackBooking = { status: "confirmed", checkIn: "2026-12-17", checkOut: "2026-12-19", guestName: "Rajarshi Ghosh", guestPhone: "+919876543210" };
 const ist = (s: string) => new Date(`${s}+05:30`);
 
 test("management pack · due from noon the day before check-in until check-out, only when verified", () => {
@@ -14,14 +14,24 @@ test("management pack · due from noon the day before check-in until check-out, 
   assert.equal(packDue({ ...b, status: "cancelled" }, true, ist("2026-12-16T13:00:00")), false);
 });
 
-test("management pack · template carries no money, filename is safe", () => {
-  assert.deepEqual(packTemplateParams(b), ["Rajarshi Ghosh", "17 Dec 2026", "19 Dec 2026", "5", "RK-17DEC-RSMAH"]);
-  assert.deepEqual(packTemplateParams({ ...b, guestName: null, guests: null, reference: null }).slice(0, 1), ["Guest"]);
-  assert.equal(packFilename(b), "guest-ids-RK-17DEC-RSMAH.pdf");
+test("management pack · template excludes guest count, booking reference, and money", () => {
+  assert.deepEqual(packTemplateParams(b), ["Rajarshi Ghosh", "17 Dec 2026", "19 Dec 2026", "—", "—"]);
+  assert.deepEqual(packTemplateParams({ ...b, guestName: null }).slice(0, 1), ["Guest"]);
+  assert.equal(packFilename(b), "guest-ids-2026-12-17.pdf");
 });
 
-test("management pack · the sender never reads a money column", async () => {
+test("management pack · never builds a partial pack", () => {
+  assert.equal(packDocumentsReady(["verified"]), true);
+  assert.equal(packDocumentsReady(["verified", "verified"]), true);
+  assert.equal(packDocumentsReady([]), false);
+  assert.equal(packDocumentsReady(["verified", "rejected"]), false);
+  assert.equal(packDocumentsReady(["verified", "pending"]), false);
+});
+
+test("management pack · the sender never reads a money column or bypasses PDF encryption", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("./management-pack.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /Paise|gross|received|commission|amount|price/i);
+  assert.doesNotMatch(source, /ignoreEncryption/);
+  assert.match(source, /PDFDocument\.load\(bytes\)/);
 });

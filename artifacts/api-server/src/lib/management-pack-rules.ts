@@ -7,7 +7,7 @@ import { addDays, istMoment } from "./review-rules.ts";
  *  - goes 24 hours before check-in (12 noon the day before), once the IDs are
  *    verified; verified later, it goes as soon as they are
  *  - never after check-out time, never for a cancelled booking
- *  - carries no money: guest name, dates, head count and booking reference only
+ *  - carries only guest name and stay dates; no head count, booking reference, or money
  */
 
 export type PackBooking = {
@@ -15,9 +15,12 @@ export type PackBooking = {
   checkIn: string;
   checkOut: string;
   guestName: string | null;
-  guests: number | null;
-  reference: string | null;
+  guestPhone?: string | null;
 };
+
+export function packDocumentsReady(statuses: readonly string[]): boolean {
+  return statuses.length > 0 && statuses.every((status) => status === "verified");
+}
 
 export function packDue(b: PackBooking, verified: boolean, now: Date): boolean {
   if (b.status !== "confirmed" || !verified) return false;
@@ -27,11 +30,11 @@ export function packDue(b: PackBooking, verified: boolean, now: Date): boolean {
 const day = (iso: string) =>
   new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
 
-/** {{1}} guest, {{2}} check-in, {{3}} check-out, {{4}} guests, {{5}} booking reference. */
+/** Keep the existing five template slots; the last two are deliberately blank. */
 export function packTemplateParams(b: PackBooking): string[] {
-  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut), String(b.guests ?? "—"), b.reference ?? "—"];
+  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut), "—", "—"];
 }
 
 export function packFilename(b: PackBooking): string {
-  return `guest-ids-${b.reference ?? b.checkIn}.pdf`.replace(/[^\w.-]/g, "-");
+  return `guest-ids-${b.checkIn}.pdf`;
 }

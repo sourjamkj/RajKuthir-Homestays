@@ -20,7 +20,7 @@ export const UPLOAD_INSTRUCTIONS = [
   'A clear, well-lit photo or scan with all four corners visible, no blur or glare',
   'The name must match the guest, and the ID must not be expired',
   'Foreign nationals: the passport photo page and the Indian visa',
-  'A camera photo, or a PDF under 4 MB. Photos are made smaller automatically',
+  'A JPG or PNG camera photo, or a PDF under 4 MB. WebP images are not accepted; convert them to JPG or PNG first. Photos are made smaller automatically',
   'Fill one card per guest on the upload page, with the name as it is on the ID',
 ];
 

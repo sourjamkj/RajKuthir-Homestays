@@ -10,6 +10,7 @@ import {
   authoriseManagementDocument,
   checkDocumentUpload,
   documentDownloadHeaders,
+  normaliseDocumentMime,
 } from "./document-security.ts";
 
 /**
@@ -45,6 +46,10 @@ test("upload · a missing MIME type is rejected", async () => {
   const result = await checkDocumentUpload({ documentType: "Aadhaar", dataBase64: b64(PNG) });
   assert.deepEqual(result, { ok: false, reason: "unsupported_document_type" });
   assert.deepEqual(await checkDocumentUpload(upload(null)), { ok: false, reason: "unsupported_document_type" });
+});
+
+test("upload · WebP is rejected because it cannot be included in the management PDF", () => {
+  assert.equal(normaliseDocumentMime("image/webp"), null);
 });
 
 test("upload · an empty MIME type is rejected", async () => {

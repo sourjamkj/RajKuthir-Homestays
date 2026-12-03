@@ -17,6 +17,7 @@ import {
   verifyGuestDocuments,
 } from "../lib/guest-onboarding-repo";
 import { documentDownloadHeaders } from "../lib/document-security";
+import { buildAdminIdPack } from "../lib/management-pack";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
@@ -24,6 +25,7 @@ import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_ADULT_PAISE } from "../lib/party";
+import { toE164 } from "../lib/caretaker-rules";
 
 const router: IRouter = Router();
 const MAX_TEXT = 500;
@@ -185,6 +187,7 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     const uploadErrors: Record<string, string> = {
       corrupt_document: "One of the ID files is damaged or unreadable. The entire submission was rejected. Please upload a fresh, clear scan or photo.",
       password_protected_document: "Password-protected PDFs are not accepted. Please remove the password and upload the ID again, or upload clear photos instead.",
+      unsupported_document_type: "Please upload an ID as PDF, JPG, or PNG. WebP and other file types cannot be included in the management PDF.",
     };
     res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
@@ -220,6 +223,8 @@ router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, asy
     url: `${base}/management-documents#${encodeURIComponent(result.token)}`,
     expiresAt: result.expiresAt,
     management,
+    // Never fall back to the host's own number for a management handoff.
+    managementWhatsapp: toE164(process.env["MANAGEMENT_WHATSAPP"]),
   });
 });
 
@@ -293,6 +298,32 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
   // Fixed octet-stream + attachment: the uploader's MIME claim is never echoed.
   res.set(documentDownloadHeaders(document));
   res.send(document.fileData);
+});
+
+/**
+ * Download the complete, verified ID pack for the owner to attach to the
+ * management WhatsApp handoff. The builder fails closed if any live file is
+ * missing, unreadable, unsupported, encrypted, or not verified.
+ */
+router.get("/admin/guest-stays/:bookingId/management-pack.pdf", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  if (!bookingId) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+
+  const result = await buildAdminIdPack(bookingId);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Length", String(result.pdf.byteLength));
+  res.send(Buffer.from(result.pdf));
 });
 
 /**
