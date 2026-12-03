@@ -19,7 +19,7 @@ test("reviews migration: additive only", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
   assert.doesNotMatch(sql, /\b(DROP|DELETE|TRUNCATE|UPDATE)\b/i);
   assert.doesNotMatch(sql, /\bALTER\s+(?!TABLE\s+whatsapp_messages\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS)/i);
-  for (const statement of sql.match(/CREATE (UNIQUE )?(TABLE|INDEX)[^\n]*/g) ?? []) {
+  for (const statement of sql.match(/CREATE (?:UNIQUE )?(?:TABLE|INDEX)\b[\s\S]*?;/g) ?? []) {
     assert.match(statement, /IF NOT EXISTS/, statement);
   }
 });
