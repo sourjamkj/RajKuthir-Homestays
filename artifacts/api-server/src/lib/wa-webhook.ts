@@ -21,6 +21,7 @@
  */
 
 import { pool } from "@workspace/db";
+import { toWhatsappNumber } from "./whatsapp-client";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -303,6 +304,11 @@ export type WaInboxConversation = {
   lastMessageDirection: string | null;
   lastMessageText: string | null;
   lastMessageType: string | null;
+  assignedBookingId: string | null;
+  bookingReference: string | null;
+  bookingStatus: string | null;
+  bookingCheckIn: string | null;
+  bookingCheckOut: string | null;
 };
 
 export async function listWaConversations(limit = 100): Promise<WaInboxConversation[]> {
@@ -316,11 +322,19 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     last_message_direction: string | null;
     last_message_text: string | null;
     last_message_type: string | null;
+    assigned_booking_id: string | null;
+    booking_reference: string | null;
+    booking_status: string | null;
+    booking_check_in: string | null;
+    booking_check_out: string | null;
   }>(
-    `SELECT c.phone, c.state, c.last_inbound_at,
+    `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id,
+            b.reference AS booking_reference, b.status AS booking_status,
+            b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
             m.body_text AS last_message_text, m.msg_type AS last_message_type
      FROM wa_conversations c
+     LEFT JOIN bookings b ON b.id = c.assigned_booking_id
      LEFT JOIN LATERAL (
        SELECT created_at, direction, body_text, msg_type
        FROM wa_inbound_messages
@@ -332,7 +346,20 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
      LIMIT $1`,
     [safeLimit],
   );
-  return rows.map((row) => ({
+  // Backfill the display projection for conversations that pre-date booking assignment.
+  // Match using the same E.164 normalization used by WhatsApp sends; do not create a second thread.
+  const linked = await pool.query<{ phone: string; booking_id: string; reference: string | null; status: string; check_in: string; check_out: string }>(
+    "SELECT e.phone, b.id AS booking_id, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.updated_at DESC LIMIT 1000",
+  );
+  const bookingByPhone = new Map<string, (typeof linked.rows)[number]>();
+  for (const item of linked.rows) {
+    const phone = toWhatsappNumber(item.phone);
+    if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
+  }
+
+  return rows.map((row) => {
+    const historicalBooking = bookingByPhone.get(row.phone);
+    return {
     phone: row.phone,
     state: row.state === "human" ? "human" : "bot",
     lastInboundAt: row.last_inbound_at,
@@ -340,7 +367,13 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     lastMessageDirection: row.last_message_direction,
     lastMessageText: row.last_message_text,
     lastMessageType: row.last_message_type,
-  }));
+    assignedBookingId: row.assigned_booking_id ?? historicalBooking?.booking_id ?? null,
+    bookingReference: row.booking_reference ?? historicalBooking?.reference ?? null,
+    bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
+    bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
+    bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
+  };
+  });
 }
 
 export type WaInboxMessage = {

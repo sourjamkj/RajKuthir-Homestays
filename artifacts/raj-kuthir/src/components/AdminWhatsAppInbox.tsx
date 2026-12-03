@@ -15,6 +15,11 @@ type Conversation = {
   lastMessageText: string | null;
   lastMessageType: string | null;
   replyWindowOpen: boolean;
+  assignedBookingId: string | null;
+  bookingReference: string | null;
+  bookingStatus: string | null;
+  bookingCheckIn: string | null;
+  bookingCheckOut: string | null;
 };
 
 type InboxMessage = {
@@ -199,6 +204,9 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
                 <div>
                   <p className="font-semibold text-primary">{selectedPhone}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {selected?.bookingReference ? `Booking ${selected.bookingReference} · ${selected.bookingStatus ?? 'linked'} · ${selected.bookingCheckIn ?? ''} → ${selected.bookingCheckOut ?? ''}` : ''}
+                  </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {selected ? (selected.replyWindowOpen ? '24-hour reply window open' : '24-hour reply window closed') : 'No incoming messages yet'}
                     {' · '}
