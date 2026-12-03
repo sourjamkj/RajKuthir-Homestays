@@ -5,6 +5,7 @@ import type { OutboxMessage, WhatsappMode } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
 import { AdminWhatsAppOutbox, OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
+import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
 
 type Conversation = {
   phone: string;
@@ -60,7 +61,7 @@ function preview(row: Conversation): string {
 
 export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient();
-  const [view, setView] = useState<'conversations' | 'scheduled'>('conversations');
+  const [view, setView] = useState<'conversations' | 'scheduled' | 'knowledge'>('conversations');
   const [selectedPhone, setSelectedPhone] = useState('');
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
@@ -157,9 +158,10 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         <div className="flex gap-2" role="tablist" aria-label="WhatsApp message views">
           <button type="button" role="tab" aria-selected={view === 'conversations'} onClick={() => setView('conversations')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'conversations' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Conversations</button>
           <button type="button" role="tab" aria-selected={view === 'scheduled'} onClick={() => setView('scheduled')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'scheduled' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Scheduled & Outbox</button>
+          <button type="button" role="tab" aria-selected={view === 'knowledge'} onClick={() => setView('knowledge')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'knowledge' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Knowledge Centre</button>
         </div>
       </div>
-      {view === 'scheduled' ? <AdminWhatsAppOutbox enabled={enabled} /> : <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
+      {view === 'scheduled' ? <AdminWhatsAppOutbox enabled={enabled} /> : view === 'knowledge' ? <div className="p-5"><AdminWhatsAppKnowledge enabled={enabled} /></div> : <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <aside className="min-h-0 min-w-0 overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {phones.length}</p>
