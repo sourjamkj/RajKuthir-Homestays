@@ -169,6 +169,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
         checkIn: bookings.checkIn,
         checkOut: bookings.checkOut,
         guestName: bookings.guestName,
+        guestPhone: bookings.guestPhone,
         onboarding: guestOnboarding.status,
       })
       .from(bookings)
