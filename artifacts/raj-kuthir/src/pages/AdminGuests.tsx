@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, parseISO } from 'date-fns';
 import {
   BellOff,
+  Download,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -41,17 +42,7 @@ const ENQUIRIES_KEY = ['/api/enquiries'];
 const CONTACTS_KEY = ['/api/contacts'];
 const GUEST_STAYS_KEY = ['/api/admin/guest-stays'];
 
-/**
- * Where the management handoff message is addressed.
- *
- * This was the literal '916290399165' marked "temporary, replace before
- * production" — which is the host's own number from CONFIG, typed a second
- * time. Reading it from site.ts means changing the number in one place
- * changes it everywhere, and nothing here is labelled a test any more.
- */
-const MANAGEMENT_WHATSAPP = CONFIG.hostPhone.replace(/\D/g, '');
-
-/**
+ /**
  * The house's published hours. The same two figures are in the house rules
  * page, in the LodgingBusiness structured data, and in
  * guest-onboarding-repo.ts, which anchors the 48-hour verification deadline to
@@ -397,6 +388,7 @@ export default function AdminGuests() {
    * opened after an await is treated as a pop-up and blocked.
    */
   const [attachHint, setAttachHint] = useState<string | null>(null);
+  const [downloadingPack, setDownloadingPack] = useState<string | null>(null);
 
   const openCheckinWhatsApp = async (stay: GuestStay) => {
     if (!stay.guestPhone) return;
@@ -447,6 +439,7 @@ export default function AdminGuests() {
         url: string;
         expiresAt: string;
         management: ManagementGuestVerification;
+        managementWhatsapp: string | null;
       }>(
         `/api/admin/guest-stays/${stay.bookingId}/management-access`,
         { method: 'POST', body: JSON.stringify({}) },
@@ -460,8 +453,9 @@ export default function AdminGuests() {
 
   const openManagementWhatsApp = async (stay: GuestStay) => {
     const result = await prepareManagement.mutateAsync(stay);
+    if (!result.managementWhatsapp) throw new Error('Management WhatsApp is not configured. Set MANAGEMENT_WHATSAPP before using this handoff.');
     const message = buildManagementMessage(result.management, result.url);
-    window.open(`https://wa.me/${MANAGEMENT_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+    window.open(`https://wa.me/${result.managementWhatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
   };
 
   const openManagementEmail = async (stay: GuestStay) => {
@@ -472,10 +466,38 @@ export default function AdminGuests() {
     window.location.href = `mailto:?subject=${encodeURIComponent(managementSubject(result.management))}&body=${encodeURIComponent(message)}`;
   };
 
+  const downloadManagementPack = async (stay: GuestStay) => {
+    setDownloadingPack(stay.bookingId);
+    try {
+      const response = await fetch(`/api/admin/guest-stays/${stay.bookingId}/management-pack.pdf`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error ?? 'Could not create the complete guest ID PDF.');
+      }
+      const disposition = response.headers.get('Content-Disposition') ?? '';
+      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'guest-ids.pdf';
+      const blobUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } finally {
+      setDownloadingPack(null);
+    }
+  };
+
   const openManagementBoth = async (stay: GuestStay) => {
     const result = await prepareManagement.mutateAsync(stay);
+    if (!result.managementWhatsapp) throw new Error('Management WhatsApp is not configured. Set MANAGEMENT_WHATSAPP before using this handoff.');
     const message = buildManagementMessage(result.management, result.url);
-    window.open(`https://wa.me/${MANAGEMENT_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+    window.open(`https://wa.me/${result.managementWhatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
     window.location.href = `mailto:?subject=${encodeURIComponent(managementSubject(result.management))}&body=${encodeURIComponent(message)}`;
   };
 
@@ -1327,6 +1349,11 @@ export default function AdminGuests() {
                           ) : (
                             <button type="button" onClick={() => createOnboarding.mutate(stay)} disabled={createOnboarding.isPending || !stay.guestPhone} title="Sends the document verification link" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
                               {createOnboarding.isPending ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />} Verification WhatsApp
+                            </button>
+                          )}
+                          {stay.documents.verified > 0 && stay.documents.verified === filed && (
+                            <button type="button" onClick={() => downloadManagementPack(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not create the guest ID PDF.'))} disabled={downloadingPack === stay.bookingId} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-download-management-pack-${stay.bookingId}`}>
+                              {downloadingPack === stay.bookingId ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Download ID PDF
                             </button>
                           )}
                           <button type="button" onClick={() => openManagementWhatsApp(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not prepare management WhatsApp.'))} disabled={prepareManagement.isPending} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-whatsapp-management-${stay.bookingId}`}>
