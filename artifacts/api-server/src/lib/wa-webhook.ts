@@ -348,16 +348,18 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
   );
   // Backfill the display projection for conversations that pre-date booking assignment.
   // Match using the same E.164 normalization used by WhatsApp sends; do not create a second thread.
-  const linked = await pool.query<{ phone: string; converted_booking_id: string }>(
-    "SELECT phone, converted_booking_id FROM enquiries WHERE converted_booking_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1000",
+  const linked = await pool.query<{ phone: string; booking_id: string; reference: string | null; status: string; check_in: string; check_out: string }>(
+    "SELECT e.phone, b.id AS booking_id, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.updated_at DESC LIMIT 1000",
   );
-  const bookingByPhone = new Map<string, string>();
+  const bookingByPhone = new Map<string, (typeof linked.rows)[number]>();
   for (const item of linked.rows) {
     const phone = toWhatsappNumber(item.phone);
-    if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item.converted_booking_id);
+    if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
   }
 
-  return rows.map((row) => ({
+  return rows.map((row) => {
+    const historicalBooking = bookingByPhone.get(row.phone);
+    return {
     phone: row.phone,
     state: row.state === "human" ? "human" : "bot",
     lastInboundAt: row.last_inbound_at,
@@ -365,12 +367,13 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     lastMessageDirection: row.last_message_direction,
     lastMessageText: row.last_message_text,
     lastMessageType: row.last_message_type,
-    assignedBookingId: row.assigned_booking_id ?? bookingByPhone.get(row.phone) ?? null,
-    bookingReference: row.booking_reference,
-    bookingStatus: row.booking_status,
-    bookingCheckIn: row.booking_check_in,
-    bookingCheckOut: row.booking_check_out,
-  }));
+    assignedBookingId: row.assigned_booking_id ?? historicalBooking?.booking_id ?? null,
+    bookingReference: row.booking_reference ?? historicalBooking?.reference ?? null,
+    bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
+    bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
+    bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
+  };
+  });
 }
 
 export type WaInboxMessage = {
