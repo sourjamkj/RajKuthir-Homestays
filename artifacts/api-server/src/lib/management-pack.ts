@@ -44,8 +44,15 @@ const safe = (text: string) => text.replace(/[^\x20-\x7e\u00a0-\u00ff\u2013\u202
 
 /** Cover page (who, when, which IDs) and every verified ID: images one per page, PDFs page by page. */
 export async function buildIdPack(bookingId: string, b: PackBooking): Promise<{ pdf: Uint8Array; included: number } | null> {
-  const listed = (await listAdminDocuments(bookingId)).filter((d) => d.status === "verified");
+  const listed = await listAdminDocuments(bookingId);
   if (!listed.length) return null;
+
+  // Never send a partial identity pack. If even one live document is pending,
+  // rejected, or otherwise not verified, stop before producing any PDF.
+  const incomplete = listed.filter((document) => document.status !== "verified");
+  if (incomplete.length) {
+    throw new Error(`Cannot build the management PDF: ${incomplete.length} ID document(s) are not verified.`);
+  }
 
   const pack = await PDFDocument.create();
   const font = await pack.embedFont(StandardFonts.Helvetica);
@@ -59,13 +66,28 @@ export async function buildIdPack(bookingId: string, b: PackBooking): Promise<{ 
     const label = listedDoc.guest
       ? `${listedDoc.guest.name ?? `Guest ${listedDoc.guest.slot}`} · ${listedDoc.guest.idType ?? listedDoc.documentType}${listedDoc.guest.side ? ` (${listedDoc.guest.side})` : ""}`
       : listedDoc.documentType;
-    const bytes = doc?.fileData ? new Uint8Array(doc.fileData) : null;
+    if (!doc?.fileData?.length) {
+      throw new Error(`Cannot build the management PDF: an uploaded ID file is missing (${label}).`);
+    }
+
+    const bytes = new Uint8Array(doc.fileData);
     try {
-      if (bytes && bytesMatchMime(bytes, "application/pdf")) {
-        const source = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      if (listedDoc.mimeType === "application/pdf" && bytesMatchMime(bytes, "application/pdf")) {
+        // Do not bypass encryption: legacy password-protected files fail the
+        // complete pack just like new uploads are rejected at the upload gate.
+        const source = await PDFDocument.load(bytes);
+        if (source.getPageCount() < 1) throw new Error("PDF has no readable pages.");
         for (const page of await pack.copyPages(source, source.getPageIndices())) pack.addPage(page);
-      } else if (bytes && (bytesMatchMime(bytes, "image/jpeg") || bytesMatchMime(bytes, "image/png"))) {
-        const image = bytesMatchMime(bytes, "image/jpeg") ? await pack.embedJpg(bytes) : await pack.embedPng(bytes);
+      } else if (listedDoc.mimeType === "image/jpeg" && bytesMatchMime(bytes, "image/jpeg")) {
+        const image = await pack.embedJpg(bytes);
+        const page = pack.addPage([595, 842]);
+        const scale = Math.min(515 / image.width, 742 / image.height, 1);
+        const w = image.width * scale;
+        const h = image.height * scale;
+        page.drawText(safe(label), { x: 40, y: 805, size: 11, font: bold });
+        page.drawImage(image, { x: (595 - w) / 2, y: 780 - h, width: w, height: h });
+      } else if (listedDoc.mimeType === "image/png" && bytesMatchMime(bytes, "image/png")) {
+        const image = await pack.embedPng(bytes);
         const page = pack.addPage([595, 842]);
         const scale = Math.min(515 / image.width, 742 / image.height, 1);
         const w = image.width * scale;
@@ -73,28 +95,64 @@ export async function buildIdPack(bookingId: string, b: PackBooking): Promise<{ 
         page.drawText(safe(label), { x: 40, y: 805, size: 11, font: bold });
         page.drawImage(image, { x: (595 - w) / 2, y: 780 - h, width: w, height: h });
       } else {
-        // shortcut: WebP can't go into a PDF without an image library; management opens it from the console link instead.
-        lines.push(`${label}: not included (file type), see the console`);
-        continue;
+        throw new Error(`Unsupported or mismatched ID file type for ${label}. Re-upload as PDF, JPG, or PNG.`);
       }
-      lines.push(label);
-      included += 1;
     } catch (error) {
       logger.warn({ err: error, bookingId, documentId: listedDoc.id }, "An ID could not be added to the management pack");
-      lines.push(`${label}: could not be added, see the console`);
+      throw new Error(`The management PDF was not created because an ID could not be read (${label}). Please request a fresh PDF, JPG, or PNG.`);
     }
+    lines.push(label);
+    included += 1;
   }
-  if (!included) return null;
 
-  const [guest, checkIn, checkOut, guests, reference] = packTemplateParams(b);
+  const [guest, checkIn, checkOut] = packTemplateParams(b);
   const ink = rgb(0.1, 0.18, 0.15);
-  cover.drawText("Raj Kuthir Homestays – Sobuj Potro · Bungalow 148", { x: 40, y: 790, size: 12, font: bold, color: ink });
+  cover.drawText("Raj Kuthir Homestays – Sobuj Potro", { x: 40, y: 790, size: 12, font: bold, color: ink });
   cover.drawText("Guest ID documents (verified)", { x: 40, y: 760, size: 20, font: bold, color: ink });
-  const facts = [`Guest: ${guest}`, `Check-in: ${checkIn}, 12 noon`, `Check-out: ${checkOut}, 11 am`, `Guests: ${guests}`, `Booking: ${reference}`];
+  const facts = [`Guest: ${guest}`, ...(b.guestPhone ? [`Mobile: ${b.guestPhone}`] : []), `Check-in: ${checkIn}, 12 noon`, `Check-out: ${checkOut}, 11 am`];
   facts.forEach((text, i) => cover.drawText(safe(text), { x: 40, y: 720 - i * 20, size: 12, font, color: ink }));
   cover.drawText("Documents in this file:", { x: 40, y: 600, size: 12, font: bold, color: ink });
   lines.slice(0, 30).forEach((text, i) => cover.drawText(`• ${safe(text)}`, { x: 50, y: 578 - i * 17, size: 10, font, color: ink }));
   return { pdf: await pack.save(), included };
+}
+
+/** Build a downloadable PDF only for a live, confirmed, fully verified stay. */
+export async function buildAdminIdPack(bookingId: string): Promise<
+  | { ok: true; pdf: Uint8Array; filename: string }
+  | { ok: false; status: 404 | 409 | 422; error: string }
+> {
+  const booking = (await db
+    .select({
+      id: bookings.id,
+      status: bookings.status,
+      checkIn: bookings.checkIn,
+      checkOut: bookings.checkOut,
+      guestName: bookings.guestName,
+      guestPhone: bookings.guestPhone,
+      guests: bookings.guests,
+      reference: bookings.reference,
+      onboarding: guestOnboarding.status,
+    })
+    .from(bookings)
+    .leftJoin(guestOnboarding, eq(guestOnboarding.bookingId, bookings.id))
+    .where(eq(bookings.id, bookingId))
+    .limit(1))[0];
+
+  if (!booking) return { ok: false, status: 404, error: "Booking not found." };
+  if (booking.status !== "confirmed") return { ok: false, status: 409, error: "Only confirmed bookings can be sent to management." };
+  if (booking.onboarding !== "verified") return { ok: false, status: 409, error: "Guest ID verification is not complete yet." };
+
+  try {
+    const built = await buildIdPack(bookingId, booking);
+    if (!built) return { ok: false, status: 409, error: "No guest ID documents have been uploaded for this booking." };
+    return { ok: true, pdf: built.pdf, filename: packFilename(booking) };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 422,
+      error: error instanceof Error ? error.message : "The guest ID PDF could not be created.",
+    };
+  }
 }
 
 let running = false;
