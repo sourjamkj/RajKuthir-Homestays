@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS security_deposit_payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   deposit_id uuid NOT NULL REFERENCES booking_security_deposits(id) ON DELETE CASCADE,
   provider text NOT NULL DEFAULT 'razorpay',
+  legacy_booking_id uuid UNIQUE REFERENCES bookings(id) ON DELETE SET NULL,
   order_id text UNIQUE,
   payment_id text UNIQUE,
   amount_paise integer NOT NULL CHECK (amount_paise > 0),
@@ -66,14 +67,14 @@ FROM booking_deposits
 ON CONFLICT (booking_id) DO NOTHING;
 
 INSERT INTO security_deposit_payments
-  (deposit_id, provider, order_id, payment_id, amount_paise, status, paid_at, created_at)
-SELECT d.id, 'razorpay', old.order_id, old.payment_id, old.amount_paise,
+  (deposit_id, provider, legacy_booking_id, order_id, payment_id, amount_paise, status, paid_at, created_at)
+SELECT d.id, 'razorpay', old.booking_id, old.order_id, old.payment_id, old.amount_paise,
        CASE WHEN old.paid_at IS NOT NULL THEN 'captured' ELSE 'created' END,
        old.paid_at, old.created_at
 FROM booking_deposits old
 JOIN booking_security_deposits d ON d.booking_id = old.booking_id
-WHERE old.order_id IS NOT NULL OR old.payment_id IS NOT NULL OR old.paid_at IS NOT NULL
-ON CONFLICT DO NOTHING;
+WHERE old.order_id IS NOT NULL OR old.payment_id IS NOT NULL OR old.paid_at IS NOT NULL OR old.refund_id IS NOT NULL
+ON CONFLICT (legacy_booking_id) DO NOTHING;
 
 INSERT INTO security_deposit_refunds
   (payment_id, provider_refund_id, amount_paise, status, created_at, processed_at)
@@ -85,7 +86,7 @@ SELECT p.id, old.refund_id, p.amount_paise,
             THEN coalesce(old.paid_at, old.created_at) ELSE NULL END
 FROM booking_deposits old
 JOIN booking_security_deposits d ON d.booking_id = old.booking_id
-JOIN security_deposit_payments p ON p.deposit_id = d.id
+JOIN security_deposit_payments p ON p.legacy_booking_id = old.booking_id
 WHERE old.refund_id IS NOT NULL
 ON CONFLICT DO NOTHING;
 `;
