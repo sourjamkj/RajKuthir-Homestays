@@ -185,7 +185,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
 
     for (const b of rows) {
       const record = records.get(b.id);
-      if (record && (record.status === "sent" || record.attempts >= MAX_ATTEMPTS)) continue;
+      if (record && (record.status === "sent" || record.status === "sending" || record.attempts >= MAX_ATTEMPTS)) continue;
       if (!packDue(b, b.onboarding === "verified", now)) continue;
 
       let error: string | null = null;

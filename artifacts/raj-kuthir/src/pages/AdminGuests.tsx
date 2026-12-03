@@ -389,6 +389,7 @@ export default function AdminGuests() {
    */
   const [attachHint, setAttachHint] = useState<string | null>(null);
   const [downloadingPack, setDownloadingPack] = useState<string | null>(null);
+  const [sendingManagementPack, setSendingManagementPack] = useState<string | null>(null);
 
   const openCheckinWhatsApp = async (stay: GuestStay) => {
     if (!stay.guestPhone) return;
@@ -452,10 +453,16 @@ export default function AdminGuests() {
     `Sobuj Potro — Guest Arrival / Verification — ${dto.guestName ?? 'Guest'}`;
 
   const openManagementWhatsApp = async (stay: GuestStay) => {
-    const result = await prepareManagement.mutateAsync(stay);
-    if (!result.managementWhatsapp) throw new Error('Management WhatsApp is not configured. Set MANAGEMENT_WHATSAPP before using this handoff.');
-    const message = buildManagementMessage(result.management, result.url);
-    window.open(`https://wa.me/${result.managementWhatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+    setSendingManagementPack(stay.bookingId);
+    try {
+      const result = await adminFetch<{ sent: true; providerMessageId: string; recipient: string; filename: string }>(
+        `/api/admin/guest-stays/${stay.bookingId}/management-pack/send`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      window.alert(`Guest ID PDF accepted by WhatsApp for ${result.recipient}. Message ID: ${result.providerMessageId}`);
+    } finally {
+      setSendingManagementPack(null);
+    }
   };
 
   const openManagementEmail = async (stay: GuestStay) => {
@@ -494,10 +501,9 @@ export default function AdminGuests() {
   };
 
   const openManagementBoth = async (stay: GuestStay) => {
+    await openManagementWhatsApp(stay);
     const result = await prepareManagement.mutateAsync(stay);
-    if (!result.managementWhatsapp) throw new Error('Management WhatsApp is not configured. Set MANAGEMENT_WHATSAPP before using this handoff.');
     const message = buildManagementMessage(result.management, result.url);
-    window.open(`https://wa.me/${result.managementWhatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
     window.location.href = `mailto:?subject=${encodeURIComponent(managementSubject(result.management))}&body=${encodeURIComponent(message)}`;
   };
 
@@ -1356,8 +1362,8 @@ export default function AdminGuests() {
                               {downloadingPack === stay.bookingId ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Download ID PDF
                             </button>
                           )}
-                          <button type="button" onClick={() => openManagementWhatsApp(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not prepare management WhatsApp.'))} disabled={prepareManagement.isPending} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-whatsapp-management-${stay.bookingId}`}>
-                            <MessageCircle size={12} /> Mgmt WA
+                          <button type="button" onClick={() => openManagementWhatsApp(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not send management ID PDF.'))} disabled={sendingManagementPack === stay.bookingId || prepareManagement.isPending} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-whatsapp-management-${stay.bookingId}`}>
+                            {sendingManagementPack === stay.bookingId ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />} Send ID PDF
                           </button>
                           <button type="button" onClick={() => openManagementEmail(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not prepare management email.'))} disabled={prepareManagement.isPending} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-email-management-${stay.bookingId}`}>
                             <Send size={12} /> Mgmt Email

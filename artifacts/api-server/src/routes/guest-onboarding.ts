@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { pool } from "@workspace/db";
 import { requireAdmin } from "../lib/admin-auth";
 import {
   buildManagementDto,
@@ -17,7 +18,10 @@ import {
   verifyGuestDocuments,
 } from "../lib/guest-onboarding-repo";
 import { documentDownloadHeaders } from "../lib/document-security";
-import { buildAdminIdPack } from "../lib/management-pack";
+import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack";
+import { ensureAlertsTable } from "../lib/caretaker-alerts";
+import { sendTemplate, uploadMedia } from "../lib/whatsapp-client";
+import { packTemplateParams } from "../lib/management-pack-rules";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
@@ -305,6 +309,93 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
  * management WhatsApp handoff. The builder fails closed if any live file is
  * missing, unreadable, unsupported, encrypted, or not verified.
  */
+/**
+ * Send the complete verified ID pack directly through the business WhatsApp
+ * Cloud API. A wa.me link cannot attach a server-generated PDF.
+ */
+router.post("/admin/guest-stays/:bookingId/management-pack/send", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  if (!bookingId) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  if (!managementPackEnabled()) {
+    res.status(503).json({ error: "Management PDF sending is not configured. Check WHATSAPP_ENABLED, WhatsApp Cloud API credentials, WHATSAPP_MANAGEMENT_TEMPLATE and MANAGEMENT_WHATSAPP." });
+    return;
+  }
+
+  const built = await buildAdminIdPack(bookingId);
+  if (!built.ok) {
+    res.status(built.status).json({ error: built.error });
+    return;
+  }
+  const management = await buildManagementDto(bookingId);
+  if (!management) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const to = toE164(process.env["MANAGEMENT_WHATSAPP"]);
+  if (!to) {
+    res.status(503).json({ error: "Management WhatsApp recipient is invalid." });
+    return;
+  }
+
+  await ensureAlertsTable();
+  const key = [bookingId, "id_pack", to];
+  const existing = (await pool.query<{ status: string; attempts: number }>(
+    "select status, attempts from caretaker_alerts where booking_id = $1 and kind = $2 and recipient = $3",
+    key,
+  )).rows[0];
+  if (existing?.status === "sent") {
+    res.status(409).json({ error: "The management PDF has already been accepted by WhatsApp for this booking. Refusing to send a duplicate." });
+    return;
+  }
+  if (existing?.status === "sending") {
+    res.status(409).json({ error: "A management PDF send is already in progress for this booking." });
+    return;
+  }
+
+  const reservation = await pool.query(
+    `insert into caretaker_alerts (booking_id, kind, recipient, status, attempts)
+     values ($1, 'id_pack', $2, 'sending', 1)
+     on conflict (booking_id, kind, recipient) do update
+       set status = 'sending', attempts = caretaker_alerts.attempts + 1, last_error = null
+       where caretaker_alerts.status not in ('sent', 'sending') and caretaker_alerts.attempts < 5
+     returning booking_id`,
+    [bookingId, to],
+  );
+  if (reservation.rowCount !== 1) {
+    res.status(409).json({ error: "A management PDF send is already complete, in progress, or has reached its retry limit." });
+    return;
+  }
+
+  try {
+    const media = await uploadMedia({ bytes: built.pdf, mimeType: "application/pdf", filename: built.filename });
+    if (!media.ok) throw new Error(`PDF upload failed: ${media.error}`);
+    const sent = await sendTemplate({
+      to: to.replace(/^\+/, ""),
+      templateName: process.env["WHATSAPP_MANAGEMENT_TEMPLATE"]!.trim(),
+      params: packTemplateParams({ status: "confirmed", guestName: management.guestName, checkIn: management.checkIn, checkOut: management.checkOut }),
+      headerDocument: { mediaId: media.mediaId, filename: built.filename },
+    });
+    if (!sent.ok) throw new Error(`WhatsApp send failed: ${sent.error}`);
+    await pool.query(
+      "update caretaker_alerts set status = 'sent', last_error = null, sent_at = now() where booking_id = $1 and kind = 'id_pack' and recipient = $2",
+      [bookingId, to],
+    );
+    res.json({ sent: true, providerMessageId: sent.providerMessageId, recipient: to, filename: built.filename });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "WhatsApp document send failed.";
+    await pool.query(
+      "update caretaker_alerts set status = 'failed', last_error = $3, sent_at = null where booking_id = $1 and kind = 'id_pack' and recipient = $2",
+      [bookingId, to, message.slice(0, 300)],
+    );
+    res.status(502).json({ error: message });
+  }
+});
+
 router.get("/admin/guest-stays/:bookingId/management-pack.pdf", requireAdmin, async (req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   const bookingId = bookingIdOf(req.params.bookingId);
