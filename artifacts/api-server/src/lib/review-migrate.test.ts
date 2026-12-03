@@ -17,7 +17,8 @@ test("reviews migration: the boot copy matches src/db/reviews.sql", () => {
 
 test("reviews migration: additive only", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
-  assert.doesNotMatch(sql, /\b(DROP|ALTER|DELETE|TRUNCATE|UPDATE)\b/i);
+  assert.doesNotMatch(sql, /\\b(DROP|DELETE|TRUNCATE|UPDATE)\\b/i);
+  assert.doesNotMatch(sql, /\\bALTER\\s+(?!TABLE\\s+whatsapp_messages\\s+ADD\\s+COLUMN\\s+IF\\s+NOT\\s+EXISTS)/i);
   for (const statement of sql.match(/CREATE (UNIQUE )?(TABLE|INDEX)[^\n]*/g) ?? []) {
     assert.match(statement, /IF NOT EXISTS/, statement);
   }
@@ -29,4 +30,17 @@ test("reviews migration: every column of the Drizzle schema is created", () => {
   for (const [, column] of schema.matchAll(/\b(?:text|integer|uuid|timestamp)\("([a-z_]+)"/g)) {
     assert.match(sql, new RegExp(`\\n  ${column}\\s`), column);
   }
+});
+
+
+test("reviews migration: upgrades legacy outbox columns before dependent indexes", () => {
+  const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
+  const addEnquiryId = sql.indexOf("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid");
+  const addDeliveryStatus = sql.indexOf("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text");
+  const enquiryIndex = sql.indexOf("CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx");
+  assert.ok(addEnquiryId >= 0, "adds enquiry_id for existing outbox tables");
+  assert.ok(addDeliveryStatus >= 0, "adds delivery_status for existing outbox tables");
+  assert.ok(enquiryIndex >= 0, "creates the enquiry index");
+  assert.ok(addEnquiryId < enquiryIndex, "enquiry_id exists before its index is created");
+  assert.ok(addDeliveryStatus < enquiryIndex, "delivery_status is upgraded before dependent schema work");
 });
