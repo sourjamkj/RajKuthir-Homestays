@@ -21,6 +21,7 @@
  */
 
 import { pool } from "@workspace/db";
+import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
@@ -347,14 +348,34 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     [safeLimit],
   );
   // Backfill the display projection for conversations that pre-date booking assignment.
-  // Match using the same E.164 normalization used by WhatsApp sends; do not create a second thread.
-  const linked = await pool.query<{ phone: string; booking_id: string; reference: string | null; status: string; check_in: string; check_out: string }>(
-    "SELECT e.phone, b.id AS booking_id, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.updated_at DESC LIMIT 1000",
-  );
-  const bookingByPhone = new Map<string, (typeof linked.rows)[number]>();
-  for (const item of linked.rows) {
-    const phone = toWhatsappNumber(item.phone);
-    if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
+  // This is deliberately best-effort: a historical association must never take
+  // down the live inbox. enquiries has created_at (not updated_at) in the
+  // canonical Drizzle schema.
+  const bookingByPhone = new Map<string, {
+    phone: string;
+    booking_id: string;
+    reference: string | null;
+    status: string;
+    check_in: string;
+    check_out: string;
+  }>();
+  try {
+    const linked = await pool.query<{
+      phone: string;
+      booking_id: string;
+      reference: string | null;
+      status: string;
+      check_in: string;
+      check_out: string;
+    }>(
+      "SELECT e.phone, b.id AS booking_id, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.created_at DESC LIMIT 1000",
+    );
+    for (const item of linked.rows) {
+      const phone = toWhatsappNumber(item.phone);
+      if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
+    }
+  } catch (error) {
+    logger.warn({ err: error }, "WhatsApp inbox historical booking backfill failed; showing conversations without historical booking labels");
   }
 
   return rows.map((row) => {
