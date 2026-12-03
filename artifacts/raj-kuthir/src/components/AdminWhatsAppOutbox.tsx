@@ -22,6 +22,7 @@ const KIND: Record<OutboxMessage['kind'], string> = {
   review_request: 'Review request',
   verification_reminder: 'ID verification reminder',
   owner_new_booking: 'New booking alert (to you)',
+  enquiry_quote: 'Enquiry quote',
 };
 
 type Filter = 'all' | 'waiting' | 'scheduled' | 'sent';
@@ -213,7 +214,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
   }[m.status];
   const meta = m.status === 'sent' ? 'text-primary-foreground/70' : 'text-muted-foreground';
   const status = {
-    sent: <><CheckCheck size={13} aria-hidden /> Sent {clock(m.sentAt ?? m.sendAfter)}</>,
+    sent: <><CheckCheck size={13} aria-hidden /> {m.deliveryStatus === 'read' ? 'Read' : m.deliveryStatus === 'delivered' ? 'Delivered' : m.deliveryStatus === 'failed' ? 'Delivery failed' : 'Accepted by WhatsApp'} {clock(m.sentAt ?? m.sendAfter)}</>,
     pending: held(m)
       ? <><Hourglass size={12} aria-hidden /> {m.kind === 'booking_confirmed' ? 'Goes out once the ID is verified' : 'Held: ID check or quiet hours'}</>
       : <><Clock3 size={12} aria-hidden /> Scheduled {clock(m.sendAfter)}</>,
