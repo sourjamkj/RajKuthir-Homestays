@@ -19,12 +19,14 @@ import caretakerConsoleRouter from "./caretaker-console";
 import complianceRouter from "./compliance";
 import waInboxRouter from "./wa-inbox";
 import depositRouter from "./deposit";
+import waKnowledgeRouter from "./wa-knowledge";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(adminRouter);
 router.use(waInboxRouter);
+router.use(waKnowledgeRouter);
 router.use(ownerAppRouter);
 router.use(caretakerConsoleRouter);
 router.use(calendarRouter);
