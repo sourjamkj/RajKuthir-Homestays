@@ -187,6 +187,7 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     const uploadErrors: Record<string, string> = {
       corrupt_document: "One of the ID files is damaged or unreadable. The entire submission was rejected. Please upload a fresh, clear scan or photo.",
       password_protected_document: "Password-protected PDFs are not accepted. Please remove the password and upload the ID again, or upload clear photos instead.",
+      unsupported_document_type: "Please upload an ID as PDF, JPG, or PNG. WebP and other file types cannot be included in the management PDF.",
     };
     res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
@@ -300,13 +301,6 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
 });
 
 /**
- * Reject what was filed, and say so.
- *
- * Deliberately does not send the new link. The console calls this, then calls
- * the onboarding route, so the owner watches the WhatsApp message being
- * composed rather than being told one went out.
- */
-/**
  * Download the complete, verified ID pack for the owner to attach to the
  * management WhatsApp handoff. The builder fails closed if any live file is
  * missing, unreadable, unsupported, encrypted, or not verified.
@@ -332,6 +326,13 @@ router.get("/admin/guest-stays/:bookingId/management-pack.pdf", requireAdmin, as
   res.send(Buffer.from(result.pdf));
 });
 
+/**
+ * Reject what was filed, and say so.
+ *
+ * Deliberately does not send the new link. The console calls this, then calls
+ * the onboarding route, so the owner watches the WhatsApp message being
+ * composed rather than being told one went out.
+ */
 router.post("/admin/guest-stays/:bookingId/reject", requireAdmin, async (req, res) => {
   const bookingId = bookingIdOf(req.params.bookingId);
   if (!bookingId) {
