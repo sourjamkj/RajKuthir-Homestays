@@ -100,7 +100,12 @@ export async function checkDocumentUpload(doc: {
   if (mimeType === "application/pdf") {
     try {
       const { PDFDocument } = await import("pdf-lib");
-      await PDFDocument.load(bytes);
+      const pdf = await PDFDocument.load(bytes);
+      // An ID PDF must contain at least one readable page. pdf-lib can
+      // permissively load a header-only/empty pseudo-PDF as a zero-page file.
+      if (pdf.getPageCount() < 1) {
+        return { ok: false, reason: "corrupt_document" };
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/encrypted|password/i.test(message)) {
