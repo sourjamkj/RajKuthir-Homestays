@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
 import { addKnowledgeCandidate, listBusinessKnowledge, reviewKnowledgeCandidate, type KnowledgeStatus } from "../lib/whatsapp-knowledge";
+import { isValidKnowledgeCandidateId } from "../lib/wa-knowledge-rules";
 
 const router: IRouter = Router();
 router.use("/admin/whatsapp/knowledge", requireAdmin);
@@ -33,7 +34,7 @@ router.post("/admin/whatsapp/knowledge/candidates", async (req, res) => {
 router.post("/admin/whatsapp/knowledge/:id/:decision", async (req, res) => {
   const id = String(req.params.id ?? "");
   const decision = req.params.decision;
-  if (!/^[0-9a-f-]{36}$/i.test(id) || (decision !== "approve" && decision !== "reject")) {
+  if (!isValidKnowledgeCandidateId(id) || (decision !== "approve" && decision !== "reject")) {
     res.status(400).json({ error: "Invalid knowledge review request." });
     return;
   }
