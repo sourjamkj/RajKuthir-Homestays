@@ -48,7 +48,7 @@ test("upload · a missing MIME type is rejected", async () => {
 });
 
 test("upload · an empty MIME type is rejected", async () => {
-  assert.deepEqual(checkDocumentUpload(upload("")), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload("")), { ok: false, reason: "unsupported_document_type" });
   assert.deepEqual(await checkDocumentUpload(upload("   ")), { ok: false, reason: "unsupported_document_type" });
 });
 
