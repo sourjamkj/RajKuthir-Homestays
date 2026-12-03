@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules.ts";
+import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules.ts";
 
-const b: PackBooking = { status: "confirmed", checkIn: "2026-12-17", checkOut: "2026-12-19", guestName: "Rajarshi Ghosh", guests: 5, reference: "RK-17DEC-RSMAH" };
+const b: PackBooking = { status: "confirmed", checkIn: "2026-12-17", checkOut: "2026-12-19", guestName: "Rajarshi Ghosh", guestPhone: "+919876543210" };
 const ist = (s: string) => new Date(`${s}+05:30`);
 
 test("management pack · due from noon the day before check-in until check-out, only when verified", () => {
