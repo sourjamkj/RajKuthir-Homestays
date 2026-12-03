@@ -9,22 +9,11 @@ import { DEPOSIT_PAISE, newDepositToken } from "./deposit-rules";
  * - security_deposit_payments: provider orders and captured payments
  * - security_deposit_refunds: refund lifecycle, separate from payment capture
  *
- * Legacy booking_deposits is retained as a migration source; no destructive
- * DDL is performed. Migration is idempotent and copies historical values.
+ * This ledger is forward-only: it does not read, import, or rewrite rows in
+ * the legacy booking_deposits table. New obligations are created only for
+ * stays checking in on or after 2026-12-04 (India business date).
  */
 export const DEPOSITS_MIGRATION_SQL = `
-CREATE TABLE IF NOT EXISTS booking_deposits (
-  booking_id uuid PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
-  token text NOT NULL UNIQUE,
-  amount_paise integer NOT NULL DEFAULT 250000,
-  order_id text,
-  payment_id text,
-  paid_at timestamptz,
-  refund_id text,
-  refund_status text,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE IF NOT EXISTS booking_security_deposits (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id uuid NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
@@ -37,7 +26,6 @@ CREATE TABLE IF NOT EXISTS security_deposit_payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   deposit_id uuid NOT NULL REFERENCES booking_security_deposits(id) ON DELETE CASCADE,
   provider text NOT NULL DEFAULT 'razorpay',
-  legacy_booking_id uuid UNIQUE REFERENCES bookings(id) ON DELETE SET NULL,
   order_id text UNIQUE,
   payment_id text UNIQUE,
   amount_paise integer NOT NULL CHECK (amount_paise > 0),
@@ -60,35 +48,6 @@ CREATE TABLE IF NOT EXISTS security_deposit_refunds (
 CREATE INDEX IF NOT EXISTS security_deposit_refund_payment_idx
   ON security_deposit_refunds (payment_id, created_at DESC);
 
--- Import legacy rows without changing or deleting their source records.
-INSERT INTO booking_security_deposits (booking_id, token, amount_paise, created_at)
-SELECT booking_id, token, amount_paise, created_at
-FROM booking_deposits
-ON CONFLICT (booking_id) DO NOTHING;
-
-INSERT INTO security_deposit_payments
-  (deposit_id, provider, legacy_booking_id, order_id, payment_id, amount_paise, status, paid_at, created_at)
-SELECT d.id, 'razorpay', old.booking_id, old.order_id, old.payment_id, old.amount_paise,
-       CASE WHEN old.paid_at IS NOT NULL THEN 'captured' ELSE 'created' END,
-       old.paid_at, old.created_at
-FROM booking_deposits old
-JOIN booking_security_deposits d ON d.booking_id = old.booking_id
-WHERE old.order_id IS NOT NULL OR old.payment_id IS NOT NULL OR old.paid_at IS NOT NULL OR old.refund_id IS NOT NULL
-ON CONFLICT (legacy_booking_id) DO NOTHING;
-
-INSERT INTO security_deposit_refunds
-  (payment_id, provider_refund_id, amount_paise, status, created_at, processed_at)
-SELECT p.id, old.refund_id, p.amount_paise,
-       CASE WHEN lower(coalesce(old.refund_status, '')) IN ('processed', 'succeeded', 'refunded')
-            THEN 'processed' ELSE 'pending' END,
-       coalesce(old.paid_at, old.created_at),
-       CASE WHEN lower(coalesce(old.refund_status, '')) IN ('processed', 'succeeded', 'refunded')
-            THEN coalesce(old.paid_at, old.created_at) ELSE NULL END
-FROM booking_deposits old
-JOIN booking_security_deposits d ON d.booking_id = old.booking_id
-JOIN security_deposit_payments p ON p.legacy_booking_id = old.booking_id
-WHERE old.refund_id IS NOT NULL
-ON CONFLICT DO NOTHING;
 `;
 
 let migration: Promise<boolean> | null = null;
@@ -112,7 +71,10 @@ export async function depositTokenFor(bookingId: string): Promise<{ token: strin
   if (!(await ensureDepositsTable())) return null;
   await pool.query(
     `INSERT INTO booking_security_deposits (booking_id, token, amount_paise)
-     VALUES ($1, $2, $3) ON CONFLICT (booking_id) DO NOTHING`,
+     SELECT b.id, $2, $3
+     FROM bookings b
+     WHERE b.id = $1 AND b.check_in::date >= DATE '2026-12-04'
+     ON CONFLICT (booking_id) DO NOTHING`,
     [bookingId, newDepositToken(), DEPOSIT_PAISE],
   );
   const { rows } = await pool.query<{ token: string; paid: boolean }>(
