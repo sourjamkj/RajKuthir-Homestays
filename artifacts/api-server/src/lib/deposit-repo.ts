@@ -11,7 +11,7 @@ import { DEPOSIT_PAISE, newDepositToken } from "./deposit-rules";
  *
  * This ledger is forward-only: it does not read, import, or rewrite rows in
  * the legacy booking_deposits table. New obligations are created only for
- * stays checking in on or after 2026-12-04 (India business date).
+ * bookings created on or after 2026-12-04 (India business date).
  */
 export const DEPOSITS_MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS booking_security_deposits (
@@ -73,7 +73,7 @@ export async function depositTokenFor(bookingId: string): Promise<{ token: strin
     `INSERT INTO booking_security_deposits (booking_id, token, amount_paise)
      SELECT b.id, $2, $3
      FROM bookings b
-     WHERE b.id = $1 AND b.check_in::date >= DATE '2026-12-04'
+     WHERE b.id = $1 AND b.created_at >= TIMESTAMPTZ '2026-12-04 00:00:00+05:30'
      ON CONFLICT (booking_id) DO NOTHING`,
     [bookingId, newDepositToken(), DEPOSIT_PAISE],
   );
