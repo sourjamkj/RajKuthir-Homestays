@@ -214,6 +214,18 @@ export async function updateMessageStatus(
        AND (message.status_at IS NULL OR latest.status_at >= message.status_at)`,
     [waId, status, timestamp, errorCode ?? null, errorTitle ?? null],
   );
+  // The Outbox keeps provider acceptance separate from delivery. Meta may
+  // report callbacks out of order; copy only the monotonic latest event.
+  await pool.query(
+    `UPDATE whatsapp_messages AS message
+     SET delivery_status = event.status,
+         error = CASE WHEN event.status = 'failed' THEN COALESCE(event.error_title, event.error_code, message.error) ELSE message.error END,
+         updated_at = now()
+     FROM wa_message_status_events AS event
+     WHERE message.provider_message_id = event.wa_id
+       AND event.wa_id = $1`,
+    [waId],
+  );
 }
 
 /* ------------------------------------------------------------------ *
