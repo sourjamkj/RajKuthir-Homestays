@@ -350,8 +350,7 @@ export async function listContacts(): Promise<Contact[]> {
   }
 
   for (const row of contactRows) {
-    const contact = byPhone.get(row.phone);
-    if (!contact) continue;
+    const contact = ensure(row.phone);
     contact.marketingOptOut = row.marketingOptOut;
     contact.note = row.note;
     contact.tags = row.tags;
@@ -379,7 +378,7 @@ export async function updateContact(
     .insert(guestContacts)
     .values({
       phone: normalised,
-      marketingOptOut: patch.marketingOptOut ?? false,
+      // New contacts are not marketing-eligible until explicit consent is recorded.\n      marketingOptOut: patch.marketingOptOut ?? true,
       note: patch.note ?? null,
       tags: patch.tags ?? null,
       updatedAt: new Date(),
