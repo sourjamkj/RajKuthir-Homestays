@@ -245,7 +245,7 @@ export function buildGuestMcpServer(): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ query }) => {
-      const terms = [...new Set(query.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter((word) => word.length >= 3))].slice(0, 6);
+      const terms = [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3))].slice(0, 6);
       if (!terms.length) return json({ matches: [], reason: "Use at least one meaningful topic keyword." });
       const patterns = terms.map((term) => `%${term}%`);
       const { rows } = await pool.query<{
