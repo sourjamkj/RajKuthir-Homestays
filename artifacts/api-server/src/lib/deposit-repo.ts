@@ -1,25 +1,53 @@
 import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
-import { newDepositToken } from "./deposit-rules";
+import { DEPOSIT_PAISE, newDepositToken } from "./deposit-rules";
 
 /**
- * One deposit row per booking: its link token, the Razorpay order and
- * payment, and (later) the refund. A table of its own, created on first use
- * (additive, idempotent); bookings is untouched.
+ * Normalized refundable-deposit ledger.
+ * - booking_security_deposits: the obligation and guest-facing token
+ * - security_deposit_payments: provider orders and captured payments
+ * - security_deposit_refunds: refund lifecycle, separate from payment capture
+ *
+ * This ledger is forward-only: it does not read, import, or rewrite rows in
+ * the legacy booking_deposits table. New obligations are created only for
+ * stays checking in on or after 2026-12-04 (India business date).
  */
 export const DEPOSITS_MIGRATION_SQL = `
-CREATE TABLE IF NOT EXISTS booking_deposits (
-  booking_id uuid PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS booking_security_deposits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  booking_id uuid NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
   token text NOT NULL UNIQUE,
-  amount_paise integer NOT NULL DEFAULT 250000,
-  order_id text,
-  payment_id text,
-  paid_at timestamptz,
-  refund_id text,
-  refund_status text,
+  amount_paise integer NOT NULL CHECK (amount_paise > 0),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS security_deposit_payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  deposit_id uuid NOT NULL REFERENCES booking_security_deposits(id) ON DELETE CASCADE,
+  provider text NOT NULL DEFAULT 'razorpay',
+  order_id text UNIQUE,
+  payment_id text UNIQUE,
+  amount_paise integer NOT NULL CHECK (amount_paise > 0),
+  status text NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'captured', 'failed')),
+  paid_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS security_deposit_payment_deposit_idx
+  ON security_deposit_payments (deposit_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS security_deposit_refunds (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL REFERENCES security_deposit_payments(id) ON DELETE CASCADE,
+  provider_refund_id text UNIQUE,
+  amount_paise integer NOT NULL CHECK (amount_paise > 0),
+  status text NOT NULL CHECK (status IN ('pending', 'processed', 'failed')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS security_deposit_refund_payment_idx
+  ON security_deposit_refunds (payment_id, created_at DESC);
+
 `;
 
 let migration: Promise<boolean> | null = null;
@@ -29,7 +57,7 @@ export function ensureDepositsTable(): Promise<boolean> {
     migration = pool.query(DEPOSITS_MIGRATION_SQL).then(
       () => true,
       (error: unknown) => {
-        logger.error({ err: error }, "Could not create booking_deposits");
+        logger.error({ err: error }, "Could not migrate normalized security deposits");
         migration = null;
         return false;
       },
@@ -38,15 +66,22 @@ export function ensureDepositsTable(): Promise<boolean> {
   return migration;
 }
 
-/** The booking's deposit link token, made on first use. Null if the table can't be reached. */
+/** Ensure a single deposit obligation exists for a booking. */
 export async function depositTokenFor(bookingId: string): Promise<{ token: string; paid: boolean } | null> {
   if (!(await ensureDepositsTable())) return null;
   await pool.query(
-    "INSERT INTO booking_deposits (booking_id, token) VALUES ($1, $2) ON CONFLICT (booking_id) DO NOTHING",
-    [bookingId, newDepositToken()],
+    `INSERT INTO booking_security_deposits (booking_id, token, amount_paise)
+     SELECT b.id, $2, $3
+     FROM bookings b
+     WHERE b.id = $1 AND b.check_in::date >= DATE '2026-12-04'
+     ON CONFLICT (booking_id) DO NOTHING`,
+    [bookingId, newDepositToken(), DEPOSIT_PAISE],
   );
   const { rows } = await pool.query<{ token: string; paid: boolean }>(
-    "SELECT token, paid_at IS NOT NULL AS paid FROM booking_deposits WHERE booking_id = $1",
+    `SELECT d.token,
+       EXISTS (SELECT 1 FROM security_deposit_payments p
+               WHERE p.deposit_id = d.id AND p.status = 'captured') AS paid
+     FROM booking_security_deposits d WHERE d.booking_id = $1`,
     [bookingId],
   );
   return rows[0] ?? null;
@@ -61,29 +96,64 @@ export type DepositView = {
   status: string;
   amountPaise: number;
   orderId: string | null;
+  paymentId: string | null;
   paidAt: Date | null;
 };
 
 export async function depositByToken(token: string): Promise<DepositView | null> {
   if (!(await ensureDepositsTable())) return null;
   const { rows } = await pool.query<DepositView>(
-    `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.reference, b.check_in::text AS "checkIn",
-            b.check_out::text AS "checkOut", b.status::text AS status, d.amount_paise AS "amountPaise",
-            d.order_id AS "orderId", d.paid_at AS "paidAt"
-     FROM booking_deposits d JOIN bookings b ON b.id = d.booking_id WHERE d.token = $1`,
+    `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.reference,
+            b.check_in::text AS "checkIn", b.check_out::text AS "checkOut", b.status::text AS status,
+            d.amount_paise AS "amountPaise", p.order_id AS "orderId", p.payment_id AS "paymentId",
+            p.paid_at AS "paidAt"
+     FROM booking_security_deposits d
+     JOIN bookings b ON b.id = d.booking_id
+     LEFT JOIN LATERAL (
+       SELECT order_id, payment_id, paid_at
+       FROM security_deposit_payments
+       WHERE deposit_id = d.id
+       ORDER BY (status = 'captured') DESC, created_at DESC
+       LIMIT 1
+     ) p ON true
+     WHERE d.token = $1`,
     [token],
   );
   return rows[0] ?? null;
 }
 
-export async function recordDepositOrder(token: string, orderId: string): Promise<void> {
-  await pool.query("UPDATE booking_deposits SET order_id = $2 WHERE token = $1 AND paid_at IS NULL", [token, orderId]);
+/** Confirm that an order belongs to this token, regardless of newer attempts. */
+export async function depositOrderForToken(token: string, orderId: string): Promise<{ amountPaise: number; paymentId: string | null; paidAt: Date | null } | null> {
+  if (!(await ensureDepositsTable())) return null;
+  const { rows } = await pool.query<{ amountPaise: number; paymentId: string | null; paidAt: Date | null }>(
+    `SELECT d.amount_paise AS "amountPaise", p.payment_id AS "paymentId", p.paid_at AS "paidAt"
+       FROM booking_security_deposits d
+       JOIN security_deposit_payments p ON p.deposit_id = d.id
+      WHERE d.token = $1 AND p.order_id = $2`,
+    [token, orderId],
+  );
+  return rows[0] ?? null;
 }
 
-/** Marks the deposit paid once. True only the first time, so the owner alert fires once. */
+export async function recordDepositOrder(token: string, orderId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO security_deposit_payments (deposit_id, order_id, amount_paise, status)
+     SELECT id, $2, amount_paise, 'created'
+     FROM booking_security_deposits WHERE token = $1
+     ON CONFLICT (order_id) DO NOTHING`,
+    [token, orderId],
+  );
+}
+
+/** Captures one matching order exactly once; duplicate webhook/browser verifies are harmless. */
 export async function markDepositPaid(token: string, orderId: string, paymentId: string): Promise<boolean> {
   const { rowCount } = await pool.query(
-    "UPDATE booking_deposits SET payment_id = $3, paid_at = now() WHERE token = $1 AND order_id = $2 AND paid_at IS NULL",
+    `UPDATE security_deposit_payments p
+       SET payment_id = $3, status = 'captured', paid_at = now()
+       FROM booking_security_deposits d
+     WHERE p.deposit_id = d.id AND d.token = $1 AND p.order_id = $2
+       AND p.amount_paise = d.amount_paise
+       AND p.status <> 'captured' AND (p.payment_id IS NULL OR p.payment_id = $3)`,
     [token, orderId, paymentId],
   );
   return (rowCount ?? 0) > 0;
