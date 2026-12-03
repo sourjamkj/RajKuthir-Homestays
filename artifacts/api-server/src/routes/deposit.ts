@@ -3,11 +3,11 @@ import QRCode from "qrcode";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
 import { depositPageOpen, looksLikeDepositToken } from "../lib/deposit-rules";
-import { depositByToken, markDepositPaid, recordDepositOrder } from "../lib/deposit-repo";
+import { depositByToken, depositOrderForToken, markDepositPaid, recordDepositOrder } from "../lib/deposit-repo";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
-import { createRazorpayOrder, getRazorpayOrder, razorpayConfig } from "../lib/razorpay";
+import { createRazorpayOrder, getRazorpayOrder, getRazorpayOrderPayments, razorpayConfig } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 
@@ -98,12 +98,14 @@ router.post("/deposit/verify", async (req, res) => {
     return;
   }
   try {
-    const deposit = await openDeposit(req.body?.token);
-    if (!deposit || deposit.orderId !== orderId) {
+    const token = req.body?.token;
+    const deposit = await openDeposit(token);
+    const attempt = deposit ? await depositOrderForToken(token, orderId) : null;
+    if (!deposit || !attempt) {
       res.status(404).json({ error: "This payment does not match the deposit link." });
       return;
     }
-    if (deposit.paidAt) {
+    if (deposit.paidAt || attempt.paidAt) {
       res.json({ paid: true });
       return;
     }
@@ -112,12 +114,32 @@ router.post("/deposit/verify", async (req, res) => {
       res.status(400).json({ error: "We could not verify that payment. If money left your account, message us on WhatsApp." });
       return;
     }
-    const order = await getRazorpayOrder(config, orderId);
-    if (order.amount_paid < deposit.amountPaise) {
-      res.status(402).json({ error: "Razorpay has not confirmed the payment yet. Please wait a minute and refresh." });
+
+    // Verify against Razorpay's server-side order AND its payment collection.
+    // A valid HMAC alone does not prove the payment is captured or for the
+    // expected amount/currency, nor that this payment belongs to this order.
+    const [order, payments] = await Promise.all([
+      getRazorpayOrder(config, orderId),
+      getRazorpayOrderPayments(config, orderId),
+    ]);
+    const payment = payments.find((item) => item.id === paymentId);
+    if (
+      order.id !== orderId ||
+      order.amount !== attempt.amountPaise ||
+      order.currency !== "INR" ||
+      !payment ||
+      payment.id !== paymentId ||
+      payment.order_id !== orderId ||
+      payment.amount !== attempt.amountPaise ||
+      payment.currency !== "INR" ||
+      payment.status !== "captured"
+    ) {
+      res.status(402).json({ error: "Razorpay has not confirmed the exact deposit payment yet. Please wait a minute and refresh." });
       return;
     }
-    if (await markDepositPaid(req.body.token, orderId, paymentId)) {
+
+    const marked = await markDepositPaid(token, orderId, paymentId);
+    if (marked) {
       await notifyOwner({
         event: "payment_submitted",
         title: `Security deposit paid: ${deposit.guestName ?? "Guest"}`,
@@ -125,8 +147,17 @@ router.post("/deposit/verify", async (req, res) => {
         href: `/admin/guests#stay-${deposit.bookingId}`,
         dedupeKey: `deposit-paid:${deposit.bookingId}`,
       });
+      res.json({ paid: true });
+      return;
     }
-    res.json({ paid: true });
+
+    // A concurrent verification may have won the unique capture race.
+    const latest = await depositByToken(token);
+    if (latest?.paidAt) {
+      res.json({ paid: true });
+      return;
+    }
+    res.status(409).json({ error: "This payment attempt could not be applied. Please contact us before trying again." });
   } catch (error) {
     logger.error({ err: error }, "Deposit verify failed");
     res.status(502).json({ error: "Could not confirm the payment just now. If money left your account, it is safe; please refresh in a minute." });
