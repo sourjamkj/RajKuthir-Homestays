@@ -1,0 +1,50 @@
+import { Router, type IRouter } from "express";
+import { requireAdmin, sessionOf } from "../lib/admin-auth";
+import { audit } from "../lib/owner-devices";
+import { addKnowledgeCandidate, listBusinessKnowledge, reviewKnowledgeCandidate, type KnowledgeStatus } from "../lib/whatsapp-knowledge";
+
+const router: IRouter = Router();
+router.use("/admin/whatsapp/knowledge", requireAdmin);
+
+router.get("/admin/whatsapp/knowledge", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  if (status && !["pending", "approved", "rejected"].includes(status)) {
+    res.status(400).json({ error: "Invalid knowledge status." });
+    return;
+  }
+  res.json({ entries: await listBusinessKnowledge(status as KnowledgeStatus | undefined) });
+});
+
+router.post("/admin/whatsapp/knowledge/candidates", async (req, res) => {
+  const topic = typeof req.body?.topic === "string" ? req.body.topic : "";
+  const fact = typeof req.body?.fact === "string" ? req.body.fact : "";
+  const source = typeof req.body?.source === "string" ? req.body.source : "owner console";
+  if (!topic.trim() || topic.length > 100 || !fact.trim() || fact.length > 2000 || source.length > 300) {
+    res.status(400).json({ error: "Provide a topic (1–100 chars), fact (1–2,000 chars) and source (max 300 chars)." });
+    return;
+  }
+  const entry = await addKnowledgeCandidate({ topic, fact, source });
+  const session = sessionOf(res);
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: "whatsapp.knowledge.candidate_created", detail: { id: entry.id, topic: entry.topic } });
+  res.status(201).json({ entry });
+});
+
+router.post("/admin/whatsapp/knowledge/:id/:decision", async (req, res) => {
+  const id = String(req.params.id ?? "");
+  const decision = req.params.decision;
+  if (!/^[0-9a-f-]{36}$/i.test(id) || (decision !== "approve" && decision !== "reject")) {
+    res.status(400).json({ error: "Invalid knowledge review request." });
+    return;
+  }
+  const session = sessionOf(res);
+  const entry = await reviewKnowledgeCandidate(id, decision, session.via === "app" ? `owner-app:${session.deviceId}` : "owner");
+  if (!entry) {
+    res.status(404).json({ error: "Knowledge candidate not found." });
+    return;
+  }
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: `whatsapp.knowledge.${decision}d`, detail: { id, topic: entry.topic } });
+  res.json({ entry });
+});
+
+export default router;

@@ -6,6 +6,10 @@ model:
   provider: anthropic
   default: claude-sonnet-5-5
 
+# Claude prompt-prefix caching: webhook-driven guest chats use the short tier.
+prompt_caching:
+  cache_ttl: "5m"
+
 # Guests reach the agent only through WhatsApp. Its tools there: the guest
 # connector (availability + price) and clarify (quick-reply buttons). By
 # default Hermes gives WhatsApp the terminal, files and code execution —
