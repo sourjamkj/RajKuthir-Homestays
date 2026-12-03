@@ -15,7 +15,7 @@ test("management pack · due from noon the day before check-in until check-out, 
 });
 
 test("management pack · template excludes guest count, booking reference, and money", () => {
-  assert.deepEqual(packTemplateParams(b), ["Rajarshi Ghosh", "17 Dec 2026", "19 Dec 2026", "", ""]);
+  assert.deepEqual(packTemplateParams(b), ["Rajarshi Ghosh", "17 Dec 2026", "19 Dec 2026", "—", "—"]);
   assert.deepEqual(packTemplateParams({ ...b, guestName: null }).slice(0, 1), ["Guest"]);
   assert.equal(packFilename(b), "guest-ids-2026-12-17.pdf");
 });
