@@ -42,7 +42,7 @@ const ENQUIRIES_KEY = ['/api/enquiries'];
 const CONTACTS_KEY = ['/api/contacts'];
 const GUEST_STAYS_KEY = ['/api/admin/guest-stays'];
 
- /**
+/**
  * The house's published hours. The same two figures are in the house rules
  * page, in the LodgingBusiness structured data, and in
  * guest-onboarding-repo.ts, which anchors the 48-hour verification deadline to
