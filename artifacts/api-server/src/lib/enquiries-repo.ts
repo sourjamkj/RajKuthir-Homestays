@@ -309,7 +309,7 @@ export async function listContacts(): Promise<Contact[]> {
       lastStay: null,
       lastEnquiry: null,
       totalSpentPaise: 0,
-      marketingOptOut: false,
+      marketingOptOut: true,
       note: null,
       tags: null,
     };
