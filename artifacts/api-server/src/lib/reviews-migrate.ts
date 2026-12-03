@@ -32,7 +32,8 @@ BEGIN
       'booking_confirmed',
       'checkin_reminder',
       'checkout_today',
-      'review_request'
+      'review_request',
+      'enquiry_quote'
     );
   END IF;
 
@@ -50,6 +51,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS whatsapp_messages (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id           uuid,
+  enquiry_id           uuid,
   kind                 message_kind NOT NULL,
   status               message_status NOT NULL DEFAULT 'pending',
   to_phone             text NOT NULL,
@@ -60,6 +62,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   attempts             integer NOT NULL DEFAULT 0,
   error                text,
   provider_message_id  text,
+  delivery_status      text,
   sent_at              timestamptz,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now()
@@ -67,6 +70,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
+
+CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
+  ON whatsapp_messages (enquiry_id);
 
 CREATE INDEX IF NOT EXISTS whatsapp_due_idx
   ON whatsapp_messages (status, send_after);
@@ -114,6 +120,10 @@ export function ensureReviewTables(): Promise<boolean> {
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'checkin_welcome'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'verification_reminder'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'owner_new_booking'"))
+      .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'enquiry_quote'"))
+      .then(() => pool.query("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid"))
+      .then(() => pool.query("ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text"))
+      .then(() => pool.query("CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx ON whatsapp_messages (enquiry_id)"))
       .then(() => {
         logger.info("Review tables are in place");
         return true;

@@ -347,7 +347,7 @@ test("quote · an unconfigured WhatsApp API no longer fails the request", () => 
   // owner's Settings have WhatsApp on the Business API, not manual).
   assert.match(
     QUOTE_SEND_TS,
-    /const auto = guestApiSendingOn\(\)\s*\?\s*await sendTemplate\(/,
+    /const apiMode = guestApiSendingOn\(\)[\s\S]*?const auto = apiMode\s*\?\s*await sendTemplate\(/,
     "the quote route still calls sendTemplate unconditionally",
   );
   // A 502 may only follow a real API failure, never a missing configuration.
@@ -368,11 +368,15 @@ test("quote · the manual path returns an encoded wa.me link and is labelled hon
   );
 });
 
-test("quote · the hold still starts, and is reversible when it should not have", () => {
-  // Recorded on both paths, or dates go unheld and get double-sold.
-  assert.match(QUOTE_SEND_TS, /const updated = await markQuoteSent\(/);
+test("quote · manual WhatsApp launch does not start the hold; explicit confirmation does", () => {
+  // A deep link is only prepared; only the API-accepted send records immediately.
+  assert.match(QUOTE_SEND_TS, /const updated = auto[\s\S]*?await markQuoteSent\(/);
+  assert.match(QUOTE_SEND_TS, /export async function confirmManualEnquiryQuote/);
+  assert.match(QUOTE_SEND_TS, /No prepared WhatsApp quote is awaiting confirmation/);
+  assert.match(ENQUIRY_ROUTES_TS, /confirm-manual-send/);
+  assert.match(ENQUIRIES_REPO_TS, /export async function clearQuoteSent/);
 
-  // And the undo exists, which is what makes recording it optimistically safe.
+  // The undo exists for clearing a prepared/recorded quote if needed.
   assert.match(ENQUIRY_ROUTES_TS, /router\.delete\("\/enquiries\/:id\/quote"/);
   assert.match(ENQUIRY_ROUTES_TS, /await sendEnquiryQuote\(id\)/, "the quote route no longer uses the shared send");
   assert.match(ENQUIRIES_REPO_TS, /export async function clearQuoteSent/);

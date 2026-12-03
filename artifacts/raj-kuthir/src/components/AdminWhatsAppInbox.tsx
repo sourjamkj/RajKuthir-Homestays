@@ -160,8 +160,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         ))}
       </div>
       {tab === 'outbox' ? <AdminWhatsAppOutbox enabled={enabled} /> : (
-      <div className="grid min-h-[520px] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
-        <aside className="border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
+      <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
+        <aside className="min-h-0 min-w-0 overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
             <MessageSquare size={15} className="text-muted-foreground" />
@@ -169,7 +169,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
           {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
           {conversations.isError && <p className="p-4 text-sm text-destructive">Could not load the inbox. Refresh to try again.</p>}
           {!conversations.isLoading && !rows.length && <p className="p-4 text-sm text-muted-foreground">No incoming WhatsApp messages have been stored yet.</p>}
-          <ul className="max-h-[520px] divide-y divide-border overflow-y-auto">
+          <ul className="h-[220px] divide-y divide-border overflow-y-auto overscroll-contain md:h-[calc(min(76vh,820px)-64px)]">
             {rows.map((row) => (
               <li key={row.phone}>
                 <button
@@ -193,7 +193,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
           </ul>
         </aside>
 
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           {!selected && <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Choose a conversation to view its messages.</div>}
           {selected && (
             <>
@@ -216,7 +216,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                 </button>
               </div>
 
-              <div className="flex-1 space-y-3 overflow-y-auto bg-background/60 p-4" aria-live="polite">
+              <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain bg-background/60 p-4" aria-live="polite" aria-label="Full conversation history">
                 {messages.isLoading && <p className="text-sm text-muted-foreground">Loading messages…</p>}
                 {messages.isError && <p className="text-sm text-destructive">Could not load message history.</p>}
                 {!messages.isLoading && !(messages.data?.messages.length) && (

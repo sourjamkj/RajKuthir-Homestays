@@ -18,7 +18,8 @@ BEGIN
       'booking_confirmed',
       'checkin_reminder',
       'checkout_today',
-      'review_request'
+      'review_request',
+      'enquiry_quote'
     );
   END IF;
 
@@ -36,6 +37,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS whatsapp_messages (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id           uuid,
+  enquiry_id           uuid,
   kind                 message_kind NOT NULL,
   status               message_status NOT NULL DEFAULT 'pending',
   to_phone             text NOT NULL,
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   attempts             integer NOT NULL DEFAULT 0,
   error                text,
   provider_message_id  text,
+  delivery_status      text,
   sent_at              timestamptz,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now()
@@ -53,6 +56,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
+
+CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
+  ON whatsapp_messages (enquiry_id);
 
 CREATE INDEX IF NOT EXISTS whatsapp_due_idx
   ON whatsapp_messages (status, send_after);

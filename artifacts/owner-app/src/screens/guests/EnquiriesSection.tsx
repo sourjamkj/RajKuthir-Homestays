@@ -3,6 +3,7 @@ import { Alert, Linking, View } from 'react-native';
 
 import {
   convertEnquiry,
+  confirmManualQuoteSend,
   createEnquiry,
   deleteEnquiry,
   sendQuote,
@@ -282,9 +283,30 @@ export function EnquiriesSection({
               )}
               {quoted[row.id]?.delivery === 'manual_whatsapp' && quoted[row.id]!.opened && (
                 <View style={{ marginTop: space(2) }}>
-                  <Small>WhatsApp opened with the quote. Send it there — the hold on these dates started just now.</Small>
+                  <Small>WhatsApp opened with the quote. The dates are not held yet. After you press Send in WhatsApp, confirm it here.</Small>
                   <SmallButton
-                    label="Didn't send it? Undo"
+                    label="I sent the quote"
+                    tone="primary"
+                    disabled={busy === `confirm-quote:${row.id}`}
+                    onPress={() =>
+                      void act(
+                        row.id,
+                        'confirm-quote',
+                        async () => {
+                          await confirmManualQuoteSend(row.id);
+                          setQuoted((q) => {
+                            const next = { ...q };
+                            delete next[row.id];
+                            return next;
+                          });
+                          say('Quote send recorded. The 24-hour hold has started.');
+                        },
+                        'Could not confirm the quote send.',
+                      )
+                    }
+                  />
+                  <SmallButton
+                    label="I didn't send it"
                     disabled={busy === `withdraw:${row.id}`}
                     onPress={() =>
                       void act(
@@ -298,7 +320,7 @@ export function EnquiriesSection({
                             return next;
                           });
                         },
-                        'Could not undo.',
+                        'Could not clear the prepared quote.',
                       )
                     }
                   />
