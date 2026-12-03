@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import QRCode from "qrcode";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { DEPOSIT_PAISE, depositPageOpen, looksLikeDepositToken } from "../lib/deposit-rules";
+import { depositPageOpen, looksLikeDepositToken } from "../lib/deposit-rules";
 import { depositByToken, markDepositPaid, recordDepositOrder } from "../lib/deposit-repo";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
@@ -121,7 +121,7 @@ router.post("/deposit/verify", async (req, res) => {
       await notifyOwner({
         event: "payment_submitted",
         title: `Security deposit paid: ${deposit.guestName ?? "Guest"}`,
-        body: `₹2,500 by Razorpay · ${deposit.checkIn} → ${deposit.checkOut} · ref ${deposit.reference ?? "pending"}`,
+        body: `₹${(deposit.amountPaise / 100).toLocaleString("en-IN")} by Razorpay · ${deposit.checkIn} → ${deposit.checkOut} · ref ${deposit.reference ?? "pending"}`,
         href: `/admin/guests#stay-${deposit.bookingId}`,
         dedupeKey: `deposit-paid:${deposit.bookingId}`,
       });
