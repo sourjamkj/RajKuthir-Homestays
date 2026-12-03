@@ -150,11 +150,6 @@ export async function sendEnquiryQuote(
 export async function confirmManualEnquiryQuote(id: string) {
   const enquiry = await getEnquiry(id);
   if (!enquiry) return refuse(404, "That enquiry no longer exists.");
-  if (enquiry.quoteSentAt) {
-    return { ok: true as const, body: { enquiry, quoteState: "sent", alreadyConfirmed: true } };
-  }
-  const quote = (await loadPricer())(enquiry, await termsOf(id));
-  if (!quote.ok) return refuse(422, quote.reason);
   const pending = await pool.query<{ id: string }>(
     `SELECT id FROM whatsapp_messages
      WHERE enquiry_id = $1 AND kind = 'enquiry_quote' AND status = 'draft'
@@ -162,11 +157,16 @@ export async function confirmManualEnquiryQuote(id: string) {
     [id],
   );
   if (!pending.rows[0]) return refuse(409, "No prepared WhatsApp quote is awaiting confirmation.");
-  const updated = await markQuoteSent(
-    id,
-    { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise },
-    new Date(),
-  );
+  const quote = (await loadPricer())(enquiry, await termsOf(id));
+  if (!quote.ok) return refuse(422, quote.reason);
+  // A resend is another communication attempt, not a fresh 24-hour hold.
+  const updated = enquiry.quoteSentAt
+    ? enquiry
+    : await markQuoteSent(
+        id,
+        { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise },
+        new Date(),
+      );
   if (!updated) return refuse(404, "That enquiry no longer exists.");
   await pool.query(
     `UPDATE whatsapp_messages SET status = 'sent', provider_message_id = $2,
@@ -174,8 +174,8 @@ export async function confirmManualEnquiryQuote(id: string) {
      WHERE id = $1 AND status = 'draft'`,
     [pending.rows[0].id, "manual:owner-confirmed"],
   );
-  logger.info({ enquiryId: id }, "Owner confirmed manual enquiry quote was sent");
-  return { ok: true as const, body: { enquiry: updated, quoteState: "sent", alreadyConfirmed: false } };
+  logger.info({ enquiryId: id, resend: Boolean(enquiry.quoteSentAt) }, "Owner confirmed manual enquiry quote was sent");
+  return { ok: true as const, body: { enquiry: updated, quoteState: "sent", alreadyConfirmed: Boolean(enquiry.quoteSentAt) } };
 }
 
 /**
