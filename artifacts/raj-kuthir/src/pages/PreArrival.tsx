@@ -40,7 +40,7 @@ type Lookup = {
  * Photos are checked and made smaller on the phone (id-photo-check.ts); the
  * server requires its MIME allowlist and checks the bytes match it.
  */
-const DOCUMENT_ACCEPT = 'image/*,application/pdf,.pdf';
+const DOCUMENT_ACCEPT = 'image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf';
 
 type SlotFile = { checking: true } | PhotoCheck;
 type Card = { slot: number; name: string; age: 'adult' | 'child'; idType: IdTypeKey; foreign: boolean; files: Record<string, SlotFile>; reason?: string | null; added?: boolean };
