@@ -23,7 +23,7 @@ const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n", "latin1");
+let PDF: Buffer;
 const HTML = Buffer.from("<html><script>alert(document.cookie)</script></html>", "utf8");
 const b64 = (bytes: Buffer) => bytes.toString("base64");
 const upload = (mimeType: unknown, bytes: Buffer = PNG) => ({ documentType: "Aadhaar", mimeType, dataBase64: b64(bytes) });
@@ -35,48 +35,48 @@ test("upload · an allowed MIME type with matching bytes is accepted", async () 
   validPdf.addPage();
   PDF = Buffer.from(await validPdf.save());
   for (const [mime, bytes] of [["image/png", PNG], ["image/jpeg", JPEG], ["application/pdf", PDF], ["IMAGE/PNG ", PNG]] as const) {
-    const result = checkDocumentUpload(upload(mime, bytes));
+    const result = await checkDocumentUpload(upload(mime, bytes));
     assert.equal(result.ok, true, `${mime} was refused`);
     if (result.ok) assert.equal(result.bytes.length, bytes.length);
   }
 });
 
 test("upload · a missing MIME type is rejected", async () => {
-  const result = checkDocumentUpload({ documentType: "Aadhaar", dataBase64: b64(PNG) });
+  const result = await checkDocumentUpload({ documentType: "Aadhaar", dataBase64: b64(PNG) });
   assert.deepEqual(result, { ok: false, reason: "unsupported_document_type" });
-  assert.deepEqual(checkDocumentUpload(upload(null)), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload(null)), { ok: false, reason: "unsupported_document_type" });
 });
 
 test("upload · an empty MIME type is rejected", async () => {
   assert.deepEqual(checkDocumentUpload(upload("")), { ok: false, reason: "unsupported_document_type" });
-  assert.deepEqual(checkDocumentUpload(upload("   ")), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload("   ")), { ok: false, reason: "unsupported_document_type" });
 });
 
 test("upload · an unsupported MIME type is rejected", async () => {
   for (const mime of ["text/html", "image/svg+xml", "application/xhtml+xml", "application/octet-stream", "image/gif", "text/plain"]) {
-    assert.deepEqual(checkDocumentUpload(upload(mime, HTML)), { ok: false, reason: "unsupported_document_type" }, mime);
+    assert.deepEqual(await checkDocumentUpload(upload(mime, HTML)), { ok: false, reason: "unsupported_document_type" }, mime);
   }
 });
 
 test("upload · bytes that do not match the declared type are rejected", async () => {
-  assert.deepEqual(checkDocumentUpload(upload("image/png", HTML)), { ok: false, reason: "unsupported_document_type" });
-  assert.deepEqual(checkDocumentUpload(upload("application/pdf", HTML)), { ok: false, reason: "unsupported_document_type" });
-  assert.deepEqual(checkDocumentUpload(upload("image/jpeg", PNG)), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload("image/png", HTML)), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload("application/pdf", HTML)), { ok: false, reason: "unsupported_document_type" });
+  assert.deepEqual(await checkDocumentUpload(upload("image/jpeg", PNG)), { ok: false, reason: "unsupported_document_type" });
 });
 
 test("upload · an oversized file is rejected", async () => {
   const big = Buffer.alloc(MAX_DOCUMENT_BYTES + 1);
   PNG.copy(big);
-  assert.deepEqual(checkDocumentUpload(upload("image/png", big)), { ok: false, reason: "document_too_large" });
+  assert.deepEqual(await checkDocumentUpload(upload("image/png", big)), { ok: false, reason: "document_too_large" });
 
   const atLimit = Buffer.alloc(MAX_DOCUMENT_BYTES);
   PNG.copy(atLimit);
-  assert.equal(checkDocumentUpload(upload("image/png", atLimit)).ok, true, "a file exactly at the limit is refused");
+  assert.equal((await checkDocumentUpload(upload("image/png", atLimit))).ok, true, "a file exactly at the limit is refused");
 });
 
 test("upload · missing data or type is rejected", async () => {
-  assert.deepEqual(checkDocumentUpload({ documentType: "Aadhaar", mimeType: "image/png", dataBase64: "" }), { ok: false, reason: "invalid_document" });
-  assert.deepEqual(checkDocumentUpload({ documentType: " ", mimeType: "image/png", dataBase64: b64(PNG) }), { ok: false, reason: "invalid_document" });
+  assert.deepEqual(await checkDocumentUpload({ documentType: "Aadhaar", mimeType: "image/png", dataBase64: "" }), { ok: false, reason: "invalid_document" });
+  assert.deepEqual(await checkDocumentUpload({ documentType: " ", mimeType: "image/png", dataBase64: b64(PNG) }), { ok: false, reason: "invalid_document" });
 });
 
 test("upload · the submit path awaits the mandatory check, not the old conditional one", () => {
