@@ -113,11 +113,24 @@ export async function depositByToken(token: string): Promise<DepositView | null>
        SELECT order_id, payment_id, paid_at
        FROM security_deposit_payments
        WHERE deposit_id = d.id
-       ORDER BY created_at DESC
+       ORDER BY (status = 'captured') DESC, created_at DESC
        LIMIT 1
      ) p ON true
      WHERE d.token = $1`,
     [token],
+  );
+  return rows[0] ?? null;
+}
+
+/** Confirm that an order belongs to this token, regardless of newer attempts. */
+export async function depositOrderForToken(token: string, orderId: string): Promise<{ amountPaise: number; paymentId: string | null; paidAt: Date | null } | null> {
+  if (!(await ensureDepositsTable())) return null;
+  const { rows } = await pool.query<{ amountPaise: number; paymentId: string | null; paidAt: Date | null }>(
+    `SELECT d.amount_paise AS "amountPaise", p.payment_id AS "paymentId", p.paid_at AS "paidAt"
+       FROM booking_security_deposits d
+       JOIN security_deposit_payments p ON p.deposit_id = d.id
+      WHERE d.token = $1 AND p.order_id = $2`,
+    [token, orderId],
   );
   return rows[0] ?? null;
 }
@@ -137,9 +150,10 @@ export async function markDepositPaid(token: string, orderId: string, paymentId:
   const { rowCount } = await pool.query(
     `UPDATE security_deposit_payments p
        SET payment_id = $3, status = 'captured', paid_at = now()
-      FROM booking_security_deposits d
+       FROM booking_security_deposits d
      WHERE p.deposit_id = d.id AND d.token = $1 AND p.order_id = $2
-       AND p.status <> 'captured'`,
+       AND p.amount_paise = d.amount_paise
+       AND p.status <> 'captured' AND (p.payment_id IS NULL OR p.payment_id = $3)`,
     [token, orderId, paymentId],
   );
   return (rowCount ?? 0) > 0;
