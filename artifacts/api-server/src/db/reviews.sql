@@ -8,7 +8,8 @@
 -- 3. booking_issues: "issue during stay" flags. A new table, so no existing
 --    query on bookings can be affected by it.
 --
--- Additive only: nothing is altered or dropped. Applied at boot by
+-- Additive and non-destructive: only guarded enum/column additions and
+-- CREATE IF NOT EXISTS statements; no data is dropped or rewritten. Applied at boot by
 -- reviews-migrate.ts; review-migrate.test.ts keeps the two copies identical.
 
 DO $$
@@ -56,6 +57,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
+
+-- Upgrade installations created from the original outbox migration before
+-- creating indexes that depend on the newer columns. CREATE TABLE IF NOT
+-- EXISTS does not add columns to an existing production table.
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text;
 
 CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
   ON whatsapp_messages (enquiry_id);
