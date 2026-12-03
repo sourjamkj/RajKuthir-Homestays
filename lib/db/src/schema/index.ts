@@ -28,5 +28,6 @@ export * from "./mail";
 
 export * from "./guests";
 export * from "./payments";
+export * from "./security-deposits";
 export * from "./gateway";
 export * from "./reviews";
