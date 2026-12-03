@@ -52,6 +52,6 @@ test("reviews migration: WhatsApp outbox contains every Drizzle column", () => {
     assert.match(sql, new RegExp("\\b" + column + "\\b"), "missing WhatsApp outbox column: " + column);
   }
   for (const kind of ["booking_confirmed", "checkin_reminder", "checkout_today", "review_request", "checkin_welcome", "verification_reminder", "owner_new_booking", "enquiry_quote"]) {
-    assert.ok(sql.includes("\\x27" + kind + "\\x27") || sql.includes("\x27" + kind + "\x27"), "missing WhatsApp message kind: " + kind);
+    assert.ok(sql.includes("\x27" + kind + "\x27"), "missing WhatsApp message kind: " + kind);
   }
 });
