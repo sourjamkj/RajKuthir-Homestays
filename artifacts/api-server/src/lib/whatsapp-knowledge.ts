@@ -1,4 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { appSettings, db } from "@workspace/db";
 
 const KEY = "whatsapp_business_knowledge_v1";
@@ -17,9 +18,16 @@ export type KnowledgeEntry = {
 type Store = { entries: KnowledgeEntry[]; version: number };
 const empty: Store = { entries: [], version: 1 };
 
+const initialCandidates: KnowledgeEntry[] = [
+  { id: "rk-pet-policy-v1", topic: "Pet policy", fact: "Only permitted domestic pets such as dogs, cats, rabbits and mice are allowed. Cows and livestock are not permitted.", status: "pending", source: "Owner correction in WhatsApp conversation reviewed 3 Dec 2026", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+  { id: "rk-checkin-policy-v1", topic: "Early check-in and late checkout", fact: "Early check-in and late checkout can be facilitated subject to at least seven days' prior intimation. Without that notice, standard timings apply strictly. The host must still confirm the request.", status: "pending", source: "Owner correction in WhatsApp conversation reviewed 3 Dec 2026", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+  { id: "rk-breakfast-policy-v1", topic: "Breakfast", fact: "Breakfast is not included in the accommodation tariff. It can be ordered from the in-house Cafe Soi and delivered to the villa on request.", status: "pending", source: "Owner correction in WhatsApp conversation reviewed 3 Dec 2026", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+  { id: "rk-occupancy-policy-v1", topic: "Occupancy", fact: "Standard maximum occupancy is five guests. Larger groups require prior approval from the host.", status: "pending", source: "Existing property policy; owner approval required before publication", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+];
+
 async function readStore(): Promise<Store> {
   const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, KEY));
-  if (!row?.value) return empty;
+  if (!row?.value) return { version: 1, entries: initialCandidates };
   try {
     const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
     if (!parsed || !Array.isArray(parsed.entries)) return empty;
@@ -50,7 +58,7 @@ export async function addKnowledgeCandidate(input: { topic: string; fact: string
   if (existing) return existing;
   const now = new Date().toISOString();
   const entry: KnowledgeEntry = {
-    id: crypto.randomUUID(), topic, fact, status: "pending",
+    id: randomUUID(), topic, fact, status: "pending",
     source: input.source.trim().slice(0, 300), createdAt: now, updatedAt: now,
   };
   store.entries.push(entry);
