@@ -9,7 +9,7 @@ import { ensureAlertsTable } from "./caretaker-alerts";
 import { istDate, toE164 } from "./caretaker-rules";
 import { bytesMatchMime } from "./document-security";
 import { getAdminDocument, listAdminDocuments } from "./guest-onboarding-repo";
-import { packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules";
+import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules";
 
 /**
  * The guests' verified IDs as one PDF, sent from the business number to Sobuj
