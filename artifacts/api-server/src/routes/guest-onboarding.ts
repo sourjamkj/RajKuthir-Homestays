@@ -25,6 +25,7 @@ import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_ADULT_PAISE } from "../lib/party";
+import { toE164 } from "../lib/caretaker-rules";
 
 const router: IRouter = Router();
 const MAX_TEXT = 500;
@@ -221,6 +222,8 @@ router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, asy
     url: `${base}/management-documents#${encodeURIComponent(result.token)}`,
     expiresAt: result.expiresAt,
     management,
+    // Never fall back to the host's own number for a management handoff.
+    managementWhatsapp: toE164(process.env["MANAGEMENT_WHATSAPP"]),
   });
 });
 
