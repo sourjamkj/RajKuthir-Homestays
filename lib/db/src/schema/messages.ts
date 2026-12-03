@@ -40,6 +40,8 @@ export const messageKindEnum = pgEnum("message_kind", [
   "verification_reminder",
   /** Utility, to the OWNER's own number: a new booking from any channel, at any hour. */
   "owner_new_booking",
+  /** Transactional quote sent from an enquiry. */
+  "enquiry_quote",
 ]);
 
 export const messageStatusEnum = pgEnum("message_status", [
@@ -60,8 +62,9 @@ export const whatsappMessages = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
 
-    /** The booking this is about. Null for messages not tied to a stay. */
+    /** The booking or enquiry this is about; only one is populated. */
     bookingId: uuid("booking_id"),
+    enquiryId: uuid("enquiry_id"),
 
     kind: messageKindEnum("kind").notNull(),
     status: messageStatusEnum("status").notNull().default("pending"),
@@ -103,6 +106,7 @@ export const whatsappMessages = pgTable(
     // One message of each kind per booking, ever. This is the whole
     // anti-duplicate story: the scheduler can run as often as it likes.
     uniqueIndex("whatsapp_booking_kind_uniq").on(table.bookingId, table.kind),
+    index("whatsapp_enquiry_idx").on(table.enquiryId),
     index("whatsapp_due_idx").on(table.status, table.sendAfter),
   ],
 );
