@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, MessageSquare, RefreshCw, Send, SendHorizontal, UserRound } from 'lucide-react';
+import { Bot, MessageSquare, RefreshCw, Send, UserRound, Clock3, CheckCheck, AlertTriangle, PenLine, Ban } from 'lucide-react';
+import type { OutboxMessage, WhatsappMode } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
-import { AdminWhatsAppOutbox, OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
+import { OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
 
 type Conversation = {
   phone: string;
@@ -30,6 +31,8 @@ type InboxMessage = {
 
 type ConversationsResponse = { conversations: Conversation[] };
 type MessagesResponse = { phone: string; messages: InboxMessage[] };
+type OutboxResponse = { configured: boolean; enabled: boolean; mode: WhatsappMode; messages: OutboxMessage[] };
+type TimelineItem = { key: string; at: string; direction: 'inbound' | 'outbound'; text: string; status: string | null; kind?: string; scheduled?: boolean; outbox?: OutboxMessage };
 
 const CONVERSATIONS_KEY = ['wa-inbox-conversations'];
 
@@ -55,7 +58,9 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [selectedPhone, setSelectedPhone] = useState('');
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [tab, setTab] = useState<'chats' | 'outbox'>('chats');
+  const outbox = useQuery({ queryKey: OUTBOX_KEY, queryFn: () => adminFetch<OutboxResponse>('/api/notifications'), enabled, refetchInterval: 30_000, retry: false });
+  const outboxMessages = outbox.data?.messages ?? [];
+  const phones = [...new Set([...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
 
   const conversations = useQuery({
     queryKey: CONVERSATIONS_KEY,
@@ -69,11 +74,9 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const selected = rows.find((row) => row.phone === selectedPhone) ?? null;
 
   useEffect(() => {
-    if (!selectedPhone && rows.length) setSelectedPhone(rows[0]!.phone);
-    if (selectedPhone && rows.length && !rows.some((row) => row.phone === selectedPhone)) {
-      setSelectedPhone(rows[0]!.phone);
-    }
-  }, [rows, selectedPhone]);
+    if (!selectedPhone && phones.length) setSelectedPhone(phones[0]!);
+    if (selectedPhone && phones.length && !phones.includes(selectedPhone)) setSelectedPhone(phones[0]!);
+  }, [phones.join('|'), selectedPhone]);
 
   const messages = useQuery({
     queryKey: ['wa-inbox-messages', selectedPhone],
@@ -144,101 +147,94 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
       )}
 
       <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
-      <div className="flex border-b border-border bg-secondary/40" role="tablist" aria-label="Inbox view">
-        {([['chats', 'Chats', MessageSquare], ['outbox', 'Outbox', SendHorizontal]] as const).map(([key, label, Icon]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-            className={'inline-flex items-center gap-2 border-b-2 px-5 py-3 text-xs font-bold uppercase tracking-[.08em] transition-colors ' + (tab === key ? 'border-primary bg-card text-primary' : 'border-transparent text-muted-foreground hover:text-primary')}
-          >
-            <Icon size={14} aria-hidden />
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === 'outbox' ? <AdminWhatsAppOutbox enabled={enabled} /> : (
+      <div className="border-b border-border bg-secondary/40 px-5 py-3 text-xs font-bold uppercase tracking-[.08em] text-primary">All conversations · incoming, outgoing & scheduled</div>
+      {(
       <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <aside className="min-h-0 min-w-0 overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
+            <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {phones.length}</p>
             <MessageSquare size={15} className="text-muted-foreground" />
           </div>
           {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
           {conversations.isError && <p className="p-4 text-sm text-destructive">Could not load the inbox. Refresh to try again.</p>}
-          {!conversations.isLoading && !rows.length && <p className="p-4 text-sm text-muted-foreground">No incoming WhatsApp messages have been stored yet.</p>}
+          {conversations.isError && outbox.isError && <p className="p-4 text-sm text-destructive">Could not load WhatsApp conversations.</p>}
+          {!conversations.isLoading && !outbox.isLoading && !phones.length && <p className="p-4 text-sm text-muted-foreground">No WhatsApp conversations yet.</p>}
           <ul className="h-[220px] divide-y divide-border overflow-y-auto overscroll-contain md:h-[calc(min(76vh,820px)-64px)]">
-            {rows.map((row) => (
-              <li key={row.phone}>
+            {phones.map((phone) => {
+              const row = rows.find((r) => r.phone === phone);
+              const scheduled = outboxMessages.filter((m) => m.toPhone === phone && m.status !== 'cancelled').sort((a,b) => (b.sentAt ?? b.sendAfter).localeCompare(a.sentAt ?? a.sendAfter))[0];
+              return (
+              <li key={phone}>
                 <button
                   type="button"
-                  onClick={() => { setSelectedPhone(row.phone); setDraft(''); setNotice(null); }}
-                  className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 ' + (selectedPhone === row.phone ? 'bg-secondary' : '')}
-                  aria-current={selectedPhone === row.phone ? 'true' : undefined}
+                  onClick={() => { setSelectedPhone(phone); setDraft(''); setNotice(null); }}
+                  className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 ' + (selectedPhone === phone ? 'bg-secondary' : '')}
+                  aria-current={selectedPhone === phone ? 'true' : undefined}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-primary">{row.phone}</span>
-                    <span className="text-[10px] text-muted-foreground">{time(row.lastMessageAt)}</span>
+                    <span className="font-semibold text-sm text-primary">{phone}</span>
+                    <span className="text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
                   </span>
-                  <span className="mt-1 block truncate text-xs text-muted-foreground">{preview(row)}</span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">{row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_',' ')} · ${scheduled.status}` : 'No message preview'}</span>
                   <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-background px-2 py-1 text-[10px] font-semibold text-muted-foreground">
-                    {row.state === 'human' ? <UserRound size={11} /> : <Bot size={11} />}
-                    {row.state === 'human' ? 'Human-owned' : 'AI enabled'}
+                    {row ? (row.state === 'human' ? <UserRound size={11} /> : <Bot size={11} />) : <Clock3 size={11} />}
+                    {row ? (row.state === 'human' ? 'Human-owned' : 'AI enabled') : 'Scheduled message'}
                   </span>
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           {!selected && <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Choose a conversation to view its messages.</div>}
-          {selected && (
+          {selectedPhone && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
                 <div>
-                  <p className="font-semibold text-primary">{selected.phone}</p>
+                  <p className="font-semibold text-primary">{selectedPhone}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {selected.replyWindowOpen ? '24-hour reply window open' : '24-hour reply window closed'}
+                    {selected ? (selected.replyWindowOpen ? '24-hour reply window open' : '24-hour reply window closed') : 'No incoming messages yet'}
                     {' · '}
-                    {selected.state === 'human' ? 'AI replies paused' : 'AI may respond'}
+                    {selected ? (selected.state === 'human' ? 'AI replies paused' : 'AI may respond') : 'Scheduled messages only'}
                   </p>
                 </div>
                 <button
                   type="button"
                   className="rounded-full border border-border px-3 py-2 text-[11px] font-bold text-primary disabled:opacity-50"
-                  disabled={ownership.isPending}
-                  onClick={() => ownership.mutate(selected.state === 'human' ? 'resume' : 'takeover')}
+                  disabled={!selected || ownership.isPending}
+                  onClick={() => selected && ownership.mutate(selected.state === 'human' ? 'resume' : 'takeover')}
                 >
-                  {selected.state === 'human' ? 'Resume AI' : 'Take over'}
+                  {selected?.state === 'human' ? 'Resume AI' : 'Take over'}
                 </button>
               </div>
 
-              <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain bg-background/60 p-4" aria-live="polite" aria-label="Full conversation history">
+              <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain bg-background/60 p-4" aria-live="polite" aria-label="Unified WhatsApp conversation timeline">
                 {messages.isLoading && <p className="text-sm text-muted-foreground">Loading messages…</p>}
                 {messages.isError && <p className="text-sm text-destructive">Could not load message history.</p>}
-                {!messages.isLoading && !(messages.data?.messages.length) && (
-                  <p className="text-sm text-muted-foreground">No message history is available for this conversation.</p>
-                )}
-                {(messages.data?.messages ?? []).map((message) => (
-                  <div key={message.waId} className={'flex ' + (message.direction === 'outbound' ? 'justify-end' : 'justify-start')}>
-                    <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (message.direction === 'outbound' ? 'bg-primary text-primary-foreground' : 'border border-border bg-card text-foreground')}>
-                      <p className="whitespace-pre-wrap break-words text-sm">
-                        {message.text || '[' + message.type + ' message — media preview not included in this release]'}
-                      </p>
-                      <p className={'mt-1 text-[10px] ' + (message.direction === 'outbound' ? 'text-primary-foreground/70' : 'text-muted-foreground')}>
-                        {time(message.createdAt)}{message.status ? ' · ' + message.status : ''}
-                      </p>
-                      {message.errorTitle && <p className="mt-1 text-[11px] text-[#A65E45]">{message.errorTitle}</p>}
+                {outbox.isError && <p className="text-sm text-destructive">Scheduled-message history could not be loaded.</p>}
+                {(() => {
+                  const timeline: TimelineItem[] = [
+                    ...(messages.data?.messages ?? []).map((m) => ({ key: 'wa:' + m.waId, at: m.createdAt, direction: m.direction === 'outbound' ? 'outbound' as const : 'inbound' as const, text: m.text || '[' + m.type + ' message]', status: m.status, kind: m.type })),
+                    ...outboxMessages.filter((m) => m.toPhone === selectedPhone && !['cancelled','sent'].includes(m.status) || (m.toPhone === selectedPhone && m.status === 'sent' && !m.providerMessageId)).map((m) => ({ key: 'outbox:' + m.id, at: m.status === 'sent' ? (m.sentAt ?? m.sendAfter) : m.sendAfter, direction: 'outbound' as const, text: m.preview, status: m.status, kind: m.kind, scheduled: m.status === 'pending', outbox: m }))
+                  ].sort((a,b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
+                  if (!timeline.length && !messages.isLoading) return <p className="text-sm text-muted-foreground">No message history yet.</p>;
+                  return timeline.map((item) => <div key={item.key} className={'flex ' + (item.direction === 'outbound' ? 'justify-end' : 'justify-start')}>
+                    <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (item.direction === 'outbound' ? (item.outbox?.status === 'failed' ? 'border border-destructive/40 bg-destructive/5 text-foreground' : item.outbox?.status === 'draft' ? 'border border-amber-500/40 bg-amber-50 text-foreground' : item.outbox?.status === 'pending' ? 'border border-dashed border-primary/40 bg-card text-foreground' : 'bg-primary text-primary-foreground') : 'border border-border bg-card text-foreground')}>
+                      {item.outbox && <p className="mb-1 text-[10px] font-bold uppercase tracking-wide">{item.kind?.replaceAll('_',' ')} · {item.outbox.status === 'pending' ? 'Scheduled' : item.outbox.status === 'draft' ? 'Needs approval' : item.outbox.status === 'failed' ? 'Failed' : item.outbox.deliveryStatus ?? 'Sent'}</p>}
+                      <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
+                      <p className="mt-1 text-[10px] opacity-70">{time(item.at)}{item.status ? ' · ' + item.status : ''}</p>
+                      {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}
+                      {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && <button type="button" className="mt-2 rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not approve message.'); } }}>{outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}</button>}
+                      {item.outbox && item.outbox.status === 'pending' && <button type="button" className="mt-2 rounded-full border border-border px-3 py-1.5 text-[10px] font-bold" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not cancel message.'); } }}>Cancel scheduled message</button>}
                     </div>
-                  </div>
-                ))}
+                  </div>);
+                })()}
               </div>
 
               <form onSubmit={submit} className="border-t border-border p-3">
-                {!selected.replyWindowOpen && (
+                {!selected?.replyWindowOpen && (
                   <p className="mb-2 text-xs text-[#A65E45]">Free-form replies are disabled because the 24-hour window has closed. Use an approved WhatsApp template instead.</p>
                 )}
                 <div className="flex items-end gap-2">
@@ -247,11 +243,11 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                     onChange={(event) => setDraft(event.target.value)}
                     rows={2}
                     maxLength={4096}
-                    placeholder={selected.replyWindowOpen ? 'Write a WhatsApp reply…' : 'Template required outside the 24-hour window'}
-                    disabled={!selected.replyWindowOpen || reply.isPending}
+                    placeholder={selected?.replyWindowOpen ? 'Write a WhatsApp reply…' : 'Template required outside the 24-hour window'}
+                    disabled={!selected?.replyWindowOpen || reply.isPending}
                     className="min-h-[54px] flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary disabled:opacity-50"
                   />
-                  <button type="submit" disabled={!selected.replyWindowOpen || !draft.trim() || reply.isPending} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground disabled:opacity-40">
+                  <button type="submit" disabled={!selected?.replyWindowOpen || !draft.trim() || reply.isPending} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground disabled:opacity-40">
                     <Send size={14} />
                     {reply.isPending ? 'Sending' : 'Send'}
                   </button>
