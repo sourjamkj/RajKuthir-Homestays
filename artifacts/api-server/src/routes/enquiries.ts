@@ -18,7 +18,7 @@ import {
   updateEnquiryFields,
 } from "../lib/enquiries-repo";
 import { enquiryViews } from "../lib/enquiry-view";
-import { bookEnquiryWithDetails, sendEnquiryQuote } from "../lib/enquiry-actions";
+import { bookEnquiryWithDetails, confirmManualEnquiryQuote, sendEnquiryQuote } from "../lib/enquiry-actions";
 import { saveTerms, termsOf } from "../lib/enquiry-terms";
 import { datesProblem, parseEnquiryEdit, termsProblem, type EnquiryTerms } from "../lib/enquiry-terms-rules";
 import { convertEnquiry } from "../lib/enquiry-convert-service";
@@ -415,6 +415,24 @@ router.post("/enquiries/:id/book", requireAdmin, async (req, res) => {
   }
   const result = await bookEnquiryWithDetails(id, (req.body ?? {}) as Record<string, unknown>);
   res.status(result.ok ? 201 : result.status).json(result.body);
+});
+
+/**
+ * Confirms a manually prepared quote was actually sent from the owner's
+ * WhatsApp app. The wa.me launch itself never starts the quote hold.
+ */
+router.post("/enquiries/:id/quote/confirm-manual-send", requireAdmin, async (req, res) => {
+  const id = Array.isArray(req.params.id) ? "" : req.params.id;
+  if (!isUuid(id)) {
+    res.status(400).json({ error: "Invalid enquiry id." });
+    return;
+  }
+  const result = await confirmManualEnquiryQuote(id);
+  if (!result.ok) {
+    res.status(result.status).json(result.body);
+    return;
+  }
+  res.json(result.body);
 });
 
 /**
