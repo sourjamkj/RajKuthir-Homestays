@@ -32,7 +32,8 @@ BEGIN
       'booking_confirmed',
       'checkin_reminder',
       'checkout_today',
-      'review_request'
+      'review_request',
+      'enquiry_quote'
     );
   END IF;
 
