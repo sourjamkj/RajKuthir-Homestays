@@ -20,9 +20,14 @@ import { toWhatsappNumber } from "./whatsapp-client";
 async function attachBookingToGuestConversation(phone: string | null, bookingId: string): Promise<void> {
   const waPhone = toWhatsappNumber(phone);
   if (!waPhone) return;
-  await ensureWaInboundTables();
-  await getOrCreateConversation(waPhone);
-  await setAssignedBooking(waPhone, bookingId);
+  try {
+    await ensureWaInboundTables();
+    await getOrCreateConversation(waPhone);
+    await setAssignedBooking(waPhone, bookingId);
+  } catch (error) {
+    // Conversation indexing must not turn a successful booking conversion into a false failure.
+    logger.error({ err: error, bookingId }, "Could not attach converted booking to WhatsApp conversation");
+  }
 }
 
 /**
