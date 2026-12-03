@@ -73,7 +73,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
 CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
   ON whatsapp_messages (enquiry_id);
 
-
 CREATE INDEX IF NOT EXISTS whatsapp_due_idx
   ON whatsapp_messages (status, send_after);
 
