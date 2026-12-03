@@ -129,8 +129,6 @@ export async function buildAdminIdPack(bookingId: string): Promise<
       checkOut: bookings.checkOut,
       guestName: bookings.guestName,
       guestPhone: bookings.guestPhone,
-      guests: bookings.guests,
-      reference: bookings.reference,
       onboarding: guestOnboarding.status,
     })
     .from(bookings)
@@ -171,8 +169,6 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
         checkIn: bookings.checkIn,
         checkOut: bookings.checkOut,
         guestName: bookings.guestName,
-        guests: bookings.guests,
-        reference: bookings.reference,
         onboarding: guestOnboarding.status,
       })
       .from(bookings)
