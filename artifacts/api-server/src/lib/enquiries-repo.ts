@@ -25,6 +25,43 @@ export async function createEnquiry(input: {
   return created!;
 }
 
+/**
+ * Capture a first-time WhatsApp sender as a prospect. The contact is created
+ * with marketing opted out: an inbound service message is not promotional
+ * consent. A single minimal enquiry makes the sender visible in the owner\'s
+ * lead workflow; repeat messages do not create duplicate leads.
+ */
+export async function captureWhatsappProspect(phoneInput: string): Promise<void> {
+  const phone = normalisePhone(phoneInput);
+  if (!phone) return;
+
+  const [contact] = await db.insert(guestContacts).values({
+    phone,
+    marketingOptOut: true,
+    note: "Captured from inbound WhatsApp; identify guest and qualify interest.",
+    tags: "whatsapp,prospect",
+    updatedAt: new Date(),
+  }).onConflictDoNothing({ target: guestContacts.phone }).returning({ phone: guestContacts.phone });
+
+  if (!contact) return;
+
+  const [booking] = await db.select({ id: bookings.id }).from(bookings)
+    .where(sql`right(regexp_replace(coalesce(${bookings.guestPhone}, ''), '[^0-9]', '', 'g'), 10) = ${phone}`)
+    .limit(1);
+  if (booking) return;
+
+  const [existing] = await db.select({ id: enquiries.id }).from(enquiries)
+    .where(sql`right(regexp_replace(${enquiries.phone}, '[^0-9]', '', 'g'), 10) = ${phone}`)
+    .limit(1);
+  if (existing) return;
+
+  await db.insert(enquiries).values({
+    name: "WhatsApp guest",
+    phone,
+    requests: "Inbound WhatsApp contact. Prospect captured; qualify name, stay dates and party size before quoting.",
+  });
+}
+
 export async function createWhatsappEnquiry(input: {
   name: string;
   phone: string;
