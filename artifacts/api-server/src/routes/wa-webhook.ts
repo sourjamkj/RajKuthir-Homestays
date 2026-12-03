@@ -28,6 +28,7 @@ import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
 import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow-rules.ts";
 import { acceptWaFlowSubmission } from "../lib/wa-flow-enquiry";
 import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
+import { captureWhatsappProspect } from "../lib/enquiries-repo";
 
 const router: IRouter = Router();
 
@@ -101,6 +102,11 @@ router.post("/webhooks/whatsapp", async (req, res) => {
       }
       const isNew = await storeInbound(msg);
       if (isNew) newMessages.push(msg);
+      // Idempotent capture must run on duplicate webhook retries too. If the
+      // first attempt stored the message but prospect capture failed, Meta's
+      // retry sees storeInbound=false; still retry capture so the prospect
+      // cannot be permanently lost.
+      await captureWhatsappProspect(msg.phone);
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);

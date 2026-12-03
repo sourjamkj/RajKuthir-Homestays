@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import {
   db,
+  pool,
   bookings,
   enquiries,
   guestContacts,
@@ -23,6 +24,24 @@ export async function createEnquiry(input: {
 }): Promise<Enquiry> {
   const [created] = await db.insert(enquiries).values(input).returning();
   return created!;
+}
+
+/**
+ * Ensure every WhatsApp sender is represented in the prospect CRM. This is
+ * identity capture only: an inbound service chat is not promotional consent.
+ * ON CONFLICT preserves an existing opt-out/consent decision and owner notes.
+ */
+export async function captureWhatsappProspect(phoneInput: string): Promise<void> {
+  const phone = normalisePhone(phoneInput);
+  if (!phone) return;
+
+  await db.insert(guestContacts).values({
+    phone,
+    marketingOptOut: true,
+    note: null,
+    tags: "whatsapp,prospect",
+    updatedAt: new Date(),
+  }).onConflictDoNothing({ target: guestContacts.phone });
 }
 
 export async function createWhatsappEnquiry(input: {
@@ -236,7 +255,7 @@ export type Contact = {
  * are persisted, in `guest_contacts`.
  */
 export async function listContacts(): Promise<Contact[]> {
-  const [bookingRows, enquiryRows, contactRows] = await Promise.all([
+  const [bookingRows, enquiryRows, contactRows, chatRows] = await Promise.all([
     db
       .select({
         phone: bookings.guestPhone,
@@ -255,6 +274,11 @@ export async function listContacts(): Promise<Contact[]> {
       })
       .from(enquiries),
     db.select().from(guestContacts),
+    // Include every historical WhatsApp conversation, even without a
+    // matching enquiry or booking. Missing table is tolerated in tests.
+    pool.query<{ phone: string }>("SELECT phone FROM wa_conversations")
+      .then((result) => result.rows)
+      .catch(() => [] as Array<{ phone: string }>),
   ]);
 
   const byPhone = new Map<string, Contact>();
@@ -272,7 +296,7 @@ export async function listContacts(): Promise<Contact[]> {
       lastStay: null,
       lastEnquiry: null,
       totalSpentPaise: 0,
-      marketingOptOut: false,
+      marketingOptOut: true,
       note: null,
       tags: null,
     };
@@ -312,9 +336,13 @@ export async function listContacts(): Promise<Contact[]> {
     }
   }
 
+  for (const row of chatRows) {
+    const phone = normalisePhone(row.phone);
+    if (phone) ensure(phone);
+  }
+
   for (const row of contactRows) {
-    const contact = byPhone.get(row.phone);
-    if (!contact) continue;
+    const contact = ensure(row.phone);
     contact.marketingOptOut = row.marketingOptOut;
     contact.note = row.note;
     contact.tags = row.tags;
@@ -342,7 +370,8 @@ export async function updateContact(
     .insert(guestContacts)
     .values({
       phone: normalised,
-      marketingOptOut: patch.marketingOptOut ?? false,
+      // New contacts are not marketing-eligible until explicit consent is recorded.
+      marketingOptOut: patch.marketingOptOut ?? true,
       note: patch.note ?? null,
       tags: patch.tags ?? null,
       updatedAt: new Date(),
