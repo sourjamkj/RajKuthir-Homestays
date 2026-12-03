@@ -110,6 +110,7 @@ export async function sendEnquiryQuote(
   if (auto?.ok) {
     await pool.query(
       `UPDATE whatsapp_messages SET status = 'sent', provider_message_id = $2,
+         delivery_status = (SELECT status FROM wa_message_status_events WHERE wa_id = $2),
          sent_at = now(), error = NULL, updated_at = now() WHERE id = $1`,
       [outboxId, auto.providerMessageId],
     );
