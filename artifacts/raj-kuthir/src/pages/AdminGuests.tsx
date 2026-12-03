@@ -792,6 +792,15 @@ export default function AdminGuests() {
     onSuccess: refresh,
   });
 
+  const confirmManualQuoteSend = useMutation({
+    mutationFn: (id: string) =>
+      adminFetch(`/api/enquiries/${id}/quote/confirm-manual-send`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    onSuccess: refresh,
+  });
+
   const setAdvancePaid = useMutation({
     mutationFn: ({ id, paid }: { id: string; paid: boolean }) =>
       adminFetch(`/api/enquiries/${id}/advance-received`, {
@@ -1107,8 +1116,17 @@ export default function AdminGuests() {
                             </p>
                           )}
                           {sendQuote.isSuccess && sendQuote.variables === row.id && sendQuote.data?.delivery === 'manual_whatsapp' && sendQuote.data?.opened && (
-                            <p className="mt-2 text-right text-xs text-muted-foreground">
-                              WhatsApp opened with the quote. Send it there — the hold started just now.{' '}
+                            <div className="mt-2 flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+                              <span>WhatsApp opened. Dates are not held until you confirm sending.</span>
+                              <button
+                                type="button"
+                                onClick={() => confirmManualQuoteSend.mutate(row.id)}
+                                disabled={confirmManualQuoteSend.isPending}
+                                className="rounded-full bg-primary px-3 py-1.5 font-semibold text-primary-foreground disabled:opacity-40"
+                                data-testid={`button-confirm-quote-send-${row.id}`}
+                              >
+                                I sent the quote
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => withdrawQuote.mutate(row.id)}
@@ -1116,9 +1134,9 @@ export default function AdminGuests() {
                                 className="underline decoration-accent underline-offset-2 hover:text-primary disabled:opacity-40"
                                 data-testid={`button-withdraw-quote-${row.id}`}
                               >
-                                Didn&rsquo;t send it? Undo
+                                I didn&rsquo;t send it
                               </button>
-                            </p>
+                            </div>
                           )}
                         </td>
                       </tr>
