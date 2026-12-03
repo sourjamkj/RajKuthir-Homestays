@@ -36,6 +36,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS whatsapp_messages (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id           uuid,
+  enquiry_id           uuid,
   kind                 message_kind NOT NULL,
   status               message_status NOT NULL DEFAULT 'pending',
   to_phone             text NOT NULL,
@@ -53,6 +54,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
+
+CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
+  ON whatsapp_messages (enquiry_id);
 
 CREATE INDEX IF NOT EXISTS whatsapp_due_idx
   ON whatsapp_messages (status, send_after);
