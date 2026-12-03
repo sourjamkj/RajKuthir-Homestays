@@ -13,6 +13,17 @@ import { createBooking, findClashes, type Clash } from "./ledger-repo";
 import { db, bookings } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
+import { ensureWaInboundTables, getOrCreateConversation, setAssignedBooking } from "./wa-webhook";
+import { toWhatsappNumber } from "./whatsapp-client";
+
+/** Keep the WhatsApp thread attached when an enquiry becomes a booking. */
+async function attachBookingToGuestConversation(phone: string | null, bookingId: string): Promise<void> {
+  const waPhone = toWhatsappNumber(phone);
+  if (!waPhone) return;
+  await ensureWaInboundTables();
+  await getOrCreateConversation(waPhone);
+  await setAssignedBooking(waPhone, bookingId);
+}
 
 /**
  * The body of POST /enquiries/:id/convert, lifted out so the Book & Pay
@@ -82,6 +93,7 @@ export async function convertEnquiry(
     const [existing] = await db.select().from(bookings).where(eq(bookings.id, plan.booking.id)).limit(1);
     if (existing) {
       const updated = await linkEnquiryToBooking(enquiry.id, existing.id);
+      await attachBookingToGuestConversation(enquiry.phone, existing.id);
       logger.info(
         { enquiryId: enquiry.id, bookingId: existing.id },
         "Enquiry linked to the guest's existing booking instead of creating a duplicate",
@@ -139,6 +151,7 @@ export async function convertEnquiry(
   });
 
   const updated = await linkEnquiryToBooking(enquiry.id, booking.id);
+  await attachBookingToGuestConversation(enquiry.phone, booking.id);
 
   // No guest name or phone in this line — logs get shipped, read and kept.
   logger.info(
