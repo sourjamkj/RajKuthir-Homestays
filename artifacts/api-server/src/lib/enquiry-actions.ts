@@ -1,4 +1,5 @@
 import { findByEnquiryId } from "./book-pay-repo";
+import { pool } from "@workspace/db";
 import { convertEnquiry } from "./enquiry-convert-service";
 import { holdExpiryOf } from "./enquiry-hold";
 import { SITE } from "./enquiry-followup";
@@ -73,9 +74,22 @@ export async function sendEnquiryQuote(
     template.name = options.templateName;
   }
 
-  // With the Business API on, Meta delivers it; otherwise the owner sends the
-  // wa.me link from his own WhatsApp. `delivery` says which, honestly.
-  const auto = guestApiSendingOn()
+  // Persist the attempt before contacting Meta. This makes every API/manual
+  // quote visible in the same Outbox and leaves a recoverable row if the
+  // provider call or the subsequent status update fails.
+  const apiMode = guestApiSendingOn();
+  const queued = await pool.query<{ id: string }>(
+    `INSERT INTO whatsapp_messages
+       (enquiry_id, kind, status, to_phone, template_name, template_params, preview, send_after)
+     VALUES ($1, 'enquiry_quote', $2::message_status, $3, $4, $5::jsonb, $6, now())
+     RETURNING id`,
+    [id, apiMode ? "pending" : "draft", to, template.name, JSON.stringify(template.params), template.preview],
+  );
+  const outboxId = queued.rows[0]?.id;
+  if (!outboxId) return refuse(503, "Could not create the WhatsApp Outbox record.");
+
+  // A manual wa.me launch is only a prepared draft, never proof of sending.
+  const auto = apiMode
     ? await sendTemplate({
         to,
         templateName: template.name,
@@ -86,8 +100,19 @@ export async function sendEnquiryQuote(
     : null;
 
   if (auto && !auto.ok) {
+    await pool.query(
+      "UPDATE whatsapp_messages SET status = 'failed', error = $2, updated_at = now() WHERE id = $1",
+      [outboxId, auto.error.slice(0, 500)],
+    );
     logger.error({ enquiryId: id, error: auto.error, retryable: auto.retryable }, "Could not send the enquiry quote");
     return refuse(502, auto.error);
+  }
+  if (auto?.ok) {
+    await pool.query(
+      `UPDATE whatsapp_messages SET status = 'sent', provider_message_id = $2,
+         sent_at = now(), error = NULL, updated_at = now() WHERE id = $1`,
+      [outboxId, auto.providerMessageId],
+    );
   }
 
   // A successful Business API response means Meta accepted the message.
@@ -110,6 +135,7 @@ export async function sendEnquiryQuote(
       preview: template.preview,
       delivery: (auto ? "api" : "manual_whatsapp") as "api" | "manual_whatsapp",
       quoteState: auto ? "sent" : "prepared",
+      outboxMessageId: outboxId,
       whatsappUrl: auto ? null : `https://wa.me/${to}?text=${encodeURIComponent(template.preview)}`,
     },
   };
@@ -129,12 +155,25 @@ export async function confirmManualEnquiryQuote(id: string) {
   }
   const quote = (await loadPricer())(enquiry, await termsOf(id));
   if (!quote.ok) return refuse(422, quote.reason);
+  const pending = await pool.query<{ id: string }>(
+    `SELECT id FROM whatsapp_messages
+     WHERE enquiry_id = $1 AND kind = 'enquiry_quote' AND status = 'draft'
+     ORDER BY created_at DESC LIMIT 1`,
+    [id],
+  );
+  if (!pending.rows[0]) return refuse(409, "No prepared WhatsApp quote is awaiting confirmation.");
   const updated = await markQuoteSent(
     id,
     { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise },
     new Date(),
   );
   if (!updated) return refuse(404, "That enquiry no longer exists.");
+  await pool.query(
+    `UPDATE whatsapp_messages SET status = 'sent', provider_message_id = $2,
+       sent_at = now(), error = NULL, updated_at = now()
+     WHERE id = $1 AND status = 'draft'`,
+    [pending.rows[0].id, "manual:owner-confirmed"],
+  );
   logger.info({ enquiryId: id }, "Owner confirmed manual enquiry quote was sent");
   return { ok: true as const, body: { enquiry: updated, quoteState: "sent", alreadyConfirmed: false } };
 }
