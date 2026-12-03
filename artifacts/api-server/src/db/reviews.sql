@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
   ON whatsapp_messages (booking_id, kind);
 
+-- Upgrade installations created from the original outbox migration before
+-- creating indexes that depend on the newer columns. CREATE TABLE IF NOT
+-- EXISTS does not add columns to an existing production table.
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text;
+
 CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
   ON whatsapp_messages (enquiry_id);
 
