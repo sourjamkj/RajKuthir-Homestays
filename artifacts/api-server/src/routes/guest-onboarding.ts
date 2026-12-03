@@ -17,6 +17,7 @@ import {
   verifyGuestDocuments,
 } from "../lib/guest-onboarding-repo";
 import { documentDownloadHeaders } from "../lib/document-security";
+import { buildAdminIdPack } from "../lib/management-pack";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
@@ -302,6 +303,32 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
  * the onboarding route, so the owner watches the WhatsApp message being
  * composed rather than being told one went out.
  */
+/**
+ * Download the complete, verified ID pack for the owner to attach to the
+ * management WhatsApp handoff. The builder fails closed if any live file is
+ * missing, unreadable, unsupported, encrypted, or not verified.
+ */
+router.get("/admin/guest-stays/:bookingId/management-pack.pdf", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  if (!bookingId) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+
+  const result = await buildAdminIdPack(bookingId);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Length", String(result.pdf.byteLength));
+  res.send(Buffer.from(result.pdf));
+});
+
 router.post("/admin/guest-stays/:bookingId/reject", requireAdmin, async (req, res) => {
   const bookingId = bookingIdOf(req.params.bookingId);
   if (!bookingId) {
