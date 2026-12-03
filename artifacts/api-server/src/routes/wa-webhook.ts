@@ -28,6 +28,7 @@ import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
 import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow-rules.ts";
 import { acceptWaFlowSubmission } from "../lib/wa-flow-enquiry";
 import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
+import { captureWhatsappProspect } from "../lib/enquiries-repo";
 
 const router: IRouter = Router();
 
@@ -100,7 +101,11 @@ router.post("/webhooks/whatsapp", async (req, res) => {
         continue;
       }
       const isNew = await storeInbound(msg);
-      if (isNew) newMessages.push(msg);
+      if (isNew) {
+        newMessages.push(msg);
+        // First-time senders become CRM prospects; webhook retries are already deduped.
+        await captureWhatsappProspect(msg.phone);
+      }
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
