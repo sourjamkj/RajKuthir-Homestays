@@ -347,7 +347,7 @@ test("quote · an unconfigured WhatsApp API no longer fails the request", () => 
   // owner's Settings have WhatsApp on the Business API, not manual).
   assert.match(
     QUOTE_SEND_TS,
-    /const apiMode = guestApiSendingOn\(\)[\s\S]*?const auto = apiMode\s*\?\s*await sendTemplate\(//,
+    /const apiMode = guestApiSendingOn\(\)[\s\S]*?const auto = apiMode\s*\?\s*await sendTemplate\(/,
     "the quote route still calls sendTemplate unconditionally",
   );
   // A 502 may only follow a real API failure, never a missing configuration.
