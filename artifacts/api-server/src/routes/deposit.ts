@@ -77,12 +77,12 @@ router.post("/deposit/order", async (req, res) => {
       return;
     }
     const order = await createRazorpayOrder(config, {
-      amountPaise: DEPOSIT_PAISE,
+      amountPaise: deposit.amountPaise,
       receipt: `dep-${deposit.reference ?? deposit.bookingId.slice(0, 8)}`,
       notes: { kind: "security_deposit", bookingId: deposit.bookingId },
     });
     await recordDepositOrder(req.body.token, order.id);
-    res.json({ keyId: config.keyId, orderId: order.id, amountPaise: DEPOSIT_PAISE, name: firstName(deposit.guestName) });
+    res.json({ keyId: config.keyId, orderId: order.id, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName) });
   } catch (error) {
     logger.error({ err: error }, "Deposit order failed");
     res.status(502).json({ error: "Could not open the payment just now. Please try again in a minute." });
@@ -113,7 +113,7 @@ router.post("/deposit/verify", async (req, res) => {
       return;
     }
     const order = await getRazorpayOrder(config, orderId);
-    if (order.amount_paid < DEPOSIT_PAISE) {
+    if (order.amount_paid < deposit.amountPaise) {
       res.status(402).json({ error: "Razorpay has not confirmed the payment yet. Please wait a minute and refresh." });
       return;
     }
