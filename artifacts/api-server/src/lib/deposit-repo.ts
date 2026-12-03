@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
-import { newDepositToken } from "./deposit-rules";
+import { DEPOSIT_PAISE, newDepositToken } from "./deposit-rules";
 
 /**
  * Normalized refundable-deposit ledger.
@@ -13,6 +13,18 @@ import { newDepositToken } from "./deposit-rules";
  * DDL is performed. Migration is idempotent and copies historical values.
  */
 export const DEPOSITS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS booking_deposits (
+  booking_id uuid PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+  token text NOT NULL UNIQUE,
+  amount_paise integer NOT NULL DEFAULT 250000,
+  order_id text,
+  payment_id text,
+  paid_at timestamptz,
+  refund_id text,
+  refund_status text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS booking_security_deposits (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id uuid NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
@@ -100,7 +112,7 @@ export async function depositTokenFor(bookingId: string): Promise<{ token: strin
   await pool.query(
     `INSERT INTO booking_security_deposits (booking_id, token, amount_paise)
      VALUES ($1, $2, $3) ON CONFLICT (booking_id) DO NOTHING`,
-    [bookingId, newDepositToken(), 250000],
+    [bookingId, newDepositToken(), DEPOSIT_PAISE],
   );
   const { rows } = await pool.query<{ token: string; paid: boolean }>(
     `SELECT d.token,
