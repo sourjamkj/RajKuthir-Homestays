@@ -17,8 +17,8 @@ test("reviews migration: the boot copy matches src/db/reviews.sql", () => {
 
 test("reviews migration: additive only", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
-  assert.doesNotMatch(sql, /\\b(DROP|DELETE|TRUNCATE|UPDATE)\\b/i);
-  assert.doesNotMatch(sql, /\\bALTER\\s+(?!TABLE\\s+whatsapp_messages\\s+ADD\\s+COLUMN\\s+IF\\s+NOT\\s+EXISTS)/i);
+  assert.doesNotMatch(sql, /\b(DROP|DELETE|TRUNCATE|UPDATE)\b/i);
+  assert.doesNotMatch(sql, /\bALTER\s+(?!TABLE\s+whatsapp_messages\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS)/i);
   for (const statement of sql.match(/CREATE (UNIQUE )?(TABLE|INDEX)[^\n]*/g) ?? []) {
     assert.match(statement, /IF NOT EXISTS/, statement);
   }
@@ -28,7 +28,7 @@ test("reviews migration: every column of the Drizzle schema is created", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
   const schema = readFileSync(path.join(here, "../../../../lib/db/src/schema/reviews.ts"), "utf8");
   for (const [, column] of schema.matchAll(/\b(?:text|integer|uuid|timestamp)\("([a-z_]+)"/g)) {
-    assert.match(sql, new RegExp(`\\n  ${column}\\s`), column);
+    assert.match(sql, new RegExp(`\\n  ${column}\s`), column);
   }
 });
 
