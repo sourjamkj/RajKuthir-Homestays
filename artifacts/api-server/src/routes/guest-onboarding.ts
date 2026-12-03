@@ -377,7 +377,7 @@ router.post("/admin/guest-stays/:bookingId/management-pack/send", requireAdmin, 
     const sent = await sendTemplate({
       to: to.replace(/^\+/, ""),
       templateName: process.env["WHATSAPP_MANAGEMENT_TEMPLATE"]!.trim(),
-      params: packTemplateParams({ guestName: management.guestName, checkIn: management.checkIn, checkOut: management.checkOut }),
+      params: packTemplateParams({ status: "confirmed", guestName: management.guestName, checkIn: management.checkIn, checkOut: management.checkOut }),
       headerDocument: { mediaId: media.mediaId, filename: built.filename },
     });
     if (!sent.ok) throw new Error(`WhatsApp send failed: ${sent.error}`);
