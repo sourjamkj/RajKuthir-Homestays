@@ -70,11 +70,6 @@ export async function getRazorpayOrderPayments(config: RazorpayConfig, id: strin
   return body.items ?? [];
 }
 
-export async function getRazorpayOrderPayments(config: RazorpayConfig, id: string): Promise<unknown[]> {
-  const body = await call<{ items?: unknown[] }>(config, "GET", `/orders/${encodeURIComponent(id)}/payments`);
-  return body.items ?? [];
-}
-
 export type RazorpayRefund = { id: string; amount: number; status: string };
 
 export function createRazorpayRefund(
