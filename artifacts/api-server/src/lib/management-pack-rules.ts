@@ -36,5 +36,5 @@ export function packTemplateParams(b: PackBooking): string[] {
 }
 
 export function packFilename(b: PackBooking): string {
-  return `guest-ids-${b.reference ?? b.checkIn}.pdf`.replace(/[^\w.-]/g, "-");
+  return `guest-ids-${b.checkIn}.pdf`.replace(/[^\\w.-]/g, "-");
 }
