@@ -28,7 +28,7 @@ test("reviews migration: every column of the Drizzle schema is created", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
   const schema = readFileSync(path.join(here, "../../../../lib/db/src/schema/reviews.ts"), "utf8");
   for (const [, column] of schema.matchAll(/\b(?:text|integer|uuid|timestamp)\("([a-z_]+)"/g)) {
-    assert.match(sql, new RegExp(`\\n  ${column}\s`), column);
+    assert.match(sql, new RegExp(`\\n  ${column}\\s`), column);
   }
 });
 
