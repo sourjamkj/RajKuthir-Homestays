@@ -27,7 +27,7 @@ const initialCandidates: KnowledgeEntry[] = [
 
 async function readStore(): Promise<Store> {
   const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, KEY));
-  if (!row?.value) return { version: 1, entries: initialCandidates };
+  if (!row?.value) { const seeded = { version: 1, entries: initialCandidates }; await writeStore(seeded); return seeded; }
   try {
     const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
     if (!parsed || !Array.isArray(parsed.entries)) return empty;
