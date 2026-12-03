@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, MessageSquare, RefreshCw, Send, UserRound, Clock3, CheckCheck, AlertTriangle, PenLine, Ban } from 'lucide-react';
+import { Bot, MessageSquare, RefreshCw, Send, UserRound, Clock3 } from 'lucide-react';
 import type { OutboxMessage, WhatsappMode } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
@@ -216,7 +216,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                 {(() => {
                   const timeline: TimelineItem[] = [
                     ...(messages.data?.messages ?? []).map((m) => ({ key: 'wa:' + m.waId, at: m.createdAt, direction: m.direction === 'outbound' ? 'outbound' as const : 'inbound' as const, text: m.text || '[' + m.type + ' message]', status: m.status, kind: m.type })),
-                    ...outboxMessages.filter((m) => m.toPhone === selectedPhone && !['cancelled','sent'].includes(m.status) || (m.toPhone === selectedPhone && m.status === 'sent' && !m.providerMessageId)).map((m) => ({ key: 'outbox:' + m.id, at: m.status === 'sent' ? (m.sentAt ?? m.sendAfter) : m.sendAfter, direction: 'outbound' as const, text: m.preview, status: m.status, kind: m.kind, scheduled: m.status === 'pending', outbox: m }))
+                    ...outboxMessages.filter((m) => m.toPhone === selectedPhone && m.status !== 'cancelled' && !(m.providerMessageId && (messages.data?.messages ?? []).some((wa) => wa.waId === m.providerMessageId))).map((m) => ({ key: 'outbox:' + m.id, at: m.status === 'sent' ? (m.sentAt ?? m.sendAfter) : m.sendAfter, direction: 'outbound' as const, text: m.preview, status: m.status, kind: m.kind, scheduled: m.status === 'pending', outbox: m }))
                   ].sort((a,b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
                   if (!timeline.length && !messages.isLoading) return <p className="text-sm text-muted-foreground">No message history yet.</p>;
                   return timeline.map((item) => <div key={item.key} className={'flex ' + (item.direction === 'outbound' ? 'justify-end' : 'justify-start')}>
