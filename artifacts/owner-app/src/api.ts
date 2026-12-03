@@ -153,9 +153,10 @@ export const createEnquiry = (input: EnquiryDetails) =>
   );
 export const updateEnquiry = (id: string, input: EnquiryDetails) => adminFetch<Enquiry>(`/api/enquiries/${id}`, json('PATCH', input));
 export const deleteEnquiry = (id: string) => adminFetch<void>(`/api/enquiries/${id}`, json('DELETE'));
-/** Records the quote and holds the dates; manual WhatsApp returns the link to open. */
+/** Prepares a quote; manual mode does not start the hold until the owner confirms sending. */
 export const sendQuote = (id: string) =>
   adminFetch<{ delivery: 'api' | 'manual_whatsapp'; whatsappUrl: string | null }>(`/api/enquiries/${id}/quote`, json('POST', {}));
+export const confirmManualQuoteSend = (id: string) => adminFetch<unknown>(`/api/enquiries/${id}/quote/confirm-manual-send`, json('POST', {}));
 export const withdrawQuote = (id: string) => adminFetch<void>(`/api/enquiries/${id}/quote`, json('DELETE'));
 export const setAdvanceReceived = (id: string, paid: boolean) =>
   adminFetch<unknown>(`/api/enquiries/${id}/advance-received`, json('POST', { paid }));
