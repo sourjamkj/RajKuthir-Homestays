@@ -93,6 +93,8 @@ export const whatsappMessages = pgTable(
 
     /** The provider's message id, once accepted. */
     providerMessageId: text("provider_message_id"),
+    /** Latest Meta delivery callback: sent, delivered, read or failed. */
+    deliveryStatus: text("delivery_status"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
 
     createdAt: timestamp("created_at", { withTimezone: true })
