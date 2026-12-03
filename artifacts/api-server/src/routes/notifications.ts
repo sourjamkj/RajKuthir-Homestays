@@ -10,6 +10,7 @@ import { runNotifications, scheduleUpcoming } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { guestApiSendingOn } from "../lib/whatsapp-mode";
 import { whatsappMode } from "../lib/owner-settings-state";
+import { ensureReviewTables } from "../lib/reviews-migrate";
 
 const router: IRouter = Router();
 
@@ -30,6 +31,12 @@ function idFrom(raw: unknown): string {
 /** The outbox, newest first, plus whether sending is actually switched on. */
 router.get("/notifications", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  // The Outbox schema is additive and may not exist yet on an older production
+  // database. Ensure it before Drizzle selects the newly-added columns/enums.
+  if (!(await ensureReviewTables())) {
+    res.status(503).json({ error: "WhatsApp Outbox storage is not ready. The schema migration failed; check API logs." });
+    return;
+  }
   res.json({
     configured: isWhatsappConfigured(),
     enabled: guestApiSendingOn(),
