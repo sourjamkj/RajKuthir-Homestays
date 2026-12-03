@@ -100,7 +100,8 @@ test("upload · PDF parser is never told to ignore encryption", () => {
   assert.match(security, /PDFDocument\\.load\\(bytes\\)/);
   assert.doesNotMatch(security, /ignoreEncryption\\s*:\\s*true/);
 });
-\n/* ------------------------------------------------------------ serving */
+
+/* ------------------------------------------------------------ serving */
 
 test("serving · the response type is fixed, whatever the stored MIME says", () => {
   for (const stored of ["text/html", "image/svg+xml", "image/png", null, "application/pdf"]) {
