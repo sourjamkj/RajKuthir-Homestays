@@ -38,6 +38,14 @@ async function call<T>(config: RazorpayConfig, method: "GET" | "POST", path: str
 
 export type RazorpayOrder = { id: string; amount: number; amount_paid: number; currency: string; status: string };
 
+export type RazorpayPayment = {
+  id: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: string;
+};
+
 export function createRazorpayOrder(
   config: RazorpayConfig,
   input: { amountPaise: number; receipt: string; notes: Record<string, string> },
@@ -55,6 +63,11 @@ export function createRazorpayOrder(
 
 export function getRazorpayOrder(config: RazorpayConfig, id: string): Promise<RazorpayOrder> {
   return call(config, "GET", `/orders/${encodeURIComponent(id)}`);
+}
+
+export async function getRazorpayOrderPayments(config: RazorpayConfig, id: string): Promise<RazorpayPayment[]> {
+  const body = await call<{ items?: RazorpayPayment[] }>(config, "GET", `/orders/${encodeURIComponent(id)}/payments`);
+  return body.items ?? [];
 }
 
 export async function getRazorpayOrderPayments(config: RazorpayConfig, id: string): Promise<unknown[]> {
