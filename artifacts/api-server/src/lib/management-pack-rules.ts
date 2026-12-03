@@ -32,7 +32,7 @@ const day = (iso: string) =>
 
 /** Keep the existing five template slots; the last two are deliberately blank. */
 export function packTemplateParams(b: PackBooking): string[] {
-  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut), "", ""];
+  return [b.guestName?.trim() || "Guest", day(b.checkIn), day(b.checkOut), "—", "—"];
 }
 
 export function packFilename(b: PackBooking): string {
