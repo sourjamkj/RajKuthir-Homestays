@@ -19,7 +19,6 @@ import {
 import { documentDownloadHeaders } from "../lib/document-security";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
-import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
@@ -186,6 +185,10 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     return;
   }
   res.json({ saved: true, status: "verified" });
+  // Upload completion verifies the onboarding record. Release the held
+  // confirmation/arrival messages and cancel all outstanding ID reminders
+  // immediately, rather than waiting for the next cron tick.
+  void runNotifications().catch((err) => logger.warn({ err }, "Post-upload verification processing failed"));
 });
 
 router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, async (req, res) => {
@@ -329,7 +332,7 @@ router.post("/admin/guest-stays/:bookingId/verify", requireAdmin, async (req, re
   await verifyGuestDocuments(bookingId, req.body?.verified === true, "admin");
   res.json({ saved: true });
   // Arrival messages held for this check go now rather than at the next 15-minute run.
-  if (req.body?.verified === true && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-verification send failed"));
+  if (req.body?.verified === true) void runNotifications().catch((err) => logger.warn({ err }, "Post-verification processing failed"));
 });
 
 export default router;

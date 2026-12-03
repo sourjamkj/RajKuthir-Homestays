@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   db,
   bookings,
@@ -21,23 +21,51 @@ export type QueueInput = {
 };
 
 /**
- * Queues a message, or does nothing if this booking already has one of this
- * kind. The unique index on (booking_id, kind) is what makes that safe under
- * concurrent scheduler runs — we let the database decide, rather than
- * checking first and racing.
+ * Insert a message once per booking/kind. If an unsent, never-attempted row
+ * already exists, refresh its schedule and payload from the current booking.
+ *
+ * This matters for verification: the immediate first request must not remain
+ * stranded at a stale midnight/T-48 timestamp created by an earlier scheduler
+ * pass. Once a message has been attempted (attempts > 0), sent, or re-queued
+ * after delivery, this upsert must not move it: the 18-hour repeat cadence and
+ * retry backoff are authoritative. The existing status is deliberately kept,
+ * so manual/draft and auto-send/pending controls are never bypassed.
  */
 export async function queueMessage(input: QueueInput): Promise<boolean> {
-  const inserted = await db
+  const insert = db
     .insert(whatsappMessages)
-    .values({ ...input, updatedAt: new Date() })
-    .onConflictDoNothing({
-      target: [whatsappMessages.bookingId, whatsappMessages.kind],
-    })
-    .returning({ id: whatsappMessages.id });
+    .values({ ...input, updatedAt: new Date() });
 
-  return inserted.length > 0;
+  // Only the initial verification request is refreshable. All other kinds
+  // retain the original insert-once behaviour, and a delivered verification
+  // reminder (sentAt set) is never moved: its 18-hour repeat is authoritative.
+  const saved = input.kind === "verification_reminder"
+    ? await insert
+        .onConflictDoUpdate({
+          target: [whatsappMessages.bookingId, whatsappMessages.kind],
+          set: {
+            toPhone: input.toPhone,
+            templateName: input.templateName,
+            templateParams: input.templateParams,
+            preview: input.preview,
+            sendAfter: input.sendAfter,
+            updatedAt: new Date(),
+          },
+          setWhere: and(
+            inArray(whatsappMessages.status, ["draft", "pending"]),
+            isNull(whatsappMessages.sentAt),
+            eq(whatsappMessages.attempts, 0),
+          ),
+        })
+        .returning({ id: whatsappMessages.id })
+    : await insert
+        .onConflictDoNothing({
+          target: [whatsappMessages.bookingId, whatsappMessages.kind],
+        })
+        .returning({ id: whatsappMessages.id });
+
+  return saved.length > 0;
 }
-
 /**
  * Messages that are ready to go out right now, oldest first. The arrival
  * reminder and check-in welcome wait while the stay has an ID check that is
@@ -57,8 +85,8 @@ export async function claimDueMessages(
         eq(whatsappMessages.status, "pending"),
         lte(whatsappMessages.sendAfter, now),
         onlyKinds ? inArray(whatsappMessages.kind, onlyKinds) : undefined,
-        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome') and exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+        sql`(${whatsappMessages.kind} not in ('checkin_reminder', 'checkin_welcome') or exists (
+          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
         // The confirmation PDF goes only after a verified ID check, never before one exists.
         sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
           select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
