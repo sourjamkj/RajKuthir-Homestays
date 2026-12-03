@@ -48,10 +48,11 @@ test("reviews migration: upgrades legacy outbox columns before dependent indexes
 test("reviews migration: WhatsApp outbox contains every Drizzle column", () => {
   const sql = readFileSync(path.join(here, "../db/reviews.sql"), "utf8");
   const schema = readFileSync(path.join(here, "../../../../lib/db/src/schema/messages.ts"), "utf8");
+  const boot = readFileSync(path.join(here, "reviews-migrate.ts"), "utf8");
   for (const [, column] of schema.matchAll(/\b(?:uuid|text|integer|jsonb|timestamp)\("([a-z_]+)"/g)) {
     assert.match(sql, new RegExp("\\b" + column + "\\b"), "missing WhatsApp outbox column: " + column);
   }
   for (const kind of ["booking_confirmed", "checkin_reminder", "checkout_today", "review_request", "checkin_welcome", "verification_reminder", "owner_new_booking", "enquiry_quote"]) {
-    assert.ok(sql.includes("\x27" + kind + "\x27"), "missing WhatsApp message kind: " + kind);
+    assert.ok(sql.includes("\x27" + kind + "\x27") || boot.includes("ADD VALUE IF NOT EXISTS '" + kind + "'"), "missing WhatsApp message kind: " + kind);
   }
 });
