@@ -2,6 +2,49 @@
 
 [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (Nous Research, MIT) answering guest chats on the Raj Kuthir WhatsApp number. Runs as its own Railway service from this folder.
 
+## NVIDIA Nemotron primary with provider failover
+
+The configured order is:
+
+1. NVIDIA Nemotron 3.5 Super VL 120B-A12B — primary.
+2. NVIDIA Nemotron 3 Ultra 550B-A55B — NVIDIA fallback.
+3. Claude Opus 5.5 — cross-provider fallback.
+
+Both NVIDIA routes use the NVIDIA-hosted OpenAI-compatible endpoint
+https://integrate.api.nvidia.com/v1 and the same Railway secret NVIDIA_API_KEY.
+Named custom providers keep the two model routes distinct while sharing endpoint
+and credentials.
+
+Hermes fallback is provider-error failover, not quality-based routing. It should
+occur after retry policy for transient failures and immediately for non-retryable
+authentication/model errors. Each new inbound turn should start again on primary.
+Verify these semantics against the exact pinned Hermes 0.19.0 build before live use.
+
+Railway variables on the Hermes service:
+
+| Variable | Value | Secret? |
+|---|---|---|
+| NVIDIA_API_KEY | NVIDIA Build API key | yes — owner enters |
+| ANTHROPIC_API_KEY | Anthropic API key for Claude Opus fallback | yes — owner enters |
+
+The service exits at startup if NVIDIA_API_KEY is missing. Do not deploy until
+both provider credentials are configured.
+
+NVIDIA free-endpoint availability is not an SLA. Review current data-use terms
+before live use. Do not send guest ID documents, payment evidence, or other
+sensitive guest data through a free endpoint unless the applicable terms permit it.
+Backend tools remain authoritative for quotes, availability, booking holds,
+payment verification and confirmation.
+
+The Anthropic advisor tool (ADVISOR_MODEL) is not part of this chain. The existing
+advisor patch is specific to Anthropic transport and does not provide semantic
+escalation from a Nemotron primary.
+
+Required pre-production tests: all 17 WhatsApp scenarios, forced failures at
+each provider, tool-call/tool-result continuity, duplicate-execution prevention
+after ambiguous timeouts, and explicit Bengali and Hindi checks. Do not enable
+all guests until these pass.
+
 ## How messages flow
 
 ```
