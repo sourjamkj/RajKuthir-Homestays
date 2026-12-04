@@ -4,18 +4,15 @@ mkdir -p "$HERMES_HOME"
 cp /opt/rk/config.yaml "$HERMES_HOME/config.yaml"
 cat /opt/rk/SOUL.md /opt/rk/house-rules.txt > "$HERMES_HOME/SOUL.md"
 
-# Fail closed rather than boot a guest-facing agent with a broken NVIDIA primary.
+# Fail closed rather than boot a guest-facing agent with a broken model chain.
 if [ -z "${NVIDIA_API_KEY:-}" ]; then
   echo "NVIDIA_API_KEY is required for the configured Nemotron primary/fallback chain." >&2
   exit 1
 fi
-
-# Optional model override remains scoped to the configured NVIDIA primary provider.
-case "${GUEST_MODEL:-}" in
-  "") ;;
-  *[!a-zA-Z0-9._:/-]*) echo "GUEST_MODEL ignored: unexpected characters" >&2 ;;
-  *) sed -i "s|^  default: .*|  default: $GUEST_MODEL|" "$HERMES_HOME/config.yaml" ;;
-esac
+if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "ANTHROPIC_API_KEY is required for the configured Claude Opus final fallback." >&2
+  exit 1
+fi
 
 # Optional Bedrock compatibility: append it after the configured chain, or
 # make it primary while preserving NVIDIA Super -> NVIDIA Ultra -> Claude Opus.
