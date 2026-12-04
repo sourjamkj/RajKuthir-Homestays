@@ -27,8 +27,7 @@ Railway variables on the Hermes service:
 | NVIDIA_API_KEY | NVIDIA Build API key | yes — owner enters |
 | ANTHROPIC_API_KEY | Anthropic API key for Claude Opus fallback | yes — owner enters |
 
-The service exits at startup if NVIDIA_API_KEY is missing. Do not deploy until
-both provider credentials are configured.
+The service exits at startup if either NVIDIA_API_KEY or ANTHROPIC_API_KEY is missing. Do not deploy until both provider credentials are configured.
 
 NVIDIA free-endpoint availability is not an SLA. Review current data-use terms
 before live use. Do not send guest ID documents, payment evidence, or other
@@ -124,7 +123,7 @@ Same Claude, billed to AWS instead of Anthropic, so guest replies keep going if 
 | `AWS_BEARER_TOKEN_BEDROCK` | a **long-term** Bedrock API key (Bedrock console → API keys) | **yes — owner enters** |
 | `AWS_REGION` | the region the key and model are in, e.g. `ap-south-1` (Mumbai) | no |
 | `BEDROCK_MODEL` | the Claude Sonnet **inference profile ID** from Bedrock → Model catalog (starts `apac.` / `us.` / `global.`; a bare `anthropic.…` ID fails) | no |
-| `BEDROCK_PRIMARY` | unset = Bedrock is the fallback; `true` = Bedrock first while AWS credits last, Anthropic the fallback | no |
+| `BEDROCK_PRIMARY` | unset = Bedrock is appended after Opus; `true` = Bedrock first, then NVIDIA Super → NVIDIA Ultra → Claude Opus | no |
 
 `BEDROCK_MODEL` unset = the NVIDIA Super → NVIDIA Ultra → Claude Opus chain above. When set without `BEDROCK_PRIMARY=true`, Bedrock is appended after Opus. With `BEDROCK_PRIMARY=true`, Bedrock becomes primary and the NVIDIA Super → NVIDIA Ultra → Claude Opus chain remains behind it. Confirm the Bedrock model supports the required tool-calling path before enabling it. AWS credits expire (free plan: 6 months).
 
