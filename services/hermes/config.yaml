@@ -1,38 +1,33 @@
-# Hermes Agent config for the Raj Kuthir WhatsApp guest agent (copied into
-# $HERMES_HOME on every start, so this file is the source of truth).
-# Secrets never go here: they are Railway variables (see README.md).
+# Hermes Agent config for the Raj Kuthir WhatsApp guest agent.
+# Copied into $HERMES_HOME on every start; secrets are Railway variables.
 
 model:
-  provider: anthropic
-  default: claude-sonnet-5-5
+  provider: nvidia
+  default: nvidia/nemotron-3-ultra-550b-a55b
 
-# Claude prompt-prefix caching: webhook-driven guest chats use the short tier.
-prompt_caching:
-  cache_ttl: "5m"
+# Fail over in order when the active provider/model is unavailable.
+# The first two entries use the NVIDIA API key; Opus is the final paid backup.
+fallback_providers:
+  - provider: nvidia
+    model: nvidia/nemotron-3.5-super-vl-120b-a12b
+  - provider: anthropic
+    model: claude-opus-5-5
 
-# Guests reach the agent only through WhatsApp. Its tools there: the guest
-# connector (availability + price) and clarify (quick-reply buttons). By
-# default Hermes gives WhatsApp the terminal, files and code execution —
-# never for a public bot.
+# Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
   whatsapp_cloud: [clarify, raj-kuthir-guest]
 
-# Hermes slash commands (/sethome, /model, /reset, /help…) are for these numbers only;
-# guests get none (patch_errors.py removes Hermes's /help + /whoami floor). Add numbers here.
 platforms:
   whatsapp_cloud:
     allow_admin_from: ["916290399165"]
     user_allowed_commands: []
-    # No "♻️ Gateway restarted" pings to guests on every deploy.
     gateway_restart_notification: false
 
-# A chat idle for 24h starts fresh (keeps prompts small), without telling the guest.
 session_reset:
   mode: idle
   idle_minutes: 1440
   notify: false
 
-# Belt and braces: removed everywhere, whatever a platform list says.
 agent:
   disabled_toolsets:
     - terminal
