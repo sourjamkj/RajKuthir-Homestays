@@ -45,7 +45,8 @@ async function readStore(): Promise<Store> {
     "SELECT value FROM app_settings WHERE key = $1",
     [KEY],
   );
-  return rows[0]?.value ? parseStore(rows[0].value) : empty;
+  if (rows[0]?.value) return parseStore(rows[0].value);
+  return mutateStore((store) => store);
 }
 
 /**
