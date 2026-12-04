@@ -12,12 +12,10 @@ providers:
     name: NVIDIA Nemotron 3.5 Super VL
     api: https://integrate.api.nvidia.com/v1
     key_env: NVIDIA_API_KEY
-    transport: chat_completions
   nvidia-ultra:
     name: NVIDIA Nemotron 3 Ultra
     api: https://integrate.api.nvidia.com/v1
     key_env: NVIDIA_API_KEY
-    transport: chat_completions
 
 # Provider-error failover; each new WhatsApp turn starts again on primary.
 fallback_providers:
