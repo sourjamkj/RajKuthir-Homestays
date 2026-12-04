@@ -1,6 +1,5 @@
-import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { appSettings, db } from "@workspace/db";
+import { pool } from "@workspace/db";
 
 const KEY = "whatsapp_business_knowledge_v1";
 export type KnowledgeStatus = "pending" | "approved" | "rejected";
@@ -25,63 +24,103 @@ const initialCandidates: KnowledgeEntry[] = [
   { id: "rk-occupancy-policy-v1", topic: "Occupancy", fact: "Standard maximum occupancy is five guests. Larger groups require prior approval from the host.", status: "pending", source: "Existing property policy; owner approval required before publication", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
 ];
 
-async function readStore(): Promise<Store> {
-  const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, KEY));
-  if (!row?.value) { const seeded = { version: 1, entries: initialCandidates }; await writeStore(seeded); return seeded; }
+function parseStore(value: unknown): Store {
   try {
-    const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
-    if (!parsed || !Array.isArray(parsed.entries)) return empty;
-    return { version: 1, entries: parsed.entries.filter((e: any) =>
-      e && typeof e.id === "string" && typeof e.topic === "string" &&
-      typeof e.fact === "string" && ["pending", "approved", "rejected"].includes(e.status)
-    ) };
-  } catch { return empty; }
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    if (!parsed || !Array.isArray((parsed as Store).entries)) return empty;
+    return {
+      version: Number.isInteger((parsed as Store).version) ? (parsed as Store).version : 1,
+      entries: (parsed as Store).entries.filter((e: any) =>
+        e && typeof e.id === "string" && typeof e.topic === "string" &&
+        typeof e.fact === "string" && ["pending", "approved", "rejected"].includes(e.status)
+      ),
+    };
+  } catch {
+    return empty;
+  }
 }
 
-async function writeStore(store: Store): Promise<void> {
-  const value = JSON.stringify(store);
-  await db.insert(appSettings).values({ key: KEY, value, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+async function readStore(): Promise<Store> {
+  const { rows } = await pool.query<{ value: string | null }>(
+    "SELECT value FROM app_settings WHERE key = $1",
+    [KEY],
+  );
+  if (rows[0]?.value) return parseStore(rows[0].value);
+  return mutateStore((store) => store);
+}
+
+/**
+ * Serialize every knowledge write across API instances. The transaction-scoped
+ * advisory lock also covers the first-write/seed case where no row exists yet;
+ * SELECT FOR UPDATE alone would not protect that absent-row race.
+ */
+async function mutateStore<T>(mutate: (store: Store) => T | Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [KEY]);
+    const { rows } = await client.query<{ value: string | null }>(
+      "SELECT value FROM app_settings WHERE key = $1 FOR UPDATE",
+      [KEY],
+    );
+    const store = rows[0]?.value
+      ? parseStore(rows[0].value)
+      : { version: 1, entries: initialCandidates };
+    const result = await mutate(store);
+    await client.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [KEY, JSON.stringify(store)],
+    );
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function listBusinessKnowledge(status?: KnowledgeStatus): Promise<KnowledgeEntry[]> {
   const store = await readStore();
-  return store.entries.filter(e => !status || e.status === status).sort((a,b) => a.topic.localeCompare(b.topic));
+  return store.entries.filter(e => !status || e.status === status).sort((a, b) => a.topic.localeCompare(b.topic));
 }
 
 export async function addKnowledgeCandidate(input: { topic: string; fact: string; source: string }): Promise<KnowledgeEntry> {
   const topic = input.topic.trim().slice(0, 100);
   const fact = input.fact.trim().slice(0, 2000);
   if (!topic || !fact) throw new Error("Topic and fact are required.");
-  const store = await readStore();
-  const existing = store.entries.find(e => e.status === "pending" && e.topic.toLowerCase() === topic.toLowerCase() && e.fact === fact);
-  if (existing) return existing;
-  const now = new Date().toISOString();
-  const entry: KnowledgeEntry = {
-    id: randomUUID(), topic, fact, status: "pending",
-    source: input.source.trim().slice(0, 300), createdAt: now, updatedAt: now,
-  };
-  store.entries.push(entry);
-  await writeStore(store);
-  return entry;
+  return mutateStore((store) => {
+    const existing = store.entries.find(e => e.status === "pending" && e.topic.toLowerCase() === topic.toLowerCase() && e.fact === fact);
+    if (existing) return existing;
+    const now = new Date().toISOString();
+    const entry: KnowledgeEntry = {
+      id: randomUUID(), topic, fact, status: "pending",
+      source: input.source.trim().slice(0, 300), createdAt: now, updatedAt: now,
+    };
+    store.entries.push(entry);
+    return entry;
+  });
 }
 
 export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject", reviewer: string): Promise<KnowledgeEntry | null> {
-  const store = await readStore();
-  const entry = store.entries.find(e => e.id === id);
-  if (!entry) return null;
-  const now = new Date().toISOString();
-  entry.status = decision === "approve" ? "approved" : "rejected";
-  entry.updatedAt = now;
-  if (decision === "approve") {
-    entry.approvedAt = now;
-    entry.approvedBy = reviewer.slice(0, 100);
-  } else {
-    delete entry.approvedAt;
-    delete entry.approvedBy;
-  }
-  await writeStore(store);
-  return entry;
+  return mutateStore((store) => {
+    const entry = store.entries.find(e => e.id === id);
+    if (!entry) return null;
+    if (entry.status !== "pending") return entry;
+    const now = new Date().toISOString();
+    entry.status = decision === "approve" ? "approved" : "rejected";
+    entry.updatedAt = now;
+    if (decision === "approve") {
+      entry.approvedAt = now;
+      entry.approvedBy = reviewer.slice(0, 100);
+    } else {
+      delete entry.approvedAt;
+      delete entry.approvedBy;
+    }
+    return entry;
+  });
 }
 
 export async function approvedKnowledgeText(): Promise<string> {
