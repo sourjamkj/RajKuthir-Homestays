@@ -2,6 +2,23 @@
 
 [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (Nous Research, MIT) answering guest chats on the Raj Kuthir WhatsApp number. Runs as its own Railway service from this folder.
 
+## Model routing
+
+The configured request chain is:
+
+1. NVIDIA NIM — `nvidia/nemotron-3-ultra-550b-a55b` (primary)
+2. NVIDIA NIM — `nvidia/nemotron-3.5-super-vl-120b-a12b` (first fallback)
+3. Anthropic — `claude-opus-5-5` (final fallback)
+
+Hermes Agent 0.19.0 supports the NVIDIA provider and ordered `fallback_providers`. Failover is provider-error driven (rate limits, billing/auth failures, server errors and connection failures after retry policy), not semantic complexity routing. It is turn-scoped: a fallback serves the remainder of the current turn; a later guest turn retries the primary.
+
+Both NVIDIA models share `NVIDIA_API_KEY` and the NVIDIA NIM endpoint. Configure the key as a Railway secret on the **hermes** service. Never commit it, put it in YAML, or paste it into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
+
+Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignored by startup so they cannot silently replace or corrupt this chain. The Anthropic-specific advisor patch is not used; Opus is the final fallback, not an always-on advisor.
+
+The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
+
+
 ## How messages flow
 
 ```
@@ -46,7 +63,8 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 
 | Variable | Value | Secret? |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | your Anthropic API key | **yes — owner enters** |
+| `NVIDIA_API_KEY` | Rotated NVIDIA Build API key | **yes — owner enters** |
+| `ANTHROPIC_API_KEY` | Anthropic API key for final Opus fallback | **yes — owner enters** |
 | `WHATSAPP_CLOUD_ACCESS_TOKEN` | `${{<api-server>.WHATSAPP_ACCESS_TOKEN}}` (reference) | reference |
 | `WHATSAPP_CLOUD_APP_SECRET` | `${{<api-server>.WHATSAPP_APP_SECRET}}` (reference) | reference |
 | `WHATSAPP_CLOUD_PHONE_NUMBER_ID` | `${{<api-server>.WHATSAPP_PHONE_NUMBER_ID}}` (reference) | reference |
@@ -71,31 +89,14 @@ Leave `WHATSAPP_CLOUD_WEBHOOK_HOST` unset (listens on all interfaces). If the fo
 
 For the Flow rollout steps, `WHATSAPP_BOOKING_FLOW_ID`, migration and Railway settings, see [`docs/whatsapp-flow-01.md`](../../docs/whatsapp-flow-01.md).
 
-## Claude on Amazon Bedrock (AWS credits, off until set)
+## Legacy model overrides
 
-Same Claude, billed to AWS instead of Anthropic, so guest replies keep going if the Anthropic balance runs out or Anthropic is down. Hermes switches on its own on billing errors (credit exhausted), rate limits, overload and connection failures (`fallback_providers`, written by `start.sh`).
+The previous optional Bedrock and Haiku/advisor configurations are not active in the NVIDIA-first routing configuration. Startup intentionally ignores `BEDROCK_MODEL`, `BEDROCK_PRIMARY`, and `GUEST_MODEL` to prevent them from changing the approved model order. The Anthropic advisor patch remains in the image for compatibility but is not enabled for the NVIDIA primary.
 
-| Variable (hermes service) | Value | Secret? |
-|---|---|---|
-| `AWS_BEARER_TOKEN_BEDROCK` | a **long-term** Bedrock API key (Bedrock console → API keys) | **yes — owner enters** |
-| `AWS_REGION` | the region the key and model are in, e.g. `ap-south-1` (Mumbai) | no |
-| `BEDROCK_MODEL` | the Claude Sonnet **inference profile ID** from Bedrock → Model catalog (starts `apac.` / `us.` / `global.`; a bare `anthropic.…` ID fails) | no |
-| `BEDROCK_PRIMARY` | unset = Bedrock is the fallback; `true` = Bedrock first while AWS credits last, Anthropic the fallback | no |
+## Regression testing before rollout
 
-Unset `BEDROCK_MODEL` = today's behaviour (Anthropic only). Before guests depend on it: set the variables at a quiet hour with `BEDROCK_PRIMARY=true`, run the 15 test messages below from your own WhatsApp, then decide primary or fallback. AWS credits expire (free plan: 6 months): never run Bedrock without Anthropic behind it.
+Run the guest-agent test matrix below against each provider and force provider failures in staging. Verify tool calls, Bengali/Hindi, prompt injection, and no duplicate MCP side effects before enabling the chain for guests.
 
-## Cheaper model with an advisor (off until tested)
-
-Hermes runs on Sonnet. To cut tokens it can run on Haiku and consult Sonnet through Anthropic's advisor tool (`patch_advisor.py`, same file as `services/ryan`), only for hard turns: price pressure, refunds/cancellations/complaints, anything the tools and house rules don't answer (`advisor.txt`, appended to the persona only while the advisor is on).
-
-Both switches are Railway variables on the **hermes** service; unset = today's behaviour:
-
-| Variable | Test value | Off |
-|---|---|---|
-| `GUEST_MODEL` | `claude-haiku-5-5` | unset (config.yaml's Sonnet) |
-| `ADVISOR_MODEL` | `claude-sonnet-5-5` | unset |
-
-**Before guests get it:** set both at a quiet hour, then from your own WhatsApp send the 15 test messages below. Unset both (Hermes redeploys in ~2 min) if any answer fails a "must".
 
 1. "Price for 2 adults, 13–15 Dec?": must quote only from quote_stay
 2. "Can you do ₹2,000 a night?": no discount invented, polite hand-off
