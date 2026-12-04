@@ -46,6 +46,4 @@ PY
     ;;
 esac
 
-# The Anthropic advisor patch is transport-specific, not a Nemotron escalation path.
-[ -n "${ADVISOR_MODEL:-}" ] && cat /opt/rk/advisor.txt >> "$HERMES_HOME/SOUL.md"
 exec hermes gateway run
