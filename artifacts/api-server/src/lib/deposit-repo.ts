@@ -158,3 +158,32 @@ export async function markDepositPaid(token: string, orderId: string, paymentId:
   );
   return (rowCount ?? 0) > 0;
 }
+
+/** The guest's newest unpaid order from the last day, so a second tab or retry reuses it instead of opening another. */
+export async function openDepositOrder(token: string): Promise<string | null> {
+  const { rows } = await pool.query<{ order_id: string }>(
+    `SELECT p.order_id FROM security_deposit_payments p
+       JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.token = $1 AND p.status = 'created' AND p.order_id IS NOT NULL
+        AND p.created_at > now() - interval '1 day'
+      ORDER BY p.created_at DESC LIMIT 1`,
+    [token],
+  );
+  return rows[0]?.order_id ?? null;
+}
+
+/** Unsettled orders from the last 7 days for the reconciler. Never creates the tables: no table, nothing to do. */
+export async function unsettledDepositOrders(limit = 50): Promise<{ token: string; orderId: string; amountPaise: number; bookingId: string; guestName: string | null }[]> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_payments') AS t`);
+  if (!exists[0]?.t) return [];
+  const { rows } = await pool.query(
+    `SELECT d.token, p.order_id AS "orderId", p.amount_paise AS "amountPaise", d.booking_id AS "bookingId", b.guest_name AS "guestName"
+       FROM security_deposit_payments p
+       JOIN booking_security_deposits d ON d.id = p.deposit_id
+       JOIN bookings b ON b.id = d.booking_id
+      WHERE p.status = 'created' AND p.order_id IS NOT NULL AND p.created_at > now() - interval '7 days'
+      ORDER BY p.created_at LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}

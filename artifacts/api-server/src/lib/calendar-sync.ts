@@ -1,7 +1,8 @@
 import { logger } from "./logger";
 import { fetchFeed, parseIcs, type ImportSource } from "./ics-utils";
 import { currentReleases, replaceSourceEvents } from "./calendar-repo";
-import { isReleased } from "./calendar-release-rules.ts";
+import { isReleased, stuckAfterRelease } from "./calendar-release-rules.ts";
+import { notifyOwner } from "./owner-alerts";
 import { reconcileAssumedCheckouts } from "./ledger-repo";
 import { getFeedUrls } from "./settings-repo";
 
@@ -93,7 +94,18 @@ async function runSync(
     try {
       // Nights the owner has just freed: the OTA's copy of the old block is ignored
       // until the OTA has reopened them (calendar-release-rules.ts).
-      const events = parseIcs(await fetchFeed(url), definition.key).filter((event) => !isReleased(event, releases));
+      const parsed = parseIcs(await fetchFeed(url), definition.key);
+      const events = parsed.filter((event) => !isReleased(event, releases));
+      // Freed nights the OTA still shows blocked: only its extranet can reopen them, so tell the owner once.
+      for (const { release } of stuckAfterRelease(parsed.map((e) => ({ ...e, source: definition.key })), releases, new Date())) {
+        await notifyOwner({
+          event: "ota_booking",
+          title: `${definition.label} still shows freed dates blocked`,
+          body: `${release.startDate} to ${release.endDate} were freed here, but ${definition.label} still blocks them. It does not reopen them by itself: open them in the ${definition.label} extranet. Until then they are ignored here; from ${release.until.slice(0, 16).replace("T", " ")} UTC they will block the other channels again.`,
+          href: "/admin",
+          dedupeKey: `ota-stuck:${definition.key}:${release.until}`,
+        }).catch(() => undefined);
+      }
       const count = await replaceSourceEvents(definition.key, events);
       totalEvents += count;
       sources.push({

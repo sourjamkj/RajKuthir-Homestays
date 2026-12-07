@@ -2,8 +2,8 @@ import { Router, type IRouter } from "express";
 import QRCode from "qrcode";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { depositPageOpen, looksLikeDepositToken } from "../lib/deposit-rules";
-import { depositByToken, depositOrderForToken, markDepositPaid, recordDepositOrder } from "../lib/deposit-repo";
+import { depositPageOpen, looksLikeDepositToken, settlingPayment } from "../lib/deposit-rules";
+import { depositByToken, depositOrderForToken, markDepositPaid, openDepositOrder, recordDepositOrder } from "../lib/deposit-repo";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
@@ -76,6 +76,16 @@ router.post("/deposit/order", async (req, res) => {
       res.status(409).json({ error: "Your deposit is already paid. Thank you!" });
       return;
     }
+    // Reuse the guest's open order (second tab, retry): two live orders could both be paid.
+    const openId = await openDepositOrder(req.body.token);
+    if (openId) {
+      if ((await getRazorpayOrder(config, openId)).status === "paid") {
+        res.status(409).json({ error: "We are confirming your payment. Please check again in a few minutes." });
+        return;
+      }
+      res.json({ keyId: config.keyId, orderId: openId, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName) });
+      return;
+    }
     const order = await createRazorpayOrder(config, {
       amountPaise: deposit.amountPaise,
       receipt: `dep-${deposit.reference ?? deposit.bookingId.slice(0, 8)}`,
@@ -105,7 +115,8 @@ router.post("/deposit/verify", async (req, res) => {
       res.status(404).json({ error: "This payment does not match the deposit link." });
       return;
     }
-    if (deposit.paidAt || attempt.paidAt) {
+    // Only this order's own capture ends early; a second paid order must still be recorded.
+    if (attempt.paidAt) {
       res.json({ paid: true });
       return;
     }
@@ -122,18 +133,7 @@ router.post("/deposit/verify", async (req, res) => {
       getRazorpayOrder(config, orderId),
       getRazorpayOrderPayments(config, orderId),
     ]);
-    const payment = payments.find((item) => item.id === paymentId);
-    if (
-      order.id !== orderId ||
-      order.amount !== attempt.amountPaise ||
-      order.currency !== "INR" ||
-      !payment ||
-      payment.id !== paymentId ||
-      payment.order_id !== orderId ||
-      payment.amount !== attempt.amountPaise ||
-      payment.currency !== "INR" ||
-      payment.status !== "captured"
-    ) {
+    if (!settlingPayment(order, payments, orderId, attempt.amountPaise, paymentId)) {
       res.status(402).json({ error: "Razorpay has not confirmed the exact deposit payment yet. Please wait a minute and refresh." });
       return;
     }
@@ -142,10 +142,10 @@ router.post("/deposit/verify", async (req, res) => {
     if (marked) {
       await notifyOwner({
         event: "payment_submitted",
-        title: `Security deposit paid: ${deposit.guestName ?? "Guest"}`,
-        body: `₹${(deposit.amountPaise / 100).toLocaleString("en-IN")} by Razorpay · ${deposit.checkIn} → ${deposit.checkOut} · ref ${deposit.reference ?? "pending"}`,
+        title: `${deposit.paidAt ? "Duplicate security deposit" : "Security deposit"} paid: ${deposit.guestName ?? "Guest"}`,
+        body: `₹${(deposit.amountPaise / 100).toLocaleString("en-IN")} by Razorpay · ${deposit.checkIn} → ${deposit.checkOut} · ref ${deposit.reference ?? "pending"}${deposit.paidAt ? ` · already paid before; refund payment ${paymentId} in Razorpay` : ""}`,
         href: `/admin/guests#stay-${deposit.bookingId}`,
-        dedupeKey: `deposit-paid:${deposit.bookingId}`,
+        dedupeKey: deposit.paidAt ? `deposit-duplicate:${paymentId}` : `deposit-paid:${deposit.bookingId}`,
       });
       res.json({ paid: true });
       return;

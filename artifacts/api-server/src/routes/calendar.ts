@@ -7,7 +7,6 @@ import {
   BlockDatesBody,
   CalendarEventDto,
   SyncCalendarsBody,
-  type CalendarEventDto as CalendarEventDtoType,
 } from "@workspace/api-zod";
 import {
   deleteOwnedEvent,
@@ -70,7 +69,7 @@ const CALENDAR_SOURCES = [
   "makeMyTrip",
 ] as const;
 
-function isCalendarSource(value: unknown): value is CalendarEventDtoType["source"] {
+function isCalendarSource(value: unknown): value is (typeof CALENDAR_SOURCES)[number] {
   return (
     typeof value === "string" &&
     (CALENDAR_SOURCES as readonly string[]).includes(value)
