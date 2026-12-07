@@ -28,6 +28,8 @@ import {
 } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
+import { runNotifications } from "../lib/notifications";
+import { isWhatsappConfigured } from "../lib/whatsapp-client";
 
 /**
  * The guest's security-deposit page (/deposit/:token, the path Meta's URL
@@ -158,6 +160,7 @@ router.post("/deposit/verify", async (req, res) => {
 
     const marked = await markDepositPaid(token, orderId, paymentId);
     if (marked) {
+      if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed")); // releases the held welcome
       await notifyOwner({
         event: "payment_submitted",
         title: `${deposit.paidAt ? "Duplicate security deposit" : "Security deposit"} paid: ${deposit.guestName ?? "Guest"}`,

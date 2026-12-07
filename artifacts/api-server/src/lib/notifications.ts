@@ -14,7 +14,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositTokenFor } from "./deposit-repo";
+import { depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -92,6 +92,9 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       // Check-in time, so the Wi-Fi poster is at hand when they walk in.
       return istMoment(booking.checkIn, 12);
 
+    case "checkin_deposit":
+      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 9) : null;
+
     case "checkout_today":
       // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
       return istMoment(booking.checkOut, 10);
@@ -118,6 +121,7 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
 /** review_request is scheduled by review-requests.ts, not here. */
 const ALL_KINDS: MessageKind[] = [
+  "checkin_deposit",
   "booking_received",
   "booking_confirmed",
   "checkin_reminder",
@@ -334,7 +338,9 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
-  const due = await claimDueMessages(BATCH_SIZE, now);
+  const depositsOn = depositTemplatesOn(process.env);
+  if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
+  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -356,6 +362,16 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         continue;
       }
       idLinkToken = issued;
+    }
+
+    // Check-in day welcome with the Pay button; an already-paid deposit needs no ask.
+    if (message.kind === "checkin_deposit") {
+      const deposit = message.bookingId ? await depositTokenFor(message.bookingId) : null;
+      if (!deposit || deposit.paid) {
+        await setMessageStatus(message.id, "cancelled");
+        continue;
+      }
+      idLinkToken = deposit.token;
     }
 
     // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.

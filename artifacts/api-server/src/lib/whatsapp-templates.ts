@@ -32,6 +32,7 @@ export type MessageKind =
   | "review_request"
   | "verification_reminder"
   | "booking_received"
+  | "checkin_deposit"
   | "owner_new_booking";
 
 export type TemplateSpec = {
@@ -143,6 +144,17 @@ export function buildTemplate(
           `Hello ${guest} 🌿 Welcome to Raj Kuthir Homestays – Sobuj Potro! The villa is ready for you from 12 noon today. ` +
           `The attached poster has the Wi-Fi QR code (open your phone camera and scan it to connect) and our important contact numbers. ` +
           `Caretaker (arrival, meals, local help): ${CONTACT.caretakerPhone}.`,
+      };
+
+    case "checkin_deposit":
+      return {
+        name: "rk_checkin_deposit",
+        category: "utility",
+        languageCode: "en",
+        params: [guest, CONTACT.caretakerPhone],
+        preview:
+          `Welcome, ${guest}! Your villa is ready from 12 noon today. To complete check-in, please pay the refundable security deposit of *₹2,500* with the button below. ` +
+          `Once it is received, we will send the house rules and Wi-Fi details. Caretaker: ${CONTACT.caretakerPhone}.`,
       };
 
     case "checkout_today":

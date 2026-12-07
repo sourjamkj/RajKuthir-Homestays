@@ -40,6 +40,8 @@ export const messageKindEnum = pgEnum("message_kind", [
   "verification_reminder",
   /** Utility: sent the moment a booking exists, with the refundable deposit in bold (no ID gate). */
   "booking_received",
+  /** Utility: check-in day 9 am, welcome plus a Pay-deposit button; the Wi-Fi/house-rules welcome waits for it. */
+  "checkin_deposit",
   /** Utility, to the OWNER's own number: a new booking from any channel, at any hour. */
   "owner_new_booking",
   /** Transactional quote sent from an enquiry. */
