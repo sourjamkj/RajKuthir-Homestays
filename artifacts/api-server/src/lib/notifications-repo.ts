@@ -66,7 +66,6 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
 export async function claimDueMessages(
   limit: number,
   now = new Date(),
-  onlyKinds?: WhatsappMessage["kind"][],
 ): Promise<WhatsappMessage[]> {
   return db
     .select()
@@ -75,7 +74,6 @@ export async function claimDueMessages(
       and(
         eq(whatsappMessages.status, "pending"),
         lte(whatsappMessages.sendAfter, now),
-        onlyKinds ? inArray(whatsappMessages.kind, onlyKinds) : undefined,
         sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome') and exists (
           select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
         // The confirmation PDF goes only after a verified ID check, never before one exists.
