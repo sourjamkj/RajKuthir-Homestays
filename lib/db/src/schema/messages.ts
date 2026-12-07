@@ -38,6 +38,8 @@ export const messageKindEnum = pgEnum("message_kind", [
   "checkin_welcome",
   /** Utility: 3 days before arrival while the guests' ID is still not verified, with a fresh upload link. */
   "verification_reminder",
+  /** Utility: sent the moment a booking exists, with the refundable deposit in bold (no ID gate). */
+  "booking_received",
   /** Utility, to the OWNER's own number: a new booking from any channel, at any hour. */
   "owner_new_booking",
   /** Transactional quote sent from an enquiry. */

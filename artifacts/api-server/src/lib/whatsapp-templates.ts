@@ -31,6 +31,7 @@ export type MessageKind =
   | "checkout_today"
   | "review_request"
   | "verification_reminder"
+  | "booking_received"
   | "owner_new_booking";
 
 export type TemplateSpec = {
@@ -83,6 +84,11 @@ const SOURCE_LABEL: Record<string, string> = {
  */
 export function checkoutTemplateName(): string {
   return process.env["WHATSAPP_CHECKOUT_TEMPLATE"]?.trim() || "rk_checkout_today";
+}
+
+/** The ID-request template: rk_verification_reminder_deposit (states the deposit) once WHATSAPP_VERIFICATION_TEMPLATE names it. Same two params. */
+export function verificationTemplateName(): string {
+  return process.env["WHATSAPP_VERIFICATION_TEMPLATE"]?.trim() || "rk_verification_reminder";
 }
 
 /** First name only — "Dear Mr Sourja Mukherjee" reads like a bank letter. */
@@ -149,6 +155,18 @@ export function buildTemplate(
           `Good morning ${guest}! Check-out is by 11 am today. Before you leave, please call our caretaker on ${CONTACT.caretakerPhone} ` +
           `so the villa can be checked together — that lets us refund your security deposit quickly and smoothly. ` +
           `Thank you for staying with us, travel safely.`,
+      };
+
+    case "booking_received":
+      return {
+        name: "rk_booking_received",
+        category: "utility",
+        languageCode: "en",
+        params: [guest, arrive, depart, booking.reference ?? ""],
+        preview:
+          `Hello ${guest}, thank you for choosing Raj Kuthir Homestays – Sobuj Potro! Your stay from ${arrive} to ${depart} is confirmed (ref ${booking.reference ?? ""}).\n` +
+          `• Check-in 12 noon • Check-out 11 am\n• Refundable security deposit: *₹2,500*, paid before check-in and refunded after check-out once the villa is checked.\n` +
+          `Your ID upload link follows in a moment.`,
       };
 
     case "verification_reminder":

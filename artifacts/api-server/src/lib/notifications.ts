@@ -96,11 +96,15 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
       return istMoment(booking.checkOut, 10);
 
+    case "booking_received":
+      // The first thing a new booking gets. Website guests already have the payment confirmation.
+      return booking.source !== "direct" && booking.checkOut >= istDateOf(now) ? now : null;
+
     case "verification_reminder":
       // The initial ID request accompanies booking confirmation. Later
       // repeats are scheduled by nextSendOf: first at T-48h, then every 18h.
       if (booking.checkIn < istDateOf(now)) return null;
-      return now;
+      return new Date(now.getTime() + 60_000); // a minute after booking_received, which sorts first
 
     case "owner_new_booking":
       return null; // routed to the owner-only Telegram alert outbox
@@ -114,6 +118,7 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
 /** review_request is scheduled by review-requests.ts, not here. */
 const ALL_KINDS: MessageKind[] = [
+  "booking_received",
   "booking_confirmed",
   "checkin_reminder",
   "checkin_welcome",
@@ -193,7 +198,7 @@ async function promoteDrafts(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'draft' AND m.kind::text = ANY($1)
        AND b.status = 'confirmed' AND b.check_out >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
+       AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_received', 'booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
     [kinds, now],
   );
   if (rowCount) logger.info({ promoted: rowCount }, "Auto-send now covers queued drafts");
@@ -320,7 +325,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
        SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
      WHERE m.status IN ('draft', 'pending')
        AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND NOT (m.kind IN ('booking_confirmed', 'verification_reminder') AND EXISTS (
+       AND NOT (m.kind IN ('booking_received', 'booking_confirmed', 'verification_reminder') AND EXISTS (
          SELECT 1 FROM bookings b WHERE b.id = m.booking_id
            AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
     [now],
@@ -377,7 +382,9 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
             ? reviewTemplateForSend(message.templateName)
             : message.kind === "checkout_today"
               ? checkoutTemplateName()
-              : checkinTemplate,
+              : message.kind === "verification_reminder"
+                ? verificationTemplateName()
+                : checkinTemplate,
         languageCode: "en",
         params: message.templateParams,
         urlButtonParam: idLinkToken,
