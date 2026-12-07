@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS security_deposit_refunds (
 );
 CREATE INDEX IF NOT EXISTS security_deposit_refund_payment_idx
   ON security_deposit_refunds (payment_id, created_at DESC);
+-- At most one live (pending or processed) refund per payment: this is what makes a refund claimable once.
+CREATE UNIQUE INDEX IF NOT EXISTS security_deposit_refund_live_idx
+  ON security_deposit_refunds (payment_id) WHERE status IN ('pending', 'processed');
 
 `;
 
@@ -157,4 +160,106 @@ export async function markDepositPaid(token: string, orderId: string, paymentId:
     [token, orderId, paymentId],
   );
   return (rowCount ?? 0) > 0;
+}
+
+/** The guest's newest unpaid order from the last day, so a second tab or retry reuses it instead of opening another. */
+export async function openDepositOrder(token: string): Promise<string | null> {
+  const { rows } = await pool.query<{ order_id: string }>(
+    `SELECT p.order_id FROM security_deposit_payments p
+       JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.token = $1 AND p.status = 'created' AND p.order_id IS NOT NULL
+        AND p.created_at > now() - interval '1 day'
+      ORDER BY p.created_at DESC LIMIT 1`,
+    [token],
+  );
+  return rows[0]?.order_id ?? null;
+}
+
+/** Unsettled orders from the last 7 days for the reconciler. Never creates the tables: no table, nothing to do. */
+export async function unsettledDepositOrders(limit = 50): Promise<{ token: string; orderId: string; amountPaise: number; bookingId: string; guestName: string | null }[]> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_payments') AS t`);
+  if (!exists[0]?.t) return [];
+  const { rows } = await pool.query(
+    `SELECT d.token, p.order_id AS "orderId", p.amount_paise AS "amountPaise", d.booking_id AS "bookingId", b.guest_name AS "guestName"
+       FROM security_deposit_payments p
+       JOIN booking_security_deposits d ON d.id = p.deposit_id
+       JOIN bookings b ON b.id = d.booking_id
+      WHERE p.status = 'created' AND p.order_id IS NOT NULL AND p.created_at > now() - interval '7 days'
+      ORDER BY p.created_at LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}
+
+export type DueDeposit = {
+  bookingId: string;
+  guestName: string | null;
+  reference: string | null;
+  checkIn: string;
+  checkOut: string;
+  status: string;
+  amountPaise: number;
+  payments: number;
+};
+
+/** Online-paid deposits with at least one captured payment that has no live refund, one row per booking. Never creates tables. */
+export async function dueDeposits(): Promise<DueDeposit[]> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
+  if (!exists[0]?.t) return [];
+  const { rows } = await pool.query<DueDeposit>(
+    `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.reference,
+            b.check_in::text AS "checkIn", b.check_out::text AS "checkOut", b.status::text AS status,
+            SUM(p.amount_paise)::int AS "amountPaise", COUNT(*)::int AS payments
+       FROM booking_security_deposits d
+       JOIN bookings b ON b.id = d.booking_id
+       JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured' AND p.payment_id IS NOT NULL
+      WHERE NOT EXISTS (SELECT 1 FROM security_deposit_refunds r WHERE r.payment_id = p.id AND r.status IN ('pending', 'processed'))
+      GROUP BY d.booking_id, b.guest_name, b.reference, b.check_in, b.check_out, b.status
+      ORDER BY b.check_out, b.reference`,
+  );
+  return rows;
+}
+
+export type RefundClaim = { id: string; rzpPaymentId: string; amountPaise: number };
+
+/** Claims a pending refund row for every unrefunded captured payment of the booking. Two racing calls cannot both claim the same payment. */
+export async function claimDepositRefunds(bookingId: string): Promise<RefundClaim[]> {
+  await ensureDepositsTable();
+  const { rows } = await pool.query<RefundClaim>(
+    `WITH c AS (
+       INSERT INTO security_deposit_refunds (payment_id, amount_paise, status)
+       SELECT p.id, p.amount_paise, 'pending'
+         FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+        WHERE d.booking_id = $1 AND p.status = 'captured' AND p.payment_id IS NOT NULL
+       ON CONFLICT (payment_id) WHERE status IN ('pending', 'processed') DO NOTHING
+       RETURNING id, payment_id, amount_paise)
+     SELECT c.id, p.payment_id AS "rzpPaymentId", c.amount_paise AS "amountPaise"
+       FROM c JOIN security_deposit_payments p ON p.id = c.payment_id`,
+    [bookingId],
+  );
+  return rows;
+}
+
+/** Records where a claimed refund ended up. A failed row frees the payment to be claimed again. */
+export async function finishDepositRefund(id: string, providerRefundId: string | null, status: "pending" | "processed" | "failed"): Promise<void> {
+  await pool.query(
+    `UPDATE security_deposit_refunds
+        SET provider_refund_id = COALESCE($2, provider_refund_id), status = $3,
+            processed_at = CASE WHEN $3 = 'processed' THEN now() ELSE processed_at END
+      WHERE id = $1`,
+    [id, providerRefundId, status],
+  );
+}
+
+/** Refund rows still unfinished, for the reconciler. Never creates tables. */
+export async function pendingDepositRefunds(): Promise<{ id: string; refundId: string | null; rzpPaymentId: string; stale: boolean }[]> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
+  if (!exists[0]?.t) return [];
+  const { rows } = await pool.query(
+    `SELECT r.id, r.provider_refund_id AS "refundId", p.payment_id AS "rzpPaymentId",
+            r.created_at < now() - interval '10 minutes' AS stale
+       FROM security_deposit_refunds r JOIN security_deposit_payments p ON p.id = r.payment_id
+      WHERE r.status = 'pending' AND p.payment_id IS NOT NULL ORDER BY r.created_at LIMIT 50`,
+  );
+  return rows;
 }

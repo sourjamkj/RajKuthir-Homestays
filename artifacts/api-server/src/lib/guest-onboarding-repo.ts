@@ -24,6 +24,7 @@ import {
   checkDocumentUpload,
   type AllowedDocumentMime,
 } from "./document-security.ts";
+import { openFile, sealFile } from "./id-file-crypto.ts";
 import { whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
@@ -276,7 +277,7 @@ export async function getManagementDocument(token: string, documentId: string) {
     .where(and(eq(guestDocuments.id, documentId), eq(guestDocuments.bookingId, found.booking.id), isNull(guestDocuments.deletedAt)))
     .limit(1))[0];
   const document = authoriseManagementDocument(found.access, found.booking, documentId, row, new Date());
-  return document ? { booking: found.booking, document } : null;
+  return document ? { booking: found.booking, document: { ...document, fileData: openFile(document.fileData) } } : null;
 }
 
 export async function findOnboarding(token: string) {
@@ -459,7 +460,7 @@ export async function submitGuestOnboarding(input: {
         originalFilename: doc.originalFilename?.trim() || null,
         mimeType,
         sizeBytes: bytes.length,
-        fileData: bytes,
+        fileData: sealFile(bytes),
         // A completed upload lands as verified rather than waiting for the
         // owner to click Verify on every stay. The owner's role here is the
         // veto: they open the documents and reject the ones that will not do,
@@ -593,7 +594,8 @@ export async function getAdminDocument(bookingId: string, documentId: string) {
         ),
       )
       .limit(1))[0] ?? null;
-  return authoriseAdminDocument(bookingId, documentId, row);
+  const document = authoriseAdminDocument(bookingId, documentId, row);
+  return document ? { ...document, fileData: openFile(document.fileData) } : null;
 }
 
 /**

@@ -33,3 +33,41 @@ export function checkinTemplateFor(kind: "checkin_reminder" | "checkin_welcome",
 export function depositPageOpen(input: { status: string; checkOut: string }, todayIst: string): boolean {
   return input.status !== "cancelled" && input.checkOut >= todayIst;
 }
+
+type RzpOrder = { id: string; amount: number; currency: string };
+type RzpPayment = { id: string; order_id: string; amount: number; currency: string; status: string };
+
+/**
+ * The captured payment that settles a deposit order, or null until Razorpay
+ * confirms the exact amount in INR. With paymentId (browser verify) it must be
+ * that payment; without (reconciler) any captured payment on the order counts.
+ */
+export function settlingPayment(order: RzpOrder, payments: RzpPayment[], orderId: string, amountPaise: number, paymentId?: string): RzpPayment | null {
+  if (order.id !== orderId || order.amount !== amountPaise || order.currency !== "INR") return null;
+  return (
+    payments.find(
+      (p) =>
+        (!paymentId || p.id === paymentId) &&
+        p.order_id === orderId && p.amount === amountPaise && p.currency === "INR" && p.status === "captured",
+    ) ?? null
+  );
+}
+
+/** A paid, not-yet-refunded deposit is due back once the guest has checked out or the stay was cancelled. */
+export function refundDue(input: { status: string; checkOut: string }, todayIst: string): boolean {
+  return input.status === "cancelled" || input.checkOut <= todayIst;
+}
+
+/** Our refund row's status for a Razorpay refund status; anything unfinished stays pending. */
+export function refundRowStatus(razorpayStatus: string): "pending" | "processed" | "failed" {
+  return razorpayStatus === "processed" ? "processed" : razorpayStatus === "failed" ? "failed" : "pending";
+}
+
+/** A refund already made on this payment (by us, matched on receipt, or by hand for the full amount): never refund twice. */
+export function existingRefund<T extends { id: string; amount: number; status: string; receipt?: string | null }>(
+  refunds: T[],
+  amountPaise: number,
+  receipt: string,
+): T | null {
+  return refunds.find((r) => r.status !== "failed" && (r.receipt === receipt || r.amount === amountPaise)) ?? null;
+}

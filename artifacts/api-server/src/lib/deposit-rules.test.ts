@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, existingRefund, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -25,4 +25,37 @@ test("deposit: the page is open until check-out day, never for a cancelled stay"
   assert.equal(depositPageOpen({ status: "confirmed", checkOut: "2026-12-03" }, "2026-12-03"), true);
   assert.equal(depositPageOpen({ status: "confirmed", checkOut: "2026-12-03" }, "2026-12-04"), false);
   assert.equal(depositPageOpen({ status: "cancelled", checkOut: "2026-12-10" }, "2026-12-01"), false);
+});
+
+test("settlingPayment: only an exact captured INR payment on the order settles it", () => {
+  const order = { id: "order_1", amount: 250_000, currency: "INR" };
+  const pay = { id: "pay_1", order_id: "order_1", amount: 250_000, currency: "INR", status: "captured" };
+  assert.equal(settlingPayment(order, [pay], "order_1", 250_000)?.id, "pay_1");
+  assert.equal(settlingPayment(order, [pay], "order_1", 250_000, "pay_1")?.id, "pay_1");
+  assert.equal(settlingPayment(order, [pay], "order_1", 250_000, "pay_2"), null, "browser verify must match its own payment");
+  assert.equal(settlingPayment(order, [{ ...pay, status: "authorized" }], "order_1", 250_000), null);
+  assert.equal(settlingPayment(order, [{ ...pay, amount: 100 }], "order_1", 250_000), null);
+  assert.equal(settlingPayment(order, [{ ...pay, order_id: "order_2" }], "order_1", 250_000), null);
+  assert.equal(settlingPayment({ ...order, amount: 100 }, [pay], "order_1", 250_000), null);
+});
+
+test("refundDue: after check-out or cancellation, never before", () => {
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-04"), false);
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-05"), true, "check-out day counts");
+  assert.equal(refundDue({ status: "cancelled", checkOut: "2026-12-20" }, "2026-12-04"), true);
+});
+
+test("refundRowStatus: only processed and failed are final", () => {
+  assert.equal(refundRowStatus("processed"), "processed");
+  assert.equal(refundRowStatus("failed"), "failed");
+  assert.equal(refundRowStatus("pending"), "pending");
+  assert.equal(refundRowStatus("created"), "pending");
+});
+
+test("existingRefund: never refund a payment twice", () => {
+  const r = (id: string, amount: number, status: string, receipt: string | null = null) => ({ id, amount, status, receipt });
+  assert.equal(existingRefund([r("a", 250_000, "processed")], 250_000, "row")?.id, "a", "refunded by hand for the full amount");
+  assert.equal(existingRefund([r("a", 100, "pending", "row")], 250_000, "row")?.id, "a", "ours, matched on receipt");
+  assert.equal(existingRefund([r("a", 250_000, "failed")], 250_000, "row"), null, "a failed refund does not count");
+  assert.equal(existingRefund([r("a", 5_000, "processed", "other")], 250_000, "row"), null, "an unrelated partial refund does not count");
 });
