@@ -1,6 +1,8 @@
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRefunds, unsettledDepositOrders } from "./deposit-repo";
+import { runNotifications } from "./notifications";
+import { isWhatsappConfigured } from "./whatsapp-client";
 import { refundRowStatus, settlingPayment } from "./deposit-rules";
 import { getRazorpayOrder, getRazorpayOrderPayments, getRazorpayPaymentRefunds, getRazorpayRefund, razorpayConfig } from "./razorpay";
 
@@ -36,6 +38,7 @@ export async function reconcileDeposits(): Promise<number> {
       logger.warn({ err: error instanceof Error ? error.message : "unknown", orderId: row.orderId }, "Deposit reconciliation failed for one order");
     }
   }
+  if (settled && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed"));
   return settled;
 }
 

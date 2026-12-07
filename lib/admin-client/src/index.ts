@@ -112,7 +112,7 @@ export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
 export type Resolved<T> = { value: T; source: SettingSource };
 export type WhatsappMode = 'manual' | 'api';
-export type AutoSendKind = 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'dates_available' | 'enquiry_quote' | 'review_request' | 'verification_reminder' | 'booking_received' | 'owner_new_booking';
+export type AutoSendKind = 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'dates_available' | 'enquiry_quote' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'owner_new_booking';
 
 export type SettingsView = {
   contacts: {
@@ -173,7 +173,7 @@ export type OutboxMessage = {
   id: string;
   bookingId: string | null;
   enquiryId: string | null;
-  kind: 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'review_request' | 'verification_reminder' | 'booking_received' | 'owner_new_booking' | 'enquiry_quote';
+  kind: 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'owner_new_booking' | 'enquiry_quote';
   status: 'draft' | 'pending' | 'sent' | 'failed' | 'cancelled';
   toPhone: string;
   preview: string;
