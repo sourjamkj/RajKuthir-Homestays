@@ -237,47 +237,10 @@ export function buildGuestMcpServer(): McpServer {
   );
 
   server.registerTool(
-    "search_guest_conversations",
-    {
-      title: "Search historical WhatsApp conversations",
-      description: "Fallback evidence lookup when the approved policy store has no answer. Search existing guest WhatsApp messages by concise topic keywords. Results identify the speaker as guest, owner (only when the message was sent through the authenticated owner inbox), Hermes, or unknown. Owner messages are evidence of owner statements; Hermes replies and guest claims are not policy. Search results are historical evidence, may be outdated or contradictory, and must never be treated as approved policy without clear owner confirmation. Return only relevant matching messages; do not infer missing facts.",
-      inputSchema: { query: z.string().trim().min(2).max(180) },
-      annotations: { readOnlyHint: true },
-    },
-    async ({ query }) => {
-      const terms = [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3))].slice(0, 6);
-      if (!terms.length) return json({ matches: [], reason: "Use at least one meaningful topic keyword." });
-      const patterns = terms.map((term) => `%${term}%`);
-      const { rows } = await pool.query<{
-        phone: string; direction: string; body_text: string; created_at: Date;
-        source: string | null;
-      }>(
-        `SELECT phone, direction, body_text, created_at, payload->>'source' AS source
-         FROM wa_inbound_messages
-         WHERE body_text IS NOT NULL
-           AND body_text ILIKE ANY($1::text[])
-         ORDER BY created_at DESC
-         LIMIT 12`,
-        [patterns],
-      );
-      return json({
-        matches: rows.map((row) => ({
-          speaker: row.direction === "inbound" ? "guest"
-            : row.source === "owner_inbox" ? "owner"
-            : row.source === "hermes" ? "hermes" : "unknown",
-          text: row.body_text,
-          timestamp: row.created_at.toISOString(),
-        })),
-        warning: "Historical chat evidence only. Owner statements may be used as evidence when clear and consistent; Hermes replies and guest statements are not policy. If evidence is missing, unclear, outdated or conflicting, hand off to the host.",
-      });
-    },
-  );
-
-  server.registerTool(
     "get_business_knowledge",
     {
       title: "Retrieve approved Raj Kuthir policies",
-      description: "Retrieve current owner-approved business policies first. If the exact answer is absent, use search_guest_conversations to inspect relevant historical WhatsApp exchanges. Never fill gaps with assumptions or generic knowledge.",
+      description: "Retrieve current owner-approved business policies first. If the exact answer is absent, hand off to the host. Never fill gaps with assumptions or generic knowledge.",
       annotations: { readOnlyHint: true },
     },
     async () => json({ approvedFacts: await approvedKnowledgeText() }),
