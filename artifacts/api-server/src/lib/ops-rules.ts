@@ -82,9 +82,9 @@ export const inIntegrityScope = (startDate: string) => startDate >= INTEGRITY_FR
 const MAX_LISTED = 5;
 const nights = (a: string | null, b: string | null) => (a && b ? `${a} to ${b}` : "dates unknown");
 
-function integrityResult(id: string, label: string, okText: string, problem: (n: number) => string, rows: readonly string[]): CheckResult {
+function integrityResult(id: string, label: string, okText: string, problem: (n: number) => string, rows: readonly string[], severity: Severity = "P0"): CheckResult {
   const list = rows.slice(0, MAX_LISTED).join("; ") + (rows.length > MAX_LISTED ? `; and ${rows.length - MAX_LISTED} more` : "");
-  return { id, label, ok: rows.length === 0, severity: "P0", summary: rows.length === 0 ? okText : `${problem(rows.length)}: ${list}.` };
+  return { id, label, ok: rows.length === 0, severity, summary: rows.length === 0 ? okText : `${problem(rows.length)}: ${list}.` };
 }
 
 /** Pairs of confirmed bookings whose nights overlap (the query pairs each booking once). */
@@ -109,14 +109,38 @@ export function paidNotBookedCheck(rows: ReadonlyArray<{ checkIn: string | null;
   );
 }
 
-/** Upcoming blocked nights that no booking or owner reason explains (calendar-audit-rules). */
-export function blockWithoutBookingCheck(rows: ReadonlyArray<{ startDate: string; endDate: string; issue: "no_booking" | "no_reason" }>): CheckResult {
+/** Upcoming owner blocks without a reason (calendar-audit-rules). OTA blocks are `otaUnrecordedCheck`. */
+export function blockWithoutBookingCheck(rows: ReadonlyArray<{ startDate: string; endDate: string }>): CheckResult {
   return integrityResult(
     "integrity:block_unexplained",
-    "Blocked nights without a booking",
-    "Every blocked night is a booking or an owner block with a reason.",
-    (n) => `${n} blocked night range${n === 1 ? "" : "s"} unexplained`,
-    rows.map((r) => `${nights(r.startDate, r.endDate)} (${r.issue === "no_reason" ? "owner block without a reason" : "no booking behind it"})`),
+    "Owner blocks without a reason",
+    "Every owner block has a reason.",
+    (n) => `${n} owner block${n === 1 ? "" : "s"} without a reason`,
+    rows.map((r) => nights(r.startDate, r.endDate)),
+  );
+}
+
+const nightCount = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+
+/**
+ * OTA calendar nights taken with no booking recorded here. A feed cannot tell a reservation
+ * from a closure, so these are most likely real OTA bookings: P2 (opens once, no daily reminder).
+ * Consecutive nights of one channel are joined, because feeds list one row per night.
+ */
+export function otaUnrecordedCheck(rows: ReadonlyArray<{ source: string; startDate: string; endDate: string }>): CheckResult {
+  const joined: { source: string; startDate: string; endDate: string }[] = [];
+  for (const r of [...rows].sort((a, b) => a.source.localeCompare(b.source) || a.startDate.localeCompare(b.startDate))) {
+    const last = joined[joined.length - 1];
+    if (last && last.source === r.source && r.startDate <= last.endDate) last.endDate = r.endDate > last.endDate ? r.endDate : last.endDate;
+    else joined.push({ ...r });
+  }
+  return integrityResult(
+    "integrity:ota_unrecorded",
+    "OTA nights not recorded",
+    "Every OTA-blocked night has a booking recorded here.",
+    (n) => `${n} OTA-blocked range${n === 1 ? "" : "s"} with no booking recorded here (likely real OTA reservations, record them or confirm they are closures)`,
+    joined.map((r) => `${r.source} ${nights(r.startDate, r.endDate)} (${nightCount(r.startDate, r.endDate)} night${nightCount(r.startDate, r.endDate) === 1 ? "" : "s"})`),
+    "P2",
   );
 }
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { inIntegrityScope, alertFor, blockWithoutBookingCheck, databaseCheck, doubleBookingCheck, paidNotBookedCheck, jobCheck, logEntryFrom, outboxCheck, publicStatus, sanitize, step, withMissingAsOk, type CheckState } from "./ops-rules.ts";
+import { inIntegrityScope, alertFor, blockWithoutBookingCheck, otaUnrecordedCheck, databaseCheck, doubleBookingCheck, paidNotBookedCheck, jobCheck, logEntryFrom, outboxCheck, publicStatus, sanitize, step, withMissingAsOk, type CheckState } from "./ops-rules.ts";
 
 const MIN = 60_000;
 const at = (iso: string) => new Date(iso);
@@ -126,6 +126,9 @@ test("database errors keep the real cause and never the query params", () => {
 });
 
 test("integrity checks are P0, ok when no rows, and name dates but never people", () => {
+  for (const c of [doubleBookingCheck([]), paidNotBookedCheck([]), blockWithoutBookingCheck([]), otaUnrecordedCheck([])]) {
+    assert.equal(c.ok, true);
+  }
   for (const c of [doubleBookingCheck([]), paidNotBookedCheck([]), blockWithoutBookingCheck([])]) {
     assert.equal(c.ok, true);
     assert.equal(c.severity, "P0");
@@ -136,13 +139,30 @@ test("integrity checks are P0, ok when no rows, and name dates but never people"
   assert.match(d.summary, /1 pair of confirmed bookings overlap: 2026-12-01 to 2026-12-03 with 2026-12-02 to 2026-12-04\./);
   const p = paidNotBookedCheck([{ checkIn: "2026-12-01", checkOut: "2026-12-03", bookingStatus: null }, { checkIn: null, checkOut: null, bookingStatus: "pending" }]);
   assert.match(p.summary, /2 paid online orders have no confirmed booking: 2026-12-01 to 2026-12-03 \(no booking\); dates unknown \(pending\)\./);
-  const b = blockWithoutBookingCheck([{ startDate: "2026-12-05", endDate: "2026-12-06", issue: "no_reason" }, { startDate: "2026-12-07", endDate: "2026-12-08", issue: "no_booking" }]);
-  assert.match(b.summary, /owner block without a reason/);
-  assert.match(b.summary, /no booking behind it/);
+  const b = blockWithoutBookingCheck([{ startDate: "2026-12-05", endDate: "2026-12-06" }]);
+  assert.match(b.summary, /1 owner block without a reason: 2026-12-05 to 2026-12-06\./);
+});
+
+test("OTA nights with no booking join per channel, stay P2 and never remind", () => {
+  const night = (source: string, startDate: string, endDate: string) => ({ source, startDate, endDate });
+  const c = otaUnrecordedCheck([
+    night("makeMyTrip", "2027-03-21", "2027-03-22"), night("makeMyTrip", "2027-03-19", "2027-03-20"),
+    night("makeMyTrip", "2027-03-20", "2027-03-21"), night("makeMyTrip", "2027-03-22", "2027-03-23"),
+    night("makeMyTrip", "2027-01-22", "2027-01-23"), night("airbnb", "2027-03-20", "2027-03-21"),
+  ]);
+  assert.equal(c.severity, "P2");
+  assert.match(c.summary, /^3 OTA-blocked ranges/);
+  assert.match(c.summary, /makeMyTrip 2027-03-19 to 2027-03-23 \(4 nights\)/);
+  assert.match(c.summary, /airbnb 2027-03-20 to 2027-03-21 \(1 night\)/);
+  const t = at("2026-12-01T06:00:00Z");
+  let r = step({}, [c], t);
+  r = step(r.states, [c], t);
+  assert.equal(r.events.length, 1);
+  assert.equal(step(r.states, [c], at("2026-12-02T06:00:00Z")).events.length, 0, "P2 gets no daily reminder");
 });
 
 test("a long integrity list is capped and the three checks have distinct ids", () => {
-  const many = Array.from({ length: 8 }, (_, i) => ({ startDate: `2026-12-0${i + 1}`, endDate: `2026-12-0${i + 2}`, issue: "no_booking" as const }));
+  const many = Array.from({ length: 8 }, (_, i) => ({ startDate: `2026-12-0${i + 1}`, endDate: `2026-12-0${i + 2}` }));
   assert.match(blockWithoutBookingCheck(many).summary, /; and 3 more\.$/);
   assert.equal(new Set([doubleBookingCheck([]).id, paidNotBookedCheck([]).id, blockWithoutBookingCheck([]).id]).size, 3);
 });
