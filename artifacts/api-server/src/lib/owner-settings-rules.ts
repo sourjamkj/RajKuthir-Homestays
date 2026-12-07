@@ -83,13 +83,13 @@ export type AutoSendKind = (typeof AUTO_SEND_KINDS)[number];
 /** What the old WHATSAPP_REQUIRE_APPROVAL=false switch covered. Kinds added later go out by themselves only once ticked in the console. */
 const RAILWAY_AUTO_SEND_KINDS: readonly AutoSendKind[] = ["booking_confirmed", "checkin_reminder", "checkout_today"];
 export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: string }> = {
-  booking_confirmed: { label: "Confirmation PDF", description: "Once you verify the guests' ID: the booking confirmation PDF with the house rules (8 am to 11 pm). Website guests already got a payment confirmation with an Upload ID button the moment they paid." },
+  booking_confirmed: { label: "Confirmation PDF", description: "Once you verify the guests' ID: the booking confirmation PDF with the house rules. Website guests already got a payment confirmation with an Upload ID button the moment they paid." },
   checkin_reminder: { label: "Arrival reminder", description: "The day before check-in at 10 am: directions and the caretaker's number." },
   checkin_welcome: { label: "Check-in welcome", description: "Check-in day at 12 noon, with the Wi-Fi poster PDF (Wi-Fi QR code, contact numbers) and the house rules. Waits for ID verification." },
   checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
   verification_reminder: {
     label: "ID verification reminder",
-    description: "Right after booking, then every 24 hours until the day before check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
+    description: "Right after booking, then every 18 hours until the day before check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
   },
   enquiry_quote: {
     label: "Enquiry quote",
@@ -101,7 +101,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   dates_available: {
     label: "Dates free again",
-    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 24 hours (8 am to 11 pm).",
+    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 24 hours.",
   },
 };
 

@@ -56,8 +56,6 @@ const BATCH_SIZE = 20;
 const IST_OFFSET_MIN = 5 * 60 + 30;
 
 /** Nothing reaches a guest's phone between these hours, local time. */
-const QUIET_START_HOUR = 23;
-const QUIET_END_HOUR = 8;
 
 /** The UTC instant of `hour:00` IST on the given yyyy-mm-dd. */
 function istMoment(isoDate: string, hour: number): Date {
@@ -65,10 +63,6 @@ function istMoment(isoDate: string, hour: number): Date {
   return new Date(
     Date.UTC(year!, month! - 1, day!, hour, 0) - IST_OFFSET_MIN * 60_000,
   );
-}
-
-function istHourOf(at: Date): number {
-  return new Date(at.getTime() + IST_OFFSET_MIN * 60_000).getUTCHours();
 }
 
 function istDateOf(at: Date): string {
@@ -81,19 +75,6 @@ function addDays(isoDate: string, days: number): string {
   const at = new Date(`${isoDate}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() + days);
   return at.toISOString().slice(0, 10);
-}
-
-/**
- * Pushes a send time out of quiet hours. A confirmation earned at 2am waits
- * until 8am rather than waking someone — it is good news, not urgent news.
- */
-function respectQuietHours(at: Date): Date {
-  const hour = istHourOf(at);
-  if (hour >= QUIET_END_HOUR && hour < QUIET_START_HOUR) return at;
-
-  const dayToUse =
-    hour >= QUIET_START_HOUR ? addDays(istDateOf(at), 1) : istDateOf(at);
-  return istMoment(dayToUse, QUIET_END_HOUR);
 }
 
 /** When each kind should reach the guest, or null if it no longer makes sense. */
@@ -184,11 +165,8 @@ export async function scheduleForBooking(
       templateName: spec.name,
       templateParams: spec.params,
       preview: spec.preview,
-      // Last-minute verification is urgent: do not defer it to the next
-      // quiet-hours window. Other guest messages continue to respect quiet hours.
-      sendAfter: kind === "verification_reminder" && booking.checkIn <= addDays(istDateOf(now), 2)
-        ? at
-        : respectQuietHours(at),
+      // The owner's rule (7 Dec 2026): no guest quiet hours.
+      sendAfter: at,
       // Marketing always waits for a human, whatever the owner allowed.
       status: spec.category !== "marketing" && autoSendKinds().includes(kind) ? "pending" : "draft",
     });
@@ -279,7 +257,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
 
 /**
  * When a message that repeats goes out again, or null when it is done.
- *  - ID reminder: every 24 hours, the last one on the day before check-in.
+ *  - ID reminder: every 18 hours, the last one on the day before check-in.
  *    (Verification stops it sooner: the send is cancelled once verified.)
  *  - Review request: one reminder at 6 pm the day after check-out, only
  *    after the first ask on check-out day.
@@ -342,7 +320,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
        SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
      WHERE m.status IN ('draft', 'pending')
        AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND NOT (m.kind = 'booking_confirmed' AND EXISTS (
+       AND NOT (m.kind IN ('booking_confirmed', 'verification_reminder') AND EXISTS (
          SELECT 1 FROM bookings b WHERE b.id = m.booking_id
            AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
     [now],
@@ -351,10 +329,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
-  // Quiet hours hold every guest message.
-  const quiet = istHourOf(now) >= QUIET_START_HOUR || istHourOf(now) < QUIET_END_HOUR;
-
-  const due = await claimDueMessages(BATCH_SIZE, now, quiet ? ["owner_new_booking"] : undefined);
+  const due = await claimDueMessages(BATCH_SIZE, now);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the

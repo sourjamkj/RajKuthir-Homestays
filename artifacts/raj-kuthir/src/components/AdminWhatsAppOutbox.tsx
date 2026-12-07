@@ -45,7 +45,7 @@ function dayLabel(key: string): string {
 }
 
 const at = (m: OutboxMessage) => m.sentAt ?? m.sendAfter;
-// A scheduled message already past its time is being held back (ID not verified yet, or quiet hours).
+// A scheduled message already past its time is being held back (ID not verified yet).
 const held = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
 // shortcut: the guest's first name comes from the greeting in the preview; add guestName to /api/notifications if previews change.
 const nameOf = (ms: OutboxMessage[]) => ms.map((m) => /^(?:Hello|Hi|Good morning)\s+([^,.!\s]+)/.exec(m.preview)?.[1]).find(Boolean) ?? null;
@@ -216,7 +216,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
   const status = {
     sent: <><CheckCheck size={13} aria-hidden /> {m.deliveryStatus === 'read' ? 'Read' : m.deliveryStatus === 'delivered' ? 'Delivered' : m.deliveryStatus === 'failed' ? 'Delivery failed' : 'Accepted by WhatsApp'} {clock(m.sentAt ?? m.sendAfter)}</>,
     pending: held(m)
-      ? <><Hourglass size={12} aria-hidden /> {m.kind === 'booking_confirmed' ? 'Goes out once the ID is verified' : 'Held: ID check or quiet hours'}</>
+      ? <><Hourglass size={12} aria-hidden /> {m.kind === 'booking_confirmed' ? 'Goes out once the ID is verified' : 'Held: waiting for the ID check'}</>
       : <><Clock3 size={12} aria-hidden /> Scheduled {clock(m.sendAfter)}</>,
     draft: <><PenLine size={12} aria-hidden /> Waiting for you</>,
     failed: <><AlertTriangle size={12} aria-hidden /> Failed</>,

@@ -64,7 +64,7 @@ PR body: Why → What → Checks → what I must do before/after merging. End wi
 
 - Outbox: `whatsapp_messages`, one row per (booking, kind); `notifications.ts` schedules and drains it; `whatsapp-templates.ts` maps kinds → Meta templates; auto-send kinds are ticked in the console (`owner-settings-rules.ts`), unticked kinds stay drafts.
 - A template must be **approved by Meta** before code depends on it. Prefer an env switch (e.g. `WHATSAPP_CHECKOUT_TEMPLATE`) so the old approved template keeps working until then.
-- Guest DND: **11 pm – 8 am IST**, except the payment confirmation (immediate). Caretaker messages: no quiet hours.
+- Guest messages: **no quiet hours** (owner's instruction, 7 Dec 2026; supersedes the old 11 pm – 8 am DND). ID reminders repeat every 18 h.
 - Arrival messages and the confirmation PDF wait for **verified guest ID**. ID-upload messages keep the disclaimer: failure to verify may mean check-in is denied without refund.
 - Every guest notice states the **₹2,500 refundable security deposit**. Check-in 12 noon, check-out 11 am.
 - No marketing to OTA guests; marketing only with consent, never to opted-out numbers. Never put the Wi-Fi password in template text (it lives in the PDF).
