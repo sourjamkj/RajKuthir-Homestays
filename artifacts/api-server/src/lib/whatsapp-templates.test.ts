@@ -22,3 +22,10 @@ test("checkin_deposit asks for the bold deposit and promises the house rules aft
   assert.match(spec.preview, /\*₹2,500\*/);
   assert.match(spec.preview, /house rules and Wi-Fi/);
 });
+
+test("deposit_refunded confirms the ₹2,500 refund and carries only the first name", () => {
+  const spec = buildTemplate("deposit_refunded", { guestName: "Asha Rao", checkIn: "2026-12-20", checkOut: "2026-12-22" } as never);
+  assert.equal(spec.name, "rk_deposit_refunded");
+  assert.deepEqual(spec.params, ["Asha"]);
+  assert.match(spec.preview, /\*₹2,500\*/);
+});
