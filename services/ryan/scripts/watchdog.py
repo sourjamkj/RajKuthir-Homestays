@@ -59,6 +59,8 @@ def decide(digest, state, now):
         else:
             seen.pop("digest_down", None)
         for inc in digest.get("incidents", []):
+            if inc.get("severity") not in ("P0", "P1"):
+                continue  # P2/P3 (e.g. OTA nights not recorded) reach the owner app only; never wake the AI
             key = "inc:%s@%s" % (inc.get("id"), inc.get("since"))
             if key not in seen:
                 new.append({"kind": "incident", **inc})
@@ -121,9 +123,11 @@ def safe_main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         t = 1_700_000_000
-        d = {"incidents": [{"id": "database", "since": "x"}], "recent": [{"level": "error", "msg": "boom 12"}, {"level": "warn", "msg": "w"}]}
+        d = {"incidents": [{"id": "database", "since": "x", "severity": "P0"}], "recent": [{"level": "error", "msg": "boom 12"}, {"level": "warn", "msg": "w"}]}
         n, s = decide(d, {}, t)
         assert [x["kind"] for x in n] == ["incident", "error"], n
+        n, _ = decide({"incidents": [{"id": "integrity:ota_unrecorded", "since": "x", "severity": "P2"}], "recent": []}, {}, t)
+        assert n == [], "P2 incidents never wake the AI"
         n, s = decide({**d, "recent": [{"level": "error", "msg": "boom 99"}]}, s, t + 300)
         assert n == [], "same shape and same incident are not new"
         n, s = decide(None, s, t + 600)

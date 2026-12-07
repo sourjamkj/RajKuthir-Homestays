@@ -8,6 +8,7 @@ import {
   JOBS,
   alertFor,
   blockWithoutBookingCheck,
+  otaUnrecordedCheck,
   databaseCheck,
   doubleBookingCheck,
   INTEGRITY_FROM,
@@ -141,14 +142,13 @@ async function integrityChecks(): Promise<CheckResult[]> {
   }
   try {
     const { events, issues } = await auditCalendar();
-    out.push(
-      blockWithoutBookingCheck(
-        events.filter((e) => issues.has(e.id) && inIntegrityScope(e.startDate)).map((e) => ({ startDate: e.startDate, endDate: e.endDate, issue: issues.get(e.id)! })),
-      ),
-    );
+    const unexplained = events.filter((e) => issues.has(e.id) && inIntegrityScope(e.startDate));
+    const isReason = (e: (typeof unexplained)[number]) => issues.get(e.id) === "no_reason";
+    out.push(blockWithoutBookingCheck(unexplained.filter(isReason)));
+    out.push(otaUnrecordedCheck(unexplained.filter((e) => !isReason(e))));
   } catch (error) {
     logger.warn({ err: error, check: "integrity:block_unexplained" }, "Ops watch could not run an integrity check");
-    out.push(...stillOpen("integrity:block_unexplained"));
+    out.push(...stillOpen("integrity:block_unexplained"), ...stillOpen("integrity:ota_unrecorded"));
   }
   return out;
 }
