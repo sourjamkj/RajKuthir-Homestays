@@ -66,6 +66,8 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
 export async function claimDueMessages(
   limit: number,
   now = new Date(),
+  /** Deposit templates on: the Wi-Fi/house-rules welcome also waits for a captured deposit. */
+  depositGate = false,
 ): Promise<WhatsappMessage[]> {
   return db
     .select()
@@ -74,8 +76,13 @@ export async function claimDueMessages(
       and(
         eq(whatsappMessages.status, "pending"),
         lte(whatsappMessages.sendAfter, now),
-        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome') and exists (
+        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
           select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+        depositGate
+          ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
+              select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
+              where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
+          : undefined,
         // The confirmation PDF goes only after a verified ID check, never before one exists.
         sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
           select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,

@@ -38,6 +38,12 @@ export const messageKindEnum = pgEnum("message_kind", [
   "checkin_welcome",
   /** Utility: 3 days before arrival while the guests' ID is still not verified, with a fresh upload link. */
   "verification_reminder",
+  /** Utility: sent the moment a booking exists, with the refundable deposit in bold (no ID gate). */
+  "booking_received",
+  /** Utility: check-in day 9 am, welcome plus a Pay-deposit button; the Wi-Fi/house-rules welcome waits for it. */
+  "checkin_deposit",
+  /** Utility: tells the guest the security deposit refund has been processed (after the owner approves it via Ryan). */
+  "deposit_refunded",
   /** Utility, to the OWNER's own number: a new booking from any channel, at any hour. */
   "owner_new_booking",
   /** Transactional quote sent from an enquiry. */

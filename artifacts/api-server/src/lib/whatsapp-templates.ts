@@ -31,6 +31,9 @@ export type MessageKind =
   | "checkout_today"
   | "review_request"
   | "verification_reminder"
+  | "booking_received"
+  | "checkin_deposit"
+  | "deposit_refunded"
   | "owner_new_booking";
 
 export type TemplateSpec = {
@@ -83,6 +86,11 @@ const SOURCE_LABEL: Record<string, string> = {
  */
 export function checkoutTemplateName(): string {
   return process.env["WHATSAPP_CHECKOUT_TEMPLATE"]?.trim() || "rk_checkout_today";
+}
+
+/** The ID-request template: rk_verification_reminder_deposit (states the deposit) once WHATSAPP_VERIFICATION_TEMPLATE names it. Same two params. */
+export function verificationTemplateName(): string {
+  return process.env["WHATSAPP_VERIFICATION_TEMPLATE"]?.trim() || "rk_verification_reminder";
 }
 
 /** First name only — "Dear Mr Sourja Mukherjee" reads like a bank letter. */
@@ -139,6 +147,28 @@ export function buildTemplate(
           `Caretaker (arrival, meals, local help): ${CONTACT.caretakerPhone}.`,
       };
 
+    case "checkin_deposit":
+      return {
+        name: "rk_checkin_deposit",
+        category: "utility",
+        languageCode: "en",
+        params: [guest, CONTACT.caretakerPhone],
+        preview:
+          `Welcome, ${guest}! Your villa is ready from 12 noon today. To complete check-in, please tap *Pay deposit* below to pay the refundable security deposit of *₹2,500* securely online. ` +
+          `Once it is received, we will send the house rules and Wi-Fi details. Caretaker: ${CONTACT.caretakerPhone}.`,
+      };
+
+    case "deposit_refunded":
+      return {
+        name: "rk_deposit_refunded",
+        category: "utility",
+        languageCode: "en",
+        params: [guest],
+        preview:
+          `Hello ${guest}, thank you for staying with us! Your refundable security deposit of *₹2,500* has been refunded to your original payment method. ` +
+          `Your bank may take a few working days to show it.`,
+      };
+
     case "checkout_today":
       return {
         name: "rk_checkout_today",
@@ -149,6 +179,18 @@ export function buildTemplate(
           `Good morning ${guest}! Check-out is by 11 am today. Before you leave, please call our caretaker on ${CONTACT.caretakerPhone} ` +
           `so the villa can be checked together — that lets us refund your security deposit quickly and smoothly. ` +
           `Thank you for staying with us, travel safely.`,
+      };
+
+    case "booking_received":
+      return {
+        name: "rk_booking_received",
+        category: "utility",
+        languageCode: "en",
+        params: [guest, arrive, depart, booking.reference ?? ""],
+        preview:
+          `Hello ${guest}, thank you for choosing Raj Kuthir Homestays – Sobuj Potro! Your stay from ${arrive} to ${depart} is confirmed (ref ${booking.reference ?? ""}).\n` +
+          `• Check-in 12 noon • Check-out 11 am\n• Refundable security deposit: *₹2,500*, paid before check-in and refunded after check-out once the villa is checked.\n` +
+          `Your ID upload link follows in a moment.`,
       };
 
     case "verification_reminder":

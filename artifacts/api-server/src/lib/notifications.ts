@@ -1,6 +1,6 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
-import { buildTemplate, checkoutTemplateName, type MessageKind } from "./whatsapp-templates";
+import { buildTemplate, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { withHouseRules } from "./house-rules";
 import { sendConfirmationOnWhatsapp } from "./invoices";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
@@ -14,7 +14,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositTokenFor } from "./deposit-repo";
+import { depositRefundProcessed, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -92,15 +92,25 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       // Check-in time, so the Wi-Fi poster is at hand when they walk in.
       return istMoment(booking.checkIn, 12);
 
+    case "deposit_refunded":
+      return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
+
+    case "checkin_deposit":
+      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 9) : null;
+
     case "checkout_today":
       // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
       return istMoment(booking.checkOut, 10);
+
+    case "booking_received":
+      // The first thing a new booking gets. Website guests already have the payment confirmation.
+      return booking.source !== "direct" && booking.checkOut >= istDateOf(now) ? now : null;
 
     case "verification_reminder":
       // The initial ID request accompanies booking confirmation. Later
       // repeats are scheduled by nextSendOf: first at T-48h, then every 18h.
       if (booking.checkIn < istDateOf(now)) return null;
-      return now;
+      return new Date(now.getTime() + 60_000); // a minute after booking_received, which sorts first
 
     case "owner_new_booking":
       return null; // routed to the owner-only Telegram alert outbox
@@ -114,6 +124,9 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
 /** review_request is scheduled by review-requests.ts, not here. */
 const ALL_KINDS: MessageKind[] = [
+  "deposit_refunded",
+  "checkin_deposit",
+  "booking_received",
   "booking_confirmed",
   "checkin_reminder",
   "checkin_welcome",
@@ -145,6 +158,7 @@ export async function scheduleForBooking(
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
+    if (kind === "deposit_refunded" && !(await depositRefundProcessed(booking.id))) continue;
     const at = scheduleFor(kind, booking, now);
     if (!at) continue;
 
@@ -193,7 +207,7 @@ async function promoteDrafts(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'draft' AND m.kind::text = ANY($1)
        AND b.status = 'confirmed' AND b.check_out >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
+       AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_received', 'booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
     [kinds, now],
   );
   if (rowCount) logger.info({ promoted: rowCount }, "Auto-send now covers queued drafts");
@@ -320,7 +334,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
        SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
      WHERE m.status IN ('draft', 'pending')
        AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND NOT (m.kind IN ('booking_confirmed', 'verification_reminder') AND EXISTS (
+       AND NOT (m.kind IN ('booking_received', 'booking_confirmed', 'verification_reminder') AND EXISTS (
          SELECT 1 FROM bookings b WHERE b.id = m.booking_id
            AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
     [now],
@@ -329,7 +343,9 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
-  const due = await claimDueMessages(BATCH_SIZE, now);
+  const depositsOn = depositTemplatesOn(process.env);
+  if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
+  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -351,6 +367,16 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         continue;
       }
       idLinkToken = issued;
+    }
+
+    // Check-in day welcome with the Pay button; an already-paid deposit needs no ask.
+    if (message.kind === "checkin_deposit") {
+      const deposit = message.bookingId ? await depositTokenFor(message.bookingId) : null;
+      if (!deposit || deposit.paid) {
+        await setMessageStatus(message.id, "cancelled");
+        continue;
+      }
+      idLinkToken = deposit.token;
     }
 
     // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.
@@ -377,7 +403,9 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
             ? reviewTemplateForSend(message.templateName)
             : message.kind === "checkout_today"
               ? checkoutTemplateName()
-              : checkinTemplate,
+              : message.kind === "verification_reminder"
+                ? verificationTemplateName()
+                : checkinTemplate,
         languageCode: "en",
         params: message.templateParams,
         urlButtonParam: idLinkToken,

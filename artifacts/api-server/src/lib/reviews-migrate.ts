@@ -128,6 +128,9 @@ export function ensureReviewTables(): Promise<boolean> {
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'verification_reminder'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'owner_new_booking'"))
       .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'enquiry_quote'"))
+      .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'booking_received'"))
+      .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'checkin_deposit'"))
+      .then(() => pool.query("ALTER TYPE message_kind ADD VALUE IF NOT EXISTS 'deposit_refunded'"))
       .then(() => {
         logger.info("Review tables are in place");
         return true;
