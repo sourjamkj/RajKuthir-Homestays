@@ -21,6 +21,7 @@ const KIND: Record<OutboxMessage['kind'], string> = {
   checkout_today: 'Checkout reminder',
   review_request: 'Review request',
   verification_reminder: 'ID verification reminder',
+  booking_received: 'Booking received (deposit notice)',
   owner_new_booking: 'New booking alert (to you)',
   enquiry_quote: 'Enquiry quote',
 };

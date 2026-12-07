@@ -78,7 +78,7 @@ export type StoredOwnerSettings = {
  * Fixed, template-only booking messages the owner may let go out without
  * approval. Review requests, marketing and anything AI-written always wait.
  */
-export const AUTO_SEND_KINDS = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder"] as const;
+export const AUTO_SEND_KINDS = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder", "booking_received"] as const;
 export type AutoSendKind = (typeof AUTO_SEND_KINDS)[number];
 /** What the old WHATSAPP_REQUIRE_APPROVAL=false switch covered. Kinds added later go out by themselves only once ticked in the console. */
 const RAILWAY_AUTO_SEND_KINDS: readonly AutoSendKind[] = ["booking_confirmed", "checkin_reminder", "checkout_today"];
@@ -87,6 +87,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   checkin_reminder: { label: "Arrival reminder", description: "The day before check-in at 10 am: directions and the caretaker's number." },
   checkin_welcome: { label: "Check-in welcome", description: "Check-in day at 12 noon, with the Wi-Fi poster PDF (Wi-Fi QR code, contact numbers) and the house rules. Waits for ID verification." },
   checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
+  booking_received: { label: "Booking received", description: "The moment an OTA booking with a guest phone is recorded: confirmation with the refundable ₹2,500 deposit in bold, then the ID upload request a minute later. Needs the Meta template rk_booking_received approved first." },
   verification_reminder: {
     label: "ID verification reminder",
     description: "Right after booking, then every 18 hours until the day before check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
@@ -420,6 +421,7 @@ export const RAILWAY_STATUS_VARS = [
   { name: "WHATSAPP_INVOICE_TEMPLATE", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_REVIEW_TEMPLATES", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_CHECKOUT_TEMPLATE", group: "WhatsApp", showValue: true },
+  { name: "WHATSAPP_VERIFICATION_TEMPLATE", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_TEST_NUMBERS", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_WEBHOOK_URL", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_MCP_TOKEN", group: "WhatsApp agent" },
