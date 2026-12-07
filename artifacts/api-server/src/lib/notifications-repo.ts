@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   db,
   bookings,
@@ -21,21 +21,40 @@ export type QueueInput = {
 };
 
 /**
- * Queues a message, or does nothing if this booking already has one of this
- * kind. The unique index on (booking_id, kind) is what makes that safe under
- * concurrent scheduler runs — we let the database decide, rather than
- * checking first and racing.
+ * Queues a message once per booking and kind (the unique index on
+ * (booking_id, kind) makes that safe under concurrent scheduler runs). One
+ * exception: a verification reminder that is still unsent and never attempted
+ * has its time and text refreshed, so one queued with a stale send_after is not
+ * stranded. Status is kept, so draft/pending controls are never bypassed; once
+ * attempted or sent, the repeat cadence and retry backoff own it.
  */
 export async function queueMessage(input: QueueInput): Promise<boolean> {
-  const inserted = await db
-    .insert(whatsappMessages)
-    .values({ ...input, updatedAt: new Date() })
-    .onConflictDoNothing({
-      target: [whatsappMessages.bookingId, whatsappMessages.kind],
-    })
-    .returning({ id: whatsappMessages.id });
+  const insert = db.insert(whatsappMessages).values({ ...input, updatedAt: new Date() });
+  const saved =
+    input.kind === "verification_reminder"
+      ? await insert
+          .onConflictDoUpdate({
+            target: [whatsappMessages.bookingId, whatsappMessages.kind],
+            set: {
+              toPhone: input.toPhone,
+              templateName: input.templateName,
+              templateParams: input.templateParams,
+              preview: input.preview,
+              sendAfter: input.sendAfter,
+              updatedAt: new Date(),
+            },
+            setWhere: and(
+              inArray(whatsappMessages.status, ["draft", "pending"]),
+              isNull(whatsappMessages.sentAt),
+              eq(whatsappMessages.attempts, 0),
+            ),
+          })
+          .returning({ id: whatsappMessages.id })
+      : await insert
+          .onConflictDoNothing({ target: [whatsappMessages.bookingId, whatsappMessages.kind] })
+          .returning({ id: whatsappMessages.id });
 
-  return inserted.length > 0;
+  return saved.length > 0;
 }
 
 /**
