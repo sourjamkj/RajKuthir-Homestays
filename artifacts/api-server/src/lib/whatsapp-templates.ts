@@ -33,6 +33,7 @@ export type MessageKind =
   | "verification_reminder"
   | "booking_received"
   | "checkin_deposit"
+  | "deposit_refunded"
   | "owner_new_booking";
 
 export type TemplateSpec = {
@@ -155,6 +156,17 @@ export function buildTemplate(
         preview:
           `Welcome, ${guest}! Your villa is ready from 12 noon today. To complete check-in, please tap *Pay deposit* below to pay the refundable security deposit of *₹2,500* securely online. ` +
           `Once it is received, we will send the house rules and Wi-Fi details. Caretaker: ${CONTACT.caretakerPhone}.`,
+      };
+
+    case "deposit_refunded":
+      return {
+        name: "rk_deposit_refunded",
+        category: "utility",
+        languageCode: "en",
+        params: [guest],
+        preview:
+          `Hello ${guest}, thank you for staying with us! Your refundable security deposit of *₹2,500* has been refunded to your original payment method. ` +
+          `Your bank may take a few working days to show it.`,
       };
 
     case "checkout_today":

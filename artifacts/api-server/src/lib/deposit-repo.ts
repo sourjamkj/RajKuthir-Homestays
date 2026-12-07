@@ -251,6 +251,20 @@ export async function finishDepositRefund(id: string, providerRefundId: string |
   );
 }
 
+/** True once a refund for the booking's deposit has been processed. Never creates tables. */
+export async function depositRefundProcessed(bookingId: string): Promise<boolean> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
+  if (!exists[0]?.t) return false;
+  const { rowCount } = await pool.query(
+    `SELECT 1 FROM security_deposit_refunds r
+       JOIN security_deposit_payments p ON p.id = r.payment_id
+       JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.booking_id = $1 AND r.status = 'processed'`,
+    [bookingId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 /** Refund rows still unfinished, for the reconciler. Never creates tables. */
 export async function pendingDepositRefunds(): Promise<{ id: string; refundId: string | null; rzpPaymentId: string; stale: boolean }[]> {
   const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);

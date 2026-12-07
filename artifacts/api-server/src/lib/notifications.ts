@@ -14,7 +14,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositTokenFor, ensureDepositsTable } from "./deposit-repo";
+import { depositRefundProcessed, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -92,6 +92,9 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       // Check-in time, so the Wi-Fi poster is at hand when they walk in.
       return istMoment(booking.checkIn, 12);
 
+    case "deposit_refunded":
+      return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
+
     case "checkin_deposit":
       return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 9) : null;
 
@@ -121,6 +124,7 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
 /** review_request is scheduled by review-requests.ts, not here. */
 const ALL_KINDS: MessageKind[] = [
+  "deposit_refunded",
   "checkin_deposit",
   "booking_received",
   "booking_confirmed",
@@ -154,6 +158,7 @@ export async function scheduleForBooking(
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
+    if (kind === "deposit_refunded" && !(await depositRefundProcessed(booking.id))) continue;
     const at = scheduleFor(kind, booking, now);
     if (!at) continue;
 

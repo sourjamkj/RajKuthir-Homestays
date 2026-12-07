@@ -29,6 +29,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_verification_reminder / rk_verification_reminder_deposit', use: 'ID still pending: every 18 hours until the day before check-in (deposit wording once WHATSAPP_VERIFICATION_TEMPLATE is set)' },
   { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, once the ID is verified' },
   { name: 'rk_checkin_reminder', use: 'Day before check-in, 10 am (after verification)' },
+  { name: 'rk_deposit_refunded', use: 'After you approve the deposit refund in Ryan and Razorpay processes it: tells the guest it is on its way back (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },
   { name: 'rk_checkin_deposit', use: 'Check-in day, 9 am: welcome + Pay deposit button (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },
   { name: 'rk_checkin_welcome', use: 'Check-in day, 12 noon, with the Wi-Fi poster and house rules PDF; with deposit templates on, only after the deposit is paid' },
   { name: 'rk_checkout_today / rk_checkout_deposit', use: 'Check-out day, 10 am (deposit wording once WHATSAPP_CHECKOUT_TEMPLATE is set)' },
