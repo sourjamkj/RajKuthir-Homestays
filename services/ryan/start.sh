@@ -32,4 +32,11 @@ done
 hermes cron create "47 8 * * 1" "Weekly market check" \
   --name rk-market --script market.py --no-agent --deliver telegram --workdir /data/repo
 
+# Daily 12:13 India time (after the 11 am check-out): deposits due back, silent when none. No AI.
+for id in $(hermes cron list 2>/dev/null | awk '/^  [0-9a-f]+ \[/ {id=$1} /Name: +rk-refunds$/ {print id}'); do
+  hermes cron remove "$id" >/dev/null
+done
+hermes cron create "13 12 * * *" "Deposits to refund" \
+  --name rk-refunds --script deposit.py --no-agent --deliver telegram --workdir /data/repo
+
 exec hermes gateway run

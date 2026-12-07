@@ -70,15 +70,16 @@ export async function getRazorpayOrderPayments(config: RazorpayConfig, id: strin
   return body.items ?? [];
 }
 
-export type RazorpayRefund = { id: string; amount: number; status: string };
+export type RazorpayRefund = { id: string; amount: number; status: string; receipt?: string | null };
 
 export function createRazorpayRefund(
   config: RazorpayConfig,
   paymentId: string,
-  input: { amountPaise: number; receipt: string; note: string },
+  input: { amountPaise: number; receipt: string; note: string; speed?: "optimum" },
 ): Promise<RazorpayRefund> {
   return call(config, "POST", `/payments/${encodeURIComponent(paymentId)}/refund`, {
     amount: input.amountPaise,
+    ...(input.speed ? { speed: input.speed } : {}),
     receipt: input.receipt.slice(0, 40),
     notes: { note: input.note.slice(0, 250) },
   });
@@ -86,4 +87,9 @@ export function createRazorpayRefund(
 
 export function getRazorpayRefund(config: RazorpayConfig, refundId: string): Promise<RazorpayRefund> {
   return call(config, "GET", `/refunds/${encodeURIComponent(refundId)}`);
+}
+
+export async function getRazorpayPaymentRefunds(config: RazorpayConfig, paymentId: string): Promise<RazorpayRefund[]> {
+  const body = await call<{ items?: RazorpayRefund[] }>(config, "GET", `/payments/${encodeURIComponent(paymentId)}/refunds`);
+  return body.items ?? [];
 }

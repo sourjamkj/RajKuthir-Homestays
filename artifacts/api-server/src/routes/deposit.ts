@@ -2,12 +2,30 @@ import { Router, type IRouter } from "express";
 import QRCode from "qrcode";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { depositPageOpen, looksLikeDepositToken, settlingPayment } from "../lib/deposit-rules";
-import { depositByToken, depositOrderForToken, markDepositPaid, openDepositOrder, recordDepositOrder } from "../lib/deposit-repo";
+import { depositPageOpen, existingRefund, looksLikeDepositToken, refundDue, refundRowStatus, settlingPayment } from "../lib/deposit-rules";
+import {
+  claimDepositRefunds,
+  depositByToken,
+  depositOrderForToken,
+  dueDeposits,
+  finishDepositRefund,
+  markDepositPaid,
+  openDepositOrder,
+  recordDepositOrder,
+} from "../lib/deposit-repo";
+import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
-import { createRazorpayOrder, getRazorpayOrder, getRazorpayOrderPayments, razorpayConfig } from "../lib/razorpay";
+import {
+  RazorpayError,
+  createRazorpayOrder,
+  createRazorpayRefund,
+  getRazorpayOrder,
+  getRazorpayOrderPayments,
+  getRazorpayPaymentRefunds,
+  razorpayConfig,
+} from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 
@@ -162,6 +180,71 @@ router.post("/deposit/verify", async (req, res) => {
     logger.error({ err: error }, "Deposit verify failed");
     res.status(502).json({ error: "Could not confirm the payment just now. If money left your account, it is safe; please refresh in a minute." });
   }
+});
+
+// ---- Refunds, approved by the owner through Agent Ryan's /refunds then /refundok (typed commands, no AI).
+// Bearer RYAN_TOKEN; 404 for everyone else and while it is unset. The amount never comes from the request.
+const ryan = (authorization: string | undefined) => guestTokenMatches(authorization, process.env["RYAN_TOKEN"]?.trim() ?? "");
+
+router.get("/ops/deposits/due", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const today = todayInIndia();
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ due: (await dueDeposits()).filter((d) => refundDue(d, today)).map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
+});
+
+router.post("/ops/deposits/refund", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  const config = razorpayConfig();
+  const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
+  if (!config || !deposit || !refundDue(deposit, todayInIndia())) {
+    res.status(409).json({ error: "Nothing to refund for that booking (not paid online, not due yet, or already refunded)." });
+    return;
+  }
+  const claims = await claimDepositRefunds(bookingId);
+  if (!claims.length) {
+    res.status(409).json({ error: "That refund has already been started." });
+    return;
+  }
+  let refunded = 0;
+  let adopted = 0;
+  let stuck = 0;
+  for (const claim of claims) {
+    try {
+      // A refund already on Razorpay (ours after a lost write, or made by hand in the dashboard) is recorded, never repeated.
+      const found = existingRefund(await getRazorpayPaymentRefunds(config, claim.rzpPaymentId), claim.amountPaise, claim.id);
+      const refund =
+        found ??
+        (await createRazorpayRefund(config, claim.rzpPaymentId, {
+          amountPaise: claim.amountPaise,
+          receipt: claim.id,
+          note: `Security deposit refund ${deposit.reference ?? ""}`.trim(),
+          speed: "optimum",
+        }));
+      await finishDepositRefund(claim.id, refund.id, refundRowStatus(refund.status));
+      if (found) adopted += 1;
+      else refunded += 1;
+      logger.info({ bookingId, refundId: refund.id, status: refund.status, adopted: Boolean(found) }, "Deposit refund recorded");
+    } catch (error) {
+      // A 4xx means Razorpay refused: free the claim. Anything else is an unknown outcome: stay pending, the reconciler settles it.
+      if (error instanceof RazorpayError && error.status >= 400 && error.status < 500) await finishDepositRefund(claim.id, null, "failed").catch(() => undefined);
+      stuck += 1;
+      logger.error({ err: error, bookingId }, "Deposit refund failed");
+    }
+  }
+  if (stuck) {
+    res.status(502).json({ error: `${stuck} of ${claims.length} refund(s) did not go through; ${refunded + adopted} did. Check the Razorpay dashboard before trying again.` });
+    return;
+  }
+  res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refunds: refunded, alreadyRefunded: adopted });
 });
 
 export default router;
