@@ -12,6 +12,7 @@ import { sendEmail, sendWhatsappTemplate } from "./book-pay-notify";
 import { SITE_ORIGIN } from "./seo";
 import { reconcileOnlinePayments } from "./cashfree-service";
 import { retryConfirmations } from "./invoices";
+import { reconcileDeposits } from "./deposit-reconcile";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 
 /**
@@ -64,6 +65,7 @@ export async function runBookPayExpiry(now = new Date()): Promise<number> {
 
     // Online payments: catch any webhook Cashfree failed to deliver.
     await reconcileOnlinePayments(now);
+    await reconcileDeposits();
 
     // Booking confirmation PDFs that reached nobody because a send failed.
     await retryConfirmations(now);

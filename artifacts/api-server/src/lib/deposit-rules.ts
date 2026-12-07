@@ -33,3 +33,22 @@ export function checkinTemplateFor(kind: "checkin_reminder" | "checkin_welcome",
 export function depositPageOpen(input: { status: string; checkOut: string }, todayIst: string): boolean {
   return input.status !== "cancelled" && input.checkOut >= todayIst;
 }
+
+type RzpOrder = { id: string; amount: number; currency: string };
+type RzpPayment = { id: string; order_id: string; amount: number; currency: string; status: string };
+
+/**
+ * The captured payment that settles a deposit order, or null until Razorpay
+ * confirms the exact amount in INR. With paymentId (browser verify) it must be
+ * that payment; without (reconciler) any captured payment on the order counts.
+ */
+export function settlingPayment(order: RzpOrder, payments: RzpPayment[], orderId: string, amountPaise: number, paymentId?: string): RzpPayment | null {
+  if (order.id !== orderId || order.amount !== amountPaise || order.currency !== "INR") return null;
+  return (
+    payments.find(
+      (p) =>
+        (!paymentId || p.id === paymentId) &&
+        p.order_id === orderId && p.amount === amountPaise && p.currency === "INR" && p.status === "captured",
+    ) ?? null
+  );
+}
