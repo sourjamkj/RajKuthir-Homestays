@@ -153,7 +153,7 @@ export function buildTemplate(
         languageCode: "en",
         params: [guest, CONTACT.caretakerPhone],
         preview:
-          `Welcome, ${guest}! Your villa is ready from 12 noon today. To complete check-in, please pay the refundable security deposit of *₹2,500* with the button below. ` +
+          `Welcome, ${guest}! Your villa is ready from 12 noon today. To complete check-in, please tap *Pay deposit* below to pay the refundable security deposit of *₹2,500* securely online. ` +
           `Once it is received, we will send the house rules and Wi-Fi details. Caretaker: ${CONTACT.caretakerPhone}.`,
       };
 
