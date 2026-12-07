@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
-import { addKnowledgeCandidate, listBusinessKnowledge, reviewKnowledgeCandidate, type KnowledgeStatus } from "../lib/whatsapp-knowledge";
+import { addKnowledgeCandidate, mineKnowledgeCandidates, listBusinessKnowledge, reviewKnowledgeCandidate, type KnowledgeStatus } from "../lib/whatsapp-knowledge";
 import { isValidKnowledgeCandidateId } from "../lib/wa-knowledge-rules";
 
 const router: IRouter = Router();
@@ -29,6 +29,13 @@ router.post("/admin/whatsapp/knowledge/candidates", async (req, res) => {
   const session = sessionOf(res);
   void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: "whatsapp.knowledge.candidate_created", detail: { id: entry.id, topic: entry.topic } });
   res.status(201).json({ entry });
+});
+
+router.post("/admin/whatsapp/knowledge/mine", async (_req, res) => {
+  const counts = await mineKnowledgeCandidates();
+  const session = sessionOf(res);
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: "whatsapp.knowledge.mined", detail: counts });
+  res.json(counts);
 });
 
 router.post("/admin/whatsapp/knowledge/:id/:decision", async (req, res) => {

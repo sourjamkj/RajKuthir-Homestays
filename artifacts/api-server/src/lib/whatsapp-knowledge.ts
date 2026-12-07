@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
+import { ensureWaInboundTables } from "./wa-webhook";
+import { buildProposals, mergeMinedCandidates, pairOwnerAnswers, type MineRow } from "./wa-knowledge-mine-rules";
 
 const KEY = "whatsapp_business_knowledge_v1";
 export type KnowledgeStatus = "pending" | "approved" | "rejected";
@@ -13,6 +15,10 @@ export type KnowledgeEntry = {
   updatedAt: string;
   approvedAt?: string;
   approvedBy?: string;
+  /** Missing means manual. Mined entries are only ever proposed as pending. */
+  kind?: "manual" | "mined";
+  evidenceCount?: number;
+  minedKey?: string;
 };
 type Store = { entries: KnowledgeEntry[]; version: number };
 const empty: Store = { entries: [], version: 1 };
@@ -126,4 +132,19 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
 export async function approvedKnowledgeText(): Promise<string> {
   const entries = await listBusinessKnowledge("approved");
   return entries.map(e => `[${e.topic}] ${e.fact}`).join("\n");
+}
+
+/** Owner-triggered: proposes PENDING candidates from owner replies. Never approves; raw guest text stays in memory. */
+export async function mineKnowledgeCandidates() {
+  await ensureWaInboundTables();
+  // shortcut: 90-day/20k-row window, add a watermark when volume outgrows it
+  const { rows } = await pool.query<{ phone: string; direction: string; source: string | null; body_text: string; created_at: Date }>(
+    `SELECT phone, direction, payload->>'source' AS source, body_text, created_at FROM wa_inbound_messages
+     WHERE created_at > now() - interval '90 days' AND body_text IS NOT NULL ORDER BY phone, created_at LIMIT 20000`,
+  );
+  const mine: MineRow[] = rows.map((r) => ({ phone: r.phone, direction: r.direction, source: r.source, body: r.body_text, at: r.created_at }));
+  const pairs = pairOwnerAnswers(mine);
+  const proposals = buildProposals(pairs);
+  const result = await mutateStore((store) => mergeMinedCandidates(store.entries, proposals, new Date().toISOString(), randomUUID));
+  return { scanned: rows.length, pairs: pairs.length, ...result };
 }
