@@ -1,8 +1,8 @@
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { depositByToken, markDepositPaid, unsettledDepositOrders } from "./deposit-repo";
-import { settlingPayment } from "./deposit-rules";
-import { getRazorpayOrder, getRazorpayOrderPayments, razorpayConfig } from "./razorpay";
+import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRefunds, unsettledDepositOrders } from "./deposit-repo";
+import { refundRowStatus, settlingPayment } from "./deposit-rules";
+import { getRazorpayOrder, getRazorpayOrderPayments, getRazorpayPaymentRefunds, getRazorpayRefund, razorpayConfig } from "./razorpay";
 
 /**
  * Deposits have no Razorpay webhook, so a guest who pays and closes the tab
@@ -34,6 +34,34 @@ export async function reconcileDeposits(): Promise<number> {
       });
     } catch (error) {
       logger.warn({ err: error instanceof Error ? error.message : "unknown", orderId: row.orderId }, "Deposit reconciliation failed for one order");
+    }
+  }
+  return settled;
+}
+
+/**
+ * Settles refund rows left pending (Razorpay still processing, or our write failed after it answered).
+ * Read-only toward Razorpay: it never creates a refund. A row with no refund id older than 10 minutes is
+ * adopted if Razorpay holds a refund whose receipt is the row id, otherwise marked failed (no request can still be in flight).
+ */
+export async function reconcileDepositRefunds(): Promise<number> {
+  const config = razorpayConfig();
+  if (!config) return 0;
+  let settled = 0;
+  for (const row of await pendingDepositRefunds()) {
+    try {
+      if (row.refundId) {
+        const refund = await getRazorpayRefund(config, row.refundId);
+        const status = refundRowStatus(refund.status);
+        if (status === "pending") continue;
+        await finishDepositRefund(row.id, refund.id, status);
+      } else if (row.stale) {
+        const match = (await getRazorpayPaymentRefunds(config, row.rzpPaymentId)).find((r) => r.receipt === row.id && r.status !== "failed");
+        await finishDepositRefund(row.id, match?.id ?? null, match ? refundRowStatus(match.status) : "failed");
+      } else continue;
+      settled++;
+    } catch (error) {
+      logger.warn({ err: error instanceof Error ? error.message : "unknown", refundRow: row.id }, "Deposit refund reconciliation failed for one row");
     }
   }
   return settled;

@@ -13,6 +13,7 @@ every 5 min  watchdog.py (no AI)  ──GET /api/ops/digest (Bearer RYAN_TOKEN)�
                 → gh pr create → Telegram message to the owner with the PR link
 owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approve; deploys)
              /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
+             /refunds → deposits due back; /refundok → refund the one shown (no AI); 12:13 IST daily list
 ```
 
 The digest (`/api/ops/digest`) holds open incidents and the last warnings/errors, already sanitised by the site (no secrets, emails, phone numbers); 404 without the token.
@@ -79,3 +80,7 @@ AI runs only when the watchdog finds something new (at most 6 times a day) or yo
 ## Upgrading Hermes
 
 After changing the pinned version in the Dockerfile, re-check that `telegram` and `cron` still resolve to exactly `clarify, delegation, file, terminal, todo` (cron without `clarify`), and that the deny rules still block `git push origin main` and `gh pr merge`.
+
+## Deposit refunds
+
+`scripts/deposit.py`: `/refunds` lists paid ₹2,500 deposits whose guests have checked out (or whose stay was cancelled) from `GET /api/ops/deposits/due` and remembers the oldest; `/refundok` within 10 minutes refunds exactly that one via `POST /api/ops/deposits/refund` (Razorpay, full amount, `speed=optimum`, each captured payment at most once; a refund already made in the Razorpay dashboard is recorded, not repeated). Exec quick commands take no arguments, hence the two steps. Both use `RYAN_TOKEN`. The AI is blocked from the endpoint and the script (`approvals.deny`); the `rk-refunds` cron posts the list at 12:13 IST and stays silent when nothing is due.

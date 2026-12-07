@@ -52,3 +52,22 @@ export function settlingPayment(order: RzpOrder, payments: RzpPayment[], orderId
     ) ?? null
   );
 }
+
+/** A paid, not-yet-refunded deposit is due back once the guest has checked out or the stay was cancelled. */
+export function refundDue(input: { status: string; checkOut: string }, todayIst: string): boolean {
+  return input.status === "cancelled" || input.checkOut <= todayIst;
+}
+
+/** Our refund row's status for a Razorpay refund status; anything unfinished stays pending. */
+export function refundRowStatus(razorpayStatus: string): "pending" | "processed" | "failed" {
+  return razorpayStatus === "processed" ? "processed" : razorpayStatus === "failed" ? "failed" : "pending";
+}
+
+/** A refund already made on this payment (by us, matched on receipt, or by hand for the full amount): never refund twice. */
+export function existingRefund<T extends { id: string; amount: number; status: string; receipt?: string | null }>(
+  refunds: T[],
+  amountPaise: number,
+  receipt: string,
+): T | null {
+  return refunds.find((r) => r.status !== "failed" && (r.receipt === receipt || r.amount === amountPaise)) ?? null;
+}
