@@ -32,3 +32,23 @@ export function activeReleases(list: Release[], now: Date): Release[] {
 export function isReleased(event: { startDate: string; endDate: string }, releases: Release[]): boolean {
   return releases.some((r) => event.startDate >= r.startDate && event.endDate <= r.endDate);
 }
+
+/** Hours after a release before an OTA that still shows the nights blocked is reported (OTAs fetch our feed about every 3 hours). */
+export const STUCK_AFTER_HOURS = 6;
+
+/** OTA copies still lying inside a release made at least STUCK_AFTER_HOURS ago: that OTA has not reopened the nights. One per source and release. */
+export function stuckAfterRelease(
+  events: { source: string; startDate: string; endDate: string }[],
+  releases: Release[],
+  now: Date,
+): { source: string; release: Release }[] {
+  const out = new Map<string, { source: string; release: Release }>();
+  for (const release of releases) {
+    const freedAt = Date.parse(release.until) - RELEASE_HOURS * 3_600_000;
+    if (now.getTime() - freedAt < STUCK_AFTER_HOURS * 3_600_000) continue;
+    for (const event of events) {
+      if (isReleased(event, [release])) out.set(`${event.source}|${release.until}`, { source: event.source, release });
+    }
+  }
+  return [...out.values()];
+}
