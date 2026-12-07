@@ -1,6 +1,6 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
-import { buildTemplate, checkoutTemplateName, type MessageKind } from "./whatsapp-templates";
+import { buildTemplate, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { withHouseRules } from "./house-rules";
 import { sendConfirmationOnWhatsapp } from "./invoices";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
