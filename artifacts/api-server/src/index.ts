@@ -10,6 +10,7 @@ import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
 import { startReviewsCron } from "./lib/reviews-cron";
+import { startKnowledgeCron } from "./lib/knowledge-cron";
 import { startBookingHygiene } from "./lib/booking-dedupe";
 import { startInvoiceEmails } from "./lib/invoices";
 import { startInvoiceSelfCheck } from "./lib/invoice-selfcheck";
@@ -125,6 +126,7 @@ app.listen(port, (err) => {
   // and drafts replies to new reviews. Creates its tables (and the WhatsApp
   // outbox, if missing) at boot. Never posts or sends without the owner.
   startReviewsCron();
+  startKnowledgeCron();
 
   // One guest, one stay, one booking: merges exact duplicates (and the ones
   // the owner named), and releases unpaid bookings back to enquiries once
