@@ -17,6 +17,9 @@ RUN python /opt/ryan/patch_advisor.py
 # `gh pr merge` waits for the owner's Approve tap on Telegram; scheduled runs refuse it.
 COPY patch_merge.py /opt/ryan/patch_merge.py
 RUN python /opt/ryan/patch_merge.py
+# The owner's reply to a guest-handoff alert goes to the guest on WhatsApp (no AI).
+COPY patch_handoff.py /opt/ryan/patch_handoff.py
+RUN python /opt/ryan/patch_handoff.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \
