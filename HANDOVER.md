@@ -1,0 +1,51 @@
+# HANDOVER.md — live state for whoever works on this next
+
+**Last updated by:** Claude (Sonnet 5.5) · **Date:** 8 Dec 2026 · **Main at:** ca15ee6 (#172)
+Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
+
+## What is live (on `main`, auto-deployed by Railway)
+- Site + API at rajkuthirhomestays.casa (`@workspace/api-server`), Hermes (WhatsApp guest agent, own service), Agent Ryan (Telegram ops agent, own service), Postgres. Razorpay is live. The site has no free-form discount field except collaborator codes at checkout.
+- Guest WhatsApp flow (#148–151, #164): confirmation, ₹2,500 deposit, ID upload every 18 h, day-before, check-in deposit message, Wi-Fi pack gated on paid deposit, checkout, refund-processed notice, review ask. `WHATSAPP_DEPOSIT_TEMPLATES=on` and `WHATSAPP_VERIFICATION_TEMPLATE` are set; the owner is getting the Meta templates approved and must tick new kinds in the console. Unapproved template = send fails, owner alerted.
+- Telegram approvals as inline buttons (#155, #158): knowledge review ("Still true / No longer true"), merge approvals. Handoff relay (#157): guest handoffs show on Telegram; owner replies there go to WhatsApp.
+- Hermes learning: knowledge mining, review dates, metrics, autonomy switches (#152–155, #162, #166). Console switches `hermesHold` and `hermesOffers` default ON; everything new defaults OFF.
+- Nemotron router (#165, #167–169, #171): Nemotron only for enquiry small talk; Claude for anything risky or once a quote/payment link/booking exists. Switch `HERMES_NEMOTRON_ROUTING` unset = Claude only; the owner must say so before turning it on.
+- Collaborator codes (#159–161, #163): ₹0 bookings, coupon store + rules, admin screen, checkout applies codes. Free stay auto-confirms.
+- #172: Hermes collab replies must not reveal terms; creator deals never mined into knowledge.
+- Instagram DM ingest, **dark** (#170): stores only, nothing sent. Needs Railway vars INSTAGRAM_APP_SECRET / VERIFY_TOKEN / ACCOUNT_ID (owner sets; never in chat).
+- Open PRs at time of writing: **none** (all merged or closed). Closed unmerged: #119, #123, #140, #154, #156.
+
+## Decisions taken and why
+- **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
+- **No raw links to guests**: buttons only.
+- **Collab terms are secret**; Hermes leaked them once. Offer text is server-templated and sent only after his Approve tap. Terms of an offer: automated booking system, direct-booking site, EMI only once confirmed live in Razorpay, pet-friendliness if pets allowed, deposit, paid-partnership label.
+- **Hermes negotiates collabs itself** (analyses creator insights, no fixed follower minimum, scales offer to fill empty nights within console ceilings) but **he approves every one**.
+- **Coupon design**: discount on whole bill; conditions per code (pets y/n, min nights default 2, date window, weekday-only, never peak); kinds percent / fixed nightly / free; per-code UTM tracking.
+- **Instagram replies** show the plain site name, no link. Instagram is Claude-only (Nemotron router not applied).
+- **Nemotron** only for low-risk enquiry chat; NVIDIA removed from fallbacks.
+- **Telegram**: approvals are buttons that never expire, re-check state at tap, single-use, money moves need a Confirm step, reminders every 3 h (max 8, quiet 11 pm–7 am IST). He replies to guests only from the website console, never the phone app.
+- **Smart lock** (PIN revoke if deposit unpaid 2 h after check-in): admin toggle, default OFF, adapter empty.
+
+## Awaiting his approval / action (only he can do)
+- Meta approval of new WhatsApp templates and ticking new kinds in the console (rk_checkin_deposit, rk_checkin_reminder_deposit, rk_checkin_welcome_deposit, rk_deposit_refunded, rk_booking_received, rk_verification_reminder_deposit, rk_checkout_deposit). If not approved in time, unset `WHATSAPP_VERIFICATION_TEMPLATE`.
+- Instagram: Meta app, permissions, tokens and the three Railway vars above; start App Review for `instagram_business_manage_messages` Advanced Access early.
+- Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
+- Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
+- Phones missing on some MakeMyTrip bookings.
+
+## Next steps, in order (one PR at a time, drafts, he says "merge #N")
+1. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+2. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
+3. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
+4. Instagram chain after #170: inbox API + alert, encrypted token + owner reply, Hermes bridge (switch `hermesInstagram`), IG handoff relay, collab offers on IG, digest.
+5. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
+6. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+
+## Gotchas
+- Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
+- Never run `pip download` inside the repo (wheels get committed). Force-push is blocked; use merge commits.
+- Railway does not wait for CI; CI runs only on PRs. Merging = deploying.
+
+## Handover prompt (paste into ChatGPT / Antigravity / Nemotron)
+```
+You are taking over engineering work on the public repo sourjamkj/RajKuthir-Homestays (Raj Kuthir Homestays, owner Sourja) from Claude, who has run out of usage. Before anything else, read HANDOVER.md, then AGENTS.md, then CLAUDE.md at the repo root. Continue exactly from "Next steps" in HANDOVER.md under the same rules and the same decisions already taken; do not re-run audits or re-ask what those files answer. Hard rules: never merge, deploy or message guests without Sourja's explicit go-ahead ("merge #N"); one draft PR at a time off main; the ₹2,500 deposit is compulsory for every entrant; no raw links in guest WhatsApp (buttons only); never reveal collab terms; every collab is finalised only after his Approve tap on Telegram; every approval request to him is an inline button; enquiry replies include rajkuthirhomestays.casa and WhatsApp +91 84201 13934. Never put secrets, keys, personal phone numbers or guest data in any file, PR or chat. Run `pnpm run typecheck` and `cd artifacts/api-server && pnpm test` before each PR. After EVERY change or decision, update HANDOVER.md (what changed and why, PRs, what is live, what awaits his approval, next steps, "Last updated by / date") so Claude can resume. If your own usage is nearly out, update HANDOVER.md first. Start by replying with a 5-line summary of the current state and the next step you will take.
+```
