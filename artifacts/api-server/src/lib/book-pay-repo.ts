@@ -25,6 +25,7 @@ import {
 } from "./book-pay-rules";
 import type { HoldRecord, StartStore } from "./book-pay-start";
 import type { OwnHold } from "./booking-dedupe-rules";
+import { findCouponById, recordRedemption, usesLeft } from "./coupons-repo";
 import { logger } from "./logger";
 
 /**
@@ -208,6 +209,14 @@ export const pgStartStore: StartStore<Tx> = {
         advancePaise: request.advancePaise,
       }));
   },
+
+  couponUsesLeft: async (tx, couponId) => {
+    const coupon = await findCouponById(tx, couponId);
+    return coupon ? usesLeft(tx, coupon) : 0;
+  },
+
+  recordRedemption: (tx, paymentRequestId, coupon) =>
+    recordRedemption(tx, { paymentRequestId, couponId: coupon.id, listTotalPaise: coupon.listTotalPaise }),
 
   async resumeHold(tx, paymentRequestId, tokenHash) {
     // A new link for the same hold; the old link stops working. Same

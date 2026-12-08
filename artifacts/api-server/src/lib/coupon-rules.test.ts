@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyCoupon, couponInputProblem, couponProblem, newCode, normaliseCode, type Coupon, type CouponContext } from "./coupon-rules.ts";
+import { applyCoupon, couponInputProblem, couponProblem, newCode, normaliseCode, parseNewCoupon, type Coupon, type CouponContext } from "./coupon-rules.ts";
 import type { Quote } from "./enquiry-quote.ts";
 
 const coupon = (over: Partial<Coupon> = {}): Coupon => ({
@@ -78,4 +78,18 @@ test("admin input is checked", () => {
   assert.ok(couponInputProblem({ ...ok, kind: "nightly", value: 250 }));
   assert.ok(couponInputProblem({ ...ok, maxNights: 1 }));
   assert.ok(couponInputProblem({ ...ok, maxUses: 0 }));
+});
+
+test("a create-code request is parsed and refused with a reason", () => {
+  const ok = parseNewCoupon({ label: "Triparna", kind: "percent", value: 30, minNights: 2, maxNights: "", allowPets: true, stayFrom: "2026-12-14", stayTo: "2026-12-21" });
+  assert.ok(ok.ok && ok.value.value === 30 && ok.value.maxNights === null && ok.value.allowPets && !ok.value.hermesAllowed && ok.value.maxUses === 1);
+  const free = parseNewCoupon({ label: "Collab", kind: "free", value: 999 });
+  assert.ok(free.ok && free.value.value === 0 && free.value.minNights === 2);
+  assert.equal(parseNewCoupon({ label: "x", kind: "free" }).ok, false);
+  assert.equal(parseNewCoupon({ label: "Collab", kind: "gift" }).ok, false);
+  assert.equal(parseNewCoupon({ label: "Collab", kind: "percent", value: 500 }).ok, false);
+  assert.equal(parseNewCoupon({ label: "Collab", kind: "free", stayFrom: "20 Dec" }).ok, false);
+  assert.equal(parseNewCoupon({ label: "Collab", kind: "free", stayFrom: "2026-12-20", stayTo: "2026-12-20" }).ok, false);
+  const rate = parseNewCoupon({ label: "Collab", kind: "nightly", value: 250000 });
+  assert.ok(rate.ok && rate.value.value === 250000);
 });

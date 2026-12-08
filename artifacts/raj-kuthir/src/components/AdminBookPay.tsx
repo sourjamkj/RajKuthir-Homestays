@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, CreditCard, Image as ImageIcon, Loader2, MessageCircle, RotateCcw, Settings2, Wallet, X } from 'lucide-react';
 
 import { AdminManualUpi } from '@/components/AdminManualUpi';
+import { AdminCoupons } from '@/components/AdminCoupons';
 import { AdminApiError, adminFetch } from '@/lib/admin-api';
 import { formatRupees } from '@/lib/rates';
 
@@ -416,6 +417,7 @@ export function AdminBookPay() {
         </form>
       )}
       {showSettings && <div className="mt-3"><AdminManualUpi /></div>}
+      <AdminCoupons />
 
       {message && <p className="mt-4 rounded-xl bg-secondary p-3 text-[13px] text-primary" role="status">{message}</p>}
       {sendLink && (

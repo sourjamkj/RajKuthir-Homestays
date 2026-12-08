@@ -22,6 +22,7 @@ import depositRouter from "./deposit";
 import knowledgeOpsRouter from "./knowledge-ops";
 import opsHandoffRouter from "./ops-handoff";
 import waKnowledgeRouter from "./wa-knowledge";
+import couponsRouter from "./coupons";
 
 const router: IRouter = Router();
 
@@ -42,6 +43,7 @@ router.use(mailRouter);
 router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
+router.use(couponsRouter);
 router.use(knowledgeOpsRouter);
 router.use(opsHandoffRouter);
 router.use(caretakerRouter);
