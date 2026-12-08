@@ -4,6 +4,8 @@ import { adminFetch } from '@/lib/admin-api';
 
 type Entry = { id: string; topic: string; fact: string; status: 'pending' | 'approved' | 'rejected'; source: string; createdAt: string; approvedAt?: string; reviewBy?: string; kind?: 'manual' | 'mined'; evidenceCount?: number };
 type Response = { entries: Entry[] };
+type Metrics = { days: number; guests: number; handoffs: number; quotes: number; converted: number; handoffRatePct: number | null; quoteToBookingPct: number | null; quoteAccuracyPct: number | null };
+const show = (v: number | null) => v === null ? 'n/a' : v + '%';
 
 export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
   const client = useQueryClient();
@@ -11,6 +13,7 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
   const [fact, setFact] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const query = useQuery({ queryKey: ['wa-business-knowledge'], queryFn: () => adminFetch<Response>('/api/admin/whatsapp/knowledge'), enabled, retry: false });
+  const metrics = useQuery({ queryKey: ['wa-hermes-metrics'], queryFn: () => adminFetch<Metrics>('/api/admin/whatsapp/metrics?days=30'), enabled, retry: false });
   const refresh = () => client.invalidateQueries({ queryKey: ['wa-business-knowledge'] });
   const create = useMutation({
     mutationFn: () => adminFetch('/api/admin/whatsapp/knowledge/candidates', { method: 'POST', body: JSON.stringify({ topic, fact, source: 'Owner console' }) }),
@@ -31,6 +34,7 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
   return <section className="space-y-4">
     <div><h3 className="font-serif text-xl text-primary">Agent knowledge</h3><p className="mt-1 text-sm text-muted-foreground">Only owner-approved facts are returned to Hermes. New corrections remain pending until reviewed.</p></div>
     <button disabled={mine.isPending} onClick={() => mine.mutate()} className="w-fit rounded-full border border-border px-4 py-2 text-xs font-bold disabled:opacity-50">{mine.isPending ? 'Scanning…' : 'Suggest from my past replies'}</button>
+    {metrics.data && <p className="rounded-xl border border-border p-3 text-xs text-muted-foreground">Last 30 days: {metrics.data.guests} guests wrote, {metrics.data.handoffs} needed you (handoff rate {show(metrics.data.handoffRatePct)}). {metrics.data.quotes} quotes sent, {metrics.data.converted} became bookings ({show(metrics.data.quoteToBookingPct)}); final price matched the quote {show(metrics.data.quoteAccuracyPct)} of the time.</p>}
     {notice && <p role="status" className="rounded-xl bg-secondary p-3 text-sm">{notice}</p>}
     <form className="grid gap-2 rounded-xl border border-border p-3" onSubmit={e => { e.preventDefault(); if (topic.trim() && fact.trim()) create.mutate(); }}>
       <label className="text-xs font-semibold">Topic</label>
