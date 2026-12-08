@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { getIgConversations, getIgMessages, type IgConversation } from '@workspace/admin-client';
+import { getIgConversations, getIgMessages, sendIgReply, type IgConversation } from '@workspace/admin-client';
 
 /**
- * Read-only Instagram DMs. Nothing is sent from here and nothing refreshes on
- * a timer; the Refresh button is the only reload.
+ * Instagram DMs. Replies are sent only when the owner presses Send; nothing
+ * refreshes on a timer, and the Refresh button is the only reload.
  */
 const CONVERSATIONS_KEY = ['ig-inbox-conversations'];
+const REPLY_LIMIT_BYTES = 1000;
 
 function time(value: string | null): string {
   if (!value) return '—';
@@ -19,6 +20,60 @@ function nameOf(row: IgConversation): string {
   if (row.displayName) return row.displayName;
   if (row.username) return '@' + row.username;
   return 'Account ending ' + row.igsid.slice(-4);
+}
+
+/** Owner reply under the open thread. Keyed by igsid at the call site, so a draft never follows the wrong guest. */
+function ReplyBox({ igsid, windowOpen }: { igsid: string; windowOpen: boolean }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState('');
+  const bytes = new TextEncoder().encode(draft).length;
+  const over = bytes > REPLY_LIMIT_BYTES;
+  const send = useMutation({
+    mutationFn: () => sendIgReply(igsid, draft),
+    onSuccess: () => {
+      setDraft('');
+      void queryClient.invalidateQueries({ queryKey: ['ig-inbox-messages', igsid] });
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
+    },
+  });
+
+  return (
+    <form
+      className="mt-4 grid gap-2 border-t border-border pt-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (windowOpen && draft.trim() && !over) send.mutate();
+      }}
+    >
+      <label htmlFor="ig-reply" className="text-xs font-bold text-primary">Reply to this guest</label>
+      <textarea
+        id="ig-reply"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        disabled={!windowOpen || send.isPending}
+        rows={3}
+        aria-describedby="ig-reply-help"
+        aria-invalid={over || undefined}
+        className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-50"
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p id="ig-reply-help" className={'text-[11px] ' + (over ? 'font-bold text-destructive' : 'text-muted-foreground')}>
+          {windowOpen
+            ? `${bytes} of ${REPLY_LIMIT_BYTES} bytes${over ? ' — too long, shorten the reply' : ''}`
+            : 'The guest must message again before you can reply.'}
+        </p>
+        <button
+          type="submit"
+          disabled={!windowOpen || send.isPending || !draft.trim() || over}
+          className="rounded-full bg-primary px-4 py-2 text-xs font-bold text-primary-foreground disabled:opacity-50"
+        >
+          {send.isPending ? 'Sending…' : 'Send'}
+        </button>
+      </div>
+      {send.isError && <p className="text-sm text-destructive" role="alert">{send.error.message}</p>}
+      {send.isSuccess && send.data.warning && <p className="text-sm text-muted-foreground" role="status">{send.data.warning}</p>}
+    </form>
+  );
 }
 
 export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
@@ -45,7 +100,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">Read-only. Replies are not sent from the console; the 24-hour window shows whether Instagram still allows one.</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">Replies go out only when you press Send, and only inside the 24-hour window after the guest's last message.</p>
         </div>
         <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
@@ -105,6 +160,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
                   </li>
                 ))}
               </ul>
+              {current && <ReplyBox key={selected} igsid={selected} windowOpen={current.replyWindowOpen} />}
             </>
           )}
         </div>

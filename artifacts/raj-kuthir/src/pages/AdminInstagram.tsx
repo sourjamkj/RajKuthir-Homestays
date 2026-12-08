@@ -6,7 +6,7 @@ import { useAdminSession } from '@/lib/admin-api';
 import { AdminHeader } from '@/components/AdminHeader';
 import { AdminInstagramInbox } from '@/components/AdminInstagramInbox';
 
-/** The Instagram DM inbox, read-only. Signed-out visitors go to the login page. */
+/** The Instagram DM inbox with owner replies. Signed-out visitors go to the login page. */
 export default function AdminInstagram() {
   const [, navigate] = useLocation();
   const session = useAdminSession();
