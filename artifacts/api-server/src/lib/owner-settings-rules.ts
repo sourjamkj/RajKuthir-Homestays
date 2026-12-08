@@ -67,6 +67,9 @@ export type StoredOwnerSettings = {
   whatsappAutoreply?: boolean | null;
   /** The pay page's manual UPI option (QR + transaction ID). Off: shown only while online payment is down. */
   manualUpi?: boolean | null;
+  /** What Hermes may do alone on WhatsApp. Both default ON (live behaviour); the server refuses the action when off. */
+  hermesHold?: boolean | null;
+  hermesOffers?: boolean | null;
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
@@ -169,6 +172,10 @@ export function resolveAutoreply(stored: StoredOwnerSettings, env: Env): Resolve
 export function resolveManualUpi(stored: StoredOwnerSettings): Resolved<boolean> {
   return typeof stored.manualUpi === "boolean" ? { value: stored.manualUpi, source: "console" } : { value: false, source: "default" };
 }
+
+/** Hermes powers are ON unless the owner switched them off (they were live before the switches existed). */
+export const resolveHermesPower = (stored: StoredOwnerSettings, key: "hermesHold" | "hermesOffers"): Resolved<boolean> =>
+  typeof stored[key] === "boolean" ? { value: stored[key] as boolean, source: "console" } : { value: true, source: "default" };
 
 /** Business continuity: with online payment down, the manual UPI option always shows, whatever the toggle. */
 export const showManualUpi = (manualOn: boolean, onlineOn: boolean): boolean => manualOn || !onlineOn;
@@ -292,6 +299,8 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (quiet) out.quietHours = quiet;
   if (typeof data.whatsappAutoreply === "boolean") out.whatsappAutoreply = data.whatsappAutoreply;
   if (typeof data.manualUpi === "boolean") out.manualUpi = data.manualUpi;
+  if (typeof data.hermesHold === "boolean") out.hermesHold = data.hermesHold;
+  if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
@@ -303,7 +312,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -320,7 +329,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -364,6 +373,13 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     if (v === null) next.manualUpi = null;
     else if (typeof v === "boolean") next.manualUpi = v;
     else return { ok: false, status: 400, error: "Manual UPI must be on or off." };
+  }
+  for (const key of ["hermesHold", "hermesOffers"] as const) {
+    if (!(key in input)) continue;
+    const v = input[key];
+    if (v === null) next[key] = null;
+    else if (typeof v === "boolean") next[key] = v;
+    else return { ok: false, status: 400, error: "Hermes switches must be on or off." };
   }
   if ("whatsappMode" in input) {
     const v = input.whatsappMode;
@@ -470,6 +486,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env) {
       autoSendOptions: AUTO_SEND_KINDS.map((kind) => ({ kind, ...AUTO_SEND_INFO[kind] })),
     },
     payments: { manualUpi: resolveManualUpi(stored) },
+    hermes: { hold: resolveHermesPower(stored, "hermesHold"), offers: resolveHermesPower(stored, "hermesOffers") },
     alerts: {
       push: events(stored.pushEvents, "push"),
       email: events(stored.emailEvents, "email"),
