@@ -21,6 +21,7 @@ export type KnowledgeEntry = {
   reviewBy?: string;
   /** Last time the owner was prompted about this entry on Telegram. */
   nudgedAt?: string;
+  nudgeCount?: number;
   kind?: "manual" | "mined";
   evidenceCount?: number;
   minedKey?: string;
@@ -125,7 +126,7 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
       return entry;
     }
     if (decision === "reconfirm") {
-      if (entry.status === "approved") { entry.reviewBy = reviewByFrom(now); entry.updatedAt = now; }
+      if (entry.status === "approved") { entry.reviewBy = reviewByFrom(now); entry.updatedAt = now; delete entry.nudgedAt; delete entry.nudgeCount; }
       return entry;
     }
     if (entry.status !== "pending") return entry;
@@ -135,6 +136,7 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
       entry.approvedAt = now;
       entry.approvedBy = reviewer.slice(0, 100);
       entry.reviewBy = reviewByFrom(now);
+      delete entry.nudgedAt; delete entry.nudgeCount;
       // One current fact per topic: a newer approval retires the older one so Hermes never sees two answers.
       for (const other of store.entries) {
         if (other !== entry && other.status === "approved" && other.topic.toLowerCase() === entry.topic.toLowerCase()) {
@@ -176,5 +178,11 @@ export async function knowledgeToNudge(): Promise<KnowledgeEntry[]> {
 
 export async function markNudged(id: string): Promise<void> {
   // shortcut: two API instances could both prompt once in the same minute, at most a duplicate message
-  await mutateStore((store) => { const e = store.entries.find((x) => x.id === id); if (e) e.nudgedAt = new Date().toISOString(); });
+  await mutateStore((store) => {
+    const e = store.entries.find((x) => x.id === id);
+    if (!e) return;
+    const fresh = !e.nudgedAt || Date.now() - Date.parse(e.nudgedAt) >= 7 * 86_400_000;
+    e.nudgeCount = fresh ? 1 : (e.nudgeCount ?? 0) + 1;
+    e.nudgedAt = new Date().toISOString();
+  });
 }
