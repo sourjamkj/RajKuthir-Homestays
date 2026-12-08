@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { buildTemplate, verificationTemplateName } from "./whatsapp-templates.ts";
+import { buildTemplate, buttonTwin, verificationTemplateName } from "./whatsapp-templates.ts";
 
 test("booking_received states the deposit in bold and takes four params", () => {
   const spec = buildTemplate("booking_received", { guestName: "Asha Rao", checkIn: "2026-12-20", checkOut: "2026-12-22", reference: "RK-1" } as never);
@@ -28,4 +28,13 @@ test("deposit_refunded confirms the ₹2,500 refund and carries only the first n
   assert.equal(spec.name, "rk_deposit_refunded");
   assert.deepEqual(spec.params, ["Asha"]);
   assert.match(spec.preview, /\*₹2,500\*/);
+});
+
+test("buttonTwin is a no-op until WHATSAPP_BUTTON_TEMPLATES=on, then drops the link param", () => {
+  delete process.env["WHATSAPP_BUTTON_TEMPLATES"];
+  assert.deepEqual(buttonTwin("rk_review_general", ["Asha", "https://x"], true), { name: "rk_review_general", params: ["Asha", "https://x"] });
+  process.env["WHATSAPP_BUTTON_TEMPLATES"] = "on";
+  assert.deepEqual(buttonTwin("rk_review_general", ["Asha", "https://x"], true), { name: "rk_review_general_btn", params: ["Asha"] });
+  assert.deepEqual(buttonTwin("rk_checkin_reminder", ["Asha", "9 Dec", "+91"], false), { name: "rk_checkin_reminder_btn", params: ["Asha", "9 Dec", "+91"] });
+  delete process.env["WHATSAPP_BUTTON_TEMPLATES"];
 });

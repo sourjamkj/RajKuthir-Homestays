@@ -1,6 +1,6 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
-import { buildTemplate, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
+import { buildTemplate, buttonTwin, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { withHouseRules } from "./house-rules";
 import { sendConfirmationOnWhatsapp } from "./invoices";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
@@ -389,6 +389,15 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       }
     }
 
+    // Link-free twin templates (static button) once WHATSAPP_BUTTON_TEMPLATES=on. The Pay-deposit variant already has its buttons.
+    let sendName = checkinTemplate;
+    let sendParams = message.templateParams;
+    if (message.kind === "review_request") {
+      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true));
+    } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
+      ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
+    }
+
     result.attempted += 1;
 
     const outcome =
@@ -400,14 +409,14 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         to: message.toPhone,
         templateName:
           message.kind === "review_request"
-            ? reviewTemplateForSend(message.templateName)
+            ? sendName
             : message.kind === "checkout_today"
               ? checkoutTemplateName()
               : message.kind === "verification_reminder"
                 ? verificationTemplateName()
-                : checkinTemplate,
+                : sendName,
         languageCode: "en",
-        params: message.templateParams,
+        params: sendParams,
         urlButtonParam: idLinkToken,
       });
 

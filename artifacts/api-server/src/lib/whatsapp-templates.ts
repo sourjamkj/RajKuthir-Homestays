@@ -93,6 +93,17 @@ export function verificationTemplateName(): string {
   return process.env["WHATSAPP_VERIFICATION_TEMPLATE"]?.trim() || "rk_verification_reminder";
 }
 
+/**
+ * Owner's rule (8 Dec 2026): a guest never gets a bare link in WhatsApp text, always a call-to-action button.
+ * WHATSAPP_BUTTON_TEMPLATES=on sends the "_btn" twin of a template that carried a link in its body
+ * (review ask, plain arrival reminder), without that link param: the link is the template's static button.
+ * The old template keeps working until Meta approves the twin.
+ */
+export function buttonTwin(name: string, params: string[], dropLast: boolean): { name: string; params: string[] } {
+  if (process.env["WHATSAPP_BUTTON_TEMPLATES"]?.trim().toLowerCase() !== "on") return { name, params };
+  return { name: `${name}_btn`, params: dropLast ? params.slice(0, -1) : params };
+}
+
 /** First name only — "Dear Mr Sourja Mukherjee" reads like a bank letter. */
 function firstName(full: string | null): string {
   const name = (full ?? "").trim().split(/\s+/)[0];
