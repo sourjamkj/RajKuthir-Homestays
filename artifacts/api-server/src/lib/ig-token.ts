@@ -14,6 +14,8 @@ import { encryptionAvailable, open, seal } from "./secret-box";
 import { notifyOwner } from "./owner-alerts";
 
 const DAY = 24 * 60 * 60 * 1000;
+// shortcut: in-memory, resets on deploy; a token that is merely under 24 h old fails once or twice, so alert only on a repeat.
+let failures = 0;
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex").slice(0, 16);
 const envToken = () => process.env["INSTAGRAM_ACCESS_TOKEN"]?.trim() ?? "";
 
@@ -49,15 +51,20 @@ export async function refreshIgTokenIfDue(fetchFn: typeof fetch = fetch): Promis
       `https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`,
       { signal: AbortSignal.timeout(15_000) },
     );
-    const parsed = response.ok ? parseRefresh(await response.json().catch(() => null)) : null;
-    if (!parsed) throw new Error(`Meta refused the refresh (HTTP ${response.status})`);
+    const body = (await response.json().catch(() => null)) as { error?: { message?: unknown; code?: unknown } } | null;
+    const parsed = response.ok ? parseRefresh(body) : null;
+    if (!parsed) {
+      const detail = typeof body?.error?.message === "string" ? body.error.message.split(token).join("[redacted]").slice(0, 160) : "no detail";
+      throw new Error(`Meta refused the refresh (HTTP ${response.status}, code ${String(body?.error?.code ?? "?")}): ${detail}`);
+    }
+    failures = 0;
     await saveIgTokenRow(seal(parsed.token), hashOf(env), parsed.expiresAt);
     setRefreshedToken(parsed.token);
     logger.info({ expiresAt: parsed.expiresAt.toISOString() }, "Instagram token refreshed");
   } catch (error) {
+    failures += 1;
     logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Instagram token refresh failed");
-    // Expiry is only known after a first refresh; until then the owner learns from the failed send.
-    if (!sameLineage || expiresSoon(row?.expiresAt ?? null)) {
+    if (failures >= 3 || expiresSoon(row?.expiresAt ?? null)) {
       await alert("Instagram token refresh failed", "Generate a new Instagram token in Meta and set it in Railway soon.");
     }
   }
