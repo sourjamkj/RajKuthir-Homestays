@@ -131,6 +131,11 @@ export async function recordOutboundIg(igsid: string, mid: string, text: string)
   await pool.query(`UPDATE ig_conversations SET state = 'human', updated_at = now() WHERE igsid = $1`, [igsid]);
 }
 
+export async function setIgConversationState(igsid: string, state: "bot" | "human"): Promise<void> {
+  await ensureIgTables();
+  await pool.query(`UPDATE ig_conversations SET state = $2, updated_at = now() WHERE igsid = $1`, [igsid, state]);
+}
+
 /** What the Hermes bridge needs: hand-off state, intro flag, the time of the message before the newest one, and recent sends. */
 export async function getIgBotContext(igsid: string) {
   await ensureIgTables();

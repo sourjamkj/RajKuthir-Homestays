@@ -38,3 +38,18 @@ test("creator messages are told apart from guest questions", () => {
   assert.doesNotMatch(body, /No booking/);
   assert.equal(codeFromAlertText(body), "K3X9QA");
 });
+
+test("instagram handoff body labels Instagram, omits phone and keeps Ref code", () => {
+  const body = handoffTelegramBody({
+    channel: "instagram",
+    guestLabel: "Instagram: @creator_test",
+    firstName: null,
+    stay: null,
+    questions: ["Can we collaborate on reels?"],
+    code: "M7P4WR",
+    collab: { profiles: ["@creator_test"], attachments: 1 },
+  });
+  assert.match(body, /^Instagram: @creator_test/);
+  assert.match(body, /goes to them on Instagram/);
+  assert.equal(codeFromAlertText(body), "M7P4WR");
+});

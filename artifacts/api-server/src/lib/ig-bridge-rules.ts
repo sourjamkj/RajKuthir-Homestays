@@ -5,6 +5,7 @@
  */
 
 import { splitByBytes, stripUrls } from "./ig-rules.ts";
+import { looksLikeCollab } from "./handoff-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const HISTORY_MAX = 20;
@@ -60,4 +61,15 @@ export function composeReply(modelText: string, withIntro: boolean): string[] {
   const body = stripUrls(modelText).replace(/\*\*|__|`/g, "").trim();
   if (!body) return [];
   return splitByBytes(withIntro ? `${INTRO}\n\n${body}` : body).slice(0, MAX_PIECES);
+}
+
+const IG_HANDOFF_GUEST_RE =
+  /\b(book\w*|reserv\w*|quot(?:e|es|ed|ation)|pric\w*|tariff\w*|rates?|pay\w*|upi|advance|deposit|owner|host|sourja|human|call|phone|complain\w*|refund\w*|cancel\w*)\b/i;
+const IG_HANDOFF_BOT_RE = /\b(our host|sourja|help shortly|review and get back|get back to you|take over)\b/i;
+
+/** True when Hermes could not answer or the DM asks for booking, payment, a collab, or the host. */
+export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | null): boolean {
+  if (botReply === null) return true;
+  if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;
+  return IG_HANDOFF_BOT_RE.test(botReply);
 }

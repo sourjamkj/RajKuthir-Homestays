@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, needsIntro, INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, igNeedsOwnerHandoff, needsIntro, INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -35,4 +35,12 @@ test("chat is built only when the newest row is an unanswered guest text", () =>
   assert.equal(buildChat([...rows, { direction: "echo", msgType: "text", bodyText: "answer" }]), null);
   assert.equal(buildChat([...rows, { direction: "in", msgType: "attachment", bodyText: null }]), null);
   assert.equal(buildChat([]), null);
+});
+
+test("flags Instagram handoff for collabs, bookings, host requests or missing bot reply", () => {
+  assert.equal(igNeedsOwnerHandoff(["hello"], "Welcome!"), false);
+  assert.equal(igNeedsOwnerHandoff(["hello"], null), true);
+  assert.equal(igNeedsOwnerHandoff(["Can I book Dec 15-17?"], "Happy to check!"), true);
+  assert.equal(igNeedsOwnerHandoff(["Interested in a reel collab"], "Thanks!"), true);
+  assert.equal(igNeedsOwnerHandoff(["hello"], "Our host Sourja will help shortly."), true);
 });

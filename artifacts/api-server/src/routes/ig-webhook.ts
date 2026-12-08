@@ -52,9 +52,24 @@ router.post("/webhooks/instagram", async (req, res) => {
     return;
   }
 
+  const parsed = parseMessaging(req.body, accountId);
+  if (parsed.length === 0) {
+    const entries = (req.body as { entry?: Array<{ id?: unknown; messaging?: unknown; changes?: unknown }> } | null)?.entry;
+    if (Array.isArray(entries) && entries.length > 0) {
+      logger.info(
+        {
+          object: (req.body as { object?: unknown } | null)?.object ?? null,
+          entryIds: entries.map((e) => e?.id ?? null).slice(0, 5),
+          hasMessaging: entries.some((e) => Array.isArray(e?.messaging)),
+          hasChanges: entries.some((e) => Array.isArray(e?.changes)),
+        },
+        "Instagram webhook had no matching messaging events",
+      );
+    }
+  }
   let fresh: IgEvent[];
   try {
-    fresh = await storeInboundIg(parseMessaging(req.body, accountId));
+    fresh = await storeInboundIg(parsed);
   } catch (error) {
     logger.error({ err: error }, "Instagram webhook persistence failed; asking Meta to retry");
     res.sendStatus(503);

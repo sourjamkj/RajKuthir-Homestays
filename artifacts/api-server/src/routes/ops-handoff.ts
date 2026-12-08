@@ -1,7 +1,9 @@
 import { Router, type IRouter } from "express";
 import { audit } from "../lib/owner-devices";
-import { markTicketReplied, ticketPhone } from "../lib/handoff-repo";
+import { markTicketReplied, ticketTarget } from "../lib/handoff-repo";
 import { codeFromAlertText } from "../lib/handoff-rules";
+import { sendOwnerIgReply } from "../lib/ig-owner-reply";
+import { setIgConversationState } from "../lib/ig-repo";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { logger } from "../lib/logger";
 import { sendOwnerWhatsappReply } from "../lib/wa-owner-reply";
@@ -27,11 +29,36 @@ router.post("/ops/handoff/reply", async (req, res) => {
     res.status(400).json({ message: "Not sent. Reply directly to a guest alert, with 1–4096 characters of text." });
     return;
   }
-  const phone = await ticketPhone(code);
-  if (!phone) {
+  const found = await ticketTarget(code);
+  if (!found) {
     res.status(404).json({ message: "Not sent. I don't know that alert (it may be from before this feature)." });
     return;
   }
+  if (found.channel === "instagram") {
+    if (/^\/?(resume|bot)$/i.test(text)) {
+      await setIgConversationState(found.target, "bot");
+      void audit({ via: "web", deviceId: null, action: "instagram.conversation.resume", detail: { igsid: found.target, actor: "ryan-telegram" } });
+      res.json({ message: "Hermes is answering that Instagram chat again. Nothing was sent to the guest." });
+      return;
+    }
+    const result = await sendOwnerIgReply(found.target, text);
+    if (!result.ok) {
+      logger.warn({ status: result.status, error: result.error }, "Telegram Instagram handoff reply not sent");
+      const suffix = result.status === 409 ? " Open https://rajkuthirhomestays.casa/admin/instagram." : "";
+      res.status(result.status).json({ message: `Not sent: ${result.error}${suffix}` });
+      return;
+    }
+    await markTicketReplied(code).catch(() => undefined);
+    void audit({
+      via: "web",
+      deviceId: null,
+      action: "instagram.owner_reply",
+      detail: { igsid: found.target, providerMessageId: result.mid, characterCount: text.length, actor: "ryan-telegram" },
+    });
+    res.json({ message: 'Sent on Instagram. Hermes is paused for this chat; reply "resume" to this alert to hand back.' });
+    return;
+  }
+  const phone = found.target;
   if (/^\/?(resume|bot)$/i.test(text)) {
     await getOrCreateConversation(phone);
     await setConversationState(phone, "bot");
