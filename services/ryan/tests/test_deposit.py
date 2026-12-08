@@ -4,8 +4,9 @@ spec = importlib.util.spec_from_file_location("deposit", os.path.join(os.path.di
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 
-DUE = {"due": [{"bookingId": "b1", "guestName": "Asha", "reference": "R1", "checkOut": "2026-12-01", "status": "completed", "amountPaise": 250000},
-               {"bookingId": "b2", "guestName": "Ben", "reference": "R2", "checkOut": "2026-12-02", "status": "completed", "amountPaise": 250000}]}
+ALL = [{"bookingId": "b1", "guestName": "Asha", "reference": "R1", "checkOut": "2026-12-01", "status": "completed", "amountPaise": 250000},
+               {"bookingId": "b2", "guestName": "Ben", "reference": "R2", "checkOut": "2026-12-02", "status": "completed", "amountPaise": 250000}]
+DUE = {"due": ALL}
 
 
 class Deposit(unittest.TestCase):
@@ -41,13 +42,31 @@ class Deposit(unittest.TestCase):
         self.ids()
         self.assertIn("Asha", d.approve())
 
-    def test_stale_and_bad_ids(self):
-        a, _ = self.ids()
-        p = os.path.join(d.STATE, a + ".json")
-        item = json.load(open(p)); item["at"] = 0; json.dump(item, open(p, "w"))
-        self.assertIn("Already handled", d.tap("go", a))
-        self.assertIn("Already handled", d.tap("go", "../x"))
+    def test_old_buttons_still_work_but_skip_if_refunded_meanwhile(self):
+        a, b = self.ids()
+        for f in os.listdir(d.STATE):  # a day passes
+            p = os.path.join(d.STATE, f); item = json.load(open(p)); item["at"] = 0; json.dump(item, open(p, "w"))
+        self.assertIn("Confirm", d.tap("ask", a))
+        DUE["due"] = [x for x in DUE["due"] if x["guestName"] != "Ben"]  # Ben refunded elsewhere
+        try:
+            self.assertIn("already refunded", d.tap("go", b))
+            self.assertEqual(len([c for c in self.calls if c[0].endswith("/refund")]), 0)
+            self.assertIn("Refund recorded", d.tap("go", a))
+        finally:
+            DUE["due"] = ALL
 
+    def test_reminder_every_3h_with_same_buttons_and_cap(self):
+        a, b = self.ids()
+        sys.argv = ["deposit.py", "--remind"]
+        self.assertEqual(d.list_due(), "")  # just sent
+        p = os.path.join(d.STATE, a + ".json"); item = json.load(open(p)); item["at"] -= 4 * 3600; json.dump(item, open(p, "w"))
+        out = d.list_due()
+        self.assertIn("Reminder", out); self.assertIn("rk:ask:" + a, out); self.assertNotIn(b, out)
+        item = json.load(open(p)); item["at"] -= 4 * 3600; item["sent"] = d.REMIND_MAX; json.dump(item, open(p, "w"))
+        self.assertEqual(d.list_due(), "")
+
+    def test_bad_ids(self):
+        self.assertIn("Already handled", d.tap("go", "../x"))
 
 if __name__ == "__main__":
     unittest.main()

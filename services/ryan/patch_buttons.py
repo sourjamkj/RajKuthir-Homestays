@@ -1,7 +1,7 @@
 """Build-time patch: owner approvals on Telegram arrive as tap buttons.
 1. Any text ending in a line `@@rk-buttons [[["label","data"],...],...]` is sent with
    those inline buttons (callback data `rk:<action>:<id>`, at most 64 bytes).
-2. Taps on `rk:` buttons run `deposit.py --tap <action> <id>` and show its output,
+2. Taps on `rk:` / `kn:` buttons run `deposit.py` / `knowledge.py --tap <action> <id>` and show its output,
    with new buttons if it prints some. Only the owner (TELEGRAM_HOME_CHANNEL) in a
    private chat is accepted. Nothing here approves anything by itself.
 Fails the build if the code it patches has moved."""
@@ -45,14 +45,16 @@ RK_METHODS = '''    def _rk_markup(self, rows):
             await query.answer(text="Not authorized.")
             return
         parts = data.split(":", 2)
-        if len(parts) != 3 or parts[1] not in ("ask", "go", "no") or not parts[2].isalnum():
+        # prefix -> (script, allowed actions); ids are letters, digits, '-' or '_' (UUIDs are fine)
+        script, actions = {"rk": ("deposit", ("ask", "go", "no")), "kn": ("knowledge", ("a", "r", "y", "n"))}[parts[0]]
+        if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")
             return
         await query.answer(text="Working…")
         try:
             from tools.environments.local import _sanitize_subprocess_env
             proc = await asyncio.create_subprocess_exec(
-                "python3", "/data/hermes/scripts/deposit.py", "--tap", parts[1], parts[2],
+                "python3", f"/data/hermes/scripts/{script}.py", "--tap", parts[1], parts[2],
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 env=_sanitize_subprocess_env(os.environ.copy()),
             )
@@ -80,7 +82,7 @@ src = once(src, send_def, RK_METHODS + send_def)
 skip = "        if not content or not content.strip():\n            return SendResult(success=True, message_id=None)\n"
 src = once(src, skip, skip + "        content, _rk_rows = _rk_split_buttons(content)\n        if _rk_rows:\n            return await self._rk_send_buttons(chat_id, content, _rk_rows, metadata)\n")
 cb = '        if data.startswith("ea:"):\n'
-src = once(src, cb, '        if data.startswith("rk:"):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
+src = once(src, cb, '        if data.startswith(("rk:", "kn:")):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
 cls = "class TelegramAdapter("
 src = once(src, cls, RK_HELPERS.lstrip("\n") + "\n" + cls)
 path.write_text(src)

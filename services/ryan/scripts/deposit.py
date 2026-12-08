@@ -1,6 +1,8 @@
 """Security-deposit refunds, approved by the owner on Telegram with no AI.
 
 /refunds (or cron 12:13 IST) -> deposit.py --list   : lists deposits due, one "Refund" button each
+cron every 3 h -> deposit.py --remind    : re-sends buttons for deposits still waiting (max 8 times each)
+Buttons never expire: a tap re-checks the site, so a deposit refunded meanwhile is skipped.
 tap Refund  -> deposit.py --tap ask <id>  : asks "Confirm?" (consumes nothing)
 tap Confirm -> deposit.py --tap go <id>   : refunds that one deposit, once
 tap Cancel  -> deposit.py --tap no <id>   : forgets it
@@ -12,7 +14,7 @@ The button line ("@@rk-buttons" + JSON) is turned into Telegram buttons by patch
 """
 import json
 import os
-import secrets
+import hashlib
 import sys
 import time
 import urllib.error
@@ -20,7 +22,8 @@ import urllib.request
 
 SITE = os.environ.get("SITE_URL", "https://rajkuthirhomestays.casa").rstrip("/")
 STATE = os.environ.get("RYAN_DEPOSIT_DIR", "/data/ryan/refunds")
-FRESH = 600
+REMIND_EVERY = 3 * 3600 - 300
+REMIND_MAX = 8
 
 
 def call(path, body=None):
@@ -54,7 +57,7 @@ def clear():
 
 
 def load(nid):
-    """Read a listed deposit; None if unknown, used or older than 10 minutes."""
+    """Read a listed deposit; None if unknown or already used."""
     if not nid.isalnum():
         return None
     try:
@@ -62,7 +65,7 @@ def load(nid):
             item = json.load(f)
     except (OSError, ValueError):
         return None
-    return item if time.time() - item.get("at", 0) <= FRESH else None
+    return item
 
 
 def claim(nid):
@@ -74,31 +77,62 @@ def claim(nid):
         return False
 
 
-def list_due():
+def nid_of(booking_id):
+    return hashlib.sha256(str(booking_id).encode()).hexdigest()[:8]  # same id on every reminder
+
+
+def due_now():
     got = call("/api/ops/deposits/due")
-    if "error" in got:
-        return f"Could not read deposits: {got['error']}"
-    due = got.get("due", [])
-    clear()
-    if not due:
-        return "No deposits to refund." if "--list" in sys.argv else ""
+    return None if "error" in got else got.get("due", [])
+
+
+def list_due():
+    due = due_now()
+    if due is None:
+        return "Could not read deposits."
     os.makedirs(STATE, exist_ok=True)
+    remind = "--remind" in sys.argv
+    keep = {nid_of(d["bookingId"]) for d in due}
+    for f in os.listdir(STATE):  # refunded or no longer due: forget
+        if f[:-5] not in keep:
+            os.remove(os.path.join(STATE, f))
     lines, rows = [], []
     for n, d in enumerate(due):
         ref = d.get("reference") or "-"
-        nid = secrets.token_hex(4)
+        nid = nid_of(d["bookingId"])
+        old = load(nid) or {}
+        if remind and old and (time.time() - old.get("at", 0) < REMIND_EVERY or old.get("sent", 1) >= REMIND_MAX):
+            continue
         label = f"{d['guestName']} (ref {ref})"
         with open(os.path.join(STATE, nid + ".json"), "w") as f:
-            json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "n": n, "at": time.time()}, f)
+            json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "n": n, "at": time.time(), "sent": old.get("sent", 0) + 1}, f)
         lines.append(f"• {label} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}")
         rows.append([[f"Refund {rupees(d['amountPaise'])} · {d['guestName']}"[:40], f"rk:ask:{nid}"]])
-    return "\n".join([f"Deposits to refund: {len(due)}", *lines, "", "Tap a button to refund. You will be asked to confirm.", buttons(rows)])
+    if not rows:
+        return "No deposits to refund." if "--list" in sys.argv else ""
+    return "\n".join([("Reminder: " if remind else "") + f"Deposits waiting for your refund: {len(rows)}", *lines, "", "Tap a button to refund. You will be asked to confirm.", buttons(rows)])
+
+
+def still_due(item, nid):
+    """Re-check at tap time. True / False (refunded or gone, file removed) / None (could not check)."""
+    due = due_now()
+    if due is None:
+        return None
+    if any(d["bookingId"] == item["bookingId"] for d in due):
+        return True
+    claim(nid)
+    return False
 
 
 def refund(nid):
     item = load(nid)
-    if not item or not claim(nid):
-        return "Already handled or too old (10 min). Send /refunds for a fresh list."
+    if not item:
+        return "Already handled. Send /refunds for the current list."
+    ok = still_due(item, nid)
+    if ok is None:
+        return "Could not check the deposit just now. Tap again in a minute."
+    if not ok or not claim(nid):
+        return f"{item['label']} is already refunded or no longer due. Nothing done."
     try:
         got = call("/api/ops/deposits/refund", {"bookingId": item["bookingId"]})
     except Exception:  # the request may have gone through: never say "failed"
@@ -111,11 +145,16 @@ def refund(nid):
 def tap(action, nid):
     if action == "no":
         claim(nid)
-        return "Cancelled. Nothing refunded."
+        return "Cancelled. Nothing refunded. You will be reminded again if it is still due."
     item = load(nid)
     if not item:
-        return "Already handled or too old (10 min). Send /refunds for a fresh list."
+        return "Already handled. Send /refunds for the current list."
     if action == "ask":
+        ok = still_due(item, nid)
+        if ok is None:
+            return "Could not check the deposit just now. Tap again in a minute."
+        if not ok:
+            return f"{item['label']} is already refunded or no longer due. Nothing done."
         return f"Refund {rupees(item['amountPaise'])} to {item['label']}? Full amount back to the same account. This cannot be undone.\n" + buttons([[["Confirm refund", f"rk:go:{nid}"], ["Cancel", f"rk:no:{nid}"]]])
     return refund(nid) if action == "go" else "Unknown action."
 
