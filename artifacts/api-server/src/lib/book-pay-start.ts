@@ -58,7 +58,13 @@ export type StartStore<Tx> = {
   ownLiveHolds?(tx: Tx, phone: string, now: Date): Promise<OwnHold[]>;
   resumeHold?(tx: Tx, paymentRequestId: string, tokenHash: string): Promise<void>;
   releaseHold?(tx: Tx, hold: OwnHold, now: Date): Promise<void>;
+  /** Coupon codes (optional): uses still open, and the redemption recorded with the new hold. */
+  couponUsesLeft?(tx: Tx, couponId: string): Promise<number>;
+  recordRedemption?(tx: Tx, paymentRequestId: string, coupon: CouponUse): Promise<void>;
 };
+
+/** The code a hold was priced with; listTotalPaise is the price before the code. */
+export type CouponUse = { id: string; listTotalPaise: number };
 
 export type StartResult =
   | {
@@ -83,6 +89,7 @@ export async function startHold<Tx>(
   settings: BookPaySettings,
   now: Date,
   today: string,
+  coupon?: CouponUse,
 ): Promise<StartResult> {
   // Priced by the server, from the dates and party alone. Nothing the
   // browser said about money is read anywhere on this path.
@@ -95,7 +102,7 @@ export async function startHold<Tx>(
     // stay -> release their abandoned unpaid hold, so they never compete
     // with themselves or leave two holds behind.
     if (store.ownLiveHolds && store.resumeHold && store.releaseHold) {
-      const plan = planStart(await store.ownLiveHolds(tx, input.phone, now), input);
+      const plan = planStart(await store.ownLiveHolds(tx, input.phone, now), { ...input, totalPaise: quote.totalPaise });
       if (plan.kind === "resume") {
         const token = newPayToken();
         await store.resumeHold(tx, plan.hold.paymentRequestId, hashPayToken(token));
@@ -112,6 +119,11 @@ export async function startHold<Tx>(
         };
       }
       for (const hold of plan.release) await store.releaseHold(tx, hold, now);
+    }
+
+    // Counted inside the lock every start takes, so two guests cannot both take the last use.
+    if (coupon && store.couponUsesLeft && (await store.couponUsesLeft(tx, coupon.id)) <= 0) {
+      return { ok: false as const, status: 422 as const, error: "This code has already been used." };
     }
 
     const taken = await store.takenRanges(tx, now);
@@ -139,6 +151,7 @@ export async function startHold<Tx>(
     };
 
     const created = await store.createHold(tx, record);
+    if (coupon && store.recordRedemption) await store.recordRedemption(tx, created.paymentRequestId, coupon);
 
     return {
       ok: true as const,

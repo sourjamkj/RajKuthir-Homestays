@@ -1,0 +1,58 @@
+import { Router, type IRouter } from "express";
+
+import { requireAdmin } from "../lib/admin-auth";
+import { parseNewCoupon } from "../lib/coupon-rules";
+import { createCoupon, ensureCouponTables, listCoupons, setCouponActive } from "../lib/coupons-repo";
+import { logger } from "../lib/logger";
+
+/**
+ * The owner's collaborator codes: create, list with uses, switch off or on.
+ * Owner only. The checkout does not read these yet (a later change).
+ */
+const router: IRouter = Router();
+
+router.get("/admin/coupons", requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    res.json({ coupons: (await ensureCouponTables()) ? await listCoupons() : [] });
+  } catch (error) {
+    logger.error({ err: error }, "Could not list coupons");
+    res.status(500).json({ error: "Could not load the codes." });
+  }
+});
+
+router.post("/admin/coupons", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const parsed = parseNewCoupon(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  try {
+    if (!(await ensureCouponTables())) throw new Error("coupon tables missing");
+    const coupon = await createCoupon(parsed.value);
+    logger.info({ couponId: coupon.id, label: coupon.label, kind: coupon.kind }, "Coupon code created");
+    res.status(201).json(coupon);
+  } catch (error) {
+    logger.error({ err: error }, "Could not create coupon");
+    res.status(500).json({ error: "Could not create the code." });
+  }
+});
+
+router.post("/admin/coupons/:id/active", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/.test(id) || typeof req.body?.active !== "boolean") {
+    res.status(400).json({ error: "Say which code and whether it is on." });
+    return;
+  }
+  try {
+    await setCouponActive(id, req.body.active);
+    res.status(204).end();
+  } catch (error) {
+    logger.error({ err: error }, "Could not switch coupon");
+    res.status(500).json({ error: "Could not change the code." });
+  }
+});
+
+export default router;
