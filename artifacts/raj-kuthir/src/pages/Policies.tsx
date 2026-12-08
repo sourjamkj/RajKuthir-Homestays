@@ -14,7 +14,7 @@ import { CONFIG, basePath, phoneHref } from '@/lib/site';
 
 export type PolicyKind = 'terms' | 'privacy' | 'data-deletion' | 'cancellation' | 'contact';
 
-const UPDATED = '1 November 2026';
+const UPDATED = '8 December 2026';
 
 const ADDRESS = 'Sobuj, Dopati 148, Potro Bunglow, Bandh Nabagram, Bolpur, West Bengal 731204, India';
 
@@ -93,6 +93,7 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       title: 'What we collect',
       lines: [
         'When you book or enquire: your name, mobile number, email address (if you give one), the dates and party size, and any requests you write to us.',
+        'When you message us on Instagram: your Instagram account name and ID, the messages you send us, and the type of any attachment (we keep the text, not photos or videos).',
         'Before arrival: the guest details and photo ID that homestays are required by law to record, and for foreign nationals the details needed for the Form C registration.',
         'When you pay online, your payment is handled by Cashfree Payments. We receive only the result, the amount and the payment method (for example "UPI"), never your card number, bank login or UPI PIN.',
       ],
@@ -101,6 +102,7 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       title: 'How we use it',
       lines: [
         'To manage your booking, confirm it, send you pre-arrival information and a receipt, and contact you about your stay by phone, WhatsApp or email.',
+        'To answer your Instagram and WhatsApp messages. Replies may be written with the help of an automated assistant, and the host reviews anything about offers or collaborations.',
         'To keep the guest register and records the law requires of us.',
         'After your stay, we may ask once whether you would leave a review. You can ignore it.',
         'We do not sell or rent your information, and we do not use it for advertising.',
@@ -109,13 +111,14 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
     {
       title: 'Who else sees it',
       lines: [
-        'Only those who need it to deliver your stay: Cashfree Payments for online payments, WhatsApp (Meta) and our email provider for messages, and our hosting and database providers. Each handles it under its own privacy terms.',
+        'Only those who need it to deliver your stay: Cashfree Payments for online payments, WhatsApp and Instagram (Meta) and our email provider for messages, the AI service providers that help write replies (they receive the message text only), and our hosting and database providers. Each handles it under its own privacy terms.',
         'Government authorities, where the law requires it (for example the guest register or Form C).',
       ],
     },
     {
       title: 'How long we keep it',
       lines: [
+        'Instagram and WhatsApp messages are kept so we can answer you and manage your stay, until you ask us to delete them (see the Data deletion page).',
         'Booking and payment records are kept for as long as tax and accounting law requires. Identity documents are kept only as long as the law requires for guest registration, then deleted.',
       ],
     },
