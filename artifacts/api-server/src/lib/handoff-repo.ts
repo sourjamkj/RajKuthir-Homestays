@@ -115,3 +115,22 @@ export async function handoffContext(phone: string): Promise<{ firstName: string
   }
   return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5), attachments };
 }
+
+/**
+ * Has this number converted (booking, quote, advance, payment request or a conversation tied to a booking)?
+ * Boolean only, so the WhatsApp agent can route the chat to Claude. Cancelled bookings and expired links still count.
+ */
+export async function guestHasConverted(phone: string): Promise<boolean> {
+  const { rows } = await pool.query<{ converted: boolean }>(
+    `SELECT (
+       EXISTS (SELECT 1 FROM bookings b WHERE right(regexp_replace(coalesce(b.guest_phone, ''), '\\D', '', 'g'), 10) = right($1, 10))
+       OR EXISTS (SELECT 1 FROM enquiries e WHERE right(regexp_replace(e.phone, '\\D', '', 'g'), 10) = right($1, 10)
+                  AND (e.status = 'converted' OR e.converted_booking_id IS NOT NULL OR e.advance_paid_at IS NOT NULL
+                       OR e.quote_sent_at IS NOT NULL OR EXISTS (SELECT 1 FROM payment_requests p WHERE p.enquiry_id = e.id)))
+       OR EXISTS (SELECT 1 FROM wa_conversations c WHERE c.phone = $1 AND c.assigned_booking_id IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM whatsapp_messages m WHERE right(regexp_replace(m.to_phone, '\\D', '', 'g'), 10) = right($1, 10))
+     ) AS converted`,
+    [phone],
+  );
+  return rows[0]?.converted === true;
+}
