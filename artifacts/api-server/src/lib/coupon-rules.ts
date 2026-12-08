@@ -112,3 +112,32 @@ export function couponInputProblem(c: Pick<Coupon, "kind" | "value" | "minNights
   if (!Number.isInteger(c.maxUses) || c.maxUses < 1 || c.maxUses > 1000) return "Uses must be between 1 and 1000.";
   return null;
 }
+
+export type NewCouponInput = Omit<Coupon, "id" | "code" | "active">;
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const orNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : v);
+
+/** A create-code request body as a coupon, or the first thing wrong with it. */
+export function parseNewCoupon(body: unknown): { ok: true; value: NewCouponInput } | { ok: false; error: string } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const kind = b.kind;
+  if (kind !== "percent" && kind !== "nightly" && kind !== "free") return { ok: false, error: "Choose percent off, a nightly rate or free." };
+  const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
+  if (label.length < 2) return { ok: false, error: "Add a label, for example the collaborator's name." };
+  const date = (v: unknown) => (typeof orNull(v) === "string" && ISO.test(v as string) ? (v as string) : null);
+  for (const key of ["stayFrom", "stayTo", "expiresOn"]) {
+    if (orNull(b[key]) !== null && date(b[key]) === null) return { ok: false, error: "Dates must look like 2026-12-20." };
+  }
+  const num = (v: unknown) => (orNull(v) === null ? null : Number(v));
+  const value: NewCouponInput = {
+    label, kind, value: kind === "free" ? 0 : Number(b.value),
+    minNights: Number(b.minNights ?? 2), maxNights: num(b.maxNights), maxGuests: num(b.maxGuests),
+    allowPets: b.allowPets === true, weekdaysOnly: b.weekdaysOnly === true,
+    stayFrom: date(b.stayFrom), stayTo: date(b.stayTo), hermesAllowed: b.hermesAllowed === true,
+    maxUses: Number(b.maxUses ?? 1), expiresOn: date(b.expiresOn),
+  };
+  if (value.stayFrom && value.stayTo && value.stayTo <= value.stayFrom) return { ok: false, error: "The stay window must end after it starts." };
+  const problem = couponInputProblem(value);
+  return problem ? { ok: false, error: problem } : { ok: true, value };
+}

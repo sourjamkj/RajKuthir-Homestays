@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 
 import { logger } from "./logger";
-import { newCode, type Coupon, type CouponKind } from "./coupon-rules";
+import { newCode, type Coupon, type CouponKind, type NewCouponInput } from "./coupon-rules";
 
 /**
  * Storage for collaborator coupon codes: two tables of their own, created at
@@ -82,6 +82,12 @@ export async function findCoupon(executor: Executor, code: string): Promise<Coup
   return row ? toCoupon(row) : null;
 }
 
+export async function findCouponById(executor: Executor, id: string): Promise<Coupon | null> {
+  const result = await executor.execute(sql`SELECT ${COLUMNS} FROM coupons WHERE id = ${id}`);
+  const row = (result.rows as Row[])[0];
+  return row ? toCoupon(row) : null;
+}
+
 /**
  * Uses still open. Call inside the startHold advisory lock (the one every /book/start takes),
  * so two guests cannot both take the last use. A hold that expired or was released frees its use.
@@ -101,9 +107,7 @@ export async function recordRedemption(executor: Executor, input: { paymentReque
     VALUES (${input.paymentRequestId}, ${input.couponId}, ${input.listTotalPaise})`);
 }
 
-export type NewCoupon = Omit<Coupon, "id" | "code" | "active">;
-
-export async function createCoupon(input: NewCoupon): Promise<Coupon> {
+export async function createCoupon(input: NewCouponInput): Promise<Coupon> {
   const result = await db.execute(sql`
     INSERT INTO coupons (code, label, kind, value, min_nights, max_nights, max_guests, allow_pets, weekdays_only, stay_from, stay_to, hermes_allowed, max_uses, expires_on)
     VALUES (${newCode()}, ${input.label}, ${input.kind}, ${input.value}, ${input.minNights}, ${input.maxNights}, ${input.maxGuests}, ${input.allowPets}, ${input.weekdaysOnly},

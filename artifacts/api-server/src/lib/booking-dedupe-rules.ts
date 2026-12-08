@@ -120,7 +120,7 @@ export type StartPlan =
  */
 export function planStart(
   own: OwnHold[],
-  input: { checkIn: string; checkOut: string; adults: number; children: number; pets: number },
+  input: { checkIn: string; checkOut: string; adults: number; children: number; pets: number; totalPaise?: number },
 ): StartPlan {
   const same = own.find(
     (hold) =>
@@ -128,7 +128,9 @@ export function planStart(
       hold.checkOut === input.checkOut &&
       hold.adults === input.adults &&
       hold.children === input.children &&
-      hold.pets === input.pets,
+      hold.pets === input.pets &&
+      // A changed price (a code added or dropped) starts a fresh hold, never resumes the old price.
+      (input.totalPaise === undefined || hold.totalPaise === input.totalPaise),
   );
   if (same) return { kind: "resume", hold: same };
   return { kind: "new", release: own.filter((hold) => hold.status === "awaiting_payment") };
