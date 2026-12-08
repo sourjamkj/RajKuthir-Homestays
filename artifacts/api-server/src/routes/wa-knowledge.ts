@@ -2,10 +2,12 @@ import { Router, type IRouter } from "express";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
 import { addKnowledgeCandidate, mineKnowledgeCandidates, listBusinessKnowledge, reviewKnowledgeCandidate, type KnowledgeStatus } from "../lib/whatsapp-knowledge";
+import { hermesMetrics } from "../lib/hermes-metrics";
 import { isValidKnowledgeCandidateId } from "../lib/wa-knowledge-rules";
 
 const router: IRouter = Router();
 router.use("/admin/whatsapp/knowledge", requireAdmin);
+router.use("/admin/whatsapp/metrics", requireAdmin);
 
 router.get("/admin/whatsapp/knowledge", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -29,6 +31,12 @@ router.post("/admin/whatsapp/knowledge/candidates", async (req, res) => {
   const session = sessionOf(res);
   void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: "whatsapp.knowledge.candidate_created", detail: { id: entry.id, topic: entry.topic } });
   res.status(201).json({ entry });
+});
+
+router.get("/admin/whatsapp/metrics", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const days = Math.min(Math.max(Math.floor(Number(req.query.days) || 30), 1), 365);
+  res.json(await hermesMetrics(days));
 });
 
 router.post("/admin/whatsapp/knowledge/mine", async (_req, res) => {
