@@ -36,25 +36,66 @@ export async function ensureIgTables(): Promise<void> {
 /**
  * Stores events idempotently (mid is unique, so Meta retries are safe). Only inbound
  * messages move last_inbound_at; an echo does not open the 24h window. Throws on DB
- * failure so the webhook answers 503 and Meta retries.
+ * failure so the webhook answers 503 and Meta retries. Returns only the events that
+ * were newly inserted (a retry or duplicate mid comes back empty).
  */
-export async function storeInboundIg(events: IgEvent[]): Promise<void> {
+export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
   await ensureIgTables();
+  const fresh: IgEvent[] = [];
   for (const ev of events) {
-    await pool.query(
+    const { rows } = await pool.query<{ n: number }>(
       `WITH inserted AS (
          INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, created_at)
          VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision / 1000))
          ON CONFLICT (mid) DO NOTHING
          RETURNING igsid, created_at
+       ), conv AS (
+         INSERT INTO ig_conversations (igsid, last_inbound_at)
+         SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END FROM inserted
+         ON CONFLICT (igsid) DO UPDATE
+           SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
+               updated_at = now()
+         RETURNING 1
        )
-       INSERT INTO ig_conversations (igsid, last_inbound_at)
-       SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END FROM inserted
-       ON CONFLICT (igsid) DO UPDATE
-         SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
-             updated_at = now()`,
+       SELECT count(*)::int AS n FROM inserted`,
       [ev.mid, ev.igsid, ev.direction, ev.msgType, ev.text, ev.timestampMs],
     );
+    if (rows[0]?.n) fresh.push(ev);
   }
-  logger.info({ count: events.length }, "Instagram events stored");
+  logger.info({ count: events.length, fresh: fresh.length }, "Instagram events stored");
+  return fresh;
+}
+
+/** Owner console list: newest activity first. Previews are left out on purpose. */
+export async function listIgConversations(limit: number) {
+  await ensureIgTables();
+  const { rows } = await pool.query(
+    `SELECT c.igsid, c.username, c.display_name AS "displayName", c.state,
+            c.last_inbound_at AS "lastInboundAt", m.last_at AS "lastMessageAt"
+       FROM ig_conversations c
+       LEFT JOIN LATERAL (SELECT max(created_at) AS last_at FROM ig_messages WHERE igsid = c.igsid) m ON true
+      ORDER BY COALESCE(m.last_at, c.created_at) DESC
+      LIMIT $1`,
+    [limit],
+  );
+  return rows as {
+    igsid: string;
+    username: string | null;
+    displayName: string | null;
+    state: string;
+    lastInboundAt: Date | null;
+    lastMessageAt: Date | null;
+  }[];
+}
+
+/** One guest's messages, oldest first, the newest `limit` of them. Raw mids stay in the table. */
+export async function listIgMessages(igsid: string, limit: number) {
+  await ensureIgTables();
+  const { rows } = await pool.query(
+    `SELECT direction, msg_type AS "msgType", body_text AS "bodyText", created_at AS "createdAt"
+       FROM (SELECT * FROM ig_messages WHERE igsid = $1 ORDER BY created_at DESC LIMIT $2) recent
+      ORDER BY "createdAt" ASC`,
+    [igsid, limit],
+  );
+  return rows as { direction: string; msgType: string; bodyText: string | null; createdAt: Date }[];
 }

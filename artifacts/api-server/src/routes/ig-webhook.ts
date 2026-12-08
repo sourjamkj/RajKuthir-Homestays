@@ -9,8 +9,10 @@
 
 import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
-import { parseMessaging, verifySignature } from "../lib/ig-rules";
+import { parseMessaging, shouldAlertNewDm, verifySignature, type IgEvent } from "../lib/ig-rules";
 import { storeInboundIg } from "../lib/ig-repo";
+import { notifyOwner } from "../lib/owner-alerts";
+import { instagramOn } from "../lib/owner-settings-state";
 
 const router: IRouter = Router();
 
@@ -49,12 +51,19 @@ router.post("/webhooks/instagram", async (req, res) => {
     return;
   }
 
+  let fresh: IgEvent[];
   try {
-    await storeInboundIg(parseMessaging(req.body, accountId));
+    fresh = await storeInboundIg(parseMessaging(req.body, accountId));
   } catch (error) {
     logger.error({ err: error }, "Instagram webhook persistence failed; asking Meta to retry");
     res.sendStatus(503);
     return;
+  }
+  // Best effort: the alert never changes the answer Meta gets. The text is never sent.
+  if (shouldAlertNewDm(fresh, instagramOn())) {
+    void notifyOwner({ event: "instagram_dm", title: "New Instagram message", body: "Open the console to read it." }).catch((error) =>
+      logger.error({ err: error }, "Instagram owner alert failed"),
+    );
   }
   res.sendStatus(200);
 });

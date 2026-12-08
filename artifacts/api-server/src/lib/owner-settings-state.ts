@@ -5,6 +5,7 @@ import {
   resolveAutoreply,
   resolveManualUpi,
   resolveHermesNemotron,
+  resolveInstagram,
   resolveHermesPower,
   resolveCaretakerName,
   resolveCaretakerWhatsapp,
@@ -50,6 +51,7 @@ export const autoreplyEnabled = (): boolean => resolveAutoreply(current, process
 export const manualUpiEnabled = (): boolean => resolveManualUpi(current).value;
 export const hermesMay = (power: "hold" | "offers"): boolean => resolveHermesPower(current, power === "hold" ? "hermesHold" : "hermesOffers").value;
 export const hermesNemotronOn = (): boolean => resolveHermesNemotron(current).value;
+export const instagramOn = (): boolean => resolveInstagram(current).value;
 
 /** shortcut: in memory, lost on restart; hermes re-reports on its next guest message, so the console shows "unknown" until then. */
 let nvidiaReport: { set: boolean; at: number } | null = null;

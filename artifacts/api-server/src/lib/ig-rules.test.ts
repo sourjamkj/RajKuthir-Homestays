@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySignature, parseMessaging, withinReplyWindow, splitByBytes, stripUrls } from "./ig-rules.ts";
+import { verifySignature, parseMessaging, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, type IgEvent } from "./ig-rules.ts";
 
 const SECRET = "fake_app_secret_for_tests";
 const ACCOUNT = "17841000000000001";
@@ -149,6 +149,16 @@ describe("stripUrls", () => {
   it("leaves ordinary text alone", () => {
     assert.equal(stripUrls("Mr. Sharma pays 2900 rupees."), "Mr. Sharma pays 2900 rupees.");
   });
+});
+
+test("owner alert fires only for a freshly stored guest message with the switch on", () => {
+  const inbound: IgEvent = { mid: "fake_mid_1", igsid: GUEST, direction: "in", msgType: "text", text: null, timestampMs: 0 };
+  const echo: IgEvent = { ...inbound, mid: "fake_mid_2", direction: "echo" };
+  assert.equal(shouldAlertNewDm([inbound], true), true);
+  assert.equal(shouldAlertNewDm([inbound], false), false, "switch off");
+  assert.equal(shouldAlertNewDm([echo], true), false, "echo is ours, not a guest");
+  assert.equal(shouldAlertNewDm([], true), false, "duplicate retry stores nothing new");
+  assert.equal(shouldAlertNewDm([echo, inbound], true), true);
 });
 
 test("app.ts keeps the raw body for the Instagram webhook", () => {

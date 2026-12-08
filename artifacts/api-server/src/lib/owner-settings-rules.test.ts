@@ -12,6 +12,7 @@ import {
   resolveAutoSend,
   resolveCaretakerWhatsapp,
   resolveHermesNemotron,
+  resolveInstagram,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -181,6 +182,15 @@ test("Nemotron small talk is OFF by default, follows the console, and refuses no
   assert.equal(applySettingsPatch({}, { hermesNemotron: "yes" }, {}).ok, false);
   assert.equal(settingsView({}, {}, "missing").hermes.nvidiaKey, "missing");
   assert.equal(settingsView({}, {}).hermes.nvidiaKey, "unknown");
+});
+
+test("Instagram alert is OFF by default, follows the console, needs the password, and refuses non-booleans", () => {
+  assert.deepEqual(resolveInstagram({}), { value: false, source: "default" });
+  assert.equal(settingsView({ instagram: true }, {}).instagram.value, true);
+  assert.equal(parseStoredSettings(JSON.stringify({ instagram: true })).instagram, true);
+  const on = applySettingsPatch({}, { instagram: true }, {});
+  assert.ok(on.ok && on.next.instagram === true && on.sensitive, "switching it on needs the password");
+  assert.equal(applySettingsPatch({}, { instagram: "yes" }, {}).ok, false);
 });
 
 test("the hermes key report: set within 7 days, missing when false, unknown otherwise", () => {
