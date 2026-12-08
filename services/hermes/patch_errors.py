@@ -54,6 +54,13 @@ assert src.count(reset) == 1, "hermes-agent changed: re-check the session-reset 
 path.write_text(src.replace(reset, "should_notify = False and ("))
 print("patched reset notice", path)
 
+# The "New session started" notice (admin /reset) must not name the model or provider either.
+src = path.read_text()
+modelline = '            f"◆ Model: `{model}`",\n            f"◆ Provider: {provider or \'openrouter\'}",\n'
+assert src.count(modelline) == 1, "hermes-agent changed: re-check the new-session model/provider lines"
+path.write_text(src.replace(modelline, ""))
+print("patched new-session notice", path)
+
 # Last line of defence, at the one place every WhatsApp text leaves Hermes: any
 # error or system notice (provider failure, ⚠️/⛔/♻️/⏳ notices, tracebacks, config
 # hints) is replaced by the polite hand-off above, at most once per chat per 2
