@@ -237,18 +237,27 @@ def shown_provider(provider) -> str:
 _HISTORY_MEDIA = re.compile(r"image|photo|picture|document|attach|audio|voice|video|file|screenshot|sticker", re.I)
 
 
-def history_clean(history) -> bool:
-    """A chat the router has not seen (after a restart or /reset) may start on Nemotron only if every earlier
-    turn is plain text: no tools, and no user message that classify() or the media words would send to Claude."""
+def history_problem(history):
+    """None when an unseen chat's earlier turns are all plain text; else a short reason code (never text).
+    Every user turn starts with the WhatsApp message-id line, which holds digits: strip it first."""
     for m in history or []:
-        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or m.get("tool_calls"):
-            return False
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            return "role"
+        if m.get("tool_calls"):
+            return "tool"
         c = m.get("content")
-        if not isinstance(c, str) or re.search(r"[0-9०-९০-৯]|₹", c):
-            return False
-        if m["role"] == "user" and (classify(c) or _HISTORY_MEDIA.search(c)):
-            return False
-    return True
+        if not isinstance(c, str):
+            return "content"
+        c = strip_wamid(c)
+        if re.search(r"[0-9०-९০-৯]|₹", c):
+            return "digits"
+        if m["role"] == "user":
+            if _HISTORY_MEDIA.search(c):
+                return "media"
+            why = classify(c)
+            if why:
+                return why
+    return None
 
 
 def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ, console=None, history=None):
@@ -261,7 +270,8 @@ def decide(session_key, session_id, phone, text, history_len, lookup, env=os.env
     if session_id not in _tainted:
         if len(_tainted) > 20000:
             _tainted.clear()
-        _tainted[session_id] = "" if history_len == 0 or (history is not None and history_clean(history)) else "unknown_history"
+        problem = None if history_len == 0 else (history_problem(history) if history is not None else "no_history")
+        _tainted[session_id] = "" if problem is None else "unknown_history:" + problem
     if _tainted[session_id]:
         return _taint(session_id, _tainted[session_id])
     reason = classify(text)

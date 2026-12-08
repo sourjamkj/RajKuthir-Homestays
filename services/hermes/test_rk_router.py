@@ -112,10 +112,17 @@ class Decide(Base):
                     [{"role": "user", "content": "sent a photo"}],
                     [{"role": "assistant", "content": "It is ₹3000"}],
                     [{"role": "tool", "content": "x"}]):
-            self.assertEqual(r.decide("k", "s%d" % id(bad), "919876543210", "hi", 1, Lookup(), ON, C_ON, bad), ("claude", "unknown_history"))
+            route, why = r.decide("k", "s%d" % id(bad), "919876543210", "hi", 1, Lookup(), ON, C_ON, bad)
+            self.assertEqual(route, "claude")
+            self.assertTrue(why.startswith("unknown_history:"), why)
+
+    def test_wamid_line_in_history_does_not_count_as_digits(self):
+        h = [{"role": "user", "content": "[WhatsApp message id: wamid.HBgM91987654321]\n\nhello"}, {"role": "assistant", "content": "Hi!"}]
+        self.assertIsNone(r.history_problem(h))
+        self.assertEqual(r.history_problem([{"role": "assistant", "content": "Context: 1.0M tokens"}]), "digits")
 
     def test_unknown_history_and_lookup_failure(self):
-        self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON, C_ON), ("claude", "unknown_history"))
+        self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON, C_ON), ("claude", "unknown_history:no_history"))
         lk = Lookup(raises=True)
         self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON, C_ON), ("claude", "lookup_failed"))
         self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON, C_ON), ("claude", "lookup_failed"))
