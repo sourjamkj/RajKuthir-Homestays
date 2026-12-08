@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import router from "./routes";
 import waWebhookRouter from "./routes/wa-webhook";
+import igWebhookRouter from "./routes/ig-webhook";
 import waHermesSyncRouter from "./routes/wa-hermes-sync";
 import mcpRouter from "./routes/mcp";
 import { logger } from "./lib/logger";
@@ -118,6 +119,9 @@ app.use(
       if (req.url === "/webhooks/whatsapp" || req.url?.startsWith("/webhooks/whatsapp?")) {
         (req as unknown as { rawBody: Buffer }).rawBody = buf;
       }
+      if (req.url === "/webhooks/instagram" || req.url?.startsWith("/webhooks/instagram?")) {
+        (req as unknown as { rawBody: Buffer }).rawBody = buf;
+      }
       // Cashfree's payment webhook: base64 HMAC over timestamp + raw body.
       if (req.url === "/api/book/cashfree/webhook" || req.url?.startsWith("/api/book/cashfree/webhook?")) {
         (req as unknown as { rawBody: Buffer }).rawBody = buf;
@@ -130,6 +134,8 @@ app.use(express.urlencoded({ extended: true }));
 // WhatsApp Cloud API webhook — outside /api because Meta's verification
 // handshake is a plain GET that must return hub.challenge directly.
 app.use(waWebhookRouter);
+// Instagram DM webhook (dark ingest: stores only).
+app.use(igWebhookRouter);
 // Authenticated internal callback from Hermes after Meta accepts an outbound message.
 app.use(waHermesSyncRouter);
 

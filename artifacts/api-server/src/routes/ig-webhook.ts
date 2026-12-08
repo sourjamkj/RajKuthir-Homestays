@@ -1,0 +1,62 @@
+/**
+ * Instagram DM webhook. Dark ingest: stores inbound and echo messages, sends nothing.
+ *
+ *   GET  /webhooks/instagram   verification handshake
+ *   POST /webhooks/instagram   signed message deliveries
+ *
+ * Environment: INSTAGRAM_VERIFY_TOKEN, INSTAGRAM_APP_SECRET, INSTAGRAM_ACCOUNT_ID.
+ */
+
+import { Router, type IRouter } from "express";
+import { logger } from "../lib/logger";
+import { parseMessaging, verifySignature } from "../lib/ig-rules";
+import { storeInboundIg } from "../lib/ig-repo";
+
+const router: IRouter = Router();
+
+router.get("/webhooks/instagram", (req, res) => {
+  const verifyToken = process.env["INSTAGRAM_VERIFY_TOKEN"]?.trim();
+  if (!verifyToken) {
+    logger.warn("INSTAGRAM_VERIFY_TOKEN is not set; Instagram verification refused");
+    res.sendStatus(403);
+    return;
+  }
+  if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verifyToken) {
+    res.status(200).send(req.query["hub.challenge"]);
+    return;
+  }
+  res.sendStatus(403);
+});
+
+router.post("/webhooks/instagram", async (req, res) => {
+  const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody;
+  if (!rawBody) {
+    res.sendStatus(400);
+    return;
+  }
+  const signature = req.headers["x-hub-signature-256"] as string | undefined;
+  if (!verifySignature(rawBody, signature, process.env["INSTAGRAM_APP_SECRET"]?.trim())) {
+    logger.warn("Instagram webhook: signature rejected");
+    res.sendStatus(401);
+    return;
+  }
+
+  const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
+  if (!accountId) {
+    // Not durable and not ours to drop: Meta retries until the account id is set.
+    logger.error("INSTAGRAM_ACCOUNT_ID is not set; Instagram delivery not stored");
+    res.sendStatus(503);
+    return;
+  }
+
+  try {
+    await storeInboundIg(parseMessaging(req.body, accountId));
+  } catch (error) {
+    logger.error({ err: error }, "Instagram webhook persistence failed; asking Meta to retry");
+    res.sendStatus(503);
+    return;
+  }
+  res.sendStatus(200);
+});
+
+export default router;

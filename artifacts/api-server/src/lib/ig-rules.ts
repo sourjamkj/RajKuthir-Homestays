@@ -1,0 +1,148 @@
+/**
+ * Pure rules for the Instagram DM webhook (dark ingest: stores messages, sends nothing).
+ *
+ * No database, network or logger here, so the tests run without @workspace/db.
+ */
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** True if the guest's last message is under 24h old: the window for a free-form reply. */
+export function withinReplyWindow(lastInboundAt: Date | null, now: Date = new Date()): boolean {
+  return lastInboundAt !== null && now.getTime() - lastInboundAt.getTime() < DAY_MS;
+}
+
+/** Verifies X-Hub-Signature-256 ("sha256=<hex>") over the raw body. False if the secret or header is missing. */
+export function verifySignature(rawBody: Buffer, signatureHeader: string | undefined, appSecret: string | undefined): boolean {
+  if (!appSecret || !signatureHeader) return false;
+  const match = /^sha256=([a-f0-9]{64})$/i.exec(signatureHeader);
+  if (!match) return false;
+  const expected = createHmac("sha256", appSecret).update(rawBody).digest();
+  return timingSafeEqual(expected, Buffer.from(match[1]!, "hex"));
+}
+
+export type IgMsgType = "text" | "attachment" | "story_reply" | "unsupported" | "deleted";
+
+export type IgEvent = {
+  mid: string;
+  /** The guest's Instagram-scoped id, whichever side of the message they were on. */
+  igsid: string;
+  direction: "in" | "echo";
+  msgType: IgMsgType;
+  /** Text for text and story replies; the attachment type for attachments (never a URL). */
+  text: string | null;
+  timestampMs: number;
+};
+
+type Party = { id?: unknown };
+type RawMessaging = {
+  sender?: Party;
+  recipient?: Party;
+  timestamp?: unknown;
+  message?: {
+    mid?: unknown;
+    text?: unknown;
+    is_echo?: unknown;
+    is_deleted?: unknown;
+    is_unsupported?: unknown;
+    reply_to?: { story?: unknown };
+    attachments?: Array<{ type?: unknown }>;
+  };
+};
+
+const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/**
+ * Flattens an Instagram webhook into message events for one account. Entries for other
+ * account ids are ignored. Reads, reactions and postbacks carry no `message`, so they are skipped.
+ * An echo is a message the account sent: its guest is the recipient, so that is the igsid.
+ */
+export function parseMessaging(payload: unknown, accountId: string): IgEvent[] {
+  const out: IgEvent[] = [];
+  if (!accountId || !payload || typeof payload !== "object") return out;
+  if ((payload as { object?: unknown }).object !== "instagram") return out;
+  const entries = (payload as { entry?: unknown }).entry;
+  if (!Array.isArray(entries)) return out;
+
+  for (const entry of entries as Array<{ id?: unknown; messaging?: unknown }>) {
+    if (entry?.id !== accountId || !Array.isArray(entry.messaging)) continue;
+    for (const ev of entry.messaging as RawMessaging[]) {
+      const m = ev?.message;
+      if (!m) continue;
+      const mid = str(m.mid);
+      const sender = str(ev.sender?.id);
+      const recipient = str(ev.recipient?.id);
+      const timestampMs = Number(ev.timestamp);
+      if (!mid || !sender || !recipient || !Number.isFinite(timestampMs)) continue;
+
+      const echo = m.is_echo === true;
+      const attachments = Array.isArray(m.attachments) ? m.attachments : [];
+      const text = str(m.text);
+      let msgType: IgMsgType;
+      let body: string | null = null;
+      if (m.is_deleted === true) msgType = "deleted";
+      else if (m.is_unsupported === true) msgType = "unsupported";
+      else if (m.reply_to?.story) {
+        msgType = "story_reply";
+        body = text;
+      } else if (attachments.length) {
+        msgType = "attachment";
+        body = str(attachments[0]?.type);
+      } else if (text) {
+        msgType = "text";
+        body = text;
+      } else msgType = "unsupported";
+
+      out.push({ mid, igsid: echo ? recipient : sender, direction: echo ? "echo" : "in", msgType, text: body, timestampMs });
+    }
+  }
+  return out;
+}
+
+/** UTF-8 byte length of a string. */
+const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
+
+/** Longest prefix of whole code points that fits in `max` bytes. */
+function prefixWithin(s: string, max: number): string {
+  let out = "";
+  for (const ch of s) {
+    if (bytes(out + ch) > max) break;
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * Splits text into pieces of at most `max` UTF-8 bytes, breaking at spaces. A single word longer
+ * than the limit is cut between code points, never inside one. Sentence-aware breaks are not done.
+ */
+export function splitByBytes(text: string, max = 1000): string[] {
+  const pieces: string[] = [];
+  let cur = "";
+  for (const word of text.match(/\S+\s*/g) ?? []) {
+    let rest = word;
+    while (bytes(rest) > max) {
+      const head = prefixWithin(rest, max);
+      if (cur.trim()) pieces.push(cur.trimEnd());
+      cur = "";
+      pieces.push(head.trimEnd());
+      rest = rest.slice(head.length);
+    }
+    if (bytes(cur + rest) > max) {
+      if (cur.trim()) pieces.push(cur.trimEnd());
+      cur = "";
+    }
+    cur += rest;
+  }
+  if (cur.trim()) pieces.push(cur.trimEnd());
+  return pieces.filter((p) => p.length > 0);
+}
+
+const SCHEME_LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]}]/gi;
+const BARE_LINK = /\b(?:[a-z0-9-]+\.)+(?:com|in|org|net|co|io|me|app|casa|link|info|biz|ly|gl|page|site|online|shop|store|xyz)\b(?:\/[^\s<>"']*)?/gi;
+
+/** Removes http(s) links, www. links and bare domain-looking links such as example.com/x. */
+export function stripUrls(text: string): string {
+  return text.replace(SCHEME_LINK, "").replace(BARE_LINK, "").replace(/ {2,}/g, " ").trim();
+}
