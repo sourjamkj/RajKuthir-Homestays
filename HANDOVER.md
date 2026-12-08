@@ -12,8 +12,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Nemotron router (#165, #167–169, #171): Nemotron only for enquiry small talk; Claude for anything risky or once a quote/payment link/booking exists. Switch `HERMES_NEMOTRON_ROUTING` unset = Claude only; the owner must say so before turning it on.
 - Collaborator codes (#159–161, #163): ₹0 bookings, coupon store + rules, admin screen, checkout applies codes. Free stay auto-confirms.
 - #172: Hermes collab replies must not reveal terms; creator deals never mined into knowledge.
-- Instagram DM ingest, **dark** (#170): stores only, nothing sent. Meta app "Raj Kuthir Messaging" is created with the two messaging permissions added; `INSTAGRAM_VERIFY_TOKEN` and `INSTAGRAM_ACCOUNT_ID` are set in Railway (`INSTAGRAM_APP_SECRET` still pending; owner sets secrets, never in chat).
-- Open PRs at time of writing: **#177** (`claude/data-deletion-page`) — `/data-deletion` page, IG/AI privacy wording (Option A), and `Cashfree` → `Razorpay` in `Policies.tsx`. Closed unmerged: #119, #123, #140, #154, #156.
+- Instagram DMs (#170 ingest, #177 data-deletion page and IG/AI privacy wording, #178 owner inbox API + new-DM alert, #180 console toggle + `/admin/instagram` page; all merged, deployed): DMs are stored; nothing is sent automatically. Console switch `instagram` is OFF by default (alert says only "New Instagram message", no text, no sender). Meta app "Raj Kuthir Messaging" is in dev mode with the two messaging permissions; in Railway (names only) `INSTAGRAM_APP_SECRET`, `INSTAGRAM_VERIFY_TOKEN`, `INSTAGRAM_ACCOUNT_ID` are set; `INSTAGRAM_ACCESS_TOKEN` is NOT yet (owner generates it; never in chat). Webhook verified and subscribed to `messages`; only tester-account DMs arrive until Live mode + App Review.
+- Open PR **#181** (draft): owner-sent Instagram replies (admin-only, 24 h window, 1000-byte limit, 1 send/s, audit entry, off unless `instagram` switch on and token set). No reply box in the console yet.
+- Closed unmerged: #119, #123, #140, #154, #156.
 
 ## Decisions taken and why
 - **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
@@ -29,18 +30,18 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 
 ## Awaiting his approval / action (only he can do)
 - Tick the newly approved WhatsApp deposit message kinds in the console when ready (all 7 Meta templates — `rk_checkin_deposit`, `rk_checkin_reminder_deposit`, `rk_checkin_welcome_deposit`, `rk_deposit_refunded`, `rk_booking_received`, `rk_verification_reminder_deposit`, `rk_checkout_deposit` — are approved at Meta).
-- **PR #177:** read updated `/data-deletion`, `/privacy-policy`, `/terms`, and `/cancellation-refund-policy` wording in `Policies.tsx` and say `"merge #177"` (Meta Live mode needs it deployed).
+- **Instagram token:** click Generate token on the Meta app's Instagram API setup page (automation could not) and set `INSTAGRAM_ACCESS_TOKEN` in Railway; then say "merge #181" when ready to allow owner replies.
 - **Instagram / Meta app:** finish Chrome `"Verification Required"` check on `developers.facebook.com` and say `"verified"`, then complete remaining Meta steps: connect portfolio & `@rajkuthirhomestays`, enter webhook, set `INSTAGRAM_APP_SECRET` in Railway, fill privacy/terms/data-deletion URLs (once #177 merges), upload 1024×1024 app icon (`app-icon-1024.png`), switch to Live mode, and submit App Review for `instagram_business_manage_messages` Advanced Access.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
 ## Next steps, in order (one PR at a time, drafts, he says "merge #N")
-0. Finish PR #177 (`"merge #177"` + deploy + healthz) and resume Meta app `"Raj Kuthir Messaging"` setup once owner says `"verified"`.
+0. Finish Meta app setup (token, Live mode, App Review for `instagram_business_manage_messages`); merge #181 on his words.
 1. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 2. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
 3. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-4. Instagram chain after #170: inbox API + alert, encrypted token + owner reply, Hermes bridge (switch `hermesInstagram`), IG handoff relay, collab offers on IG, digest.
+4. Instagram chain, remaining: reply box in the console, token refresh/expiry alerts (token lasts 60 days), Hermes bridge (switch `hermesInstagram`, Claude-only, plain site name never a link), IG handoff relay, collab offers + Ryan Approve card on IG, digest. Creator outreach itself is owned by the "Negotiate influencer collab stay" thread.
 5. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
 6. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
