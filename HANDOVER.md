@@ -19,6 +19,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - App Review draft justifications: project files `instagram/app-review-justifications.md`. Posting and ads are configuration only; no code, and each post/campaign needs his explicit approval.
 - Hermes SOUL.md (collab rule, 8 Dec, Sourja): never decline a creator or enquirer outright; if pitched as a café, clarify we are a private villa homestay with an attached café on campus; terms still never revealed.
 - Hermes Instagram bridge (#187 merged; Railway set: Hermes `API_SERVER_HOST`, api-server `HERMES_API_URL`; still to set by Sourja, secret and same value on both: Hermes `API_SERVER_KEY`, api-server `HERMES_API_KEY`, then switch `hermesInstagram` on after `instagram`): `lib/ig-bridge.ts` calls Hermes api_server (`HERMES_API_URL`, `HERMES_API_KEY`; Hermes `API_SERVER_KEY`, `API_SERVER_HOST=::`), Claude-only, guest tools only. Replies only when console switches `instagram` AND `hermesInstagram` are on, the chat state is `bot` (new chats; owner reply from console or the Instagram app hands it to a human), inside the 24 h window. Plain text, links stripped; the intro + plain site name go once per chat (again after 24 h silence). Max 10 bot sends/hour/chat. Failures alert the owner (no text). Not yet: handoff to Telegram, collab offers.
+- Instagram token (8 Dec): `INSTAGRAM_ACCESS_TOKEN` is set in Railway (Sourja). PR open: `lib/ig-token.ts` refreshes it weekly via Meta's refresh endpoint, seals the new token in `ig_token` (needs `MAIL_ENCRYPTION_KEY`), used only while the Railway token is the one it came from; failures/near-expiry alert the owner. An owner reply to the tester account from /admin/instagram is the live check (not run by Claude: needs the admin session).
 - Closed unmerged: #119, #123, #140, #154, #156.
 
 ## Decisions taken and why
@@ -41,7 +42,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Phones missing on some MakeMyTrip bookings.
 
 ## Next steps, in order (one PR at a time, drafts, he says "merge #N")
-0. Meta app: token, App Review submission (only on his say), Live mode; switch `instagram` on once the token is set.
+0. Meta app: token (set 8 Dec), App Review submission (only on his say), Live mode; switch `instagram` on once the token is set.
 1. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 2. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
 3. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.

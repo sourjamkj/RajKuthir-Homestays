@@ -10,12 +10,18 @@ const TIMEOUT_MS = 10_000;
 
 export type IgSendResult = { ok: true; mid: string } | { ok: false; error: string };
 
-export const igConnected = (): boolean =>
-  Boolean(process.env["INSTAGRAM_ACCESS_TOKEN"]?.trim() && process.env["INSTAGRAM_ACCOUNT_ID"]?.trim());
+// A refreshed token (ig-token.ts) replaces the one in the environment until the owner sets a new one.
+let refreshed: string | null = null;
+export const setRefreshedToken = (token: string | null): void => {
+  refreshed = token;
+};
+export const activeToken = (): string | undefined => refreshed ?? process.env["INSTAGRAM_ACCESS_TOKEN"]?.trim();
+
+export const igConnected = (): boolean => Boolean(activeToken() && process.env["INSTAGRAM_ACCOUNT_ID"]?.trim());
 
 /** One text DM. No retries: a failed send is re-triggered by the owner, as with WhatsApp. */
 export async function sendIgText(igsid: string, text: string, fetchFn: typeof fetch = fetch): Promise<IgSendResult> {
-  const token = process.env["INSTAGRAM_ACCESS_TOKEN"]?.trim();
+  const token = activeToken();
   const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
   if (!token || !accountId) return { ok: false, error: "Instagram is not connected" };
   try {
