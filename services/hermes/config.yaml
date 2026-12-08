@@ -14,6 +14,8 @@ fallback_providers:
 # Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
   whatsapp_cloud: [clarify, raj-kuthir-guest]
+  # Instagram bridge (api_server, enabled only when API_SERVER_KEY is set): guest tools only, same lock as WhatsApp.
+  api_server: [raj-kuthir-guest]
 
 platforms:
   whatsapp_cloud:

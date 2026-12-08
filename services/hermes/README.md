@@ -81,9 +81,11 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 | `HERMES_MCP_TOKEN` | same long random value as on the api-server (24+ chars) | **yes** |
 | `RAJ_KUTHIR_GUEST_MCP_URL` | `http://<api-server>.railway.internal:<PORT>/mcp/guest` | no |
 | `RAJ_KUTHIR_INBOX_SYNC_URL` | `http://<api-server>.railway.internal:<PORT>/internal/whatsapp/hermes-outbound` | no |
+| `API_SERVER_KEY` | shared secret for the Instagram bridge; setting it enables Hermes's api_server (off otherwise). Toolset pinned to `raj-kuthir-guest` in config.yaml | yes |
+| `API_SERVER_HOST` | `::` (Railway private network is IPv6; default is loopback only) | no |
 | `HERMES_INBOX_SYNC_TOKEN` | dedicated random secret; same value on Hermes and api-server | **yes** |
 
-On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_INBOX_SYNC_TOKEN` (same dedicated value as Hermes), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`.
+On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_INBOX_SYNC_TOKEN` (same dedicated value as Hermes), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`. Instagram bridge: `HERMES_API_URL=http://hermes.railway.internal:8642` and `HERMES_API_KEY` (same value as Hermes `API_SERVER_KEY`); replies need console switches `instagram` and `hermesInstagram` both on.
 
 Leave `WHATSAPP_CLOUD_WEBHOOK_HOST` unset (listens on all interfaces). If the forward fails with connection refused, set it to `::` (Railway's private network is IPv6).
 

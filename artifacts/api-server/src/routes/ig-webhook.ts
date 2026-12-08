@@ -1,5 +1,5 @@
 /**
- * Instagram DM webhook. Dark ingest: stores inbound and echo messages, sends nothing.
+ * Instagram DM webhook. Stores inbound and echo messages; Hermes may answer only if both console switches are on.
  *
  *   GET  /webhooks/instagram   verification handshake
  *   POST /webhooks/instagram   signed message deliveries
@@ -13,6 +13,7 @@ import { parseMessaging, shouldAlertNewDm, verifySignature, type IgEvent } from 
 import { storeInboundIg } from "../lib/ig-repo";
 import { notifyOwner } from "../lib/owner-alerts";
 import { instagramOn } from "../lib/owner-settings-state";
+import { maybeAutoReply } from "../lib/ig-bridge";
 
 const router: IRouter = Router();
 
@@ -65,6 +66,8 @@ router.post("/webhooks/instagram", async (req, res) => {
       logger.error({ err: error }, "Instagram owner alert failed"),
     );
   }
+  // Hermes answers after Meta has its 200; maybeAutoReply is switch-gated and never throws.
+  for (const igsid of new Set(fresh.filter((ev) => ev.direction === "in").map((ev) => ev.igsid))) void maybeAutoReply(igsid);
   res.sendStatus(200);
 });
 
