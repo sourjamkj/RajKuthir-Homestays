@@ -225,7 +225,42 @@ def lookup_converted(phone) -> bool:
     return body["converted"]
 
 
-def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ, console=None):
+def shown_model(model) -> str:
+    """What the admin's new-session notice says. Honest about the router: small talk may be Nemotron."""
+    return "NVIDIA Nemotron for plain small talk, %s for everything else" % model if enabled() else str(model)
+
+
+def shown_provider(provider) -> str:
+    return "nvidia + %s" % provider if enabled() else str(provider)
+
+
+_HISTORY_MEDIA = re.compile(r"image|photo|picture|document|attach|audio|voice|video|file|screenshot|sticker", re.I)
+
+
+def history_problem(history):
+    """None when an unseen chat's earlier turns are all plain text; else a short reason code (never text).
+    Every user turn starts with the WhatsApp message-id line, which holds digits: strip it first."""
+    for m in history or []:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            return "role"
+        if m.get("tool_calls"):
+            return "tool"
+        c = m.get("content")
+        if not isinstance(c, str):
+            return "content"
+        c = strip_wamid(c)
+        if re.search(r"[0-9०-९০-৯]|₹", c):
+            return "digits"
+        if m["role"] == "user":
+            if _HISTORY_MEDIA.search(c):
+                return "media"
+            why = classify(c)
+            if why:
+                return why
+    return None
+
+
+def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ, console=None, history=None):
     """Returns (route, reason); route is "nemotron" or "claude"."""
     if not enabled(env, console):
         return ("claude", "off")
@@ -235,7 +270,8 @@ def decide(session_key, session_id, phone, text, history_len, lookup, env=os.env
     if session_id not in _tainted:
         if len(_tainted) > 20000:
             _tainted.clear()
-        _tainted[session_id] = "" if history_len == 0 else "unknown_history"
+        problem = None if history_len == 0 else (history_problem(history) if history is not None else "no_history")
+        _tainted[session_id] = "" if problem is None else "unknown_history:" + problem
     if _tainted[session_id]:
         return _taint(session_id, _tainted[session_id])
     reason = classify(text)
@@ -266,7 +302,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
     if not enabled(env, console):
         return None
-    route, reason = decide(session_key, session_id, phone, message, len(history or []), lookup or lookup_converted, env, console)
+    route, reason = decide(session_key, session_id, phone, message, len(history or []), lookup or lookup_converted, env, console, history or [])
     if route != "nemotron":
         _log(phone, route, reason)
         return None

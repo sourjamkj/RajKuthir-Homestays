@@ -54,6 +54,17 @@ assert src.count(reset) == 1, "hermes-agent changed: re-check the session-reset 
 path.write_text(src.replace(reset, "should_notify = False and ("))
 print("patched reset notice", path)
 
+# The "New session started" notice (admin /reset) shows the model that really answers (rk_router.shown_model).
+src = path.read_text()
+modelline = '            f"◆ Model: `{model}`",\n            f"◆ Provider: {provider or \'openrouter\'}",\n'
+assert src.count(modelline) == 1, "hermes-agent changed: re-check the new-session model/provider lines"
+shown = (
+    '            f"◆ Model: {__import__(\'gateway.rk_router\', fromlist=[\'x\']).shown_model(model)}",\n'
+    '            f"◆ Provider: {__import__(\'gateway.rk_router\', fromlist=[\'x\']).shown_provider(provider or \'anthropic\')}",\n'
+)
+path.write_text(src.replace(modelline, shown))
+print("patched new-session notice", path)
+
 # Last line of defence, at the one place every WhatsApp text leaves Hermes: any
 # error or system notice (provider failure, ⚠️/⛔/♻️/⏳ notices, tracebacks, config
 # hints) is replaced by the polite hand-off above, at most once per chat per 2
@@ -78,6 +89,11 @@ _RK_ERROR_TEXT = re.compile(
     re.IGNORECASE,
 )
 _rk_last_handoff: dict = {{}}
+
+# The guest must never be told which AI model or company is behind the assistant (SOUL.md rule),
+# whichever model wrote the reply. A reply that names one is replaced by this fixed line.
+_RK_MODEL_NAME = re.compile(r"\\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\\d|gemini|llama)\\b", re.IGNORECASE)
+_RK_NO_MODEL = "I'm the AI assistant for Raj Kuthir Homestays – Sobuj Potro. I can't share details about the technology behind me. Can I help with dates, prices or the villa?"
 
 
 # The SOUL.md hand-off line ("I'll pass this to our host, Sourja, who will reply shortly").
@@ -108,10 +124,13 @@ def _rk_tell_owner(chat_id, reason):
 
 def _rk_guest_safe(chat_id, content):
     """Return the text to send: unchanged, the polite hand-off, or "" (already sent)."""
-    import json, time
+    import json, os, time
     text = str(content).strip()
     if text.upper() == "ESCALATE":
         return ""
+    if _RK_MODEL_NAME.search(text) and str(chat_id) != (os.environ.get("WHATSAPP_CLOUD_HOME_CHANNEL") or ""):
+        logger.warning("RK_MODEL_NAME_BLOCKED")
+        return _RK_NO_MODEL
     if text != _RK_HANDOFF and not text.startswith(_RK_NOTICE_START) and not _RK_ERROR_TEXT.search(text):
         if _RK_HOST_HANDOFF.search(text):
             _rk_tell_owner(chat_id, "handoff")
