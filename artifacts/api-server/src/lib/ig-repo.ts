@@ -99,3 +99,24 @@ export async function listIgMessages(igsid: string, limit: number) {
   );
   return rows as { direction: string; msgType: string; bodyText: string | null; createdAt: Date }[];
 }
+
+/** The guest's last inbound message time, or null if we have never heard from them (window closed). */
+export async function getIgLastInboundAt(igsid: string): Promise<Date | null> {
+  await ensureIgTables();
+  const { rows } = await pool.query<{ last: Date | null }>(
+    `SELECT last_inbound_at AS last FROM ig_conversations WHERE igsid = $1`,
+    [igsid],
+  );
+  return rows[0]?.last ?? null;
+}
+
+/** Stores the owner's sent reply once per mid (the echo of it later is then a no-op) and hands the chat to a human. */
+export async function recordOutboundIg(igsid: string, mid: string, text: string): Promise<void> {
+  await ensureIgTables();
+  await pool.query(
+    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'out', 'text', $3)
+     ON CONFLICT (mid) DO NOTHING`,
+    [mid, igsid, text],
+  );
+  await pool.query(`UPDATE ig_conversations SET state = 'human', updated_at = now() WHERE igsid = $1`, [igsid]);
+}

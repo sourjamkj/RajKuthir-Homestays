@@ -13,6 +13,36 @@ export function withinReplyWindow(lastInboundAt: Date | null, now: Date = new Da
   return lastInboundAt !== null && now.getTime() - lastInboundAt.getTime() < DAY_MS;
 }
 
+export const IG_REPLY_MAX_BYTES = 1000;
+
+/**
+ * First reason an owner reply must not go out (the HTTP status and message to show), or null if it may send.
+ * `text` is already trimmed. Checked in this order, so the owner sees the most basic problem first.
+ */
+export function replyProblem(c: {
+  igsid: string;
+  text: string;
+  switchOn: boolean;
+  connected: boolean;
+  lastInboundAt: Date | null;
+  msSinceLastSend: number;
+  now?: Date;
+}): { status: number; error: string } | null {
+  if (!c.switchOn) return { status: 409, error: "Instagram is switched off" };
+  if (!c.connected) return { status: 503, error: "Instagram is not connected" };
+  if (!/^\d{1,32}$/.test(c.igsid)) return { status: 400, error: "Invalid Instagram account id." };
+  if (!c.text) return { status: 400, error: "Enter a message before sending." };
+  if (bytes(c.text) > IG_REPLY_MAX_BYTES) {
+    return { status: 413, error: `Message is over ${IG_REPLY_MAX_BYTES} bytes. Shorten it; it is not cut for you.` };
+  }
+  if (!withinReplyWindow(c.lastInboundAt, c.now)) {
+    return { status: 409, error: "The 24-hour reply window is closed. The guest must message again first." };
+  }
+  // shortcut: single instance; a second instance would not see this timestamp.
+  if (c.msSinceLastSend < 1000) return { status: 429, error: "Wait a second before sending again." };
+  return null;
+}
+
 /** Owner alert only for a guest message that was just stored (not an echo, not a retry), and only with the switch on. */
 export const shouldAlertNewDm = (freshEvents: IgEvent[], switchOn: boolean): boolean =>
   switchOn && freshEvents.some((ev) => ev.direction === "in");
