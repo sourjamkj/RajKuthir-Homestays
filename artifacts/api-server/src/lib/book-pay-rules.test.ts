@@ -393,3 +393,31 @@ test("the confirmed message for a complimentary stay shows no advance or balance
   assert.doesNotMatch(free, /Advance received/);
   assert.match(confirmedMessage({ ...base, advancePaise: 100000, balancePaise: 100000 }).text, /Advance received/);
 });
+
+/* ------------------------------ coupon codes ------------------------------ */
+
+test("the last use of a code goes to one of two racing guests; a changed price never resumes the old hold", async () => {
+  const { store } = memoryStore();
+  let used = 0;
+  const withCode: StartStore<null> = {
+    ...store,
+    couponUsesLeft: async () => 1 - used,
+    recordRedemption: async () => { used += 1; },
+  };
+  const use = { id: "c1", listTotalPaise: 640_000 };
+  const a = party("2026-11-05", "2026-11-07", { phone: "9000000001" });
+  const b = party("2026-11-10", "2026-11-12", { phone: "9000000002" });
+  const [first, second] = await Promise.all([
+    startHold(withCode, a, priceOf(a), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18", use),
+    startHold(withCode, b, priceOf(b), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18", use),
+  ]);
+  assert.equal(first.ok, true);
+  assert.ok(!second.ok && second.status === 422 && /already been used/.test(second.error));
+  assert.equal(used, 1);
+
+  const { planStart } = await import("./booking-dedupe-rules.ts");
+  const own = [{ paymentRequestId: "p", enquiryId: "e", reference: "R", status: "awaiting_payment" as const, checkIn: "2026-11-05", checkOut: "2026-11-07", adults: 2, children: 0, pets: 0, holdExpiresAt: NOW, totalPaise: 640_000, advancePaise: 320_000 }];
+  const stay = { checkIn: "2026-11-05", checkOut: "2026-11-07", adults: 2, children: 0, pets: 0 };
+  assert.equal(planStart(own, { ...stay, totalPaise: 640_000 }).kind, "resume");
+  assert.equal(planStart(own, { ...stay, totalPaise: 512_000 }).kind, "new");
+});

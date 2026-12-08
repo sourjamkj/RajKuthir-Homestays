@@ -55,6 +55,7 @@ import {
 import { bookingSummaryMessages, confirmedMessage, expiredMessage, ownerUtrAlert } from "../lib/book-pay-messages";
 import { ownerEmail, sendEmail } from "../lib/book-pay-notify";
 import { confirmPaymentRequest, waLink } from "../lib/book-pay-confirm";
+import { quoteWithCoupon } from "../lib/coupon-checkout";
 import { buildBookingSummary, buildConfirmation, sendConfirmation } from "../lib/invoices";
 import { CashfreeError, cashfreeConfig } from "../lib/cashfree-client";
 import { checkoutMethod, looksLikeOrderId, orderIdFromWebhook, verifyWebhook } from "../lib/cashfree-rules";
@@ -418,7 +419,20 @@ router.post("/book/quote", async (req, res) => {
   try {
     // The WhatsApp agent's offer is not for the public site.
     const { agentOffer: _offer, ...quote } = (await priceCheck(party)) as Awaited<ReturnType<typeof priceCheck>> & { agentOffer?: unknown };
-    res.json(quote);
+    if (!req.body?.coupon || !quote.available) {
+      res.json(quote);
+      return;
+    }
+    // A code: the same stay priced again on the server with the code applied. A refused code leaves the list price.
+    const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
+    const listed = priceParty(plan, party, settings);
+    const coupon = listed.ok ? await quoteWithCoupon({ raw: req.body.coupon, quote: listed, peaks: plan.peaks, today: todayInIndia(), channel: "web" }) : null;
+    if (!coupon?.ok) {
+      res.json({ ...quote, couponError: coupon ? coupon.error : "That code can't be applied to this stay." });
+      return;
+    }
+    const { totalPaise, advancePaise, balancePaise } = coupon.quote;
+    res.json({ ...quote, totalPaise, advancePaise, balancePaise, coupon: { label: coupon.coupon.label, discountPaise: coupon.discountPaise } });
   } catch (error) {
     logger.error({ err: error }, "Book & Pay quote failed");
     res.status(500).json({ error: "Could not price those dates just now. Please try again." });
@@ -471,14 +485,19 @@ router.post("/book/start", async (req, res) => {
   try {
     const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
     const now = new Date();
-    const result = await startHold(
-      pgStartStore,
-      input,
-      priceParty(plan, read.party, settings),
-      settings,
-      now,
-      todayInIndia(now),
-    );
+    let quote = priceParty(plan, read.party, settings);
+    let use: { id: string; listTotalPaise: number } | undefined;
+    if (req.body?.coupon && quote.ok) {
+      const coupon = await quoteWithCoupon({ raw: req.body.coupon, quote, peaks: plan.peaks, today: todayInIndia(now), channel: "web" });
+      if (!coupon.ok) {
+        res.status(422).json({ error: coupon.error });
+        return;
+      }
+      quote = coupon.quote;
+      use = coupon.use;
+      input.requests = [input.requests, `Collaborator code ${coupon.coupon.code} (${coupon.coupon.label})`].filter(Boolean).join(" · ");
+    }
+    const result = await startHold(pgStartStore, input, quote, settings, now, todayInIndia(now), use);
 
     if (!result.ok) {
       res.status(result.status).json(
@@ -491,6 +510,21 @@ router.post("/book/start", async (req, res) => {
       { paymentRequestId: result.paymentRequestId, enquiryId: result.enquiryId },
       result.resumed ? "Book & Pay hold resumed by the same guest" : "Book & Pay hold started",
     );
+
+    // A free stay has nothing to pay: it becomes a normal confirmed booking now, with the same
+    // confirmation, ID request and deposit messages as any guest.
+    if (use && result.totalPaise === 0) {
+      const found = await findById(result.paymentRequestId);
+      const done = found ? await confirmPaymentRequest(found, { eventDetail: "complimentary stay (collaborator code)" }).catch(() => null) : null;
+      if (!done?.ok) {
+        // Leave no ₹0 hold behind: it would otherwise reach online checkout or an "advance never arrived" message.
+        await cancelByGuest(result.paymentRequestId, result.enquiryId).catch(() => undefined);
+        res.status(done ? done.status : 500).json({ error: done && "error" in done.body ? String(done.body.error) : "Could not confirm the stay just now. Please try again." });
+        return;
+      }
+      res.status(201).json({ payUrl: `/pay#${result.token}`, token: result.token, reference: result.reference, confirmed: true });
+      return;
+    }
 
     // The booking summary PDF (payment pending, QR for the advance) to the
     // guest's email, and a heads-up to the owner. In the background: neither

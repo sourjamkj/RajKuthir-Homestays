@@ -82,6 +82,12 @@ export async function findCoupon(executor: Executor, code: string): Promise<Coup
   return row ? toCoupon(row) : null;
 }
 
+export async function findCouponById(executor: Executor, id: string): Promise<Coupon | null> {
+  const result = await executor.execute(sql`SELECT ${COLUMNS} FROM coupons WHERE id = ${id}`);
+  const row = (result.rows as Row[])[0];
+  return row ? toCoupon(row) : null;
+}
+
 /**
  * Uses still open. Call inside the startHold advisory lock (the one every /book/start takes),
  * so two guests cannot both take the last use. A hold that expired or was released frees its use.
