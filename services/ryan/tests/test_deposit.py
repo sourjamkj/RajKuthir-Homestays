@@ -18,6 +18,7 @@ class Deposit(unittest.TestCase):
             return DUE if path.endswith("/due") else {"amountPaise": 250000}
         d.call = fake
         sys.argv = ["deposit.py", "--list"]
+        d.quiet = lambda: False
 
     def ids(self):
         out = d.list_due()
@@ -64,6 +65,15 @@ class Deposit(unittest.TestCase):
         self.assertIn("Reminder", out); self.assertIn("rk:ask:" + a, out); self.assertNotIn(b, out)
         item = json.load(open(p)); item["at"] -= 4 * 3600; item["sent"] = d.REMIND_MAX; json.dump(item, open(p, "w"))
         self.assertEqual(d.list_due(), "")
+
+    def test_no_reminder_in_quiet_hours(self):
+        self.ids()
+        sys.argv = ["deposit.py", "--remind"]
+        d.quiet = lambda: True
+        try:
+            self.assertEqual(d.list_due(), "")
+        finally:
+            d.quiet = lambda: False
 
     def test_bad_ids(self):
         self.assertIn("Already handled", d.tap("go", "../x"))

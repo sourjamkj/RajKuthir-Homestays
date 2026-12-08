@@ -14,6 +14,7 @@ The button line ("@@rk-buttons" + JSON) is turned into Telegram buttons by patch
 """
 import json
 import os
+import datetime
 import hashlib
 import sys
 import time
@@ -81,6 +82,12 @@ def nid_of(booking_id):
     return hashlib.sha256(str(booking_id).encode()).hexdigest()[:8]  # same id on every reminder
 
 
+def quiet():
+    """Reminders pause 11 pm to 7 am India time."""
+    h = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).hour
+    return h >= 23 or h < 7
+
+
 def due_now():
     got = call("/api/ops/deposits/due")
     return None if "error" in got else got.get("due", [])
@@ -92,6 +99,8 @@ def list_due():
         return "Could not read deposits."
     os.makedirs(STATE, exist_ok=True)
     remind = "--remind" in sys.argv
+    if remind and quiet():
+        return ""
     keep = {nid_of(d["bookingId"]) for d in due}
     for f in os.listdir(STATE):  # refunded or no longer due: forget
         if f[:-5] not in keep:
