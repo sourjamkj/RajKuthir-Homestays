@@ -13,6 +13,7 @@ every 5 min  watchdog.py (no AI)  ──GET /api/ops/digest (Bearer RYAN_TOKEN)�
                 → gh pr create → Telegram message to the owner with the PR link
 owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approve; deploys)
              /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
+             reply to a "Guest wants to talk to you" alert (Ref #CODE) → your text goes to the guest on WhatsApp, no AI (patch_handoff.py, handoff_reply.py); reply "resume" hands the guest back to Hermes
              /refunds → deposits due back, one Refund button each, then Confirm (no AI); /refundok = typed fallback; 12:13 IST daily list
 ```
 
