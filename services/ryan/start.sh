@@ -39,4 +39,11 @@ done
 hermes cron create "13 12 * * *" "Deposits to refund" \
   --name rk-refunds --script deposit.py --no-agent --deliver telegram --workdir /data/repo
 
+# Every 3 h: deposits still waiting get their buttons again (max 8 times each). Silent when none. No AI.
+for id in $(hermes cron list 2>/dev/null | awk '/^  [0-9a-f]+ \[/ {id=$1} /Name: +rk-refund-reminder$/ {print id}'); do
+  hermes cron remove "$id" >/dev/null
+done
+hermes cron create "every 3h" "Deposit reminder" \
+  --name rk-refund-reminder --script deposit_remind.py --no-agent --deliver telegram --workdir /data/repo
+
 exec hermes gateway run
