@@ -204,6 +204,22 @@ export function manualWhatsappLink(toPhone: string, text: string): string {
   return `https://wa.me/${toPhone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 }
 
+/* ------------------------------------------------ Instagram inbox (read-only) */
+
+export type IgConversation = {
+  igsid: string;
+  username: string | null;
+  displayName: string | null;
+  lastMessageAt: string | null;
+  replyWindowOpen: boolean;
+};
+/** direction "in" = the guest, "echo" = sent from the business account. */
+export type IgMessage = { direction: 'in' | 'echo'; msgType: string; bodyText: string | null; createdAt: string };
+
+export const getIgConversations = () => adminFetch<{ conversations: IgConversation[] }>('/api/admin/instagram/conversations');
+export const getIgMessages = (igsid: string) =>
+  adminFetch<{ igsid: string; messages: IgMessage[] }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/messages`);
+
 /* -------------------------------------------------- caretaker console */
 
 export type CaretakerMessageKind = 'salary_credited' | 'bonus_credited' | 'day_off' | 'notice';
