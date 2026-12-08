@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminFetch } from '@/lib/admin-api';
 
-type Entry = { id: string; topic: string; fact: string; status: 'pending' | 'approved' | 'rejected'; source: string; createdAt: string; approvedAt?: string };
+type Entry = { id: string; topic: string; fact: string; status: 'pending' | 'approved' | 'rejected'; source: string; createdAt: string; approvedAt?: string; kind?: 'manual' | 'mined'; evidenceCount?: number };
 type Response = { entries: Entry[] };
 
 export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
@@ -22,9 +22,15 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
     onSuccess: (_data, vars) => { setNotice(vars.decision === 'approve' ? 'Approved. Hermes can retrieve this fact in future replies.' : 'Candidate rejected.'); refresh(); },
     onError: e => setNotice(e instanceof Error ? e.message : 'Could not review candidate.'),
   });
+  const mine = useMutation({
+    mutationFn: () => adminFetch<{ proposed: number; updated: number }>('/api/admin/whatsapp/knowledge/mine', { method: 'POST', body: '{}' }),
+    onSuccess: r => { setNotice(r.proposed + r.updated ? `Found ${r.proposed} new and ${r.updated} updated suggestions below. Nothing is active until you approve it.` : 'No new suggestions yet. A topic needs at least 2 of your replies.'); refresh(); },
+    onError: e => setNotice(e instanceof Error ? e.message : 'Could not scan replies.'),
+  });
   const entries = query.data?.entries ?? [];
   return <section className="space-y-4">
     <div><h3 className="font-serif text-xl text-primary">Agent knowledge</h3><p className="mt-1 text-sm text-muted-foreground">Only owner-approved facts are returned to Hermes. New corrections remain pending until reviewed.</p></div>
+    <button disabled={mine.isPending} onClick={() => mine.mutate()} className="w-fit rounded-full border border-border px-4 py-2 text-xs font-bold disabled:opacity-50">{mine.isPending ? 'Scanning…' : 'Suggest from my past replies'}</button>
     {notice && <p role="status" className="rounded-xl bg-secondary p-3 text-sm">{notice}</p>}
     <form className="grid gap-2 rounded-xl border border-border p-3" onSubmit={e => { e.preventDefault(); if (topic.trim() && fact.trim()) create.mutate(); }}>
       <label className="text-xs font-semibold">Topic</label>
@@ -36,7 +42,7 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
     {query.isLoading && <p className="text-sm text-muted-foreground">Loading knowledge…</p>}
     {query.isError && <p className="text-sm text-destructive">Could not load knowledge candidates.</p>}
     <div className="space-y-3">{entries.map(entry => <article key={entry.id} className="rounded-xl border border-border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm text-primary">{entry.topic}</h4><span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-bold uppercase">{entry.status}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm text-primary">{entry.topic}</h4><span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-bold uppercase">{entry.kind === 'mined' ? `learned · ${entry.evidenceCount ?? 0} replies · ` : ''}{entry.status}</span></div>
       <p className="mt-2 whitespace-pre-wrap text-sm">{entry.fact}</p>
       <p className="mt-2 text-[11px] text-muted-foreground">Source: {entry.source}</p>
       {entry.status === 'pending' && <div className="mt-3 flex gap-2">
