@@ -20,6 +20,7 @@ import { ensureOwnerAppTables } from "./lib/owner-devices";
 import { ensureCaretakerMessagesTable } from "./lib/caretaker-messages";
 import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
 import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
+import { ensureCouponTables } from "./lib/coupons-repo";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
@@ -89,7 +90,7 @@ app.listen(port, (err) => {
   // Creates the Book & Pay tables if they are missing (additive, idempotent),
   // so online booking switches itself on with no hand-run SQL.
   // Cashfree tables reference payment_requests, so they come second.
-  void ensureBookPayTables().then(ensureCashfreeTables);
+  void ensureBookPayTables().then(ensureCashfreeTables).then(ensureCouponTables);
   startBookPayCron();
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
