@@ -161,6 +161,12 @@ test("manual UPI: hidden by default, shown when switched on, and always shown wh
   assert.equal(applySettingsPatch({}, { manualUpi: "yes" }, {}).ok, false);
   assert.equal(parseStoredSettings(JSON.stringify({ manualUpi: true })).manualUpi, true);
   assert.equal(settingsView({ manualUpi: true }, {}).payments.manualUpi.value, true);
+  const hv = settingsView({}, {}).hermes;
+  assert.ok(hv.hold.value && hv.offers.value, "Hermes powers stay on by default");
+  const off = applySettingsPatch({}, { hermesHold: false }, {});
+  assert.ok(off.ok && off.next.hermesHold === false && off.sensitive, "switching off needs the password");
+  assert.equal(settingsView({ hermesHold: false }, {}).hermes.hold.value, false);
+  assert.equal(applySettingsPatch({}, { hermesOffers: "no" }, {}).ok, false);
 });
 
 test("a failed online checkout counts as 'online down' for 30 minutes", () => {

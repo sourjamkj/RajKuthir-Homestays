@@ -4,6 +4,7 @@ import {
   resolveAlertEmail,
   resolveAutoreply,
   resolveManualUpi,
+  resolveHermesPower,
   resolveCaretakerName,
   resolveCaretakerWhatsapp,
   resolveOwnerSignature,
@@ -45,6 +46,7 @@ export const caretakerName = (): string | null => resolveCaretakerName(current).
 export const ownerSignature = (): string => resolveOwnerSignature(current).value;
 export const autoreplyEnabled = (): boolean => resolveAutoreply(current, process.env).value;
 export const manualUpiEnabled = (): boolean => resolveManualUpi(current).value;
+export const hermesMay = (power: "hold" | "offers"): boolean => resolveHermesPower(current, power === "hold" ? "hermesHold" : "hermesOffers").value;
 export const whatsappMode = (): WhatsappMode => resolveWhatsappMode(current, process.env).value;
 export const autoSendKinds = (): readonly string[] => resolveAutoSend(current, process.env).value;
 export const pushEnabledFor = (event: OwnerEvent): boolean => eventEnabled(current.pushEvents, event, "push");

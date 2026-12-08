@@ -133,6 +133,8 @@ export type SettingsView = {
   };
   /** Manual UPI (QR + transaction ID) on the pay page; when off it still shows while online payment is down. */
   payments: { manualUpi: Resolved<boolean> };
+  /** What Hermes may do alone on WhatsApp; both default on. */
+  hermes: { hold: Resolved<boolean>; offers: Resolved<boolean> };
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -154,6 +156,8 @@ export type SettingsPatch = Partial<{
   quietHours: { start: string; end: string } | null;
   whatsappAutoreply: boolean | null;
   manualUpi: boolean | null;
+  hermesHold: boolean | null;
+  hermesOffers: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;

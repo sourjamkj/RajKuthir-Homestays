@@ -10,6 +10,7 @@ import {
   parseWaFlowAnswers,
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
+import { hermesMay } from "./owner-settings-state.ts";
 import { bookUrlFor } from "./mcp-guest-rules.ts";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
 
@@ -63,7 +64,8 @@ export function buildGuestMcpServer(): McpServer {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ offerStep = 0, ...args }) => {
+    async ({ offerStep: asked = 0, ...args }) => {
+      const offerStep = hermesMay("offers") ? asked : 0; // owner switch: off means list price only
       const read = readParty(args);
       if (!read.ok) return { content: [{ type: "text" as const, text: read.error }], isError: true };
       const quote = await priceCheck(read.party, offerStep);
@@ -128,6 +130,12 @@ export function buildGuestMcpServer(): McpServer {
         return { content: [{ type: "text" as const, text: "The stay details do not match the accepted quote. Re-check availability and ask the guest to accept the current quote." }], isError: true };
       }
 
+      if (!hermesMay("hold")) {
+        return { content: [{ type: "text" as const, text: "Holding dates is switched off. Hand off to the host." }], isError: true };
+      }
+      if (acceptedQuote.offerStep && !hermesMay("offers")) {
+        return { content: [{ type: "text" as const, text: "Discount offers are switched off. Quote the list price again." }], isError: true };
+      }
       const { rows } = await pool.query<{ phone: string }>(
         `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
         [messageId],
