@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
-import { isStale, reviewByFrom } from "./wa-knowledge-rules";
+import { isStale, pickNudges, reviewByFrom } from "./wa-knowledge-rules";
 import { ensureWaInboundTables } from "./wa-webhook";
 import { buildProposals, mergeMinedCandidates, pairOwnerAnswers, type MineRow } from "./wa-knowledge-mine-rules";
 
@@ -19,6 +19,8 @@ export type KnowledgeEntry = {
   /** Missing means manual. Mined entries are only ever proposed as pending. */
   /** Hermes stops seeing an approved fact after this date until the owner reconfirms it. */
   reviewBy?: string;
+  /** Last time the owner was prompted about this entry on Telegram. */
+  nudgedAt?: string;
   kind?: "manual" | "mined";
   evidenceCount?: number;
   minedKey?: string;
@@ -113,11 +115,15 @@ export async function addKnowledgeCandidate(input: { topic: string; fact: string
   });
 }
 
-export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject" | "reconfirm", reviewer: string): Promise<KnowledgeEntry | null> {
+export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject" | "reconfirm" | "retire", reviewer: string): Promise<KnowledgeEntry | null> {
   return mutateStore((store) => {
     const entry = store.entries.find(e => e.id === id);
     if (!entry) return null;
     const now = new Date().toISOString();
+    if (decision === "retire") {
+      if (entry.status === "approved") { entry.status = "rejected"; entry.updatedAt = now; delete entry.approvedAt; delete entry.approvedBy; delete entry.reviewBy; }
+      return entry;
+    }
     if (decision === "reconfirm") {
       if (entry.status === "approved") { entry.reviewBy = reviewByFrom(now); entry.updatedAt = now; }
       return entry;
@@ -162,4 +168,13 @@ export async function mineKnowledgeCandidates() {
   const proposals = buildProposals(pairs);
   const result = await mutateStore((store) => mergeMinedCandidates(store.entries, proposals, new Date().toISOString(), randomUUID));
   return { scanned: rows.length, pairs: pairs.length, ...result };
+}
+
+export async function knowledgeToNudge(): Promise<KnowledgeEntry[]> {
+  return pickNudges((await readStore()).entries, new Date());
+}
+
+export async function markNudged(id: string): Promise<void> {
+  // shortcut: two API instances could both prompt once in the same minute, at most a duplicate message
+  await mutateStore((store) => { const e = store.entries.find((x) => x.id === id); if (e) e.nudgedAt = new Date().toISOString(); });
 }

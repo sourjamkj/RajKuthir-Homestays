@@ -21,7 +21,7 @@ export function ownerTelegramTarget(): { token: string; chatId: string } | null 
   return { token, chatId: chatId! };
 }
 
-export async function sendOwnerTelegramMessage(text: string): Promise<TelegramOwnerSend> {
+export async function sendOwnerTelegramMessage(text: string, buttons?: Array<Array<[label: string, data: string]>>): Promise<TelegramOwnerSend> {
   const config = ownerTelegramTarget();
   if (!config) return { configured: false, ok: false, reason: "not_configured" };
   const message = text.trim().slice(0, 4000);
@@ -35,6 +35,7 @@ export async function sendOwnerTelegramMessage(text: string): Promise<TelegramOw
         chat_id: config.chatId,
         text: message,
         disable_web_page_preview: true,
+        ...(buttons ? { reply_markup: { inline_keyboard: buttons.map((row) => row.map(([text, callback_data]) => ({ text, callback_data }))) } } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
     });

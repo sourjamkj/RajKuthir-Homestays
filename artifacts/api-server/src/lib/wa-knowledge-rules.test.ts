@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isValidKnowledgeCandidateId, isStale, reviewByFrom, REVIEW_DAYS } from "./wa-knowledge-rules.ts";
+import { isValidKnowledgeCandidateId, isStale, reviewByFrom, REVIEW_DAYS, pickNudges } from "./wa-knowledge-rules.ts";
 
 test("accepts stable seeded knowledge candidate IDs", () => {
   for (const id of [
@@ -28,4 +28,17 @@ test("approved facts go stale after the review date, legacy ones never do", () =
   assert.equal(isStale({ reviewBy: by }, new Date("2027-01-01")), false);
   assert.equal(isStale({ reviewBy: by }, new Date("2027-06-01")), true);
   assert.equal(isStale({}, new Date("2030-01-01")), false);
+});
+
+test("nudges new mined suggestions once and facts nearing review at most weekly", () => {
+  const now = new Date("2026-12-10T00:00:00Z");
+  const soon = "2026-12-20T00:00:00Z";
+  const list = [
+    { id: "a", status: "pending", kind: "mined" }, { id: "b", status: "pending", kind: "mined", nudgedAt: "2026-12-09T00:00:00Z" },
+    { id: "c", status: "pending" }, { id: "d", status: "approved", reviewBy: soon },
+    { id: "e", status: "approved", reviewBy: soon, nudgedAt: "2026-12-08T00:00:00Z" },
+    { id: "f", status: "approved", reviewBy: "2027-06-01T00:00:00Z" }, { id: "g", status: "approved", reviewBy: soon, nudgedAt: "2026-12-01T00:00:00Z" },
+  ];
+  assert.deepEqual(pickNudges(list, now).map((e) => e.id), ["a", "d", "g"]);
+  assert.equal(pickNudges(list, now, 1).length, 1);
 });

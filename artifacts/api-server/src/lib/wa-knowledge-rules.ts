@@ -18,3 +18,15 @@ export function reviewByFrom(approvedAt: string): string {
 export function isStale(entry: { reviewBy?: string }, now: Date): boolean {
   return !!entry.reviewBy && Date.parse(entry.reviewBy) <= now.getTime();
 }
+
+const DAY_MS = 86_400_000;
+type Nudgeable = { id: string; status: string; kind?: string; reviewBy?: string; nudgedAt?: string };
+
+/** Entries worth one Telegram prompt: new mined suggestions, and approved facts due for review within 14 days (re-asked after 7). */
+export function pickNudges<T extends Nudgeable>(entries: T[], now: Date, cap = 5): T[] {
+  const t = now.getTime();
+  return entries.filter((e) =>
+    (e.status === "pending" && e.kind === "mined" && !e.nudgedAt) ||
+    (e.status === "approved" && !!e.reviewBy && Date.parse(e.reviewBy) - t <= 14 * DAY_MS && (!e.nudgedAt || t - Date.parse(e.nudgedAt) >= 7 * DAY_MS)),
+  ).slice(0, cap);
+}
