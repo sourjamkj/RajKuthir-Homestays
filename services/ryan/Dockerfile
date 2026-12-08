@@ -20,6 +20,13 @@ RUN python /opt/ryan/patch_merge.py
 # The owner's reply to a guest-handoff alert goes to the guest on WhatsApp (no AI).
 COPY patch_handoff.py /opt/ryan/patch_handoff.py
 RUN python /opt/ryan/patch_handoff.py
+# Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
+COPY patch_buttons.py /opt/ryan/patch_buttons.py
+COPY tests/ /opt/ryan/tests/
+COPY scripts/ /opt/ryan/scripts/
+RUN python /opt/ryan/patch_buttons.py \
+ && python /opt/ryan/tests/test_patch_buttons.py \
+ && python /opt/ryan/tests/test_deposit.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \

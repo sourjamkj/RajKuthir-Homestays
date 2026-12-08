@@ -1,23 +1,30 @@
-#!/usr/bin/env python3
 """Security-deposit refunds, approved by the owner on Telegram with no AI.
 
-/refunds   -> deposit.py --list    : lists deposits due back and remembers the oldest one
-/refundok  -> deposit.py --approve : refunds exactly that one (if /refunds ran in the last 10 minutes)
-cron 12:13 IST -> deposit.py (no flag)  : same list, silent when nothing is due
+/refunds (or cron 12:13 IST) -> deposit.py --list   : lists deposits due, one "Refund" button each
+cron every 3 h -> deposit.py --remind    : re-sends buttons for deposits still waiting (max 8 times each)
+Buttons never expire: a tap re-checks the site, so a deposit refunded meanwhile is skipped.
+tap Refund  -> deposit.py --tap ask <id>  : asks "Confirm?" (consumes nothing)
+tap Confirm -> deposit.py --tap go <id>   : refunds that one deposit, once
+tap Cancel  -> deposit.py --tap no <id>   : forgets it
+/refundok   -> deposit.py --approve       : typed fallback, refunds the oldest listed deposit
 
-Quick commands can't take arguments, hence the two steps: the owner sees the
-guest and reference, then confirms. The site refunds each payment at most once.
+Each listed deposit is a file in STATE; unlinking it is the single-use claim, so a
+double tap cannot refund twice (and the site refunds each payment at most once).
+The button line ("@@rk-buttons" + JSON) is turned into Telegram buttons by patch_buttons.py.
 """
 import json
 import os
+import datetime
+import hashlib
 import sys
 import time
 import urllib.error
 import urllib.request
 
 SITE = os.environ.get("SITE_URL", "https://rajkuthirhomestays.casa").rstrip("/")
-STATE = os.environ.get("RYAN_DEPOSIT_STATE", "/data/ryan/refund-next.json")
-FRESH = 600
+STATE = os.environ.get("RYAN_DEPOSIT_DIR", "/data/ryan/refunds")
+REMIND_EVERY = 3 * 3600 - 300
+REMIND_MAX = 8
 
 
 def call(path, body=None):
@@ -41,42 +48,139 @@ def rupees(paise):
     return f"₹{paise // 100:,}"
 
 
-def list_due():
+def buttons(rows):
+    return "@@rk-buttons " + json.dumps(rows)
+
+
+def clear():
+    for f in os.listdir(STATE) if os.path.isdir(STATE) else []:
+        os.remove(os.path.join(STATE, f))
+
+
+def load(nid):
+    """Read a listed deposit; None if unknown or already used."""
+    if not nid.isalnum():
+        return None
+    try:
+        with open(os.path.join(STATE, nid + ".json")) as f:
+            item = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return item
+
+
+def claim(nid):
+    """Single use: whoever unlinks the file first may refund; any later tap gets False."""
+    try:
+        os.unlink(os.path.join(STATE, nid + ".json"))
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def nid_of(booking_id):
+    return hashlib.sha256(str(booking_id).encode()).hexdigest()[:8]  # same id on every reminder
+
+
+def quiet():
+    """Reminders pause 11 pm to 7 am India time."""
+    h = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).hour
+    return h >= 23 or h < 7
+
+
+def due_now():
     got = call("/api/ops/deposits/due")
-    if "error" in got:
-        return f"Could not read deposits: {got['error']}"
-    due = got.get("due", [])
-    if not due:
-        try:
-            os.remove(STATE)
-        except OSError:
-            pass
+    return None if "error" in got else got.get("due", [])
+
+
+def list_due():
+    due = due_now()
+    if due is None:
+        return "Could not read deposits."
+    os.makedirs(STATE, exist_ok=True)
+    remind = "--remind" in sys.argv
+    if remind and quiet():
+        return ""
+    keep = {nid_of(d["bookingId"]) for d in due}
+    for f in os.listdir(STATE):  # refunded or no longer due: forget
+        if f[:-5] not in keep:
+            os.remove(os.path.join(STATE, f))
+    lines, rows = [], []
+    for n, d in enumerate(due):
+        ref = d.get("reference") or "-"
+        nid = nid_of(d["bookingId"])
+        old = load(nid) or {}
+        if remind and old and (time.time() - old.get("at", 0) < REMIND_EVERY or old.get("sent", 1) >= REMIND_MAX):
+            continue
+        label = f"{d['guestName']} (ref {ref})"
+        with open(os.path.join(STATE, nid + ".json"), "w") as f:
+            json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "n": n, "at": time.time(), "sent": old.get("sent", 0) + 1}, f)
+        lines.append(f"• {label} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}")
+        rows.append([[f"Refund {rupees(d['amountPaise'])} · {d['guestName']}"[:40], f"rk:ask:{nid}"]])
+    if not rows:
         return "No deposits to refund." if "--list" in sys.argv else ""
-    lines = [f"• {d['guestName']} · ref {d.get('reference') or '-'} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}" for d in due]
-    nxt = due[0]
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, "w") as f:
-        json.dump({"bookingId": nxt["bookingId"], "label": f"{nxt['guestName']} (ref {nxt.get('reference') or '-'})", "at": time.time()}, f)
-    return "\n".join([f"Deposits to refund: {len(due)}", *lines, "", f"Send /refundok to refund {nxt['guestName']} (ref {nxt.get('reference') or '-'}) now, full amount to the same account."])
+    return "\n".join([("Reminder: " if remind else "") + f"Deposits waiting for your refund: {len(rows)}", *lines, "", "Tap a button to refund. You will be asked to confirm.", buttons(rows)])
+
+
+def still_due(item, nid):
+    """Re-check at tap time. True / False (refunded or gone, file removed) / None (could not check)."""
+    due = due_now()
+    if due is None:
+        return None
+    if any(d["bookingId"] == item["bookingId"] for d in due):
+        return True
+    claim(nid)
+    return False
+
+
+def refund(nid):
+    item = load(nid)
+    if not item:
+        return "Already handled. Send /refunds for the current list."
+    ok = still_due(item, nid)
+    if ok is None:
+        return "Could not check the deposit just now. Tap again in a minute."
+    if not ok or not claim(nid):
+        return f"{item['label']} is already refunded or no longer due. Nothing done."
+    try:
+        got = call("/api/ops/deposits/refund", {"bookingId": item["bookingId"]})
+    except Exception:  # the request may have gone through: never say "failed"
+        return f"Status unknown for {item['label']}. Send /refunds: a refunded deposit no longer appears."
+    if "error" in got:
+        return f"Not refunded: {got['error']}"
+    return f"Refund recorded for {item['label']}: {rupees(got['amountPaise'])}" + (f" ({got['alreadyRefunded']} already refunded on Razorpay, not repeated)" if got.get("alreadyRefunded") else "") + ". Send /refunds for the next one."
+
+
+def tap(action, nid):
+    if action == "no":
+        claim(nid)
+        return "Cancelled. Nothing refunded. You will be reminded again if it is still due."
+    item = load(nid)
+    if not item:
+        return "Already handled. Send /refunds for the current list."
+    if action == "ask":
+        ok = still_due(item, nid)
+        if ok is None:
+            return "Could not check the deposit just now. Tap again in a minute."
+        if not ok:
+            return f"{item['label']} is already refunded or no longer due. Nothing done."
+        return f"Refund {rupees(item['amountPaise'])} to {item['label']}? Full amount back to the same account. This cannot be undone.\n" + buttons([[["Confirm refund", f"rk:go:{nid}"], ["Cancel", f"rk:no:{nid}"]]])
+    return refund(nid) if action == "go" else "Unknown action."
 
 
 def approve():
-    try:
-        with open(STATE) as f:
-            nxt = json.load(f)
-    except (OSError, ValueError):
-        return "Send /refunds first."
-    if time.time() - nxt.get("at", 0) > FRESH:
-        return "That list is over 10 minutes old. Send /refunds again."
-    os.remove(STATE)  # one approval refunds one deposit
-    got = call("/api/ops/deposits/refund", {"bookingId": nxt["bookingId"]})
-    if "error" in got:
-        return f"Not refunded: {got['error']}"
-    return f"Refund recorded for {nxt['label']}: {rupees(got['amountPaise'])}" + (f" ({got['alreadyRefunded']} already refunded on Razorpay, not repeated)" if got.get("alreadyRefunded") else "") + ". Send /refunds for the next one."
+    items = []
+    for f in os.listdir(STATE) if os.path.isdir(STATE) else []:
+        nid = f[:-5]
+        item = load(nid)
+        if item:
+            items.append((item["n"], nid))
+    return refund(min(items)[1]) if items else "Send /refunds first."
 
 
 if __name__ == "__main__":
     try:
-        print(approve() if "--approve" in sys.argv else list_due())
+        a = sys.argv
+        print(tap(a[a.index("--tap") + 1], a[a.index("--tap") + 2]) if "--tap" in a else approve() if "--approve" in a else list_due())
     except Exception as e:  # never a traceback in Telegram
         print(f"Deposit command failed: {type(e).__name__}")

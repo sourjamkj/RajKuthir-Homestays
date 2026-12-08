@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminFetch } from '@/lib/admin-api';
 
-type Entry = { id: string; topic: string; fact: string; status: 'pending' | 'approved' | 'rejected'; source: string; createdAt: string; approvedAt?: string; kind?: 'manual' | 'mined'; evidenceCount?: number };
+type Entry = { id: string; topic: string; fact: string; status: 'pending' | 'approved' | 'rejected'; source: string; createdAt: string; approvedAt?: string; reviewBy?: string; kind?: 'manual' | 'mined'; evidenceCount?: number };
 type Response = { entries: Entry[] };
 
 export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
@@ -18,8 +18,8 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
     onError: e => setNotice(e instanceof Error ? e.message : 'Could not save candidate.'),
   });
   const review = useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) => adminFetch('/api/admin/whatsapp/knowledge/' + encodeURIComponent(id) + '/' + decision, { method: 'POST', body: '{}' }),
-    onSuccess: (_data, vars) => { setNotice(vars.decision === 'approve' ? 'Approved. Hermes can retrieve this fact in future replies.' : 'Candidate rejected.'); refresh(); },
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' | 'reconfirm' }) => adminFetch('/api/admin/whatsapp/knowledge/' + encodeURIComponent(id) + '/' + decision, { method: 'POST', body: '{}' }),
+    onSuccess: (_data, vars) => { setNotice(vars.decision === 'approve' ? 'Approved. Hermes can retrieve this fact in future replies. Any older answer on the same topic was retired.' : vars.decision === 'reconfirm' ? 'Reconfirmed for another 6 months.' : 'Candidate rejected.'); refresh(); },
     onError: e => setNotice(e instanceof Error ? e.message : 'Could not review candidate.'),
   });
   const mine = useMutation({
@@ -45,6 +45,7 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm text-primary">{entry.topic}</h4><span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-bold uppercase">{entry.kind === 'mined' ? `learned · ${entry.evidenceCount ?? 0} replies · ` : ''}{entry.status}</span></div>
       <p className="mt-2 whitespace-pre-wrap text-sm">{entry.fact}</p>
       <p className="mt-2 text-[11px] text-muted-foreground">Source: {entry.source}</p>
+      {entry.status === 'approved' && entry.reviewBy && <p className="mt-2 text-[11px] text-muted-foreground">{Date.parse(entry.reviewBy) <= Date.now() ? 'Review overdue: Hermes no longer uses this fact.' : 'Review by ' + entry.reviewBy.slice(0, 10)} <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'reconfirm' })} className="ml-2 rounded-full border border-border px-2 py-0.5 font-bold">Still correct</button></p>}
       {entry.status === 'pending' && <div className="mt-3 flex gap-2">
         <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'approve' })} className="rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground">Approve</button>
         <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'reject' })} className="rounded-full border border-border px-3 py-1.5 text-xs font-bold">Reject</button>

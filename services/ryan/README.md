@@ -14,7 +14,7 @@ every 5 min  watchdog.py (no AI)  ──GET /api/ops/digest (Bearer RYAN_TOKEN)�
 owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approve; deploys)
              /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
              reply to a "Guest wants to talk to you" alert (Ref #CODE) → your text goes to the guest on WhatsApp, no AI (patch_handoff.py, handoff_reply.py); reply "resume" hands the guest back to Hermes
-             /refunds → deposits due back; /refundok → refund the one shown (no AI); 12:13 IST daily list
+             /refunds → deposits due back, one Refund button each, then Confirm (no AI); /refundok = typed fallback; 12:13 IST daily list
 ```
 
 The digest (`/api/ops/digest`) holds open incidents and the last warnings/errors, already sanitised by the site (no secrets, emails, phone numbers); 404 without the token.
@@ -84,4 +84,6 @@ After changing the pinned version in the Dockerfile, re-check that `telegram` an
 
 ## Deposit refunds
 
-`scripts/deposit.py`: `/refunds` lists paid ₹2,500 deposits whose guests have checked out (or whose stay was cancelled) from `GET /api/ops/deposits/due` and remembers the oldest; `/refundok` within 10 minutes refunds exactly that one via `POST /api/ops/deposits/refund` (Razorpay, full amount, `speed=optimum`, each captured payment at most once; a refund already made in the Razorpay dashboard is recorded, not repeated). Exec quick commands take no arguments, hence the two steps. Both use `RYAN_TOKEN`. The AI is blocked from the endpoint and the script (`approvals.deny`); the `rk-refunds` cron posts the list at 12:13 IST and stays silent when nothing is due.
+`scripts/deposit.py`: `/refunds` (and the `rk-refunds` cron, 12:13 IST, silent when nothing is due) lists paid ₹2,500 deposits whose guests have checked out (or whose stay was cancelled) from `GET /api/ops/deposits/due`, with one **Refund** button per deposit. Tapping it asks **Confirm / Cancel**; Confirm refunds exactly that deposit via `POST /api/ops/deposits/refund` (Razorpay, full amount, `speed=optimum`, each captured payment at most once; a refund already made in the Razorpay dashboard is recorded, not repeated). Buttons are single-use (the listed deposit's state file is unlinked as the claim, so a double tap refunds once) and never expire: every tap re-checks the site, so a deposit refunded meanwhile is skipped. A deposit still waiting gets its buttons again every 3 hours (cron `rk-refund-reminder`, max 8 times each, none between 11 pm and 7 am IST, then only the daily 12:13 list; Cancel does not stop reminders). `patch_buttons.py` accepts taps only from `TELEGRAM_HOME_CHANNEL` in a private chat. A timeout shows "status unknown", never "failed". Typed `/refundok` still refunds the oldest listed deposit. The AI is blocked from the endpoint and the script (`approvals.deny`).
+
+**Tap buttons for any owner approval:** a script's output may end with a line `@@rk-buttons [[["label","rk:<action>:<id>"]]]`; `patch_buttons.py` (build-time, fails the build if Hermes moves) sends it as inline buttons and routes `rk:` taps to `deposit.py --tap`. New approvals reuse this. The `gh pr merge` Approve/Deny buttons are Hermes' own (`patch_merge.py`).

@@ -19,6 +19,7 @@ import caretakerConsoleRouter from "./caretaker-console";
 import complianceRouter from "./compliance";
 import waInboxRouter from "./wa-inbox";
 import depositRouter from "./deposit";
+import knowledgeOpsRouter from "./knowledge-ops";
 import opsHandoffRouter from "./ops-handoff";
 import waKnowledgeRouter from "./wa-knowledge";
 
@@ -41,6 +42,7 @@ router.use(mailRouter);
 router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
+router.use(knowledgeOpsRouter);
 router.use(opsHandoffRouter);
 router.use(caretakerRouter);
 router.use(reviewsRouter);

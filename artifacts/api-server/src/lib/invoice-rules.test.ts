@@ -229,3 +229,15 @@ test("a Booking.com stay shows the platform's GST as its own line, and is paid",
   assert.equal(direct.paidPaise, 500_000);
   assert.equal(direct.gstNote, undefined);
 });
+
+test("a complimentary direct stay can have a confirmation, but not an invoice", async () => {
+  const { confirmationProblem } = await import("./invoice-rules.ts");
+  const free = booking({ grossPaise: 0, receivedPaise: 0 });
+  assert.equal(confirmationProblem(free), null);
+  assert.ok(invoiceProblem(free));
+  assert.ok(confirmationProblem(booking({ grossPaise: 0, source: "bookingCom" })));
+  assert.ok(confirmationProblem(booking({ grossPaise: null })));
+  const content = invoiceContent({ booking: free, number: "RK-1", issuedOn: "2026-12-08", email: null });
+  assert.equal(content.balancePaise, 0);
+  assert.ok((await renderInvoicePdf(content, { kind: "confirmation" })).length > 500);
+});
