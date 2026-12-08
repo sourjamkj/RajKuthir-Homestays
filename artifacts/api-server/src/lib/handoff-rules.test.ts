@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { codeFromAlertText, handoffTelegramBody, newTicketCode, safeGuestText } from "./handoff-rules.ts";
+import { looksLikeCollab, profilesIn, codeFromAlertText, handoffTelegramBody, newTicketCode, safeGuestText } from "./handoff-rules.ts";
 
 test("ticket codes are 6 safe characters", () => {
   assert.match(newTicketCode(), /^[A-HJ-NP-Z2-9]{6}$/);
@@ -26,4 +26,15 @@ test("five long questions still keep the marker inside Telegram's limit", () => 
 test("no marker, no code", () => {
   assert.equal(codeFromAlertText("🏡 Raj Kuthir · hello"), null);
   assert.equal(codeFromAlertText(null), null);
+});
+
+test("creator messages are told apart from guest questions", () => {
+  assert.equal(looksLikeCollab(["Hi, I'm a content creator, interested in a collab"]), true);
+  assert.equal(looksLikeCollab(["Can we bring our dog?", "What time is check-in?"]), false);
+  assert.deepEqual(profilesIn(["my page is @the_foodielady and instagram.com/Lastminuteguy"]), ["@the_foodielady", "instagram.com/lastminuteguy"]);
+  const body = handoffTelegramBody({ phone: "1", firstName: null, stay: "No booking or enquiry on this number yet", questions: ["collab? @abc_def"], code: "K3X9QA", collab: { profiles: ["@abc_def"], attachments: 2 } });
+  assert.match(body, /creator \/ collab/);
+  assert.match(body, /2 image\/file/);
+  assert.doesNotMatch(body, /No booking/);
+  assert.equal(codeFromAlertText(body), "K3X9QA");
 });

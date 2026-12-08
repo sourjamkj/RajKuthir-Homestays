@@ -98,18 +98,20 @@ async function bookingLine(phone: string): Promise<{ firstName: string | null; l
 }
 
 /** The guest's unanswered messages in full (up to the last 5) and the booking context for the alert. */
-export async function handoffContext(phone: string): Promise<{ firstName: string | null; stay: string | null; questions: string[] }> {
+export async function handoffContext(phone: string): Promise<{ firstName: string | null; stay: string | null; questions: string[]; attachments: number }> {
   const [msgs, booking] = await Promise.all([
-    pool.query<{ body_text: string | null; direction: string }>(
-      `SELECT body_text, direction FROM wa_inbound_messages WHERE phone = $1 ORDER BY created_at DESC LIMIT 12`,
+    pool.query<{ body_text: string | null; direction: string; msg_type: string }>(
+      `SELECT body_text, direction, msg_type FROM wa_inbound_messages WHERE phone = $1 ORDER BY created_at DESC LIMIT 12`,
       [phone],
     ),
     bookingLine(phone).catch(() => ({ firstName: null, line: null })),
   ]);
   const unanswered: string[] = [];
+  let attachments = 0;
   for (const m of msgs.rows) {
     if (m.direction !== "inbound") break;
     if (m.body_text) unanswered.unshift(m.body_text);
+    if (m.msg_type === "image" || m.msg_type === "document") attachments += 1;
   }
-  return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5) };
+  return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5), attachments };
 }
