@@ -158,11 +158,19 @@ export async function confirmPaymentRequest(
   const delivery = await deliverConfirmation(booking.id, { emailMessage, paymentRequestId: request.id, whatsapp: false });
   const whatsappTo = toWhatsappNumber(enquiry.phone);
   if (guestApiSendingOn() && whatsappTo && onboarding) {
-    const sent = await sendTemplate({
+    // A complimentary stay has no advance to acknowledge: send the plain "booking received"
+    // (deposit + ID to follow) instead; the ID request follows a minute later from the outbox.
+    const free = request.totalPaise === 0;
+    const first = enquiry.name.trim().split(/\s+/)[0] || "there";
+    const sent = await sendTemplate(free ? {
+      to: whatsappTo,
+      templateName: "rk_booking_received",
+      params: [first, prettyDate(enquiry.checkIn ?? ""), prettyDate(enquiry.checkOut ?? ""), booking.reference ?? request.reference],
+    } : {
       to: whatsappTo,
       templateName: PAYMENT_RECEIVED_TEMPLATE,
       params: [
-        enquiry.name.trim().split(/\s+/)[0] || "there",
+        first,
         prettyDate(enquiry.checkIn ?? ""),
         prettyDate(enquiry.checkOut ?? ""),
         booking.reference ?? request.reference,

@@ -171,6 +171,15 @@ export function invoiceProblem(booking: InvoiceBooking): string | null {
   return null;
 }
 
+/**
+ * Like invoiceProblem, for the booking confirmation: a direct booking whose
+ * total is a recorded 0 is a complimentary (collaborator) stay, not a missing figure.
+ */
+export function confirmationProblem(booking: InvoiceBooking): string | null {
+  const complimentary = booking.source === "direct" && booking.grossPaise === 0;
+  return invoiceProblem(complimentary ? { ...booking, grossPaise: 1 } : booking);
+}
+
 export type InvoiceLine = { description: string; detail: string; amountPaise: number };
 
 export type InvoiceContent = {
