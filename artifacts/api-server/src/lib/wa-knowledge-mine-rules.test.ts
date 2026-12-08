@@ -38,6 +38,11 @@ test("pairs owner replies", () => {
   assert.equal(p[0]!.afterHermes, true);
 });
 
+test("creator negotiation is never mined", () => {
+  const p = pairOwnerAnswers([row("9", "inbound", null, "collab for my reels?", 0), row("9", "outbound", "owner_inbox", "One night with dinner, off-peak only.", 1)]);
+  assert.equal(p.length, 0);
+});
+
 const pair = (q: string, a: string, m: number): MinedPair => ({ question: q, answer: a, afterHermes: false, at: t(m) });
 
 test("proposals need two pairs and a topic", () => {
