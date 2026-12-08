@@ -19,7 +19,8 @@ import { consentPage, MCP_SCOPE, readConsent, redirectWith } from "../lib/mcp-oa
 import { audit } from "../lib/owner-devices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
-import { pool } from "@workspace/db";
+import { handoffContext, ticketForPhone } from "../lib/handoff-repo";
+import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
 
 /**
  * The Raj Kuthir connector for Claude: an MCP server at /mcp, behind OAuth.
@@ -161,13 +162,13 @@ router.post("/mcp/guest/handoff", async (req, res) => {
     res.status(400).json({ error: "phone must be 8 to 15 digits." });
     return;
   }
-  const { rows } = await pool
-    .query<{ body_text: string | null }>(
-      `SELECT body_text FROM wa_inbound_messages WHERE phone = $1 AND direction = 'inbound' ORDER BY created_at DESC LIMIT 1`,
-      [phone],
-    )
-    .catch(() => ({ rows: [] as Array<{ body_text: string | null }> }));
-  const alert = handoffAlert({ phone, reason, lastText: rows[0]?.body_text ?? null, now: new Date() });
+  const ctx = await handoffContext(phone).catch(() => ({ firstName: null, stay: null, questions: [] as string[], attachments: 0 }));
+  const code = await ticketForPhone(phone).catch(() => null);
+  const alert = handoffAlert({ phone, reason, lastText: ctx.questions.at(-1) ?? null, now: new Date() });
+  // With a ticket the Telegram text is the guest's own words plus "reply to this message" (see /ops/handoff/reply).
+  const collab = reason === "handoff" && looksLikeCollab(ctx.questions) ? { profiles: profilesIn(ctx.questions), attachments: ctx.attachments } : undefined;
+  if (code && reason === "handoff") alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
+  if (collab) alert.title = "Collab request (creator message)";
   // Answer at once: Hermes gives up after 10 s, and the email leg can hang on a
   // blocked SMTP port long after Telegram has been sent. Delivery carries on in the background.
   const sending = notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
