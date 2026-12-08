@@ -4,6 +4,7 @@ import { AlertTriangle, Check, CreditCard, Image as ImageIcon, Loader2, MessageC
 
 import { AdminManualUpi } from '@/components/AdminManualUpi';
 import { AdminHermesPowers } from '@/components/AdminHermesPowers';
+import { AdminInstagramAlerts } from '@/components/AdminInstagramAlerts';
 import { AdminCoupons } from '@/components/AdminCoupons';
 import { AdminApiError, adminFetch } from '@/lib/admin-api';
 import { formatRupees } from '@/lib/rates';
@@ -417,7 +418,7 @@ export function AdminBookPay() {
           </p>
         </form>
       )}
-      {showSettings && <div className="mt-3 space-y-3"><AdminManualUpi /><AdminHermesPowers /></div>}
+      {showSettings && <div className="mt-3 space-y-3"><AdminManualUpi /><AdminHermesPowers /><AdminInstagramAlerts /></div>}
       <AdminCoupons />
 
       {message && <p className="mt-4 rounded-xl bg-secondary p-3 text-[13px] text-primary" role="status">{message}</p>}
