@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity (Gemini) · **Date:** 8 Dec 2026 · **Main at:** f06eee7 (#176)
+**Last updated by:** Claude (Meta setup thread) · **Date:** 8 Dec 2026 ~18:40 UTC · **Main at:** 9793d49 (#177 merged)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -12,8 +12,11 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Nemotron router (#165, #167–169, #171): Nemotron only for enquiry small talk; Claude for anything risky or once a quote/payment link/booking exists. Switch `HERMES_NEMOTRON_ROUTING` unset = Claude only; the owner must say so before turning it on.
 - Collaborator codes (#159–161, #163): ₹0 bookings, coupon store + rules, admin screen, checkout applies codes. Free stay auto-confirms.
 - #172: Hermes collab replies must not reveal terms; creator deals never mined into knowledge.
-- Instagram DM ingest, **dark** (#170): stores only, nothing sent. Meta app "Raj Kuthir Messaging" is created with the two messaging permissions added; `INSTAGRAM_VERIFY_TOKEN` and `INSTAGRAM_ACCOUNT_ID` are set in Railway (`INSTAGRAM_APP_SECRET` still pending; owner sets secrets, never in chat).
-- Open PRs at time of writing: **#177** (`claude/data-deletion-page`) — `/data-deletion` page, IG/AI privacy wording (Option A), and `Cashfree` → `Razorpay` in `Policies.tsx`. Closed unmerged: #119, #123, #140, #154, #156.
+- Instagram DM ingest, **dark** (#170): stores only, nothing sent.
+- **Meta app "Raj Kuthir Messaging" (ID 1102118502865956, dev mode, not Live):** use cases Instagram (Unified Login) and Marketing API. Permissions added, all "Ready for testing": `instagram_business_basic`, `_manage_messages`, `_content_publish`, `_manage_comments`, `_manage_insights`, `ads_management`, `ads_read`, `business_management`. Verified portfolio "Raj Kuthir Homestays | Sobuj Potro" connected; ad account 1133064312913937 linked to the app (no payment methods or campaigns touched by Claude). Webhook `https://rajkuthirhomestays.casa/webhooks/instagram` verified, subscribed to `messages`. Basic settings saved: privacy `/privacy-policy`, terms `/terms`, data deletion `/data-deletion`, icon uploaded, category Lifestyle. Tester @rajkuthirhomestays (id 17841412431316306) accepted and listed.
+- **Railway api-server variables set (names only):** `INSTAGRAM_VERIFY_TOKEN`, `INSTAGRAM_ACCOUNT_ID`, `INSTAGRAM_APP_SECRET`. Not yet set: `INSTAGRAM_ACCESS_TOKEN` (owner must click Generate token in Meta, which does not respond under Chrome automation, then paste it into Railway himself; token must include all five instagram_business_* scopes). Unified Login has no separate Instagram secret; the app-level secret signs webhooks.
+- App Review draft justifications: project files `instagram/app-review-justifications.md`. Posting and ads are configuration only; no code, and each post/campaign needs his explicit approval.
+- #177 merged: `/data-deletion` page, IG/AI privacy wording (Option A), Cashfree → Razorpay in `Policies.tsx`. Open PRs from this thread: none. Closed unmerged: #119, #123, #140, #154, #156.
 
 ## Decisions taken and why
 - **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
@@ -29,14 +32,13 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 
 ## Awaiting his approval / action (only he can do)
 - Tick the newly approved WhatsApp deposit message kinds in the console when ready (all 7 Meta templates — `rk_checkin_deposit`, `rk_checkin_reminder_deposit`, `rk_checkin_welcome_deposit`, `rk_deposit_refunded`, `rk_booking_received`, `rk_verification_reminder_deposit`, `rk_checkout_deposit` — are approved at Meta).
-- **PR #177:** read updated `/data-deletion`, `/privacy-policy`, `/terms`, and `/cancellation-refund-policy` wording in `Policies.tsx` and say `"merge #177"` (Meta Live mode needs it deployed).
-- **Instagram / Meta app:** finish Chrome `"Verification Required"` check on `developers.facebook.com` and say `"verified"`, then complete remaining Meta steps: connect portfolio & `@rajkuthirhomestays`, enter webhook, set `INSTAGRAM_APP_SECRET` in Railway, fill privacy/terms/data-deletion URLs (once #177 merges), upload 1024×1024 app icon (`app-icon-1024.png`), switch to Live mode, and submit App Review for `instagram_business_manage_messages` Advanced Access.
+- **Instagram / Meta app:** click Generate token for @rajkuthirhomestays (Use cases > Instagram API > API setup with Unified login), paste the token into Railway `INSTAGRAM_ACCESS_TOKEN` on api-server; then say "submit review" for one App Review covering all 8 permissions (needs screencasts), then the Live switch.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
 ## Next steps, in order (one PR at a time, drafts, he says "merge #N")
-0. Finish PR #177 (`"merge #177"` + deploy + healthz) and resume Meta app `"Raj Kuthir Messaging"` setup once owner says `"verified"`.
+0. Meta app: token, App Review submission (only on his say), Live mode. Instagram thread starts PR 2 (inbox API, alert, console switch, dark).
 1. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 2. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
 3. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
