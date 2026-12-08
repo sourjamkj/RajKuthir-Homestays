@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { applyCoupon, couponInputProblem, couponProblem, newCode, normaliseCode, type Coupon, type CouponContext } from "./coupon-rules.ts";
+import type { Quote } from "./enquiry-quote.ts";
+
+const coupon = (over: Partial<Coupon> = {}): Coupon => ({
+  id: "c1", code: "RK-ABCD-EFGH", label: "Test", kind: "percent", value: 20, minNights: 2, maxNights: null, maxGuests: null,
+  allowPets: false, weekdaysOnly: false, stayFrom: null, stayTo: null, hermesAllowed: false, maxUses: 1, expiresOn: null, active: true, ...over,
+});
+
+// Mon 14 → Wed 16 Dec 2026: two weekday nights.
+const ctx = (over: Partial<CouponContext> = {}): CouponContext => ({
+  checkIn: "2026-12-14", checkOut: "2026-12-16", guests: 2, pets: 0, touchesPeak: false, usesLeft: 1, today: "2026-12-08", channel: "web", ...over,
+});
+
+const quote = (): Quote => ({
+  checkIn: "2026-12-14", checkOut: "2026-12-16", nights: 2, guests: 2,
+  breakdown: {} as Quote["breakdown"], roomPaise: 640_000, extraGuestPaise: 100_000, petPaise: 0,
+  totalPaise: 740_000, advancePaise: 370_000, balancePaise: 370_000, advancePercent: 50, peak: null,
+  nightly: [{ date: "2026-12-14", paise: 320_000 }, { date: "2026-12-15", paise: 320_000 }],
+});
+
+test("codes are RK-XXXX-XXXX and a typed code normalises to the stored form", () => {
+  const code = newCode();
+  assert.match(code, /^RK-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+  assert.equal(normaliseCode(code), code);
+  assert.equal(normaliseCode(" rk abcd efgh "), "RK-ABCD-EFGH");
+  assert.equal(normaliseCode("abcdefgh"), "RK-ABCD-EFGH");
+  assert.equal(normaliseCode("RK-ABC"), null);
+  assert.equal(normaliseCode(42), null);
+});
+
+test("each condition refuses with its own reason", () => {
+  assert.equal(couponProblem(coupon(), ctx()), null);
+  assert.match(couponProblem(coupon({ active: false }), ctx())!, /expired/);
+  assert.match(couponProblem(coupon({ expiresOn: "2026-12-07" }), ctx())!, /expired/);
+  assert.equal(couponProblem(coupon({ expiresOn: "2026-12-08" }), ctx()), null);
+  assert.match(couponProblem(coupon(), ctx({ usesLeft: 0 }))!, /already been used/);
+  assert.match(couponProblem(coupon(), ctx({ touchesPeak: true }))!, /peak/);
+  assert.match(couponProblem(coupon(), ctx({ checkOut: "2026-12-15" }))!, /at least 2 nights/);
+  assert.match(couponProblem(coupon({ maxNights: 2 }), ctx({ checkOut: "2026-12-17" }))!, /at most 2 nights/);
+  assert.match(couponProblem(coupon({ maxGuests: 2 }), ctx({ guests: 3 }))!, /up to 2 guests/);
+  assert.match(couponProblem(coupon(), ctx({ pets: 1 }))!, /pets/);
+  assert.equal(couponProblem(coupon({ allowPets: true }), ctx({ pets: 1 })), null);
+  assert.match(couponProblem(coupon({ stayFrom: "2026-12-15" }), ctx())!, /those dates/);
+  assert.match(couponProblem(coupon({ stayTo: "2026-12-15" }), ctx())!, /those dates/);
+  assert.equal(couponProblem(coupon({ stayTo: "2026-12-16" }), ctx()), null);
+});
+
+test("weekday-only refuses Friday and Saturday nights", () => {
+  const weekday = coupon({ weekdaysOnly: true });
+  assert.equal(couponProblem(weekday, ctx()), null);
+  assert.match(couponProblem(weekday, ctx({ checkIn: "2026-12-17", checkOut: "2026-12-19" }))!, /Sunday to Thursday/);
+});
+
+test("Hermes needs the code's own switch", () => {
+  assert.match(couponProblem(coupon(), ctx({ channel: "hermes" }))!, /website/);
+  assert.equal(couponProblem(coupon({ hermesAllowed: true }), ctx({ channel: "hermes" })), null);
+});
+
+test("percent takes off the whole bill, free is nil, a rate caps each room night only", () => {
+  const percent = applyCoupon(quote(), coupon());
+  assert.deepEqual(percent, { totalPaise: 592_000, advancePaise: 296_000, balancePaise: 296_000, discountPaise: 148_000 });
+  assert.equal(applyCoupon(quote(), coupon({ kind: "free", value: 0 })).totalPaise, 0);
+  const rate = applyCoupon(quote(), coupon({ kind: "nightly", value: 250_000 }));
+  assert.equal(rate.totalPaise, 500_000 + 100_000);
+  // A rate above the list price never raises the bill.
+  assert.equal(applyCoupon(quote(), coupon({ kind: "nightly", value: 900_000 })).totalPaise, 740_000);
+  assert.equal(applyCoupon(quote(), coupon({ kind: "percent", value: 100 })).advancePaise, 0);
+});
+
+test("admin input is checked", () => {
+  const ok = { kind: "percent" as const, value: 20, minNights: 2, maxNights: null, maxGuests: null, maxUses: 1 };
+  assert.equal(couponInputProblem(ok), null);
+  assert.ok(couponInputProblem({ ...ok, value: 0 }));
+  assert.ok(couponInputProblem({ ...ok, value: 101 }));
+  assert.ok(couponInputProblem({ ...ok, kind: "nightly", value: 250 }));
+  assert.ok(couponInputProblem({ ...ok, maxNights: 1 }));
+  assert.ok(couponInputProblem({ ...ok, maxUses: 0 }));
+});
