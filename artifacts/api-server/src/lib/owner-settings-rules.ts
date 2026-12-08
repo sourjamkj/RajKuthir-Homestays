@@ -33,6 +33,7 @@ export const OWNER_EVENTS = [
   "guest_feedback",
   "ops_incident",
   "guest_wants_host",
+  "instagram_dm",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 
@@ -52,6 +53,7 @@ export const OWNER_EVENT_INFO: Record<OwnerEvent, { label: string; description: 
   review_received: { label: "New Google review", description: "A new review, with a reply drafted for you.", push: true, email: true },
   guest_feedback: { label: "Complaints & suggestions book", description: "A guest wrote in the online complaints & suggestions book.", push: true, email: true },
   guest_wants_host: { label: "Guest wants you on WhatsApp", description: "The WhatsApp assistant handed a guest over to you (a request for a person, a complaint, a refund or change, or it could not reply). Open the WhatsApp inbox and take over.", push: true, email: true },
+  instagram_dm: { label: "New Instagram message", description: "A guest messaged the Instagram account. The alert names no text and no guest.", push: true, email: false },
   ops_incident: { label: "System problem", description: "The database, a background job or the WhatsApp outbox stopped working, recovered, or is still broken (daily).", push: true, email: true },
 };
 
@@ -72,6 +74,8 @@ export type StoredOwnerSettings = {
   hermesOffers?: boolean | null;
   /** Nemotron for enquiry small talk. Default OFF: the only switch that starts off. */
   hermesNemotron?: boolean | null;
+  /** Instagram DM owner alert. Default OFF; the bot never replies on Instagram. */
+  instagram?: boolean | null;
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
@@ -182,6 +186,10 @@ export const resolveHermesPower = (stored: StoredOwnerSettings, key: "hermesHold
 /** Nemotron routing is OFF unless the owner switched it on in the console. */
 export const resolveHermesNemotron = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.hermesNemotron === "boolean" ? { value: stored.hermesNemotron, source: "console" } : { value: false, source: "default" };
+
+/** Instagram new-message alert is OFF unless the owner switched it on in the console. */
+export const resolveInstagram = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.instagram === "boolean" ? { value: stored.instagram, source: "console" } : { value: false, source: "default" };
 
 /** Business continuity: with online payment down, the manual UPI option always shows, whatever the toggle. */
 export const showManualUpi = (manualOn: boolean, onlineOn: boolean): boolean => manualOn || !onlineOn;
@@ -308,6 +316,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.hermesHold === "boolean") out.hermesHold = data.hermesHold;
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
+  if (typeof data.instagram === "boolean") out.instagram = data.instagram;
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
@@ -319,7 +328,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -336,7 +345,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -380,6 +389,12 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     if (v === null) next.manualUpi = null;
     else if (typeof v === "boolean") next.manualUpi = v;
     else return { ok: false, status: 400, error: "Manual UPI must be on or off." };
+  }
+  if ("instagram" in input) {
+    const v = input.instagram;
+    if (v === null) next.instagram = null;
+    else if (typeof v === "boolean") next.instagram = v;
+    else return { ok: false, status: 400, error: "The Instagram alert must be on or off." };
   }
   for (const key of ["hermesHold", "hermesOffers", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
@@ -502,6 +517,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
       nemotron: resolveHermesNemotron(stored),
       nvidiaKey,
     },
+    instagram: resolveInstagram(stored),
     alerts: {
       push: events(stored.pushEvents, "push"),
       email: events(stored.emailEvents, "email"),

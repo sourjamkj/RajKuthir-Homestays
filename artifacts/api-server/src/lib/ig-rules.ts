@@ -13,6 +13,10 @@ export function withinReplyWindow(lastInboundAt: Date | null, now: Date = new Da
   return lastInboundAt !== null && now.getTime() - lastInboundAt.getTime() < DAY_MS;
 }
 
+/** Owner alert only for a guest message that was just stored (not an echo, not a retry), and only with the switch on. */
+export const shouldAlertNewDm = (freshEvents: IgEvent[], switchOn: boolean): boolean =>
+  switchOn && freshEvents.some((ev) => ev.direction === "in");
+
 /** Verifies X-Hub-Signature-256 ("sha256=<hex>") over the raw body. False if the secret or header is missing. */
 export function verifySignature(rawBody: Buffer, signatureHeader: string | undefined, appSecret: string | undefined): boolean {
   if (!appSecret || !signatureHeader) return false;

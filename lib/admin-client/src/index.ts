@@ -107,6 +107,7 @@ export const OWNER_EVENTS = [
   'guest_feedback',
   'ops_incident',
   'guest_wants_host',
+  'instagram_dm',
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
@@ -135,6 +136,8 @@ export type SettingsView = {
   payments: { manualUpi: Resolved<boolean> };
   /** What Hermes may do alone on WhatsApp; both default on. */
   hermes: { hold: Resolved<boolean>; offers: Resolved<boolean>; nemotron: Resolved<boolean>; nvidiaKey: 'set' | 'missing' | 'unknown' };
+  /** Owner alert for a new Instagram message; the bot never replies on Instagram. Default off. */
+  instagram: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -159,6 +162,7 @@ export type SettingsPatch = Partial<{
   hermesHold: boolean | null;
   hermesOffers: boolean | null;
   hermesNemotron: boolean | null;
+  instagram: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;
