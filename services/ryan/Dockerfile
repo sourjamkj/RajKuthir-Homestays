@@ -17,6 +17,12 @@ RUN python /opt/ryan/patch_advisor.py
 # `gh pr merge` waits for the owner's Approve tap on Telegram; scheduled runs refuse it.
 COPY patch_merge.py /opt/ryan/patch_merge.py
 RUN python /opt/ryan/patch_merge.py
+# Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
+COPY patch_buttons.py /opt/ryan/patch_buttons.py
+COPY tests/ /opt/ryan/tests/
+RUN python /opt/ryan/patch_buttons.py \
+ && python /opt/ryan/tests/test_patch_buttons.py \
+ && python /opt/ryan/tests/test_deposit.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \

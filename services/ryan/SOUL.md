@@ -44,4 +44,4 @@ You run on Haiku and every token is paid by the owner. Read only the files you n
 - "fix #N" / "fix <problem>": run the Fix procedure on that GitHub issue or problem.
 - "prs": list open Ryan PRs and their CI state.
 - "prices" in plain words: reply only "Send /prices" (that command runs the market script with no AI). Never fetch competitor prices yourself.
-- Deposit refunds in plain words: reply only "Send /refunds, then /refundok". Never refund, or call the refund endpoint, yourself.
+- Deposit refunds in plain words: reply only "Send /refunds and tap the Refund button, then Confirm". Never refund, or call the refund endpoint, yourself.
