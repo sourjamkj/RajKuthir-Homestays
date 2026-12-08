@@ -19,6 +19,7 @@ import {
   nightsBetween,
   pickReviewVariant,
   reviewTemplateForSend,
+  reviewTemplatesLegacy,
   reviewCutoff,
   stillSendable,
   variantFromTemplateName,
@@ -38,17 +39,9 @@ import { toWhatsappNumber } from "./whatsapp-client";
  * and marketing always waits for the owner (notifications.ts says the same).
  */
 
-/**
- * Which templates the Cloud API sends. "legacy" (default) keeps the one
- * already approved, rk_review_request; set WHATSAPP_REVIEW_TEMPLATES=v2 once
- * Meta approves rk_review_general / _pet / _short. The queue always records
- * the variant; only the name handed to Meta changes.
- */
 export { reviewTemplateForSend };
 
-export function reviewTemplatesLive(): boolean {
-  return process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "v2";
-}
+export const reviewTemplatesLive = (): boolean => !reviewTemplatesLegacy();
 
 async function openIssueIds(bookingIds: string[]): Promise<Set<string>> {
   if (!bookingIds.length) return new Set();

@@ -38,19 +38,14 @@ export function variantFromTemplateName(name: string): ReviewVariant | null {
   return null;
 }
 
-/**
- * The template name the Cloud API is asked for. "legacy" (default) keeps the one
- * already approved, rk_review_request; WHATSAPP_REVIEW_TEMPLATES=v2 sends the
- * three variants, but only those listed in WHATSAPP_REVIEW_VARIANTS (default:
- * general) are known to be approved by Meta. An unapproved one fails with
- * #132001 and is never retried, so it goes out as the general text instead.
- */
+/** The old single template rk_review_request no longer exists at Meta (#132001), so the three variants are the default. */
+export function reviewTemplatesLegacy(): boolean {
+  return process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "legacy";
+}
+
+/** The template name the Cloud API is asked for: the stored variant, or the old template only when WHATSAPP_REVIEW_TEMPLATES=legacy. */
 export function reviewTemplateForSend(storedName: string): string {
-  if (process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() !== "v2") {
-    return variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
-  }
-  const approved = (process.env["WHATSAPP_REVIEW_VARIANTS"] ?? REVIEW_TEMPLATE_NAMES.general).split(",").map((n) => n.trim());
-  return variantFromTemplateName(storedName) && !approved.includes(storedName) ? REVIEW_TEMPLATE_NAMES.general : storedName;
+  return reviewTemplatesLegacy() && variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
 }
 
 /**
