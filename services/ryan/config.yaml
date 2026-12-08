@@ -58,7 +58,7 @@ approvals:
     - "*git push*--delete*"
     - "*gh pr review*--approve*"
     - "*gh api*merge*"
-    # Refunds only through the owner's typed /refunds + /refundok, never by the AI.
+    # Refunds only through the owner's buttons (or typed /refunds + /refundok), never by the AI.
     - "*deposits/refund*"
     - "*deposit.py*"
     - "*gh api*-X DELETE*"
