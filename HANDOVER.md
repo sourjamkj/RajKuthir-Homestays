@@ -44,7 +44,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 1. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 2. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
 3. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-4. Instagram chain, remaining: token refresh/expiry alerts (token lasts 60 days), Hermes bridge (switch `hermesInstagram`, Claude-only, plain site name never a link), IG handoff relay, collab offers + Ryan Approve card on IG, digest. Creator outreach itself is owned by the "Negotiate influencer collab stay" thread.
+4. Instagram chain, remaining: token refresh/expiry alerts (token lasts 60 days), Hermes bridge (switch `hermesInstagram`, Claude-only, plain site name never a link), intro + site-name line sent ONCE per conversation (per-conversation flag; repeat only after 24 h+ silence), never on every message (Sourja 8 Dec), IG handoff relay, collab offers + Ryan Approve card on IG, digest. Creator outreach itself is owned by the "Negotiate influencer collab stay" thread.
 5. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
 6. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
