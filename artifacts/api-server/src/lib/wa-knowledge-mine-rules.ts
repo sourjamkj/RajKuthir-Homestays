@@ -4,6 +4,7 @@
  * never stored; only the redacted owner answer survives, and only as pending.
  */
 import type { KnowledgeEntry } from "./whatsapp-knowledge";
+import { looksLikeCollab } from "./handoff-rules.ts";
 
 export type MineRow = { phone: string; direction: string; source: string | null; body: string; at: Date };
 export type MinedPair = { question: string; answer: string; afterHermes: boolean; at: Date };
@@ -84,7 +85,8 @@ export function pairOwnerAnswers(rows: MineRow[]): MinedPair[] {
     if (r.direction === "inbound") { guest = r; hermes = false; continue; }
     if (r.source === "hermes") { hermes = true; continue; }
     if (r.source === "owner_inbox" && guest) {
-      if (r.at.getTime() - guest.at.getTime() <= 24 * 3600_000)
+      // Creator deals are negotiation, never guest-facing knowledge.
+      if (r.at.getTime() - guest.at.getTime() <= 24 * 3600_000 && !looksLikeCollab([guest.body, r.body]))
         out.push({ question: guest.body, answer: r.body, afterHermes: hermes, at: r.at });
       guest = null; hermes = false;
     }
