@@ -41,7 +41,7 @@ router.post("/admin/whatsapp/knowledge/mine", async (_req, res) => {
 router.post("/admin/whatsapp/knowledge/:id/:decision", async (req, res) => {
   const id = String(req.params.id ?? "");
   const decision = req.params.decision;
-  if (!isValidKnowledgeCandidateId(id) || (decision !== "approve" && decision !== "reject")) {
+  if (!isValidKnowledgeCandidateId(id) || (decision !== "approve" && decision !== "reject" && decision !== "reconfirm")) {
     res.status(400).json({ error: "Invalid knowledge review request." });
     return;
   }
@@ -51,7 +51,7 @@ router.post("/admin/whatsapp/knowledge/:id/:decision", async (req, res) => {
     res.status(404).json({ error: "Knowledge candidate not found." });
     return;
   }
-  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: `whatsapp.knowledge.${decision}d`, detail: { id, topic: entry.topic } });
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: `whatsapp.knowledge.${decision === "reconfirm" ? "reconfirmed" : decision + "d"}`, detail: { id, topic: entry.topic } });
   res.json({ entry });
 });
 

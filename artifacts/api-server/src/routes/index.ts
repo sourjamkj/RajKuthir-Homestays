@@ -19,6 +19,7 @@ import caretakerConsoleRouter from "./caretaker-console";
 import complianceRouter from "./compliance";
 import waInboxRouter from "./wa-inbox";
 import depositRouter from "./deposit";
+import knowledgeOpsRouter from "./knowledge-ops";
 import waKnowledgeRouter from "./wa-knowledge";
 
 const router: IRouter = Router();
@@ -40,6 +41,7 @@ router.use(mailRouter);
 router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
+router.use(knowledgeOpsRouter);
 router.use(caretakerRouter);
 router.use(reviewsRouter);
 router.use(invoicesRouter);

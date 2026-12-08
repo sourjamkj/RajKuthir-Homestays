@@ -1,0 +1,82 @@
+import importlib.util, json, os, sys, tempfile, unittest
+
+spec = importlib.util.spec_from_file_location("deposit", os.path.join(os.path.dirname(__file__), "..", "scripts", "deposit.py"))
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+
+ALL = [{"bookingId": "b1", "guestName": "Asha", "reference": "R1", "checkOut": "2026-12-01", "status": "completed", "amountPaise": 250000},
+               {"bookingId": "b2", "guestName": "Ben", "reference": "R2", "checkOut": "2026-12-02", "status": "completed", "amountPaise": 250000}]
+DUE = {"due": ALL}
+
+
+class Deposit(unittest.TestCase):
+    def setUp(self):
+        d.STATE = tempfile.mkdtemp()
+        self.calls = []
+        def fake(path, body=None):
+            self.calls.append((path, body))
+            return DUE if path.endswith("/due") else {"amountPaise": 250000}
+        d.call = fake
+        sys.argv = ["deposit.py", "--list"]
+        d.quiet = lambda: False
+
+    def ids(self):
+        out = d.list_due()
+        rows = json.loads(out.split("@@rk-buttons ")[1])
+        return [r[0][1].split(":")[2] for r in rows]
+
+    def test_double_tap_refunds_once(self):
+        a, _ = self.ids()
+        self.assertIn("Confirm", d.tap("ask", a))
+        self.assertEqual(len([c for c in self.calls if "refund" in c[0]]), 0)  # ask consumes nothing
+        self.assertIn("Refund recorded", d.tap("go", a))
+        self.assertIn("Already handled", d.tap("go", a))
+        self.assertEqual(len([c for c in self.calls if c[0].endswith("/refund")]), 1)
+
+    def test_other_deposit_survives_and_cancel(self):
+        a, b = self.ids()
+        d.tap("go", a)
+        self.assertIn("Cancelled", d.tap("no", b))
+        self.assertIn("Already handled", d.tap("go", b))
+
+    def test_typed_fallback_refunds_oldest(self):
+        self.ids()
+        self.assertIn("Asha", d.approve())
+
+    def test_old_buttons_still_work_but_skip_if_refunded_meanwhile(self):
+        a, b = self.ids()
+        for f in os.listdir(d.STATE):  # a day passes
+            p = os.path.join(d.STATE, f); item = json.load(open(p)); item["at"] = 0; json.dump(item, open(p, "w"))
+        self.assertIn("Confirm", d.tap("ask", a))
+        DUE["due"] = [x for x in DUE["due"] if x["guestName"] != "Ben"]  # Ben refunded elsewhere
+        try:
+            self.assertIn("already refunded", d.tap("go", b))
+            self.assertEqual(len([c for c in self.calls if c[0].endswith("/refund")]), 0)
+            self.assertIn("Refund recorded", d.tap("go", a))
+        finally:
+            DUE["due"] = ALL
+
+    def test_reminder_every_3h_with_same_buttons_and_cap(self):
+        a, b = self.ids()
+        sys.argv = ["deposit.py", "--remind"]
+        self.assertEqual(d.list_due(), "")  # just sent
+        p = os.path.join(d.STATE, a + ".json"); item = json.load(open(p)); item["at"] -= 4 * 3600; json.dump(item, open(p, "w"))
+        out = d.list_due()
+        self.assertIn("Reminder", out); self.assertIn("rk:ask:" + a, out); self.assertNotIn(b, out)
+        item = json.load(open(p)); item["at"] -= 4 * 3600; item["sent"] = d.REMIND_MAX; json.dump(item, open(p, "w"))
+        self.assertEqual(d.list_due(), "")
+
+    def test_no_reminder_in_quiet_hours(self):
+        self.ids()
+        sys.argv = ["deposit.py", "--remind"]
+        d.quiet = lambda: True
+        try:
+            self.assertEqual(d.list_due(), "")
+        finally:
+            d.quiet = lambda: False
+
+    def test_bad_ids(self):
+        self.assertIn("Already handled", d.tap("go", "../x"))
+
+if __name__ == "__main__":
+    unittest.main()
