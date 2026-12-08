@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isValidKnowledgeCandidateId } from "./wa-knowledge-rules.ts";
+import { isValidKnowledgeCandidateId, isStale, reviewByFrom, REVIEW_DAYS } from "./wa-knowledge-rules.ts";
 
 test("accepts stable seeded knowledge candidate IDs", () => {
   for (const id of [
@@ -20,4 +20,12 @@ test("rejects empty, malformed, oversized, or path-like IDs", () => {
     "", "-starts-with-hyphen", "_starts-with-underscore", "../breakfast",
     "id/approve", "contains space", "x".repeat(101), null, undefined, 42,
   ]) assert.equal(isValidKnowledgeCandidateId(id), false, String(id));
+});
+
+test("approved facts go stale after the review date, legacy ones never do", () => {
+  const by = reviewByFrom("2026-12-01T00:00:00.000Z");
+  assert.equal(Date.parse(by) - Date.parse("2026-12-01T00:00:00.000Z"), REVIEW_DAYS * 86_400_000);
+  assert.equal(isStale({ reviewBy: by }, new Date("2027-01-01")), false);
+  assert.equal(isStale({ reviewBy: by }, new Date("2027-06-01")), true);
+  assert.equal(isStale({}, new Date("2030-01-01")), false);
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
+import { isStale, reviewByFrom } from "./wa-knowledge-rules";
 import { ensureWaInboundTables } from "./wa-webhook";
 import { buildProposals, mergeMinedCandidates, pairOwnerAnswers, type MineRow } from "./wa-knowledge-mine-rules";
 
@@ -16,6 +17,8 @@ export type KnowledgeEntry = {
   approvedAt?: string;
   approvedBy?: string;
   /** Missing means manual. Mined entries are only ever proposed as pending. */
+  /** Hermes stops seeing an approved fact after this date until the owner reconfirms it. */
+  reviewBy?: string;
   kind?: "manual" | "mined";
   evidenceCount?: number;
   minedKey?: string;
@@ -110,17 +113,28 @@ export async function addKnowledgeCandidate(input: { topic: string; fact: string
   });
 }
 
-export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject", reviewer: string): Promise<KnowledgeEntry | null> {
+export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject" | "reconfirm", reviewer: string): Promise<KnowledgeEntry | null> {
   return mutateStore((store) => {
     const entry = store.entries.find(e => e.id === id);
     if (!entry) return null;
-    if (entry.status !== "pending") return entry;
     const now = new Date().toISOString();
+    if (decision === "reconfirm") {
+      if (entry.status === "approved") { entry.reviewBy = reviewByFrom(now); entry.updatedAt = now; }
+      return entry;
+    }
+    if (entry.status !== "pending") return entry;
     entry.status = decision === "approve" ? "approved" : "rejected";
     entry.updatedAt = now;
     if (decision === "approve") {
       entry.approvedAt = now;
       entry.approvedBy = reviewer.slice(0, 100);
+      entry.reviewBy = reviewByFrom(now);
+      // One current fact per topic: a newer approval retires the older one so Hermes never sees two answers.
+      for (const other of store.entries) {
+        if (other !== entry && other.status === "approved" && other.topic.toLowerCase() === entry.topic.toLowerCase()) {
+          other.status = "rejected"; other.updatedAt = now; delete other.approvedAt; delete other.approvedBy; delete other.reviewBy;
+        }
+      }
     } else {
       delete entry.approvedAt;
       delete entry.approvedBy;
@@ -130,7 +144,8 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
 }
 
 export async function approvedKnowledgeText(): Promise<string> {
-  const entries = await listBusinessKnowledge("approved");
+  const now = new Date();
+  const entries = (await listBusinessKnowledge("approved")).filter(e => !isStale(e, now));
   return entries.map(e => `[${e.topic}] ${e.fact}`).join("\n");
 }
 

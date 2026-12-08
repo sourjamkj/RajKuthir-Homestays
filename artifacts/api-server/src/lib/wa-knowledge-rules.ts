@@ -7,3 +7,14 @@
 export function isValidKnowledgeCandidateId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(value);
 }
+
+export const REVIEW_DAYS = 180;
+
+export function reviewByFrom(approvedAt: string): string {
+  return new Date(Date.parse(approvedAt) + REVIEW_DAYS * 86_400_000).toISOString();
+}
+
+/** A fact with no reviewBy (approved before expiry existed) never expires. */
+export function isStale(entry: { reviewBy?: string }, now: Date): boolean {
+  return !!entry.reviewBy && Date.parse(entry.reviewBy) <= now.getTime();
+}
