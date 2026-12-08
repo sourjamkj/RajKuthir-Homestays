@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { clearAttempts, recordFailedAttempt, requireAdmin, tooManyAttempts, verifyAdminPassword } from "../lib/admin-auth";
 import { logger } from "../lib/logger";
 import { buildMcpServer } from "../lib/mcp-tools";
+import { hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
 import {
   CONSENT_SECRET,
   connectorStatus,
@@ -194,6 +195,21 @@ router.post("/mcp/guest/stage", async (req, res) => {
     logger.error({ err: error }, "Guest stage lookup failed");
     res.status(500).json({ error: "lookup failed" });
   }
+});
+
+/** Hermes reports whether its NVIDIA key is set (a boolean, never the key) and asks whether Nemotron routing is on. */
+router.post("/mcp/guest/routing", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  if (typeof req.body?.nvidiaKeySet !== "boolean") {
+    res.status(400).json({ error: "nvidiaKeySet must be true or false." });
+    return;
+  }
+  recordNvidiaKeyReport(req.body.nvidiaKeySet);
+  res.json({ nemotron: hermesNemotronOn() });
 });
 
 router.all(["/mcp", "/mcp/guest"], (_req, res) => {

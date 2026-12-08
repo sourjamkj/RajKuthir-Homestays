@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import time
 import unicodedata
 import urllib.request
 
@@ -25,8 +26,59 @@ _converted: set = set()  # last-10-digit phones seen as converted (permanent, in
 _last_nemo: set = set()  # session_ids whose current turn went to Nemotron
 
 
-def enabled(env=os.environ) -> bool:
-    return (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "on"
+SWITCH_TTL = 30  # seconds the console's answer is reused
+
+
+def guest_post(path, body, env=os.environ):
+    """POST JSON to the website's guest connector (bearer token, 3 s). Raises on any problem."""
+    base = (env.get("RAJ_KUTHIR_GUEST_MCP_URL") or "").strip().rstrip("/")
+    token = (env.get("HERMES_MCP_TOKEN") or "").strip()
+    if not base or not token:
+        raise RuntimeError("guest MCP not configured")
+    req = urllib.request.Request(
+        base + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=3) as resp:
+        return json.loads(resp.read().decode())
+
+
+def fetch_console(env=os.environ, post=guest_post) -> bool:
+    """The owner's switch from the console, sent with whether this service has an NVIDIA key (never the key)."""
+    body = post("/routing", {"nvidiaKeySet": bool(env.get("NVIDIA_API_KEY"))}, env)
+    if not isinstance(body, dict) or not isinstance(body.get("nemotron"), bool):
+        raise ValueError("unexpected routing response")
+    return body["nemotron"]
+
+
+class ConsoleSwitch:
+    """The console's switch, reused for SWITCH_TTL seconds. Any error reads as OFF, at once."""
+
+    def __init__(self, fetch=fetch_console, clock=time.monotonic):
+        self.fetch, self.clock = fetch, clock
+        self.value, self.at = False, None
+
+    def __call__(self, env=os.environ) -> bool:
+        now = self.clock()
+        if self.at is None or now - self.at >= SWITCH_TTL:
+            try:
+                self.value = self.fetch(env) is True
+            except Exception:
+                self.value = False
+            self.at = now
+        return self.value
+
+
+_console = ConsoleSwitch()
+
+
+def enabled(env=os.environ, console=None) -> bool:
+    """Env HERMES_NEMOTRON_ROUTING=off is a hard kill switch; otherwise the console decides."""
+    if (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "off":
+        return False
+    return (console or _console)(env)
 
 
 def mark_media(session_key) -> None:
@@ -163,26 +215,15 @@ def _taint(sid, reason):
 
 def lookup_converted(phone) -> bool:
     """Live check on the website (boolean only). Raises on any problem; the caller then uses Claude."""
-    base = (os.environ.get("RAJ_KUTHIR_GUEST_MCP_URL") or "").strip().rstrip("/")
-    token = (os.environ.get("HERMES_MCP_TOKEN") or "").strip()
-    if not base or not token:
-        raise RuntimeError("guest MCP not configured")
-    req = urllib.request.Request(
-        base + "/stage",
-        data=json.dumps({"phone": str(phone)}).encode(),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=3) as resp:
-        body = json.loads(resp.read().decode())
+    body = guest_post("/stage", {"phone": str(phone)})
     if not isinstance(body, dict) or not isinstance(body.get("converted"), bool):
         raise ValueError("unexpected stage response")
     return body["converted"]
 
 
-def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ):
+def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ, console=None):
     """Returns (route, reason); route is "nemotron" or "claude"."""
-    if not enabled(env):
+    if not enabled(env, console):
         return ("claude", "off")
     if session_key and session_key in _media:
         _media.discard(session_key)
@@ -217,11 +258,11 @@ def _log(phone, route, reason):
     }))
 
 
-def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ):
+def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None):
     """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
-    if not enabled(env):
+    if not enabled(env, console):
         return None
-    route, reason = decide(session_key, session_id, phone, message, len(history or []), lookup or lookup_converted, env)
+    route, reason = decide(session_key, session_id, phone, message, len(history or []), lookup or lookup_converted, env, console)
     if route != "nemotron":
         _log(phone, route, reason)
         return None

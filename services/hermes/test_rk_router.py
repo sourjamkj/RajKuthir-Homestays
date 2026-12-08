@@ -2,7 +2,17 @@ import unittest
 
 import rk_router as r
 
-ON = {"HERMES_NEMOTRON_ROUTING": "on"}
+ON = {}  # env with no kill switch; the console (C_ON / C_OFF) decides
+C_ON = lambda env: True  # noqa: E731
+C_OFF = lambda env: False  # noqa: E731
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
 
 
 class Lookup:
@@ -74,43 +84,55 @@ class Redact(Base):
 
 class Decide(Base):
     def test_off(self):
-        self.assertEqual(r.decide(None, "s", "919876543210", "hi", 0, Lookup(), env={}), ("claude", "off"))
+        self.assertEqual(r.decide(None, "s", "919876543210", "hi", 0, Lookup(), {}, C_OFF), ("claude", "off"))
+
+    def test_env_off_overrides_console_on_without_asking(self):
+        asked = []
+        lk = Lookup()
+        console = lambda env: asked.append(1) or True
+        env = {"HERMES_NEMOTRON_ROUTING": " OFF "}
+        self.assertEqual(r.decide("k", "k1", "919876543210", "hi", 0, lk, env, console), ("claude", "off"))
+        self.assertEqual(r.route_turn("k", "k2", "919876543210", "hi", [], None, lk, env, console), None)
+        self.assertEqual((asked, lk.calls), ([], 0))
+
+    def test_env_on_no_longer_forces_routing(self):
+        self.assertEqual(r.decide("k", "k3", "919876543210", "hi", 0, Lookup(), {"HERMES_NEMOTRON_ROUTING": "on"}, C_OFF), ("claude", "off"))
 
     def test_fresh_session_and_sticky_claude(self):
         lk = Lookup()
-        self.assertEqual(r.decide("k", "s1", "919876543210", "hi", 0, lk, ON), ("nemotron", "ok"))
-        self.assertEqual(r.decide("k", "s1", "919876543210", "price?", 2, lk, ON), ("claude", "price"))
-        self.assertEqual(r.decide("k", "s1", "919876543210", "thanks", 4, lk, ON), ("claude", "price"))
-        self.assertEqual(r.decide("k2", "s2", "919876543210", "hello", 0, lk, ON), ("nemotron", "ok"))
+        self.assertEqual(r.decide("k", "s1", "919876543210", "hi", 0, lk, ON, C_ON), ("nemotron", "ok"))
+        self.assertEqual(r.decide("k", "s1", "919876543210", "price?", 2, lk, ON, C_ON), ("claude", "price"))
+        self.assertEqual(r.decide("k", "s1", "919876543210", "thanks", 4, lk, ON, C_ON), ("claude", "price"))
+        self.assertEqual(r.decide("k2", "s2", "919876543210", "hello", 0, lk, ON, C_ON), ("nemotron", "ok"))
 
     def test_unknown_history_and_lookup_failure(self):
-        self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON), ("claude", "unknown_history"))
+        self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON, C_ON), ("claude", "unknown_history"))
         lk = Lookup(raises=True)
-        self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON), ("claude", "lookup_failed"))
-        self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON), ("claude", "lookup_failed"))
+        self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON, C_ON), ("claude", "lookup_failed"))
+        self.assertEqual(r.decide("k", "s4", "919876543211", "hi", 0, lk, ON, C_ON), ("claude", "lookup_failed"))
 
     def test_converted_is_permanent_and_checked_live(self):
         lk = Lookup(value=True)
-        self.assertEqual(r.decide("k", "s5", "919876543212", "hi", 0, lk, ON), ("claude", "converted"))
-        self.assertEqual(r.decide("k", "s6", "919876543212", "hello", 0, lk, ON), ("claude", "converted"))
+        self.assertEqual(r.decide("k", "s5", "919876543212", "hi", 0, lk, ON, C_ON), ("claude", "converted"))
+        self.assertEqual(r.decide("k", "s6", "919876543212", "hello", 0, lk, ON, C_ON), ("claude", "converted"))
         self.assertEqual(lk.calls, 1)
 
     def test_media_and_risky_text_skip_lookup(self):
         lk = Lookup()
         r.mark_media("km")
-        self.assertEqual(r.decide("km", "s7", "919876543213", "hi", 0, lk, ON), ("claude", "media"))
-        self.assertEqual(r.decide("km", "s7", "919876543213", "ok", 2, lk, ON), ("claude", "media"))
-        self.assertEqual(r.decide("kr", "s8", "919876543214", "refund please", 0, lk, ON), ("claude", "refund"))
+        self.assertEqual(r.decide("km", "s7", "919876543213", "hi", 0, lk, ON, C_ON), ("claude", "media"))
+        self.assertEqual(r.decide("km", "s7", "919876543213", "ok", 2, lk, ON, C_ON), ("claude", "media"))
+        self.assertEqual(r.decide("kr", "s8", "919876543214", "refund please", 0, lk, ON, C_ON), ("claude", "refund"))
         self.assertEqual(lk.calls, 0)
 
     def test_rerun_rules(self):
         lk = Lookup()
-        self.assertEqual(r.decide("k", "s9", "919876543215", "hi", 0, lk, ON), ("nemotron", "ok"))
+        self.assertEqual(r.decide("k", "s9", "919876543215", "hi", 0, lk, ON, C_ON), ("nemotron", "ok"))
         self.assertTrue(r.needs_rerun("s9", {"final_response": "ESCALATE"}))
-        self.assertEqual(r.decide("k", "s9", "919876543215", "hi", 2, lk, ON), ("claude", "escalate"))
-        self.assertEqual(r.decide("k", "t1", "919876543216", "hi", 0, lk, ON), ("nemotron", "ok"))
+        self.assertEqual(r.decide("k", "s9", "919876543215", "hi", 2, lk, ON, C_ON), ("claude", "escalate"))
+        self.assertEqual(r.decide("k", "t1", "919876543216", "hi", 0, lk, ON, C_ON), ("nemotron", "ok"))
         self.assertTrue(r.needs_rerun("t1", {"failed": True}))
-        self.assertEqual(r.decide("k", "t2", "919876543217", "hi", 0, lk, ON), ("nemotron", "ok"))
+        self.assertEqual(r.decide("k", "t2", "919876543217", "hi", 0, lk, ON, C_ON), ("nemotron", "ok"))
         self.assertFalse(r.needs_rerun("t2", {"final_response": "Hello!"}))
         self.assertFalse(r.needs_rerun("never-nemo", {"final_response": "ESCALATE"}))
 
@@ -119,19 +141,58 @@ class RouteTurn(Base):
     def test_resolve_failure_taints_and_returns_none(self):
         def boom(provider):
             raise RuntimeError("no key")
-        self.assertIsNone(r.route_turn("k", "s10", "919876543218", "hi", [], boom, Lookup(), ON))
+        self.assertIsNone(r.route_turn("k", "s10", "919876543218", "hi", [], boom, Lookup(), ON, C_ON))
         self.assertEqual(r._tainted["s10"], "nemotron_unavailable")
 
     def test_success_route(self):
         def fake(provider):
             return {"api_key": "x", "base_url": "u", "provider": "nvidia", "api_mode": "chat", "command": None, "args": []}
-        route = r.route_turn("k", "s11", "919876543219", "hi", [], fake, Lookup(), ON)
+        route = r.route_turn("k", "s11", "919876543219", "hi", [], fake, Lookup(), ON, C_ON)
         self.assertEqual(route["model"], r.NEMOTRON_MODEL)
         self.assertEqual(route["runtime"]["provider"], "nvidia")
 
     def test_off_returns_none_without_state(self):
-        self.assertIsNone(r.route_turn("k", "s12", "919876543220", "hi", [], None, Lookup(), {}))
+        self.assertIsNone(r.route_turn("k", "s12", "919876543220", "hi", [], None, Lookup(), {}, C_OFF))
         self.assertNotIn("s12", r._tainted)
+
+
+class Console(Base):
+    def test_fetch_reports_key_presence_and_reads_switch(self):
+        seen = []
+
+        def post(path, body, env):
+            seen.append((path, body))
+            return {"nemotron": True}
+        self.assertTrue(r.fetch_console({"NVIDIA_API_KEY": "nvapi-secret"}, post))
+        self.assertEqual(seen, [("/routing", {"nvidiaKeySet": True})])
+        self.assertFalse(r.fetch_console({}, lambda p, b, e: {"nemotron": False}))
+
+    def test_fetch_refuses_non_boolean(self):
+        with self.assertRaises(ValueError):
+            r.fetch_console({}, lambda p, b, e: {"nemotron": "yes"})
+
+    def test_error_or_timeout_reads_off(self):
+        def down(env):
+            raise OSError("timeout")
+        self.assertFalse(r.ConsoleSwitch(down, Clock())({}))
+
+    def test_cache_ttl_and_error_does_not_keep_a_true(self):
+        clock = Clock()
+        answers = [True]
+
+        def fetch(env):
+            if not answers:
+                raise OSError("down")
+            return answers.pop(0)
+        sw = r.ConsoleSwitch(fetch, clock)
+        self.assertTrue(sw({}))
+        clock.now += 29
+        self.assertTrue(sw({}))
+        self.assertEqual(answers, [])
+        clock.now += 2  # ttl over, fetch now fails: the old True must not survive
+        self.assertFalse(sw({}))
+        clock.now += 1
+        self.assertFalse(sw({}))
 
 
 if __name__ == "__main__":
