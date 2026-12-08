@@ -34,6 +34,20 @@ describe("sendIgText", () => {
     assert.deepEqual(JSON.parse(String(seen?.init.body)), { recipient: { id: GUEST }, message: { text: "Hi" } });
   });
 
+  it("uses graph.facebook.com for Unified Login EAA tokens", async () => {
+    process.env["INSTAGRAM_ACCESS_TOKEN"] = "EAA_unified_fake";
+    let seenUrl = "";
+    const fetchFn = (async (url: string | URL | Request) => {
+      seenUrl = String(url);
+      return new Response(JSON.stringify({ recipient_id: GUEST, message_id: "mid_fake_eaa" }), { status: 200 });
+    }) as typeof fetch;
+
+    const result = await sendIgText(GUEST, "Hi", fetchFn);
+
+    assert.deepEqual(result, { ok: true, mid: "mid_fake_eaa" });
+    assert.equal(seenUrl, `https://graph.facebook.com/v25.0/${ACCOUNT}/messages`);
+  });
+
   it("never returns the token, even when Meta echoes it in the error", async () => {
     const fetchFn = reply(400, { error: { message: `Invalid OAuth access token ${TOKEN}`, code: 190 } }) as typeof fetch;
     const result = await sendIgText(GUEST, "Hi", fetchFn);

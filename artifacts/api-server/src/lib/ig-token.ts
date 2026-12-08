@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { logger } from "./logger";
 import { activeToken, setRefreshedToken } from "./ig-client";
 import { getIgTokenRow, saveIgTokenRow } from "./ig-repo";
-import { expiresSoon, parseRefresh, refreshDue } from "./ig-token-rules";
+import { expiresSoon, formatMetaTokenError, isUnifiedLoginToken, parseRefresh, refreshDue, shouldAlertTokenFailure, unifiedVerifyUrl } from "./ig-token-rules";
 import { encryptionAvailable, open, seal } from "./secret-box";
 import { notifyOwner } from "./owner-alerts";
 
@@ -33,16 +33,39 @@ async function loadRefreshed(): Promise<void> {
   }
 }
 
-export async function refreshIgTokenIfDue(fetchFn: typeof fetch = fetch): Promise<void> {
+export async function refreshIgTokenIfDue(
+  fetchFn: typeof fetch = fetch,
+  alertFn: (title: string, body: string) => Promise<unknown> = alert,
+): Promise<void> {
   const env = envToken();
   if (!env) return;
+  if (isUnifiedLoginToken(env)) {
+    setRefreshedToken(null);
+    try {
+      const response = await fetchFn(unifiedVerifyUrl(process.env["INSTAGRAM_ACCOUNT_ID"]), {
+        headers: { Authorization: `Bearer ${env}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: { message?: unknown; code?: unknown } } | null;
+      if (!response.ok) throw new Error(`Meta rejected the Unified Login token (${formatMetaTokenError(response.status, body, env)})`);
+      failures = 0;
+      logger.info("Instagram Unified Login token verified");
+    } catch (error) {
+      failures += 1;
+      logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Instagram token verification failed");
+      if (shouldAlertTokenFailure(failures)) {
+        await alertFn("Instagram token verification failed", "Check or regenerate the Instagram token in Meta and update Railway.");
+      }
+    }
+    return;
+  }
   await loadRefreshed();
   const row = await getIgTokenRow();
   const sameLineage = row?.envHash === hashOf(env);
   if (sameLineage && !refreshDue(row.refreshedAt) && !expiresSoon(row.expiresAt)) return;
   if (!encryptionAvailable()) {
     logger.warn("Instagram token refresh skipped: MAIL_ENCRYPTION_KEY is not usable");
-    await alert("Instagram token cannot refresh", "Open the console; the Instagram token needs attention.");
+    await alertFn("Instagram token cannot refresh", "Open the console; the Instagram token needs attention.");
     return;
   }
   try {
@@ -53,10 +76,7 @@ export async function refreshIgTokenIfDue(fetchFn: typeof fetch = fetch): Promis
     );
     const body = (await response.json().catch(() => null)) as { error?: { message?: unknown; code?: unknown } } | null;
     const parsed = response.ok ? parseRefresh(body) : null;
-    if (!parsed) {
-      const detail = typeof body?.error?.message === "string" ? body.error.message.split(token).join("[redacted]").slice(0, 160) : "no detail";
-      throw new Error(`Meta refused the refresh (HTTP ${response.status}, code ${String(body?.error?.code ?? "?")}): ${detail}`);
-    }
+    if (!parsed) throw new Error(`Meta refused the refresh (${formatMetaTokenError(response.status, body, token)})`);
     failures = 0;
     await saveIgTokenRow(seal(parsed.token), hashOf(env), parsed.expiresAt);
     setRefreshedToken(parsed.token);
@@ -64,8 +84,8 @@ export async function refreshIgTokenIfDue(fetchFn: typeof fetch = fetch): Promis
   } catch (error) {
     failures += 1;
     logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Instagram token refresh failed");
-    if (failures >= 3 || expiresSoon(row?.expiresAt ?? null)) {
-      await alert("Instagram token refresh failed", "Generate a new Instagram token in Meta and set it in Railway soon.");
+    if (shouldAlertTokenFailure(failures, row?.expiresAt ?? null)) {
+      await alertFn("Instagram token refresh failed", "Generate a new Instagram token in Meta and set it in Railway soon.");
     }
   }
 }
