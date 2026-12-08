@@ -1,0 +1,117 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { adminFetch } from '@/lib/admin-api';
+
+/**
+ * Collaborator codes: create one with its conditions (like a BookMyShow offer), see its uses, switch it off.
+ * The booking page does not read them yet. The refundable deposit is never part of a code.
+ */
+type Coupon = {
+  id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
+  minNights: number; maxNights: number | null; maxGuests: number | null; allowPets: boolean; weekdaysOnly: boolean;
+  stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
+  active: boolean; used: number; references: string[];
+};
+
+const KEY = ['/api/admin/coupons'];
+const FLOOR_RUPEES = 2900;
+const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
+const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', maxGuests: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
+
+const summary = (c: Coupon) =>
+  [
+    c.kind === 'free' ? 'Free stay' : c.kind === 'percent' ? `${c.value}% off the whole bill` : `₹${c.value / 100}/night room rate`,
+    `${c.minNights}${c.maxNights ? `–${c.maxNights}` : '+'} nights`,
+    c.maxGuests ? `up to ${c.maxGuests} guests` : null,
+    c.allowPets ? 'pets ok' : 'no pets',
+    c.weekdaysOnly ? 'Sun–Thu nights' : null,
+    c.stayFrom || c.stayTo ? `stays ${c.stayFrom ?? '…'} to ${c.stayTo ?? '…'}` : null,
+    c.hermesAllowed ? 'website + WhatsApp' : 'website only',
+    c.expiresOn ? `use by ${c.expiresOn}` : null,
+    'never on peak dates',
+  ].filter(Boolean).join(' · ');
+
+export function AdminCoupons() {
+  const queryClient = useQueryClient();
+  const list = useQuery({ queryKey: KEY, queryFn: () => adminFetch<{ coupons: Coupon[] }>('/api/admin/coupons') });
+  const [form, setForm] = useState(empty);
+  const [made, setMade] = useState<Coupon | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: KEY });
+
+  const create = useMutation({
+    mutationFn: () =>
+      adminFetch<Coupon>('/api/admin/coupons', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          value: form.kind === 'nightly' ? Number(form.value) * 100 : Number(form.value),
+          maxNights: form.maxNights || null, maxGuests: form.maxGuests || null,
+          stayFrom: form.stayFrom || null, stayTo: form.stayTo || null, expiresOn: form.expiresOn || null,
+        }),
+      }),
+    onSuccess: (coupon) => { setMade(coupon); setForm(empty); refresh(); },
+  });
+  const toggle = useMutation({
+    mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/active`, { method: 'POST', body: JSON.stringify({ active: !c.active }) }),
+    onSuccess: refresh,
+  });
+
+  const set = (patch: Partial<typeof empty>) => setForm({ ...form, ...patch });
+  const belowFloor = form.kind === 'nightly' && Number(form.value) > 0 && Number(form.value) < FLOOR_RUPEES;
+
+  return (
+    <details className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="card-coupons">
+      <summary className="cursor-pointer text-sm font-bold text-primary">Collaborator codes</summary>
+      <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="mt-3 flex flex-wrap items-end gap-3 text-[12px] text-muted-foreground">
+        <label>Label (who it is for)<input value={form.label} onChange={(e) => set({ label: e.target.value })} className={`${input} w-44`} data-testid="input-coupon-label" /></label>
+        <label>Discount
+          <select value={form.kind} onChange={(e) => set({ kind: e.target.value })} className={input} data-testid="select-coupon-kind">
+            <option value="percent">Percent off the whole bill</option>
+            <option value="nightly">Fixed room rate per night</option>
+            <option value="free">Free stay</option>
+          </select>
+        </label>
+        {form.kind !== 'free' && (
+          <label>{form.kind === 'percent' ? 'Percent' : '₹ per night'}<input type="number" min={1} value={form.value} onChange={(e) => set({ value: e.target.value })} className={`${input} w-24`} /></label>
+        )}
+        <label>Min nights<input type="number" min={1} value={form.minNights} onChange={(e) => set({ minNights: e.target.value })} className={`${input} w-20`} /></label>
+        <label>Max nights<input type="number" min={1} value={form.maxNights} onChange={(e) => set({ maxNights: e.target.value })} className={`${input} w-20`} /></label>
+        <label>Max guests<input type="number" min={1} value={form.maxGuests} onChange={(e) => set({ maxGuests: e.target.value })} className={`${input} w-20`} /></label>
+        <label>Uses<input type="number" min={1} value={form.maxUses} onChange={(e) => set({ maxUses: e.target.value })} className={`${input} w-20`} /></label>
+        <label>Stays from<input type="date" value={form.stayFrom} onChange={(e) => set({ stayFrom: e.target.value })} className={input} /></label>
+        <label>Stays until (check-out)<input type="date" value={form.stayTo} onChange={(e) => set({ stayTo: e.target.value })} className={input} /></label>
+        <label>Use code by<input type="date" value={form.expiresOn} onChange={(e) => set({ expiresOn: e.target.value })} className={input} /></label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={form.allowPets} onChange={(e) => set({ allowPets: e.target.checked })} />Pets allowed</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={form.weekdaysOnly} onChange={(e) => set({ weekdaysOnly: e.target.checked })} />Sun–Thu nights only</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={form.hermesAllowed} onChange={(e) => set({ hermesAllowed: e.target.checked })} />Also usable on WhatsApp (Hermes)</label>
+        <button type="submit" disabled={create.isPending} className="rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground disabled:opacity-50" data-testid="button-coupon-create">Create code</button>
+        {belowFloor && <p className="w-full text-[#A65E45]" role="status">This rate is below your ₹{FLOOR_RUPEES}/night floor. Codes may go under it, so check it is what you mean.</p>}
+        <p className="w-full">Never valid on peak dates. The ₹2,500 refundable deposit is always required and no code can waive it. Percent takes off the whole bill; a rate caps the room price per night (extra guests and pets stay at list).</p>
+        {create.isError && <p className="w-full text-[#A65E45]" role="alert">{(create.error as Error).message}</p>}
+      </form>
+      {made && (
+        <p className="mt-3 rounded-xl bg-secondary p-3 text-[13px] text-primary" role="status" data-testid="text-coupon-made">
+          Created for {made.label}: <strong className="select-all text-base tracking-wider">{made.code}</strong>
+        </p>
+      )}
+      <ul className="mt-4 space-y-2">
+        {list.data?.coupons.map((c) => (
+          <li key={c.id} className="rounded-xl border border-border p-3 text-[12px] text-muted-foreground" data-testid={`row-coupon-${c.code}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="select-all text-sm tracking-wider text-primary">{c.code}</strong>
+              <span>{c.label}</span>
+              <span className="ml-auto">{c.used}/{c.maxUses} used</span>
+              <button type="button" onClick={() => toggle.mutate(c)} className="rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-primary">
+                {c.active ? 'Switch off' : 'Switch on'}
+              </button>
+            </div>
+            <p className="mt-1">{c.active ? '' : 'OFF · '}{summary(c)}</p>
+            {c.references.length > 0 && <p className="mt-1">Bookings: {c.references.join(', ')}</p>}
+          </li>
+        ))}
+        {list.data?.coupons.length === 0 && <li className="text-[12px] text-muted-foreground">No codes yet.</li>}
+      </ul>
+    </details>
+  );
+}
