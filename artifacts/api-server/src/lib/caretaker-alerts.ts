@@ -4,6 +4,7 @@ import { bookings, db, pool } from "@workspace/db";
 import { logger } from "./logger";
 import { isWhatsappConfigured, sendTemplate } from "./whatsapp-client";
 import { caretakerWhatsappNumber } from "./owner-settings-state";
+import { logStaffSend } from "./staff-wa";
 import {
   bookingCaretakerCards,
   caretakerTemplateParams,
@@ -76,11 +77,13 @@ export function caretakerAlertsEnabled(): boolean {
 
 /** One caretaker alert as the approved template. Resolves to an error string or null. */
 async function sendCaretakerTemplate(to: string, alert: { kind: AlertKind; bookingId: string }, b: AlertBooking): Promise<string | null> {
+  const params = caretakerTemplateParams(alert.kind, b);
   const sent = await sendTemplate({
     to: to.replace(/^\+/, ""),
     templateName: caretakerTemplate()!,
-    params: caretakerTemplateParams(alert.kind, b),
+    params,
   }).catch((error) => ({ ok: false as const, error: String(error), retryable: true }));
+  if (sent.ok) await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: caretakerTemplate()!, params });
   return sent.ok ? null : sent.error.slice(0, 200);
 }
 

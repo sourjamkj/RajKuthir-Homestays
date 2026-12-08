@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS wa_message_status_events (
   error_title   text
 );
 
+-- First time each status (sent/delivered/read/failed) was reported, so the inbox can show seen times.
+CREATE TABLE IF NOT EXISTS wa_status_log (
+  wa_id         text NOT NULL,
+  status        text NOT NULL,
+  at            timestamptz NOT NULL,
+  PRIMARY KEY (wa_id, status)
+);
+
 CREATE TABLE IF NOT EXISTS wa_conversations (
   phone         text PRIMARY KEY,
   state         text NOT NULL DEFAULT 'bot',
@@ -166,6 +174,11 @@ export async function updateMessageStatus(
   errorTitle?: string,
 ): Promise<void> {
   await ensureWaInboundTables();
+  await pool.query(
+    `INSERT INTO wa_status_log (wa_id, status, at) VALUES ($1, $2, to_timestamp($3))
+     ON CONFLICT (wa_id, status) DO UPDATE SET at = LEAST(wa_status_log.at, EXCLUDED.at)`,
+    [waId, status, timestamp],
+  );
   await pool.query(
     `WITH latest AS (
        INSERT INTO wa_message_status_events (wa_id, status, status_at, error_code, error_title)
@@ -407,6 +420,9 @@ export type WaInboxMessage = {
   errorCode: string | null;
   errorTitle: string | null;
   createdAt: Date;
+  sentAt: Date | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
 };
 
 export async function listWaMessages(phone: string, limit = 100): Promise<WaInboxMessage[]> {
@@ -422,9 +438,16 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     error_code: string | null;
     error_title: string | null;
     created_at: Date;
+    sent_at: Date | null;
+    delivered_at: Date | null;
+    read_at: Date | null;
   }>(
-    `SELECT wa_id, direction, msg_type, body_text, status, status_at,
-            error_code, error_title, created_at
+    `SELECT recent.wa_id, direction, msg_type, body_text, recent.status, recent.status_at,
+            error_code, error_title, created_at,
+            (SELECT at FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status = 'sent') AS sent_at,
+            -- a read receipt implies delivery even if Meta never sent the delivered callback
+            (SELECT min(at) FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status IN ('delivered', 'read')) AS delivered_at,
+            (SELECT at FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status = 'read') AS read_at
      FROM (
        SELECT wa_id, direction, msg_type, body_text, status, status_at,
               error_code, error_title, created_at
@@ -446,6 +469,9 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     errorCode: row.error_code,
     errorTitle: row.error_title,
     createdAt: row.created_at,
+    sentAt: row.sent_at,
+    deliveredAt: row.delivered_at,
+    readAt: row.read_at,
   }));
 }
 

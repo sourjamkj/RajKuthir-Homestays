@@ -29,6 +29,7 @@ import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow
 import { acceptWaFlowSubmission } from "../lib/wa-flow-enquiry";
 import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
 import { captureWhatsappProspect } from "../lib/enquiries-repo";
+import { staffRole } from "../lib/staff-wa";
 
 const router: IRouter = Router();
 
@@ -106,7 +107,8 @@ router.post("/webhooks/whatsapp", async (req, res) => {
       // first attempt stored the message but prospect capture failed, Meta's
       // retry sees storeInbound=false; still retry capture so the prospect
       // cannot be permanently lost.
-      await captureWhatsappProspect(msg.phone);
+      // Staff are not guests: no prospect, and (below) never the guest AI.
+      if (!staffRole(msg.phone)) await captureWhatsappProspect(msg.phone);
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
@@ -158,6 +160,7 @@ async function dispatchNewMessages(
 
   for (const msg of messages) {
     try {
+      if (staffRole(msg.phone)) continue;
       const conversation = await getOrCreateConversation(msg.phone);
       if (conversation.state === "human") {
         logger.info({ phone: msg.phone }, "WhatsApp AI dispatch skipped: conversation is human-owned");

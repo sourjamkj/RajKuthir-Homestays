@@ -11,6 +11,7 @@ import {
   setConversationState,
 } from "../lib/wa-webhook";
 import { toWhatsappNumber } from "../lib/whatsapp-client";
+import { staffContacts, staffRole } from "../lib/staff-wa";
 
 const router: IRouter = Router();
 
@@ -44,7 +45,10 @@ router.get("/admin/whatsapp/conversations", async (_req, res) => {
     conversations: rows.map((row) => ({
       ...row,
       replyWindowOpen: isWithin24h(row.lastInboundAt),
+      staffRole: staffRole(row.phone),
     })),
+    // Staff always listed, even before the first message, so the owner can open their log.
+    staff: staffContacts(),
   });
 });
 

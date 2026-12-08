@@ -6,6 +6,7 @@ import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { isWhatsappConfigured, sendTemplate, uploadMedia } from "./whatsapp-client";
 import { ensureAlertsTable } from "./caretaker-alerts";
+import { logStaffSend } from "./staff-wa";
 import { istDate, toE164 } from "./caretaker-rules";
 import { bytesMatchMime } from "./document-security";
 import { getAdminDocument, listAdminDocuments } from "./guest-onboarding-repo";
@@ -204,6 +205,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
               headerDocument: { mediaId: media.mediaId, filename },
             });
             if (!sent.ok) error = sent.error;
+            else await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: template()!, params: packTemplateParams(b), note: `Guest ID pack (PDF: ${filename})` });
           }
         }
       } catch (caught) {
