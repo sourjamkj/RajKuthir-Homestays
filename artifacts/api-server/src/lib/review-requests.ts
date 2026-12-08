@@ -12,13 +12,13 @@ import {
 import { logger } from "./logger";
 import { hasOptedOutOfMarketing } from "./notifications-repo";
 import {
-  LEGACY_REVIEW_TEMPLATE,
   addDays,
   decideReviewRequest,
   istDateOf,
   isOtaSource,
   nightsBetween,
   pickReviewVariant,
+  reviewTemplateForSend,
   reviewCutoff,
   stillSendable,
   variantFromTemplateName,
@@ -44,11 +44,7 @@ import { toWhatsappNumber } from "./whatsapp-client";
  * Meta approves rk_review_general / _pet / _short. The queue always records
  * the variant; only the name handed to Meta changes.
  */
-export function reviewTemplateForSend(storedName: string): string {
-  const v2 = process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "v2";
-  if (v2) return storedName;
-  return variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
-}
+export { reviewTemplateForSend };
 
 export function reviewTemplatesLive(): boolean {
   return process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "v2";

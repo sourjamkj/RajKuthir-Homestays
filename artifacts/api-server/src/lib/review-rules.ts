@@ -39,6 +39,21 @@ export function variantFromTemplateName(name: string): ReviewVariant | null {
 }
 
 /**
+ * The template name the Cloud API is asked for. "legacy" (default) keeps the one
+ * already approved, rk_review_request; WHATSAPP_REVIEW_TEMPLATES=v2 sends the
+ * three variants, but only those listed in WHATSAPP_REVIEW_VARIANTS (default:
+ * general) are known to be approved by Meta. An unapproved one fails with
+ * #132001 and is never retried, so it goes out as the general text instead.
+ */
+export function reviewTemplateForSend(storedName: string): string {
+  if (process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() !== "v2") {
+    return variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
+  }
+  const approved = (process.env["WHATSAPP_REVIEW_VARIANTS"] ?? REVIEW_TEMPLATE_NAMES.general).split(",").map((n) => n.trim());
+  return variantFromTemplateName(storedName) && !approved.includes(storedName) ? REVIEW_TEMPLATE_NAMES.general : storedName;
+}
+
+/**
  * Pets first, then one-night stays, else the general message. The reason is
  * shown to the owner beside the draft.
  */
