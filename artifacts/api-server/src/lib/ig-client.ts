@@ -4,8 +4,8 @@
  * Environment: INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_ACCOUNT_ID.
  */
 
-// Check Meta's current Graph API version on build day; change it here only.
-const IG_API_VERSION = "v25.0";
+import { IG_API_VERSION, igGraphHost } from "./ig-token-rules.ts";
+
 const TIMEOUT_MS = 10_000;
 
 export type IgSendResult = { ok: true; mid: string } | { ok: false; error: string };
@@ -25,7 +25,7 @@ export async function sendIgText(igsid: string, text: string, fetchFn: typeof fe
   const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
   if (!token || !accountId) return { ok: false, error: "Instagram is not connected" };
   try {
-    const response = await fetchFn(`https://graph.instagram.com/${IG_API_VERSION}/${accountId}/messages`, {
+    const response = await fetchFn(`${igGraphHost(token)}/${IG_API_VERSION}/${accountId}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ recipient: { id: igsid }, message: { text } }),
