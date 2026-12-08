@@ -204,7 +204,7 @@ export function manualWhatsappLink(toPhone: string, text: string): string {
   return `https://wa.me/${toPhone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 }
 
-/* ------------------------------------------------ Instagram inbox (read-only) */
+/* ------------------------------------------------ Instagram inbox */
 
 export type IgConversation = {
   igsid: string;
@@ -219,6 +219,9 @@ export type IgMessage = { direction: 'in' | 'echo'; msgType: string; bodyText: s
 export const getIgConversations = () => adminFetch<{ conversations: IgConversation[] }>('/api/admin/instagram/conversations');
 export const getIgMessages = (igsid: string) =>
   adminFetch<{ igsid: string; messages: IgMessage[] }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/messages`);
+/** Owner-typed reply, inside the 24h window only. Throws AdminApiError with the server's reason. */
+export const sendIgReply = (igsid: string, text: string) =>
+  adminFetch<{ sent: true; igsid: string; state: 'human' }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/reply`, json('POST', { text }));
 
 /* -------------------------------------------------- caretaker console */
 

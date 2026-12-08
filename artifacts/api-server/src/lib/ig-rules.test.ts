@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySignature, parseMessaging, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, type IgEvent } from "./ig-rules.ts";
+import { verifySignature, parseMessaging, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, replyProblem, type IgEvent } from "./ig-rules.ts";
 
 const SECRET = "fake_app_secret_for_tests";
 const ACCOUNT = "17841000000000001";
@@ -166,4 +166,39 @@ test("app.ts keeps the raw body for the Instagram webhook", () => {
   const app = readFileSync(path.join(here, "../app.ts"), "utf8");
   assert.match(app, /req\.url === "\/webhooks\/instagram"/);
   assert.match(app, /app\.use\(igWebhookRouter\)/);
+});
+
+describe("replyProblem", () => {
+  const now = new Date("2026-12-08T10:00:00Z");
+  const open = new Date(now.getTime() - 60 * 60 * 1000);
+  const ok = { igsid: GUEST, text: "Hello", switchOn: true, connected: true, lastInboundAt: open, msSinceLastSend: 5000, now };
+
+  it("allows a short reply inside the window", () => {
+    assert.equal(replyProblem(ok), null);
+  });
+
+  it("refuses in order: switch off, not connected, bad id, empty text", () => {
+    assert.deepEqual(replyProblem({ ...ok, switchOn: false }), { status: 409, error: "Instagram is switched off" });
+    assert.equal(replyProblem({ ...ok, connected: false })?.status, 503);
+    assert.equal(replyProblem({ ...ok, igsid: "abc" })?.status, 400);
+    assert.equal(replyProblem({ ...ok, text: "" })?.status, 400);
+  });
+
+  it("closes the window at 24 hours and says the guest must message again", () => {
+    const stale = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    assert.equal(replyProblem({ ...ok, lastInboundAt: stale })?.status, 409);
+    assert.equal(replyProblem({ ...ok, lastInboundAt: null })?.status, 409);
+  });
+
+  it("enforces 1000 UTF-8 bytes at the boundary, counting Bengali (3 bytes) and emoji (4 bytes)", () => {
+    assert.equal(replyProblem({ ...ok, text: "আ".repeat(333) }), null); // 999 bytes
+    assert.equal(replyProblem({ ...ok, text: "আ".repeat(334) })?.status, 413); // 1002 bytes
+    assert.equal(replyProblem({ ...ok, text: "😀".repeat(250) }), null); // 1000 bytes
+    assert.equal(replyProblem({ ...ok, text: "😀".repeat(251) })?.status, 413); // 1004 bytes
+  });
+
+  it("spaces sends at least one second apart", () => {
+    assert.equal(replyProblem({ ...ok, msSinceLastSend: 999 })?.status, 429);
+    assert.equal(replyProblem({ ...ok, msSinceLastSend: 1000 }), null);
+  });
 });

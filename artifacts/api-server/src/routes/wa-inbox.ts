@@ -25,7 +25,7 @@ function limitFromQuery(value: unknown, fallback = 100): number {
   return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 200) : fallback;
 }
 
-function recordOwnerAudit(res: Response, action: string, detail: Record<string, unknown>): void {
+export function recordOwnerAudit(res: Response, action: string, detail: Record<string, unknown>): void {
   const session = sessionOf(res);
   void audit({
     via: session.via,
