@@ -16,6 +16,7 @@ type Conversation = {
   lastMessageText: string | null;
   lastMessageType: string | null;
   replyWindowOpen: boolean;
+  staffRole: 'caretaker' | 'management' | null;
   assignedBookingId: string | null;
   bookingReference: string | null;
   bookingStatus: string | null;
@@ -33,12 +34,16 @@ type InboxMessage = {
   errorCode: string | null;
   errorTitle: string | null;
   createdAt: string;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  readAt: string | null;
 };
 
-type ConversationsResponse = { conversations: Conversation[] };
+type ConversationsResponse = { conversations: Conversation[]; staff?: { role: 'caretaker' | 'management'; phone: string }[] };
+const ROLE_LABEL = { caretaker: 'Caretaker', management: 'Sobuj Potro management' } as const;
 type MessagesResponse = { phone: string; messages: InboxMessage[] };
 type OutboxResponse = { configured: boolean; enabled: boolean; mode: WhatsappMode; messages: OutboxMessage[] };
-type TimelineItem = { key: string; at: string; direction: 'inbound' | 'outbound'; text: string; status: string | null; kind?: string; scheduled?: boolean; outbox?: OutboxMessage };
+type TimelineItem = { key: string; at: string; direction: 'inbound' | 'outbound'; text: string; status: string | null; receipt?: string; kind?: string; scheduled?: boolean; outbox?: OutboxMessage };
 
 const CONVERSATIONS_KEY = ['wa-inbox-conversations'];
 
@@ -51,6 +56,13 @@ function time(value: string | null): string {
     minute: '2-digit',
     timeZone: 'Asia/Kolkata',
   }).format(new Date(value));
+}
+
+/** "Sent 10:02 · Delivered 10:02 · Seen 10:41" from Meta's status callbacks; Seen only appears if the recipient has read receipts on. */
+function receipt(m: InboxMessage): string {
+  if (m.status === 'failed') return ' · Failed' + (m.errorTitle ? ': ' + m.errorTitle : '');
+  const parts = [m.sentAt && 'Sent ' + time(m.sentAt), m.deliveredAt && 'Delivered ' + time(m.deliveredAt), m.readAt ? 'Seen ' + time(m.readAt) : 'Not seen yet'].filter(Boolean);
+  return ' · ' + parts.join(' · ');
 }
 
 function preview(row: Conversation): string {
@@ -75,7 +87,9 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const rows = conversations.data?.conversations ?? [];
   const outbox = useQuery({ queryKey: OUTBOX_KEY, queryFn: () => adminFetch<OutboxResponse>('/api/notifications'), enabled, refetchInterval: 30_000, retry: false });
   const outboxMessages = outbox.data?.messages ?? [];
-  const phones = [...new Set([...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
+  const staff = conversations.data?.staff ?? [];
+  const roleOf = (phone: string) => rows.find((r) => r.phone === phone)?.staffRole ?? staff.find((s) => s.phone === phone)?.role ?? null;
+  const phones = [...new Set([...staff.map((s) => s.phone), ...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
 
   const selected = rows.find((row) => row.phone === selectedPhone) ?? null;
 
@@ -184,7 +198,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                   aria-current={selectedPhone === phone ? 'true' : undefined}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-primary">{phone}</span>
+                    <span className="font-semibold text-sm text-primary">{roleOf(phone) ? ROLE_LABEL[roleOf(phone)!] : phone}</span>
                     <span className="text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
                   </span>
                   <span className="mt-1 block truncate text-xs text-muted-foreground">{row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_',' ')} · ${scheduled.status}` : 'No message preview'}</span>
@@ -205,7 +219,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
                 <div>
-                  <p className="font-semibold text-primary">{selectedPhone}</p>
+                  <p className="font-semibold text-primary">{roleOf(selectedPhone) ? ROLE_LABEL[roleOf(selectedPhone)!] + ' · ' : ''}{selectedPhone}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {selected?.bookingReference ? `Booking ${selected.bookingReference} · ${selected.bookingStatus ?? 'linked'} · ${selected.bookingCheckIn ?? ''} → ${selected.bookingCheckOut ?? ''}` : ''}
                   </p>
@@ -231,7 +245,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                 {outbox.isError && <p className="text-sm text-destructive">Scheduled-message history could not be loaded.</p>}
                 {(() => {
                   const timeline: TimelineItem[] = [
-                    ...(messages.data?.messages ?? []).map((m) => ({ key: 'wa:' + m.waId, at: m.createdAt, direction: m.direction === 'outbound' ? 'outbound' as const : 'inbound' as const, text: m.text || '[' + m.type + ' message]', status: m.status, kind: m.type })),
+                    ...(messages.data?.messages ?? []).map((m) => ({ key: 'wa:' + m.waId, at: m.createdAt, direction: m.direction === 'outbound' ? 'outbound' as const : 'inbound' as const, text: m.text || '[' + m.type + ' message]', status: m.status, kind: m.type, receipt: m.direction === 'outbound' ? receipt(m) : undefined })),
                     ...outboxMessages.filter((m) => m.toPhone === selectedPhone && m.status !== 'cancelled' && !(m.providerMessageId && (messages.data?.messages ?? []).some((wa) => wa.waId === m.providerMessageId))).map((m) => ({ key: 'outbox:' + m.id, at: m.status === 'sent' ? (m.sentAt ?? m.sendAfter) : m.sendAfter, direction: 'outbound' as const, text: m.preview, status: m.status, kind: m.kind, scheduled: m.status === 'pending', outbox: m }))
                   ].sort((a,b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
                   if (!timeline.length && !messages.isLoading) return <p className="text-sm text-muted-foreground">No message history yet.</p>;
@@ -239,7 +253,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                     <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (item.direction === 'outbound' ? (item.outbox?.status === 'failed' ? 'border border-destructive/40 bg-destructive/5 text-foreground' : item.outbox?.status === 'draft' ? 'border border-amber-500/40 bg-amber-50 text-foreground' : item.outbox?.status === 'pending' ? 'border border-dashed border-primary/40 bg-card text-foreground' : 'bg-primary text-primary-foreground') : 'border border-border bg-card text-foreground')}>
                       {item.outbox && <p className="mb-1 text-[10px] font-bold uppercase tracking-wide">{item.kind?.replaceAll('_',' ')} · {item.outbox.status === 'pending' ? 'Scheduled' : item.outbox.status === 'draft' ? 'Needs approval' : item.outbox.status === 'failed' ? 'Failed' : item.outbox.deliveryStatus ?? 'Sent'}</p>}
                       <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
-                      <p className="mt-1 text-[10px] opacity-70">{time(item.at)}{item.status ? ' · ' + item.status : ''}</p>
+                      <p className="mt-1 text-[10px] opacity-70">{time(item.at)}{item.receipt ?? (item.status ? ' · ' + item.status : '')}</p>
                       {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}
                       {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && <button type="button" className="mt-2 rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not approve message.'); } }}>{outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}</button>}
                       {item.outbox && item.outbox.status === 'pending' && <button type="button" className="mt-2 rounded-full border border-border px-3 py-1.5 text-[10px] font-bold" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not cancel message.'); } }}>Cancel scheduled message</button>}
