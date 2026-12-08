@@ -259,7 +259,7 @@ function RequestQueue({ data, act }: { data: Data; act: Act }) {
         {row.ota && open && (
           <p className="mt-2 flex items-start gap-1.5 text-[12px] text-[#8a6320]"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> OTA booking — draft only. Check the channel's guest-contact rules before sending.</p>
         )}
-        {row.note && !row.ota && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
+        {row.note && (!row.ota || row.status === 'failed') && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
 
         <details className="mt-3">
           <summary className="cursor-pointer text-[12px] font-bold text-accent">Message</summary>
