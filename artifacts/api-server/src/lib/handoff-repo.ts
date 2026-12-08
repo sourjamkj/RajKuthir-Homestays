@@ -5,10 +5,13 @@ const MIGRATION = `
 CREATE TABLE IF NOT EXISTS wa_handoff_tickets (
   code text PRIMARY KEY,
   phone text NOT NULL,
+  channel text NOT NULL DEFAULT 'whatsapp',
   created_at timestamptz NOT NULL DEFAULT now(),
   replied_at timestamptz
 );
+ALTER TABLE wa_handoff_tickets ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'whatsapp';
 CREATE INDEX IF NOT EXISTS wa_handoff_tickets_phone_idx ON wa_handoff_tickets (phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS wa_handoff_tickets_channel_idx ON wa_handoff_tickets (channel, phone, created_at DESC);
 `;
 let migrated = false;
 async function ensure(): Promise<void> {
@@ -17,23 +20,34 @@ async function ensure(): Promise<void> {
   migrated = true;
 }
 
+export type HandoffChannel = "whatsapp" | "instagram";
+
 /** Re-uses the guest's ticket from the last hour, so a repeat alert points at the same code. */
-export async function ticketForPhone(phone: string): Promise<string> {
+export async function ticketForChannel(channel: HandoffChannel, target: string): Promise<string> {
   await ensure();
   const found = await pool.query<{ code: string }>(
-    `SELECT code FROM wa_handoff_tickets WHERE phone = $1 AND created_at > now() - interval '1 hour' ORDER BY created_at DESC LIMIT 1`,
-    [phone],
+    `SELECT code FROM wa_handoff_tickets WHERE channel = $1 AND phone = $2 AND created_at > now() - interval '1 hour' ORDER BY created_at DESC LIMIT 1`,
+    [channel, target],
   );
   if (found.rows[0]) return found.rows[0].code;
   const code = newTicketCode();
-  await pool.query(`INSERT INTO wa_handoff_tickets (code, phone) VALUES ($1, $2)`, [code, phone]);
+  await pool.query(`INSERT INTO wa_handoff_tickets (code, phone, channel) VALUES ($1, $2, $3)`, [code, target, channel]);
   return code;
 }
 
-export async function ticketPhone(code: string): Promise<string | null> {
+export const ticketForPhone = (phone: string): Promise<string> => ticketForChannel("whatsapp", phone);
+
+export async function ticketTarget(code: string): Promise<{ channel: HandoffChannel; target: string } | null> {
   await ensure();
-  const { rows } = await pool.query<{ phone: string }>(`SELECT phone FROM wa_handoff_tickets WHERE code = $1`, [code]);
-  return rows[0]?.phone ?? null;
+  const { rows } = await pool.query<{ phone: string; channel: string }>(`SELECT phone, channel FROM wa_handoff_tickets WHERE code = $1`, [code]);
+  const row = rows[0];
+  if (!row) return null;
+  return { channel: row.channel === "instagram" ? "instagram" : "whatsapp", target: row.phone };
+}
+
+export async function ticketPhone(code: string): Promise<string | null> {
+  const found = await ticketTarget(code);
+  return found?.channel === "whatsapp" ? found.target : null;
 }
 
 export async function markTicketReplied(code: string): Promise<void> {
@@ -114,6 +128,34 @@ export async function handoffContext(phone: string): Promise<{ firstName: string
     if (m.msg_type === "image" || m.msg_type === "document") attachments += 1;
   }
   return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5), attachments };
+}
+
+/** Unanswered inbound IG messages (last 5) and sender label for a Telegram handoff alert. */
+export async function igHandoffContext(igsid: string): Promise<{ label: string; questions: string[]; attachments: number }> {
+  const [conv, msgs] = await Promise.all([
+    pool.query<{ username: string | null; display_name: string | null }>(
+      `SELECT username, display_name FROM ig_conversations WHERE igsid = $1`,
+      [igsid],
+    ),
+    pool.query<{ body_text: string | null; direction: string; msg_type: string }>(
+      `SELECT body_text, direction, msg_type FROM ig_messages WHERE igsid = $1 ORDER BY created_at DESC LIMIT 12`,
+      [igsid],
+    ),
+  ]);
+  const c = conv.rows[0];
+  const label = c?.username
+    ? `Instagram: @${c.username}${c.display_name ? ` (${c.display_name})` : ""}`
+    : c?.display_name
+      ? `Instagram: ${c.display_name}`
+      : `Instagram: account ending ${igsid.slice(-4)}`;
+  const unanswered: string[] = [];
+  let attachments = 0;
+  for (const m of msgs.rows) {
+    if (m.direction !== "in") break;
+    if (m.msg_type === "attachment") attachments += 1;
+    else if (m.body_text) unanswered.unshift(m.body_text);
+  }
+  return { label, questions: unanswered.slice(-5), attachments };
 }
 
 /**

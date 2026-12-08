@@ -6,7 +6,9 @@
 
 import { createHash } from "node:crypto";
 import { logger } from "./logger";
-import { buildChat, composeReply, needsIntro, IG_SYSTEM_PROMPT, MAX_SENDS_PER_HOUR } from "./ig-bridge-rules";
+import { buildChat, composeReply, igNeedsOwnerHandoff, needsIntro, IG_SYSTEM_PROMPT, MAX_SENDS_PER_HOUR } from "./ig-bridge-rules";
+import { igHandoffContext, ticketForChannel } from "./handoff-repo";
+import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow } from "./ig-rules";
 import { sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
@@ -35,8 +37,21 @@ async function askHermes(chat: { role: string; content: string }[]): Promise<str
   return typeof text === "string" ? text : null;
 }
 
-const alertFailure = () =>
-  notifyOwner({ event: "instagram_dm", title: "Instagram auto-reply failed", body: "Open the console to answer it yourself." }).catch(() => undefined);
+async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Promise<void> {
+  const [ctx, code] = await Promise.all([
+    igHandoffContext(igsid).catch(() => ({ label: `Instagram: account ending ${igsid.slice(-4)}`, questions: [] as string[], attachments: 0 })),
+    ticketForChannel("instagram", igsid).catch(() => null),
+  ]);
+  const collab = looksLikeCollab(ctx.questions) ? { profiles: profilesIn(ctx.questions), attachments: ctx.attachments } : undefined;
+  const title = reason === "error" ? "Instagram assistant couldn't reply" : collab ? "Collab request on Instagram" : "Instagram guest wants host";
+  const body = code
+    ? handoffTelegramBody({ channel: "instagram", guestLabel: ctx.label, firstName: null, stay: null, questions: ctx.questions, code, collab })
+    : "Open the console to answer it yourself.";
+  const dedupeKey = `ig-handoff:${igsid}:${new Date().toISOString().slice(0, 13)}`;
+  await notifyOwner({ event: "guest_wants_host", title, body, dedupeKey, href: "/admin/instagram", email: { subject: title, text: body } }).catch(
+    () => undefined,
+  );
+}
 
 /** Answers the guest's newest text DM, once. Never throws; every failure is an owner alert, not a retry loop. */
 export async function maybeAutoReply(igsid: string): Promise<void> {
@@ -52,11 +67,12 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
     const chat = buildChat(await listIgMessages(igsid, 30));
     if (!chat) return; // already answered, or an attachment
+    const guestTexts = chat.filter((m) => m.role === "user").map((m) => m.content);
     const text = await askHermes(chat);
     const pieces = text ? composeReply(text, needsIntro(ctx.introSentAt, ctx.previousAt)) : [];
     if (!pieces.length) {
       logger.warn({ who }, "Instagram auto-reply: Hermes gave nothing usable");
-      await alertFailure();
+      await notifyIgHandoff(igsid, "error");
       return;
     }
     const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
@@ -64,15 +80,18 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
         logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
-        await alertFailure();
+        await notifyIgHandoff(igsid, "error");
         return;
       }
       await recordBotReplyIg(igsid, sent.mid, piece, intro && i === 0);
     }
     logger.info({ who, pieces: pieces.length, intro }, "Instagram auto-reply sent");
+    if (igNeedsOwnerHandoff(guestTexts, text)) {
+      await notifyIgHandoff(igsid, "handoff");
+    }
   } catch (error) {
     logger.error({ who, err: error instanceof Error ? error.message : "unknown" }, "Instagram auto-reply failed");
-    await alertFailure();
+    await notifyIgHandoff(igsid, "error");
   } finally {
     busy.delete(igsid);
   }

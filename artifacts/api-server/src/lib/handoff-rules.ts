@@ -32,7 +32,9 @@ export function profilesIn(texts: string[]): string[] {
 }
 
 export function handoffTelegramBody(input: {
-  phone: string;
+  phone?: string;
+  channel?: "whatsapp" | "instagram";
+  guestLabel?: string;
   firstName: string | null;
   stay: string | null;
   questions: string[];
@@ -40,17 +42,22 @@ export function handoffTelegramBody(input: {
   /** Set for creator outreach: profiles they wrote and how many images/files they sent (Insights screenshots). */
   collab?: { profiles: string[]; attachments: number };
 }): string {
+  const channel = input.channel ?? "whatsapp";
+  const channelName = channel === "instagram" ? "Instagram" : "WhatsApp";
+  const header = input.guestLabel ?? `Guest: +${input.phone ?? ""}${input.firstName ? ` (${input.firstName})` : ""}`;
   // Telegram cuts a message at 4000 characters: keep the Ref marker inside it.
   const per = Math.min(1000, Math.floor(3000 / Math.max(1, input.questions.length)));
   const said = input.questions.map((q) => safeGuestText(q, per)).filter(Boolean);
   return [
-    `Guest: +${input.phone}${input.firstName ? ` (${input.firstName})` : ""}`,
+    header,
     input.collab ? "Type: creator / collab message (not a guest booking)" : null,
     input.stay && !(input.collab && input.stay.startsWith("No booking")) ? `Booking: ${input.stay}` : null,
     input.collab?.profiles.length ? `Profile they gave: ${input.collab.profiles.join(", ")}` : null,
     input.collab ? `Insights: ${input.collab.attachments ? `${input.collab.attachments} image/file(s) sent, open the inbox to view them` : "none sent yet"}` : null,
     said.length ? `Their question, exactly:\n${said.map((q) => `“${q}”`).join("\n")}` : "No message text (media or button).",
-    input.collab ? "Hermes offered nothing (no dates, stay or cash). Reply to this message with exactly what to send; it goes to them on WhatsApp as you typed it." : "Reply to this message to answer them on WhatsApp.",
+    input.collab
+      ? `Hermes offered nothing (no dates, stay or cash). Reply to this message with exactly what to send; it goes to them on ${channelName} as you typed it.`
+      : `Reply to this message to answer them on ${channelName}.`,
     `Ref #${input.code}`,
   ].filter((line) => line !== null).join("\n");
 }
