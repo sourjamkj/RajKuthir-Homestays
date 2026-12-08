@@ -8,7 +8,7 @@ export function newTicketCode(): string {
 }
 
 /** Guest words shown to the owner: no forged "Ref #" marker, no long digit runs (IDs, cards), one line, capped. */
-export function safeGuestText(text: string | null | undefined, max = 300): string {
+export function safeGuestText(text: string | null | undefined, max = 1000): string {
   return (text ?? "").replace(/Ref\s*#/gi, "").replace(/\d[\d\s-]{7,}\d/g, "…").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
@@ -25,11 +25,14 @@ export function handoffTelegramBody(input: {
   questions: string[];
   code: string;
 }): string {
-  const said = input.questions.map((q) => safeGuestText(q)).filter(Boolean);
+  // Telegram cuts a message at 4000 characters: keep the Ref marker inside it.
+  const per = Math.min(1000, Math.floor(3000 / Math.max(1, input.questions.length)));
+  const said = input.questions.map((q) => safeGuestText(q, per)).filter(Boolean);
   return [
-    `+${input.phone}${input.firstName ? ` · ${input.firstName}` : ""}${input.stay ? ` · ${input.stay}` : ""}`,
-    said.length ? `They wrote:\n${said.map((q) => `“${q}”`).join("\n")}` : "No message text (media or button).",
+    `Guest: +${input.phone}${input.firstName ? ` (${input.firstName})` : ""}`,
+    input.stay ? `Booking: ${input.stay}` : null,
+    said.length ? `Their question, exactly:\n${said.map((q) => `“${q}”`).join("\n")}` : "No message text (media or button).",
     "Reply to this message to answer them on WhatsApp.",
     `Ref #${input.code}`,
-  ].join("\n");
+  ].filter((line) => line !== null).join("\n");
 }

@@ -40,29 +40,76 @@ export async function markTicketReplied(code: string): Promise<void> {
   await pool.query(`UPDATE wa_handoff_tickets SET replied_at = now() WHERE code = $1`, [code]);
 }
 
-/** The guest's name and stay for the alert (first name and dates only: no IDs, no payments). */
+type Row = Record<string, string | number | null>;
+
+/** Deposit state for a booking, or null when deposits aren't in use for it. Never creates tables. */
+async function depositState(bookingId: string): Promise<string | null> {
+  const { rows: t } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
+  if (!t[0]?.t) return null;
+  const { rows } = await pool.query<{ paid: boolean; refunded: boolean; pending: boolean; amount: number }>(
+    `SELECT EXISTS (SELECT 1 FROM security_deposit_payments p WHERE p.deposit_id = d.id AND p.status = 'captured') AS paid,
+            EXISTS (SELECT 1 FROM security_deposit_refunds r JOIN security_deposit_payments p ON p.id = r.payment_id WHERE p.deposit_id = d.id AND r.status = 'processed') AS refunded,
+            EXISTS (SELECT 1 FROM security_deposit_refunds r JOIN security_deposit_payments p ON p.id = r.payment_id WHERE p.deposit_id = d.id AND r.status = 'pending') AS pending,
+            d.amount_paise / 100 AS amount
+       FROM booking_security_deposits d WHERE d.booking_id = $1`,
+    [bookingId],
+  );
+  const d = rows[0];
+  if (!d) return "deposit link not sent yet";
+  return d.refunded ? `deposit ₹${d.amount} refunded` : d.pending ? `deposit ₹${d.amount} refund in progress` : d.paid ? `deposit ₹${d.amount} paid` : `deposit ₹${d.amount} not paid yet`;
+}
+
+/**
+ * What the owner needs next to the guest's words: the booking (or enquiry) behind this number.
+ * First name, dates, party size, source, status and deposit state only: no IDs, no payment numbers.
+ */
+async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null }> {
+  const { rows } = await pool.query<Row>(
+    `SELECT b.id, b.guest_name, b.reference, b.check_in::text AS ci, b.check_out::text AS co, b.guests, b.source::text AS source, b.status::text AS status
+       FROM bookings b
+      WHERE b.id = (SELECT assigned_booking_id FROM wa_conversations WHERE phone = $1)
+         OR b.id = (SELECT e.converted_booking_id FROM enquiries e WHERE right(regexp_replace(e.phone, '\\D', '', 'g'), 10) = right($1, 10) AND e.converted_booking_id IS NOT NULL ORDER BY e.created_at DESC LIMIT 1)
+      ORDER BY b.created_at DESC LIMIT 1`,
+    [phone],
+  );
+  const b = rows[0];
+  if (b) {
+    const deposit = await depositState(String(b.id)).catch(() => null);
+    const parts = [
+      `Booking ${b.reference ?? ""}`.trim(),
+      `${b.ci} → ${b.co}`,
+      b.guests ? `${b.guests} guests` : null,
+      `${b.source}, ${b.status}`,
+      deposit,
+    ].filter(Boolean);
+    return { firstName: String(b.guest_name ?? "").trim().split(/\s+/)[0] || null, line: parts.join(" · ") };
+  }
+  const { rows: enq } = await pool.query<Row>(
+    `SELECT check_in::text AS ci, check_out::text AS co, adults, status::text AS status
+       FROM enquiries WHERE right(regexp_replace(phone, '\\D', '', 'g'), 10) = right($1, 10) ORDER BY created_at DESC LIMIT 1`,
+    [phone],
+  );
+  const e = enq[0];
+  if (!e) return { firstName: null, line: "No booking or enquiry on this number yet" };
+  return {
+    firstName: null,
+    line: ["Enquiry", e.ci ? `${e.ci} → ${e.co}` : "dates not given", e.adults ? `${e.adults} adults` : null, String(e.status)].filter(Boolean).join(" · "),
+  };
+}
+
+/** The guest's unanswered messages in full (up to the last 5) and the booking context for the alert. */
 export async function handoffContext(phone: string): Promise<{ firstName: string | null; stay: string | null; questions: string[] }> {
   const [msgs, booking] = await Promise.all([
     pool.query<{ body_text: string | null; direction: string }>(
       `SELECT body_text, direction FROM wa_inbound_messages WHERE phone = $1 ORDER BY created_at DESC LIMIT 12`,
       [phone],
     ),
-    pool
-      .query<{ guest_name: string | null; check_in: string; check_out: string }>(
-        `SELECT b.guest_name, b.check_in::text, b.check_out::text FROM wa_conversations c JOIN bookings b ON b.id = c.assigned_booking_id WHERE c.phone = $1`,
-        [phone],
-      )
-      .catch(() => ({ rows: [] as Array<{ guest_name: string | null; check_in: string; check_out: string }> })),
+    bookingLine(phone).catch(() => ({ firstName: null, line: null })),
   ]);
   const unanswered: string[] = [];
   for (const m of msgs.rows) {
     if (m.direction !== "inbound") break;
     if (m.body_text) unanswered.unshift(m.body_text);
   }
-  const b = booking.rows[0];
-  return {
-    firstName: b?.guest_name?.trim().split(/\s+/)[0] ?? null,
-    stay: b ? `stay ${b.check_in} → ${b.check_out}` : null,
-    questions: unanswered.slice(-3),
-  };
+  return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5) };
 }
