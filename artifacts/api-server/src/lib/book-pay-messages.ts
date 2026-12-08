@@ -41,8 +41,9 @@ export function confirmedMessage(input: {
     `Booking reference: ${input.reference}`,
     `Check-in: ${prettyDate(input.checkIn)} (from 12 noon)`,
     `Check-out: ${prettyDate(input.checkOut)} (by 11 am)`,
-    `Advance received: ₹${rupees(input.advancePaise)}`,
-    `Balance due at check-in: ₹${rupees(input.balancePaise)}`,
+    ...(input.advancePaise + input.balancePaise === 0
+      ? ["Complimentary stay: nothing to pay for the room."]
+      : [`Advance received: ₹${rupees(input.advancePaise)}`, `Balance due at check-in: ₹${rupees(input.balancePaise)}`]),
     `${securityDepositNote()}.`,
   ];
   if (input.preArrivalUrl) {

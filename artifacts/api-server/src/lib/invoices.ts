@@ -28,6 +28,7 @@ import {
   invoiceContent,
   invoiceEmail,
   invoiceNumber,
+  confirmationProblem,
   invoiceProblem,
   invoiceWhatsappParams,
   confirmationEmail,
@@ -209,7 +210,7 @@ export async function buildConfirmation(
 ): Promise<{ ok: true; invoice: BuiltInvoice } | { ok: false; status: number; error: string }> {
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   if (!booking) return { ok: false, status: 404, error: "That booking no longer exists." };
-  const problem = invoiceProblem(booking);
+  const problem = confirmationProblem(booking);
   if (problem) return { ok: false, status: 409, error: problem };
 
   const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();

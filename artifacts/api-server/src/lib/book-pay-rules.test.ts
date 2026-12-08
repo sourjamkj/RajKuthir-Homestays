@@ -384,3 +384,12 @@ test("the booking summary messages never call the booking confirmed", async () =
   assert.match(m.owner.subject, /payment pending/);
   assert.match(m.owner.text, /Not paid yet/);
 });
+
+test("the confirmed message for a complimentary stay shows no advance or balance", async () => {
+  const { confirmedMessage } = await import("./book-pay-messages.ts");
+  const base = { guestName: "Asha", reference: "RK-1", checkIn: "2026-12-14", checkOut: "2026-12-15", preArrivalUrl: null };
+  const free = confirmedMessage({ ...base, advancePaise: 0, balancePaise: 0 }).text;
+  assert.match(free, /Complimentary stay/);
+  assert.doesNotMatch(free, /Advance received/);
+  assert.match(confirmedMessage({ ...base, advancePaise: 100000, balancePaise: 100000 }).text, /Advance received/);
+});

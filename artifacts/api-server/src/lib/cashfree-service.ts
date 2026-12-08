@@ -121,6 +121,7 @@ export async function startCheckout(
   if (!config && !rzp) return { ok: false, status: 503, error: "Online payment is not switched on yet. Please pay by UPI below." };
 
   const { request, enquiry } = found;
+  if (request.advancePaise <= 0) return { ok: false, status: 400, error: "There is nothing to pay on this booking." };
   if (request.status !== "awaiting_payment" || !holdBlocks(request, now)) {
     return { ok: false, status: 410, error: "This booking is no longer waiting for payment. Please refresh the page." };
   }
