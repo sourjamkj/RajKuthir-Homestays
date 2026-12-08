@@ -114,7 +114,7 @@ export async function getIgLastInboundAt(igsid: string): Promise<Date | null> {
 export async function recordOutboundIg(igsid: string, mid: string, text: string): Promise<void> {
   await ensureIgTables();
   await pool.query(
-    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'out', 'text', $3)
+    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'echo', 'text', $3)
      ON CONFLICT (mid) DO NOTHING`,
     [mid, igsid, text],
   );

@@ -61,10 +61,10 @@ router.post("/admin/instagram/conversations/:igsid/reply", async (req, res) => {
     res.status(502).json({ error: sent.error });
     return;
   }
-  // Stored before the 200, so the owner's reply is in the history even if the echo never comes.
-  await recordOutboundIg(igsid, sent.mid, text);
   recordOwnerAudit(res, "instagram.owner_reply", { providerMessageId: sent.mid, characterCount: text.length });
-  res.json({ sent: true, igsid, state: "human" });
+  // Already sent: a storage failure must not read as a failed send (a retry would double-send); Meta's echo records it.
+  const stored = await recordOutboundIg(igsid, sent.mid, text).then(() => true, () => false);
+  res.json({ sent: true, igsid, state: "human", ...(stored ? {} : { warning: "Sent, but not saved here yet." }) });
 });
 
 export default router;
