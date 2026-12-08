@@ -76,6 +76,8 @@ export type StoredOwnerSettings = {
   hermesNemotron?: boolean | null;
   /** Instagram DM owner alert. Default OFF; the bot never replies on Instagram. */
   instagram?: boolean | null;
+  /** Hermes answers Instagram DMs by itself. Default OFF; needs `instagram` on too. */
+  hermesInstagram?: boolean | null;
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
@@ -186,6 +188,9 @@ export const resolveHermesPower = (stored: StoredOwnerSettings, key: "hermesHold
 /** Nemotron routing is OFF unless the owner switched it on in the console. */
 export const resolveHermesNemotron = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.hermesNemotron === "boolean" ? { value: stored.hermesNemotron, source: "console" } : { value: false, source: "default" };
+
+export const resolveHermesInstagram = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesInstagram === "boolean" ? { value: stored.hermesInstagram, source: "console" } : { value: false, source: "default" };
 
 /** Instagram new-message alert is OFF unless the owner switched it on in the console. */
 export const resolveInstagram = (stored: StoredOwnerSettings): Resolved<boolean> =>
@@ -317,6 +322,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
   if (typeof data.instagram === "boolean") out.instagram = data.instagram;
+  if (typeof data.hermesInstagram === "boolean") out.hermesInstagram = data.hermesInstagram;
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
@@ -328,7 +334,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -345,7 +351,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -395,6 +401,12 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     if (v === null) next.instagram = null;
     else if (typeof v === "boolean") next.instagram = v;
     else return { ok: false, status: 400, error: "The Instagram alert must be on or off." };
+  }
+  if ("hermesInstagram" in input) {
+    const v = input.hermesInstagram;
+    if (v === null) next.hermesInstagram = null;
+    else if (typeof v === "boolean") next.hermesInstagram = v;
+    else return { ok: false, status: 400, error: "Hermes on Instagram must be on or off." };
   }
   for (const key of ["hermesHold", "hermesOffers", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
@@ -466,6 +478,8 @@ export const RAILWAY_STATUS_VARS = [
   { name: "WHATSAPP_TEST_NUMBERS", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_WEBHOOK_URL", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_MCP_TOKEN", group: "WhatsApp agent" },
+  { name: "HERMES_API_URL", group: "WhatsApp agent", showValue: true },
+  { name: "HERMES_API_KEY", group: "WhatsApp agent" },
   { name: "MAIL_ENCRYPTION_KEY", group: "Mail" },
   { name: "WHATSAPP_CARETAKER_TEMPLATE", group: "Caretaker alerts", showValue: true },
   { name: "WHATSAPP_MANAGEMENT_TEMPLATE", group: "Caretaker alerts", showValue: true },
@@ -518,6 +532,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
       nvidiaKey,
     },
     instagram: resolveInstagram(stored),
+    hermesInstagram: resolveHermesInstagram(stored),
     alerts: {
       push: events(stored.pushEvents, "push"),
       email: events(stored.emailEvents, "email"),

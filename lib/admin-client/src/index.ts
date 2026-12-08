@@ -136,8 +136,10 @@ export type SettingsView = {
   payments: { manualUpi: Resolved<boolean> };
   /** What Hermes may do alone on WhatsApp; both default on. */
   hermes: { hold: Resolved<boolean>; offers: Resolved<boolean>; nemotron: Resolved<boolean>; nvidiaKey: 'set' | 'missing' | 'unknown' };
-  /** Owner alert for a new Instagram message; the bot never replies on Instagram. Default off. */
+  /** Owner alert for a new Instagram message; Default off. */
   instagram: Resolved<boolean>;
+  /** Hermes answers Instagram DMs itself (needs `instagram` on too). Default off. */
+  hermesInstagram: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -163,6 +165,7 @@ export type SettingsPatch = Partial<{
   hermesOffers: boolean | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;
+  hermesInstagram: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS ig_messages (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ig_messages_igsid_idx ON ig_messages (igsid, created_at DESC);
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
 `;
 
 let migrated = false;
@@ -50,10 +51,12 @@ export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
          ON CONFLICT (mid) DO NOTHING
          RETURNING igsid, created_at
        ), conv AS (
-         INSERT INTO ig_conversations (igsid, last_inbound_at)
-         SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END FROM inserted
+         INSERT INTO ig_conversations (igsid, last_inbound_at, state)
+         SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END, CASE WHEN $3 = 'in' THEN 'bot' ELSE 'human' END FROM inserted
          ON CONFLICT (igsid) DO UPDATE
            SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
+               -- a fresh echo is the owner typing in the Instagram app (our own sends are stored first): hand the chat to him
+               state = CASE WHEN $3 = 'echo' THEN 'human' ELSE ig_conversations.state END,
                updated_at = now()
          RETURNING 1
        )
@@ -119,4 +122,27 @@ export async function recordOutboundIg(igsid: string, mid: string, text: string)
     [mid, igsid, text],
   );
   await pool.query(`UPDATE ig_conversations SET state = 'human', updated_at = now() WHERE igsid = $1`, [igsid]);
+}
+
+/** What the Hermes bridge needs: hand-off state, intro flag, the time of the message before the newest one, and recent sends. */
+export async function getIgBotContext(igsid: string) {
+  await ensureIgTables();
+  const { rows } = await pool.query<{ state: string; introSentAt: Date | null; lastInboundAt: Date | null; previousAt: Date | null; sentLastHour: number }>(
+    `SELECT c.state, c.intro_sent_at AS "introSentAt", c.last_inbound_at AS "lastInboundAt",
+            (SELECT created_at FROM ig_messages WHERE igsid = c.igsid ORDER BY created_at DESC OFFSET 1 LIMIT 1) AS "previousAt",
+            (SELECT count(*)::int FROM ig_messages WHERE igsid = c.igsid AND direction = 'echo' AND created_at > now() - interval '1 hour') AS "sentLastHour"
+       FROM ig_conversations c WHERE c.igsid = $1`,
+    [igsid],
+  );
+  return rows[0] ?? null;
+}
+
+/** Stores a message the bot sent. Unlike an owner reply it keeps the chat with the bot; the first piece sets the intro flag. */
+export async function recordBotReplyIg(igsid: string, mid: string, text: string, introSent: boolean): Promise<void> {
+  await ensureIgTables();
+  await pool.query(
+    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'echo', 'text', $3) ON CONFLICT (mid) DO NOTHING`,
+    [mid, igsid, text],
+  );
+  if (introSent) await pool.query(`UPDATE ig_conversations SET intro_sent_at = now(), updated_at = now() WHERE igsid = $1`, [igsid]);
 }

@@ -13,6 +13,7 @@ import {
   resolveCaretakerWhatsapp,
   resolveHermesNemotron,
   resolveInstagram,
+  resolveHermesInstagram,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -208,4 +209,12 @@ test("a failed online checkout counts as 'online down' for 30 minutes", () => {
   assert.equal(onlineRecentlyFailed(null, t), false);
   assert.equal(onlineRecentlyFailed(t - 29 * 60_000, t), true);
   assert.equal(onlineRecentlyFailed(t - 31 * 60_000, t), false);
+});
+
+test("Hermes on Instagram is OFF by default, needs the password, and refuses non-booleans", () => {
+  assert.deepEqual(resolveHermesInstagram({}), { value: false, source: "default" });
+  assert.equal(settingsView({ hermesInstagram: true }, {}).hermesInstagram.value, true);
+  const on = applySettingsPatch({}, { hermesInstagram: true }, {});
+  assert.ok(on.ok && on.next.hermesInstagram === true && on.sensitive);
+  assert.equal(applySettingsPatch({}, { hermesInstagram: "yes" }, {}).ok, false);
 });
