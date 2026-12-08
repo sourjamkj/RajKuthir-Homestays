@@ -105,6 +105,15 @@ class Decide(Base):
         self.assertEqual(r.decide("k", "s1", "919876543210", "thanks", 4, lk, ON, C_ON), ("claude", "price"))
         self.assertEqual(r.decide("k2", "s2", "919876543210", "hello", 0, lk, ON, C_ON), ("nemotron", "ok"))
 
+    def test_unseen_chat_with_plain_history_may_use_nemotron(self):
+        plain = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "Hi there!"}]
+        self.assertEqual(r.decide("k", "s9", "919876543210", "hi", 2, Lookup(), ON, C_ON, plain), ("nemotron", "ok"))
+        for bad in ([{"role": "user", "content": "how much per night"}],
+                    [{"role": "user", "content": "sent a photo"}],
+                    [{"role": "assistant", "content": "It is ₹3000"}],
+                    [{"role": "tool", "content": "x"}]):
+            self.assertEqual(r.decide("k", "s%d" % id(bad), "919876543210", "hi", 1, Lookup(), ON, C_ON, bad), ("claude", "unknown_history"))
+
     def test_unknown_history_and_lookup_failure(self):
         self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON, C_ON), ("claude", "unknown_history"))
         lk = Lookup(raises=True)
