@@ -20,6 +20,7 @@ RUN python /opt/ryan/patch_merge.py
 # Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
 COPY patch_buttons.py /opt/ryan/patch_buttons.py
 COPY tests/ /opt/ryan/tests/
+COPY scripts/ /opt/ryan/scripts/
 RUN python /opt/ryan/patch_buttons.py \
  && python /opt/ryan/tests/test_patch_buttons.py \
  && python /opt/ryan/tests/test_deposit.py
