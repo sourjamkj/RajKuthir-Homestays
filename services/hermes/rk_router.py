@@ -58,16 +58,20 @@ class ConsoleSwitch:
 
     def __init__(self, fetch=fetch_console, clock=time.monotonic):
         self.fetch, self.clock = fetch, clock
-        self.value, self.at = False, None
+        self.value, self.at, self.first = False, None, True
 
     def __call__(self, env=os.environ) -> bool:
         now = self.clock()
         if self.at is None or now - self.at >= SWITCH_TTL:
+            before = self.value
             try:
                 self.value = self.fetch(env) is True
             except Exception:
                 self.value = False
             self.at = now
+            if self.value != before or self.first:
+                self.first = False
+                log.warning("RK_SWITCH console=%s", "on" if self.value else "off")
         return self.value
 
 
@@ -251,7 +255,7 @@ def decide(session_key, session_id, phone, text, history_len, lookup, env=os.env
 
 
 def _log(phone, route, reason):
-    log.info("RK_ROUTE %s", json.dumps({
+    log.warning("RK_ROUTE %s", json.dumps({  # warning: Hermes prints only warnings; no guest text in it
         "chat": hashlib.sha256(str(phone).encode()).hexdigest()[:12],
         "route": route,
         "reason": reason,
