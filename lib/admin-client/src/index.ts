@@ -221,7 +221,7 @@ export const getIgMessages = (igsid: string) =>
   adminFetch<{ igsid: string; messages: IgMessage[] }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/messages`);
 /** Owner-typed reply, inside the 24h window only. Throws AdminApiError with the server's reason. */
 export const sendIgReply = (igsid: string, text: string) =>
-  adminFetch<{ sent: true; igsid: string; state: 'human' }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/reply`, json('POST', { text }));
+  adminFetch<{ sent: true; igsid: string; state: 'human'; warning?: string }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/reply`, json('POST', { text }));
 
 /* -------------------------------------------------- caretaker console */
 
