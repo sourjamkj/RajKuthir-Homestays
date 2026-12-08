@@ -25,7 +25,7 @@ import {
 } from "../lib/owner-devices";
 import { listOwnerAlerts, markOwnerAlertsRead } from "../lib/owner-alerts";
 import { pushToPhones } from "../lib/expo-push";
-import { quietHoursNow } from "../lib/owner-settings-state";
+import { hermesNvidiaKey, quietHoursNow } from "../lib/owner-settings-state";
 import { isExpoPushToken, publicDevice, readDeviceInfo } from "../lib/owner-devices-rules";
 import { loadOwnerSettings, saveOwnerSettings, storedOwnerSettings } from "../lib/owner-settings";
 import { applySettingsPatch, settingsView } from "../lib/owner-settings-rules";
@@ -143,7 +143,7 @@ router.delete("/admin/devices/:id", requireAdmin, async (req, res) => {
 router.get("/admin/settings", requireAdmin, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   await loadOwnerSettings();
-  res.json(settingsView(storedOwnerSettings(), process.env));
+  res.json(settingsView(storedOwnerSettings(), process.env, hermesNvidiaKey()));
 });
 
 /**
@@ -187,7 +187,7 @@ router.patch("/admin/settings", requireAdmin, async (req, res) => {
       ),
     });
   }
-  res.json({ changed: result.changed, settings: settingsView(storedOwnerSettings(), process.env) });
+  res.json({ changed: result.changed, settings: settingsView(storedOwnerSettings(), process.env, hermesNvidiaKey()) });
 });
 
 /* --------------------------------------------------------------- alerts */

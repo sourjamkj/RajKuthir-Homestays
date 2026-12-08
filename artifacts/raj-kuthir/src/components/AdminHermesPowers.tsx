@@ -9,7 +9,13 @@ const SETTINGS_KEY = ['/api/admin/settings'];
 const POWERS = [
   { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
   { key: 'offers', field: 'hermesOffers', label: 'Offer the direct-booking discount (up to 10%, off-peak)', note: 'Off: Hermes quotes the list price only.' },
+  { key: 'nemotron', field: 'hermesNemotron', label: 'Nemotron for enquiry small talk', note: 'On: plain greetings and small talk at the enquiry stage are answered by NVIDIA Nemotron (names, numbers and IDs removed). Prices, bookings, payments, IDs, policies and every guest who has a quote or booking always go to Claude. Off: Claude answers everything.' },
 ] as const;
+const NVIDIA_KEY = {
+  set: 'set',
+  missing: 'NOT set (add NVIDIA_API_KEY in Railway)',
+  unknown: 'not reported yet (shows after the next guest message)',
+} as const;
 
 export function AdminHermesPowers() {
   const queryClient = useQueryClient();
@@ -47,6 +53,11 @@ export function AdminHermesPowers() {
             <div>
               <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
               <p className="text-[11px] text-muted-foreground">{note}</p>
+              {key === 'nemotron' && (
+                <p className="text-[11px] text-muted-foreground" data-testid="text-hermes-nvidia-key">
+                  NVIDIA key on the hermes service: {NVIDIA_KEY[hermes.nvidiaKey]}
+                </p>
+              )}
             </div>
             <button
               type="button"

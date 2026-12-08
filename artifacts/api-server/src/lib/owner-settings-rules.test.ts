@@ -11,6 +11,7 @@ import {
   resolveAutoreply,
   resolveAutoSend,
   resolveCaretakerWhatsapp,
+  resolveHermesNemotron,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -19,6 +20,7 @@ import {
   showManualUpi,
   whatsappReadiness,
 } from "./owner-settings-rules.ts";
+import { hermesNvidiaKey, recordNvidiaKeyReport } from "./owner-settings-state.ts";
 
 const API_ON = {
   WHATSAPP_ENABLED: "true",
@@ -167,6 +169,28 @@ test("manual UPI: hidden by default, shown when switched on, and always shown wh
   assert.ok(off.ok && off.next.hermesHold === false && off.sensitive, "switching off needs the password");
   assert.equal(settingsView({ hermesHold: false }, {}).hermes.hold.value, false);
   assert.equal(applySettingsPatch({}, { hermesOffers: "no" }, {}).ok, false);
+});
+
+test("Nemotron small talk is OFF by default, follows the console, and refuses non-booleans", () => {
+  assert.deepEqual(resolveHermesNemotron({}), { value: false, source: "default" });
+  assert.equal(settingsView({}, {}).hermes.nemotron.value, false);
+  assert.equal(settingsView({ hermesNemotron: true }, {}).hermes.nemotron.value, true);
+  assert.equal(parseStoredSettings(JSON.stringify({ hermesNemotron: true })).hermesNemotron, true);
+  const on = applySettingsPatch({}, { hermesNemotron: true }, {});
+  assert.ok(on.ok && on.next.hermesNemotron === true && on.sensitive, "switching it on needs the password");
+  assert.equal(applySettingsPatch({}, { hermesNemotron: "yes" }, {}).ok, false);
+  assert.equal(settingsView({}, {}, "missing").hermes.nvidiaKey, "missing");
+  assert.equal(settingsView({}, {}).hermes.nvidiaKey, "unknown");
+});
+
+test("the hermes key report: set within 7 days, missing when false, unknown otherwise", () => {
+  const day = 24 * 60 * 60_000;
+  assert.equal(hermesNvidiaKey(0), "unknown");
+  recordNvidiaKeyReport(true, 0);
+  assert.equal(hermesNvidiaKey(6 * day), "set");
+  assert.equal(hermesNvidiaKey(8 * day), "unknown");
+  recordNvidiaKeyReport(false, 0);
+  assert.equal(hermesNvidiaKey(8 * day), "missing");
 });
 
 test("a failed online checkout counts as 'online down' for 30 minutes", () => {

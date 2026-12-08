@@ -6,7 +6,7 @@
 
 Claude is the default for every guest turn: primary and only fallback `claude-opus-5-5` (`config.yaml`). NVIDIA is never a fallback.
 
-Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is used only by the per-turn router `rk_router.py` (`HERMES_NEMOTRON_ROUTING=on`; unset or anything else means Claude only). Patched into Hermes by `patch_router.py`; logic and tests in `rk_router.py` and `test_rk_router.py`.
+Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is used only by the per-turn router `rk_router.py` (switch in /admin, Book & Pay settings, "What Hermes may do on its own", off by default; `HERMES_NEMOTRON_ROUTING=off` is a hard kill switch). Patched into Hermes by `patch_router.py`; logic and tests in `rk_router.py` and `test_rk_router.py`.
 
 **Rules:**
 
@@ -18,7 +18,7 @@ Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is used only by the per-turn rout
 - Nemotron gets no tools (`enabled_toolsets=[]`), no Claude-turn history, redacted message and history (no name, phone, wamid, e-mail, UPI, ID or booking reference), and a system prompt with the Source/User/Home lines removed. Its prompt still includes SOUL.md and house rules.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
 
-Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while `HERMES_NEMOTRON_ROUTING=on`. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
+Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while the console switch is on. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
 
 Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignored by startup so they cannot replace the Claude primary. The Anthropic advisor patch is used only with an Anthropic primary and stays off until `ADVISOR_MODEL` is set.
 
@@ -70,8 +70,8 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 | Variable | Value | Secret? |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Anthropic API key for the Claude primary and fallback | **yes — owner enters** |
-| `NVIDIA_API_KEY` | NVIDIA Build API key; only read while the router is on | **yes — owner enters** |
-| `HERMES_NEMOTRON_ROUTING` | `on` to enable the Nemotron small-talk router; leave unset for Claude only | no (switch) |
+| `NVIDIA_API_KEY` | NVIDIA Build API key, must be set on hermes; only used while the console switch is on | **yes — owner enters** |
+| `HERMES_NEMOTRON_ROUTING` | hard kill switch: `off` forces Claude only; any other value (or unset) leaves it to the console switch in /admin, Book & Pay settings, "What Hermes may do on its own" (off by default). `on` no longer forces routing on | no (switch) |
 | `WHATSAPP_CLOUD_ACCESS_TOKEN` | `${{<api-server>.WHATSAPP_ACCESS_TOKEN}}` (reference) | reference |
 | `WHATSAPP_CLOUD_APP_SECRET` | `${{<api-server>.WHATSAPP_APP_SECRET}}` (reference) | reference |
 | `WHATSAPP_CLOUD_PHONE_NUMBER_ID` | `${{<api-server>.WHATSAPP_PHONE_NUMBER_ID}}` (reference) | reference |

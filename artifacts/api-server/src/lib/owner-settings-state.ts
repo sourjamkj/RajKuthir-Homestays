@@ -4,6 +4,7 @@ import {
   resolveAlertEmail,
   resolveAutoreply,
   resolveManualUpi,
+  resolveHermesNemotron,
   resolveHermesPower,
   resolveCaretakerName,
   resolveCaretakerWhatsapp,
@@ -11,6 +12,7 @@ import {
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
   resolveAutoSend,
+  type NvidiaKeyStatus,
   type OwnerEvent,
   type StoredOwnerSettings,
   type WhatsappMode,
@@ -47,6 +49,18 @@ export const ownerSignature = (): string => resolveOwnerSignature(current).value
 export const autoreplyEnabled = (): boolean => resolveAutoreply(current, process.env).value;
 export const manualUpiEnabled = (): boolean => resolveManualUpi(current).value;
 export const hermesMay = (power: "hold" | "offers"): boolean => resolveHermesPower(current, power === "hold" ? "hermesHold" : "hermesOffers").value;
+export const hermesNemotronOn = (): boolean => resolveHermesNemotron(current).value;
+
+/** shortcut: in memory, lost on restart; hermes re-reports on its next guest message, so the console shows "unknown" until then. */
+let nvidiaReport: { set: boolean; at: number } | null = null;
+export function recordNvidiaKeyReport(set: boolean, at: number = Date.now()): void {
+  nvidiaReport = { set, at };
+}
+export function hermesNvidiaKey(now: number = Date.now()): NvidiaKeyStatus {
+  if (!nvidiaReport) return "unknown";
+  if (!nvidiaReport.set) return "missing";
+  return now - nvidiaReport.at < 7 * 24 * 60 * 60_000 ? "set" : "unknown";
+}
 export const whatsappMode = (): WhatsappMode => resolveWhatsappMode(current, process.env).value;
 export const autoSendKinds = (): readonly string[] => resolveAutoSend(current, process.env).value;
 export const pushEnabledFor = (event: OwnerEvent): boolean => eventEnabled(current.pushEvents, event, "push");
