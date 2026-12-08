@@ -10,6 +10,7 @@ import {
   resolveAlertEmail,
   resolveAutoreply,
   resolveAutoSend,
+  AUTO_SEND_KINDS,
   resolveCaretakerWhatsapp,
   resolveHermesNemotron,
   resolveInstagram,
@@ -135,7 +136,7 @@ test("Settings shows whether each Railway secret is set, and never its value", (
 test("auto-send: per message kind, falls back to the old Railway switch, sensitive to change", () => {
   assert.deepEqual(resolveAutoSend({}, {}), { value: [], source: "default" });
   assert.deepEqual(resolveAutoSend({}, { WHATSAPP_REQUIRE_APPROVAL: "false" }).value, ["booking_confirmed", "checkin_reminder", "checkout_today"]);
-  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: [] }, { WHATSAPP_REQUIRE_APPROVAL: "false" }), { value: [], source: "console" }, "the console wins, even when empty");
+  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: [], whatsappAutoSendKnown: [...AUTO_SEND_KINDS] }, { WHATSAPP_REQUIRE_APPROVAL: "false" }), { value: [], source: "console" }, "the console wins, even when empty");
 
   const on = applySettingsPatch({}, { whatsappAutoSend: ["checkout_today", "checkin_reminder"] }, {});
   assert.ok(on.ok && on.sensitive);
@@ -149,10 +150,15 @@ test("auto-send: per message kind, falls back to the old Railway switch, sensiti
   assert.deepEqual(parseStoredSettings(JSON.stringify({ whatsappAutoSend: ["checkin_reminder"] })).whatsappAutoSend, ["checkin_reminder"]);
   assert.equal(parseStoredSettings(JSON.stringify({ whatsappAutoSend: ["marketing"] })).whatsappAutoSend, undefined);
 
+  // A kind added after the owner last saved starts ticked; one he saw and left unticked stays off.
+  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: ["checkin_reminder"] }, {}).value, ["checkin_reminder", "booking_received", "checkin_deposit", "deposit_refunded"]);
+  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: ["checkin_reminder"], whatsappAutoSendKnown: [...AUTO_SEND_KINDS] }, {}).value, ["checkin_reminder"]);
+  assert.deepEqual(on.ok && on.next.whatsappAutoSendKnown, [...AUTO_SEND_KINDS]);
+
   const view = settingsView({ whatsappAutoSend: ["checkin_reminder"] }, {});
   assert.equal(view.whatsapp.requireApproval, false);
   assert.equal(view.whatsapp.autoSendOptions.length, 11);
-  assert.ok(!resolveAutoSend({}, { WHATSAPP_REQUIRE_APPROVAL: "false" }).value.includes("checkin_welcome"), "a new kind never switches itself on");
+  assert.ok(!resolveAutoSend({}, { WHATSAPP_REQUIRE_APPROVAL: "false" }).value.includes("checkin_welcome"), "the old Railway switch never covers newer kinds");
 });
 
 test("manual UPI: hidden by default, shown when switched on, and always shown while online payment is down", () => {

@@ -81,6 +81,8 @@ export type StoredOwnerSettings = {
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
+  /** Kinds that existed when the owner last saved the list above; a kind added to the code later starts ticked (owner, 8 Dec 2026). */
+  whatsappAutoSendKnown?: AutoSendKind[];
   pushEvents?: Partial<Record<OwnerEvent, boolean>>;
   emailEvents?: Partial<Record<OwnerEvent, boolean>>;
 };
@@ -92,6 +94,8 @@ export type StoredOwnerSettings = {
 export const AUTO_SEND_KINDS = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder", "booking_received", "checkin_deposit", "deposit_refunded"] as const;
 export type AutoSendKind = (typeof AUTO_SEND_KINDS)[number];
 /** What the old WHATSAPP_REQUIRE_APPROVAL=false switch covered. Kinds added later go out by themselves only once ticked in the console. */
+/** The kinds that existed before the owner asked for new ones to start ticked. */
+const LEGACY_KNOWN_KINDS: readonly AutoSendKind[] = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder"];
 const RAILWAY_AUTO_SEND_KINDS: readonly AutoSendKind[] = ["booking_confirmed", "checkin_reminder", "checkout_today"];
 export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: string }> = {
   booking_confirmed: { label: "Confirmation PDF", description: "Once you verify the guests' ID: the booking confirmation PDF with the house rules. Website guests already got a payment confirmation with an Upload ID button the moment they paid." },
@@ -236,7 +240,11 @@ export function resolveWhatsappMode(stored: StoredOwnerSettings, env: Env): Reso
  * WHATSAPP_REQUIRE_APPROVAL=false meant all of them, anything else none.
  */
 export function resolveAutoSend(stored: StoredOwnerSettings, env: Env): Resolved<AutoSendKind[]> {
-  if (Array.isArray(stored.whatsappAutoSend)) return { value: stored.whatsappAutoSend, source: "console" };
+  if (Array.isArray(stored.whatsappAutoSend)) {
+    const known = stored.whatsappAutoSendKnown ?? LEGACY_KNOWN_KINDS;
+    const added = AUTO_SEND_KINDS.filter((k) => !known.includes(k) && !stored.whatsappAutoSend!.includes(k));
+    return { value: [...stored.whatsappAutoSend, ...added], source: "console" };
+  }
   return env["WHATSAPP_REQUIRE_APPROVAL"] === "false"
     ? { value: [...RAILWAY_AUTO_SEND_KINDS], source: "railway" }
     : { value: [], source: "default" };
@@ -326,6 +334,8 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
+  const known = autoSendFrom(data.whatsappAutoSendKnown);
+  if (known) out.whatsappAutoSendKnown = known;
   const push = eventMap(data.pushEvents);
   if (push) out.pushEvents = push;
   const email = eventMap(data.emailEvents);
@@ -433,6 +443,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
       const kinds = autoSendFrom(v);
       if (!kinds) return { ok: false, status: 400, error: `Auto-send takes a list of: ${AUTO_SEND_KINDS.join(", ")}.` };
       next.whatsappAutoSend = kinds;
+      next.whatsappAutoSendKnown = [...AUTO_SEND_KINDS]; // what the owner saw: anything newer starts ticked
     }
   }
   for (const field of ["pushEvents", "emailEvents"] as const) {
