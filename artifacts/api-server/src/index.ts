@@ -17,6 +17,7 @@ import { startInvoiceSelfCheck } from "./lib/invoice-selfcheck";
 import { runSchemaCheck } from "./lib/schema-check";
 import { ensureWaInboundTables } from "./lib/wa-webhook";
 import { ensureIgTables } from "./lib/ig-repo";
+import { startIgTokenCron } from "./lib/ig-token";
 import { ensureOwnerAppTables } from "./lib/owner-devices";
 import { ensureCaretakerMessagesTable } from "./lib/caretaker-messages";
 import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
@@ -99,6 +100,7 @@ app.listen(port, (err) => {
   void ensureWaInboundTables();
   // Instagram DM tables (ig_conversations, ig_messages): additive, idempotent.
   void ensureIgTables().catch((error) => logger.error({ err: error }, "Could not create Instagram tables"));
+  startIgTokenCron();
 
   // Owner phone app and Settings console: creates owner_devices and
   // owner_audit if missing (additive), and loads the owner's settings, which

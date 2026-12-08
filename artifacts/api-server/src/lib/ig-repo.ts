@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS ig_messages (
 );
 CREATE INDEX IF NOT EXISTS ig_messages_igsid_idx ON ig_messages (igsid, created_at DESC);
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
+CREATE TABLE IF NOT EXISTS ig_token (
+  id           int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  sealed       text NOT NULL,
+  env_hash     text NOT NULL,
+  expires_at   timestamptz NOT NULL,
+  refreshed_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 let migrated = false;
@@ -145,4 +152,23 @@ export async function recordBotReplyIg(igsid: string, mid: string, text: string,
     [mid, igsid, text],
   );
   if (introSent) await pool.query(`UPDATE ig_conversations SET intro_sent_at = now(), updated_at = now() WHERE igsid = $1`, [igsid]);
+}
+
+export type IgTokenRow = { sealed: string; envHash: string; expiresAt: Date; refreshedAt: Date };
+
+export async function getIgTokenRow(): Promise<IgTokenRow | null> {
+  await ensureIgTables();
+  const { rows } = await pool.query(
+    `SELECT sealed, env_hash AS "envHash", expires_at AS "expiresAt", refreshed_at AS "refreshedAt" FROM ig_token WHERE id = 1`,
+  );
+  return (rows[0] as IgTokenRow | undefined) ?? null;
+}
+
+export async function saveIgTokenRow(sealed: string, envHash: string, expiresAt: Date): Promise<void> {
+  await ensureIgTables();
+  await pool.query(
+    `INSERT INTO ig_token (id, sealed, env_hash, expires_at, refreshed_at) VALUES (1, $1, $2, $3, now())
+     ON CONFLICT (id) DO UPDATE SET sealed = $1, env_hash = $2, expires_at = $3, refreshed_at = now()`,
+    [sealed, envHash, expiresAt],
+  );
 }
