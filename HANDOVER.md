@@ -5,14 +5,14 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 
 ## What is live (on `main`, auto-deployed by Railway)
 - Site + API at rajkuthirhomestays.casa (`@workspace/api-server`), Hermes (WhatsApp guest agent, own service), Agent Ryan (Telegram ops agent, own service), Postgres. Razorpay is live. The site has no free-form discount field except collaborator codes at checkout.
-- Guest WhatsApp flow (#148–151, #164, #175–176): confirmation, ₹2,500 deposit, ID upload every 18 h, day-before, check-in deposit message, Wi-Fi pack gated on paid deposit, checkout, refund-processed notice (with refund reference, #175), review ask (#176 fallback fix). `WHATSAPP_DEPOSIT_TEMPLATES=on` and `WHATSAPP_VERIFICATION_TEMPLATE` are set; the owner is getting the Meta templates approved and must tick new kinds in the console. Unapproved template = send fails, owner alerted.
+- Guest WhatsApp flow (#148–151, #164, #175–176): confirmation, ₹2,500 deposit, ID upload every 18 h, day-before, check-in deposit message, Wi-Fi pack gated on paid deposit, checkout, refund-processed notice (with refund reference, #175), review ask (#176 fallback fix). `WHATSAPP_DEPOSIT_TEMPLATES=on` and `WHATSAPP_VERIFICATION_TEMPLATE` are set; all 7 Meta deposit templates are now approved, and the owner still needs to tick new kinds in the console. Unapproved template = send fails, owner alerted.
 - Staff WhatsApp inbox (#174): logs caretaker/management sends with sent, delivered and seen times.
 - Telegram approvals as inline buttons (#155, #158): knowledge review ("Still true / No longer true"), merge approvals. Handoff relay (#157): guest handoffs show on Telegram; owner replies there go to WhatsApp.
 - Hermes learning: knowledge mining, review dates, metrics, autonomy switches (#152–155, #162, #166). Console switches `hermesHold` and `hermesOffers` default ON; everything new defaults OFF.
 - Nemotron router (#165, #167–169, #171): Nemotron only for enquiry small talk; Claude for anything risky or once a quote/payment link/booking exists. Switch `HERMES_NEMOTRON_ROUTING` unset = Claude only; the owner must say so before turning it on.
 - Collaborator codes (#159–161, #163): ₹0 bookings, coupon store + rules, admin screen, checkout applies codes. Free stay auto-confirms.
 - #172: Hermes collab replies must not reveal terms; creator deals never mined into knowledge.
-- Instagram DM ingest, **dark** (#170): stores only, nothing sent. Meta app "Raj Kuthir Messaging" is created with the two messaging permissions added, villa-logo app icon prepared, and 2 of the 3 Railway Instagram vars set (owner sets secrets; never in chat).
+- Instagram DM ingest, **dark** (#170): stores only, nothing sent. Meta app "Raj Kuthir Messaging" is created with the two messaging permissions added; `INSTAGRAM_VERIFY_TOKEN` and `INSTAGRAM_ACCOUNT_ID` are set in Railway (`INSTAGRAM_APP_SECRET` still pending; owner sets secrets, never in chat).
 - Open PRs at time of writing: **#177** (`claude/data-deletion-page`) — `/data-deletion` page, IG/AI privacy wording (Option A), and `Cashfree` → `Razorpay` in `Policies.tsx`. Closed unmerged: #119, #123, #140, #154, #156.
 
 ## Decisions taken and why
@@ -28,9 +28,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - **Policies & data-deletion wording (#177):** replaced Cashfree with Razorpay on public policy pages (`Policies.tsx`). Guest messages stay on our messaging server with no automatic expiry; on explicit deletion request, personal IG/WA message data and identifiers are deleted or anonymised within 30 days (Meta-safe Option A). Owner's preference to keep full guest messages for reference even on deletion requests is parked for later.
 
 ## Awaiting his approval / action (only he can do)
-- Meta approval of new WhatsApp templates and ticking new kinds in the console (rk_checkin_deposit, rk_checkin_reminder_deposit, rk_checkin_welcome_deposit, rk_deposit_refunded, rk_booking_received, rk_verification_reminder_deposit, rk_checkout_deposit). If not approved in time, unset `WHATSAPP_VERIFICATION_TEMPLATE`.
+- Tick the newly approved WhatsApp deposit message kinds in the console when ready (all 7 Meta templates — `rk_checkin_deposit`, `rk_checkin_reminder_deposit`, `rk_checkin_welcome_deposit`, `rk_deposit_refunded`, `rk_booking_received`, `rk_verification_reminder_deposit`, `rk_checkout_deposit` — are approved at Meta).
 - **PR #177:** read updated `/data-deletion`, `/privacy-policy`, `/terms`, and `/cancellation-refund-policy` wording in `Policies.tsx` and say `"merge #177"` (Meta Live mode needs it deployed).
-- **Instagram / Meta app:** finish Chrome `"Verification Required"` check on `developers.facebook.com` and say `"verified"`, then complete remaining app icon/URLs, 3rd Railway var, Live mode, and App Review for `instagram_business_manage_messages` Advanced Access.
+- **Instagram / Meta app:** finish Chrome `"Verification Required"` check on `developers.facebook.com` and say `"verified"`, then complete remaining Meta steps: connect portfolio & `@rajkuthirhomestays`, enter webhook, set `INSTAGRAM_APP_SECRET` in Railway, fill privacy/terms/data-deletion URLs (once #177 merges), upload 1024×1024 app icon (`app-icon-1024.png`), switch to Live mode, and submit App Review for `instagram_business_manage_messages` Advanced Access.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
