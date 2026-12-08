@@ -424,6 +424,7 @@ export const RAILWAY_STATUS_VARS = [
   { name: "WHATSAPP_REVIEW_TEMPLATES", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_CHECKOUT_TEMPLATE", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_VERIFICATION_TEMPLATE", group: "WhatsApp", showValue: true },
+  { name: "WHATSAPP_BUTTON_TEMPLATES", group: "WhatsApp", showValue: true },
   { name: "WHATSAPP_TEST_NUMBERS", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_WEBHOOK_URL", group: "WhatsApp agent", showValue: true },
   { name: "HERMES_MCP_TOKEN", group: "WhatsApp agent" },
