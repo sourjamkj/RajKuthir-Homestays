@@ -110,6 +110,8 @@ def _rk_guest_safe(chat_id, content):
     """Return the text to send: unchanged, the polite hand-off, or "" (already sent)."""
     import json, time
     text = str(content).strip()
+    if text.upper() == "ESCALATE":
+        return ""
     if text != _RK_HANDOFF and not text.startswith(_RK_NOTICE_START) and not _RK_ERROR_TEXT.search(text):
         if _RK_HOST_HANDOFF.search(text):
             _rk_tell_owner(chat_id, "handoff")

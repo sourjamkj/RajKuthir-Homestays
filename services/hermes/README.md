@@ -4,17 +4,23 @@
 
 ## Model routing
 
-The configured request chain is:
+Claude is the default for every guest turn: primary and only fallback `claude-opus-5-5` (`config.yaml`). NVIDIA is never a fallback.
 
-1. NVIDIA NIM — `nvidia/nemotron-3-ultra-550b-a55b` (primary)
-2. NVIDIA NIM — `nvidia/nemotron-3.5-super-vl-120b-a12b` (first fallback)
-3. Anthropic — `claude-opus-5-5` (final fallback)
+Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is used only by the per-turn router `rk_router.py` (`HERMES_NEMOTRON_ROUTING=on`; unset or anything else means Claude only). Patched into Hermes by `patch_router.py`; logic and tests in `rk_router.py` and `test_rk_router.py`.
 
-Hermes Agent 0.19.0 supports the NVIDIA provider and ordered `fallback_providers`. Failover is provider-error driven (rate limits, billing/auth failures, server errors and connection failures after retry policy), not semantic complexity routing. It is turn-scoped: a fallback serves the remainder of the current turn; a later guest turn retries the primary.
+**Rules:**
 
-Both NVIDIA models share `NVIDIA_API_KEY` and the NVIDIA NIM endpoint. Configure the key as a Railway secret on the **hermes** service. Never commit it, put it in YAML, or paste it into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
+- A chat moves to Nemotron only while every turn so far was answered by Nemotron. Any doubt, risk, media, failed lookup or a converted guest sends that turn and every later turn of the chat to Claude, until Hermes's existing 24-hour idle reset.
+- Nemotron only for plain small talk: greetings, thanks, general chat about Santiniketan. Anything with digits, prices, dates, payment, refunds, ID, booking, house policy, handoff, collab, PII, links, long text, scripts other than Latin/Devanagari/Bengali, or prompt-injection wording goes to Claude (`classify()` in `rk_router.py`).
+- A guest who has a booking, a quote sent, an advance paid or a payment request is "converted": Claude, permanently. The website answers this live every turn (`POST /mcp/guest/stage`, boolean only, 3 s timeout); if that check fails, the turn goes to Claude.
+- Fail-closed: any error while routing sends the turn to Claude.
+- If Nemotron replies `ESCALATE` (or fails, or returns nothing), the same turn is re-answered by Claude in a second run, and the chat is pinned to Claude. The guest never sees `ESCALATE` (`patch_errors.py`).
+- Nemotron gets no tools (`enabled_toolsets=[]`), no Claude-turn history, redacted message and history (no name, phone, wamid, e-mail, UPI, ID or booking reference), and a system prompt with the Source/User/Home lines removed. Its prompt still includes SOUL.md and house rules.
+- `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
 
-Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignored by startup so they cannot silently replace or corrupt this chain. The Anthropic-specific advisor patch is not used; Opus is the final fallback, not an always-on advisor.
+Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while `HERMES_NEMOTRON_ROUTING=on`. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
+
+Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignored by startup so they cannot replace the Claude primary. The Anthropic advisor patch is used only with an Anthropic primary and stays off until `ADVISOR_MODEL` is set.
 
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
@@ -63,8 +69,9 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 
 | Variable | Value | Secret? |
 |---|---|---|
-| `NVIDIA_API_KEY` | Rotated NVIDIA Build API key | **yes — owner enters** |
-| `ANTHROPIC_API_KEY` | Anthropic API key for final Opus fallback | **yes — owner enters** |
+| `ANTHROPIC_API_KEY` | Anthropic API key for the Claude primary and fallback | **yes — owner enters** |
+| `NVIDIA_API_KEY` | NVIDIA Build API key; only read while the router is on | **yes — owner enters** |
+| `HERMES_NEMOTRON_ROUTING` | `on` to enable the Nemotron small-talk router; leave unset for Claude only | no (switch) |
 | `WHATSAPP_CLOUD_ACCESS_TOKEN` | `${{<api-server>.WHATSAPP_ACCESS_TOKEN}}` (reference) | reference |
 | `WHATSAPP_CLOUD_APP_SECRET` | `${{<api-server>.WHATSAPP_APP_SECRET}}` (reference) | reference |
 | `WHATSAPP_CLOUD_PHONE_NUMBER_ID` | `${{<api-server>.WHATSAPP_PHONE_NUMBER_ID}}` (reference) | reference |
@@ -91,7 +98,7 @@ For the Flow rollout steps, `WHATSAPP_BOOKING_FLOW_ID`, migration and Railway se
 
 ## Legacy model overrides
 
-The previous optional Bedrock and Haiku/advisor configurations are not active in the NVIDIA-first routing configuration. Startup intentionally ignores `BEDROCK_MODEL`, `BEDROCK_PRIMARY`, and `GUEST_MODEL` to prevent them from changing the approved model order. The Anthropic advisor patch remains in the image for compatibility but is not enabled for the NVIDIA primary.
+The previous optional Bedrock and Haiku/advisor configurations are not active. Startup intentionally ignores `BEDROCK_MODEL`, `BEDROCK_PRIMARY`, and `GUEST_MODEL` to keep the Claude primary. The Anthropic advisor patch remains in the image and is enabled only when `ADVISOR_MODEL` is set.
 
 ## Regression testing before rollout
 

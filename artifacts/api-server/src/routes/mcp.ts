@@ -19,7 +19,7 @@ import { consentPage, MCP_SCOPE, readConsent, redirectWith } from "../lib/mcp-oa
 import { audit } from "../lib/owner-devices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
-import { handoffContext, ticketForPhone } from "../lib/handoff-repo";
+import { guestHasConverted, handoffContext, ticketForPhone } from "../lib/handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
 
 /**
@@ -174,6 +174,26 @@ router.post("/mcp/guest/handoff", async (req, res) => {
   const sending = notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
   void sending.catch((error) => logger.error({ err: error }, "Guest handoff alert failed"));
   res.json({ ok: true, queued: true });
+});
+
+/** The WhatsApp agent asks whether a number has converted before each turn; a boolean only. */
+router.post("/mcp/guest/stage", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const phone = String(req.body?.phone ?? "").replace(/\D/g, "");
+  if (!/^\d{8,15}$/.test(phone)) {
+    res.status(400).json({ error: "phone must be 8 to 15 digits." });
+    return;
+  }
+  try {
+    res.json({ converted: await guestHasConverted(phone) });
+  } catch (error) {
+    logger.error({ err: error }, "Guest stage lookup failed");
+    res.status(500).json({ error: "lookup failed" });
+  }
 });
 
 router.all(["/mcp", "/mcp/guest"], (_req, res) => {

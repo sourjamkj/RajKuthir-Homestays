@@ -1,0 +1,73 @@
+"""Build-time patch: routes enquiry small talk to NVIDIA Nemotron and everything else to Claude.
+rk_router.py (the decision logic) is copied into gateway/; this file only wires it into run.py.
+Hooks go before the __main__ guard so they run on import. Fails the build if the code moved."""
+import importlib.util
+import pathlib
+import shutil
+
+path = pathlib.Path(importlib.util.find_spec("gateway.run").origin)
+src = path.read_text()
+
+
+def sub(old, new):
+    global src
+    assert src.count(old) == 1, "hermes-agent changed: re-check " + old.strip()[:60]
+    src = src.replace(old, new)
+
+
+# Any media (or non-text message) marks the session as Claude-only for good.
+sub(
+    "        audio_file_paths: list[str] = []\n",
+    "        if event.media_urls or getattr(event, \"message_type\", None) != MessageType.TEXT:\n"
+    "            from gateway import rk_router as _rk\n"
+    "            _rk.mark_media(session_key)\n"
+    "        audio_file_paths: list[str] = []\n",
+)
+sub("            nonlocal message\n", "            nonlocal message, enabled_toolsets\n")
+# Pick the model for this turn; Nemotron turns get no tools and only the redacted context.
+sub(
+    "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n",
+    "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n"
+    "            from gateway import rk_router as _rk\n"
+    "            _rk_nemo = _rk.route_turn(session_key, session_id, source.chat_id, message, history, _resolve_runtime_agent_kwargs_for_provider)\n"
+    "            if _rk_nemo:\n"
+    "                turn_route = _rk_nemo\n"
+    "                enabled_toolsets = []\n"
+    "                combined_ephemeral = _rk.nemotron_system(combined_ephemeral)\n",
+)
+sub(
+    "                result = agent.run_conversation(_api_run_message, **_conversation_kwargs)\n",
+    "                _rk_safe = _rk.nemotron_payload(_api_run_message, agent_history, getattr(agent, \"tools\", None)) if _rk_nemo else None\n"
+    "                if _rk_nemo and _rk_safe is None:\n"
+    "                    result = {\"final_response\": _rk.ESCALATE, \"messages\": [], \"failed\": True}\n"
+    "                else:\n"
+    "                    if _rk_safe is not None:\n"
+    "                        _api_run_message, _conversation_kwargs[\"conversation_history\"] = _rk_safe\n"
+    "                    result = agent.run_conversation(_api_run_message, **_conversation_kwargs)\n",
+)
+
+# A Nemotron ESCALATE is re-answered by Claude in a second run of the same turn.
+hook = '''_rk_run_agent_orig = GatewayRunner._run_agent
+
+
+async def _rk_run_agent(self, *args, **kwargs):
+    from gateway import rk_router
+    sid = kwargs.get("session_id", args[4] if len(args) > 4 else None)
+    result = await _rk_run_agent_orig(self, *args, **kwargs)
+    if rk_router.needs_rerun(sid, result):
+        result = await _rk_run_agent_orig(self, *args, **kwargs)
+    return result
+
+
+GatewayRunner._run_agent = _rk_run_agent
+
+
+'''
+guard = '\nif __name__ == "__main__":\n'
+assert src.count(guard) == 1, "hermes-agent changed: re-check the __main__ guard"
+src = src.replace(guard, "\n" + hook + guard[1:])
+path.write_text(src)
+print("patched router", path)
+
+shutil.copy(pathlib.Path(__file__).with_name("rk_router.py"), path.with_name("rk_router.py"))
+print("copied rk_router.py next to", path.name)
