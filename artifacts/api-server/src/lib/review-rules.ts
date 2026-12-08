@@ -38,6 +38,16 @@ export function variantFromTemplateName(name: string): ReviewVariant | null {
   return null;
 }
 
+/** The old single template rk_review_request no longer exists at Meta (#132001), so the three variants are the default. */
+export function reviewTemplatesLegacy(): boolean {
+  return process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "legacy";
+}
+
+/** The template name the Cloud API is asked for: the stored variant, or the old template only when WHATSAPP_REVIEW_TEMPLATES=legacy. */
+export function reviewTemplateForSend(storedName: string): string {
+  return reviewTemplatesLegacy() && variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
+}
+
 /**
  * Pets first, then one-night stays, else the general message. The reason is
  * shown to the owner beside the draft.
