@@ -1750,6 +1750,7 @@ function Router() {
         <Route path="/house-rules" component={HouseRules} />
         <Route path="/terms">{() => <Policies kind="terms" />}</Route>
         <Route path="/privacy-policy">{() => <Policies kind="privacy" />}</Route>
+        <Route path="/data-deletion">{() => <Policies kind="data-deletion" />}</Route>
         <Route path="/cancellation-refund-policy">{() => <Policies kind="cancellation" />}</Route>
         <Route path="/contact">{() => <Policies kind="contact" />}</Route>
         {/* SEO landing page. Adding a route here also requires an entry in

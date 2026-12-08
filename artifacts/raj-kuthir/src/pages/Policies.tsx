@@ -12,7 +12,7 @@ import { CONFIG, basePath, phoneHref } from '@/lib/site';
  * advance share comes from CONFIG and the refund route from Cashfree.
  */
 
-export type PolicyKind = 'terms' | 'privacy' | 'cancellation' | 'contact';
+export type PolicyKind = 'terms' | 'privacy' | 'data-deletion' | 'cancellation' | 'contact';
 
 const UPDATED = '1 November 2026';
 
@@ -23,6 +23,7 @@ const whatsappHref = (phone: string) => `https://wa.me/${phone.replace(/\D/g, ''
 const TITLES: Record<PolicyKind, string> = {
   terms: 'Terms & Conditions',
   privacy: 'Privacy Policy',
+  'data-deletion': 'Data deletion',
   cancellation: 'Cancellation & Refund Policy',
   contact: 'Contact Us',
 };
@@ -30,6 +31,7 @@ const TITLES: Record<PolicyKind, string> = {
 const LINKS: Array<{ kind: PolicyKind; href: string }> = [
   { kind: 'terms', href: '/terms' },
   { kind: 'privacy', href: '/privacy-policy' },
+  { kind: 'data-deletion', href: '/data-deletion' },
   { kind: 'cancellation', href: '/cancellation-refund-policy' },
   { kind: 'contact', href: '/contact' },
 ];
@@ -122,6 +124,35 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       lines: [
         'You can ask to see, correct or delete the information we hold about you, except what we must keep by law. Contact us using the details below.',
         'This site uses basic analytics to understand which pages are read. It does not collect your name or contact details.',
+      ],
+    },
+  ],
+  'data-deletion': [
+    {
+      title: 'What you can ask us to delete',
+      lines: [
+        'You can ask us to delete the personal information we hold about you: your Instagram direct messages and WhatsApp messages with us, your name, mobile number, email address and booking details.',
+      ],
+    },
+    {
+      title: 'What we keep',
+      lines: [
+        'We store only what we need to answer your enquiries and manage your stay.',
+        'Some records we must keep by law, such as booking, payment and tax records, and the guest register. We keep those for as long as the law requires, even after you ask for deletion, and tell you what we kept and why.',
+      ],
+    },
+    {
+      title: 'How to ask',
+      lines: [
+        `Send us a WhatsApp or Instagram direct message saying "delete my data", or call or WhatsApp us on ${CONFIG.hostPhone}. If you have a booking reference, please include it.`,
+      ],
+    },
+    {
+      title: 'What happens next',
+      lines: [
+        'We confirm your request with you.',
+        'We delete your Instagram and WhatsApp message data within 30 days of your request, then tell you what we had to keep and why.',
+        'Instagram and WhatsApp (Meta) handle messages on their own platforms under their own privacy terms; this page covers the copies we hold.',
       ],
     },
   ],

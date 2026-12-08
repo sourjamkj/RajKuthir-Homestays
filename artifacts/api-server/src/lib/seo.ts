@@ -374,6 +374,13 @@ export const PAGES: Record<string, PageMeta> = {
     // Legal and contact pages: reachable from every footer, not a search target.
     noindex: true,
   },
+  "/data-deletion": {
+    title: "Data deletion | Raj Kuthir Homestays, Shantiniketan",
+    description:
+      "How to ask Raj Kuthir Homestays to delete the personal data and Instagram or WhatsApp messages we hold, and what we must keep by law.",
+    // Legal and contact pages: reachable from every footer, not a search target.
+    noindex: true,
+  },
   "/cancellation-refund-policy": {
     title: "Cancellation & Refund Policy | Raj Kuthir Homestays",
     description:
@@ -570,6 +577,7 @@ const CLIENT_ROUTES = new Set([
   "/house-rules",
   "/terms",
   "/privacy-policy",
+  "/data-deletion",
   "/cancellation-refund-policy",
   "/contact",
   "/pet-friendly-homestay-shantiniketan",
