@@ -237,6 +237,10 @@ def shown_provider(provider) -> str:
 _HISTORY_MEDIA = re.compile(r"image|photo|picture|document|attach|audio|voice|video|file|screenshot|sticker", re.I)
 
 
+# Hermes puts "[Tue 2026-04-28 13:40:53 IST]" in front of messages it shows the model. Only this exact shape is ignored.
+_STAMP = re.compile(r"^\[(?:[A-Z][a-z]{2} )?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}[^\]\n]{0,25}\]\s*", re.M)
+
+
 def history_problem(history):
     """None when an unseen chat's earlier turns are all plain text; else a short reason code (never text).
     Every user turn starts with the WhatsApp message-id line, which holds digits: strip it first."""
@@ -248,9 +252,9 @@ def history_problem(history):
         c = m.get("content")
         if not isinstance(c, str):
             return "content"
-        c = strip_wamid(c)
+        c = _STAMP.sub("", strip_wamid(c))
         if re.search(r"[0-9०-९০-৯]|₹", c):
-            return "digits"
+            return "digits_" + m["role"]
         if m["role"] == "user":
             if _HISTORY_MEDIA.search(c):
                 return "media"
