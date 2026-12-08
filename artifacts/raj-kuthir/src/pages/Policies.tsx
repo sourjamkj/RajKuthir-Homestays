@@ -9,12 +9,12 @@ import { CONFIG, basePath, phoneHref } from '@/lib/site';
  *
  * One component, four routes, so the four pages share their look and their
  * facts. Every figure here must match what Book & Pay actually does: the
- * advance share comes from CONFIG and the refund route from Cashfree.
+ * advance share comes from CONFIG and the refund route from Razorpay.
  */
 
-export type PolicyKind = 'terms' | 'privacy' | 'cancellation' | 'contact';
+export type PolicyKind = 'terms' | 'privacy' | 'data-deletion' | 'cancellation' | 'contact';
 
-const UPDATED = '1 November 2026';
+const UPDATED = '8 December 2026';
 
 const ADDRESS = 'Sobuj, Dopati 148, Potro Bunglow, Bandh Nabagram, Bolpur, West Bengal 731204, India';
 
@@ -23,6 +23,7 @@ const whatsappHref = (phone: string) => `https://wa.me/${phone.replace(/\D/g, ''
 const TITLES: Record<PolicyKind, string> = {
   terms: 'Terms & Conditions',
   privacy: 'Privacy Policy',
+  'data-deletion': 'Data deletion',
   cancellation: 'Cancellation & Refund Policy',
   contact: 'Contact Us',
 };
@@ -30,6 +31,7 @@ const TITLES: Record<PolicyKind, string> = {
 const LINKS: Array<{ kind: PolicyKind; href: string }> = [
   { kind: 'terms', href: '/terms' },
   { kind: 'privacy', href: '/privacy-policy' },
+  { kind: 'data-deletion', href: '/data-deletion' },
   { kind: 'cancellation', href: '/cancellation-refund-policy' },
   { kind: 'contact', href: '/contact' },
 ];
@@ -51,7 +53,7 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       lines: [
         'Prices are shown in Indian rupees on the Rates page and in the booking form before you pay. The price you are quoted when you book is the price you pay.',
         `A booking is confirmed once the advance (${advance} of the stay) has been received. The balance is paid at check-in. Peak dates marked on the Rates page are paid in full at booking.`,
-        'When you pay online, the payment is processed by Cashfree Payments, a payment gateway regulated by the Reserve Bank of India. We never see or store your card details or UPI PIN.',
+        'When you pay online, the payment is processed by Razorpay, a payment gateway regulated by the Reserve Bank of India. We never see or store your card details or UPI PIN.',
         'Paying online by UPI is free. Paying online by card or net banking may carry a convenience fee, a percentage of the advance that covers the bank charges; when it applies, it is shown before you pay, and you can always choose UPI instead. The convenience fee is not refundable.',
         'Dates are held for a short time while you pay. If the payment is not completed in that time, the dates are released.',
       ],
@@ -91,14 +93,16 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       title: 'What we collect',
       lines: [
         'When you book or enquire: your name, mobile number, email address (if you give one), the dates and party size, and any requests you write to us.',
+        'When you message us on Instagram: your Instagram account name and ID, the messages you send us, and the type of any attachment (we keep the text, not photos or videos).',
         'Before arrival: the guest details and photo ID that homestays are required by law to record, and for foreign nationals the details needed for the Form C registration.',
-        'When you pay online, your payment is handled by Cashfree Payments. We receive only the result, the amount and the payment method (for example "UPI"), never your card number, bank login or UPI PIN.',
+        'When you pay online, your payment is handled by Razorpay. We receive only the result, the amount and the payment method (for example "UPI"), never your card number, bank login or UPI PIN.',
       ],
     },
     {
       title: 'How we use it',
       lines: [
         'To manage your booking, confirm it, send you pre-arrival information and a receipt, and contact you about your stay by phone, WhatsApp or email.',
+        'To answer your Instagram and WhatsApp messages. Replies may be written with the help of an automated assistant, and the host reviews anything about offers or collaborations.',
         'To keep the guest register and records the law requires of us.',
         'After your stay, we may ask once whether you would leave a review. You can ignore it.',
         'We do not sell or rent your information, and we do not use it for advertising.',
@@ -107,13 +111,14 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
     {
       title: 'Who else sees it',
       lines: [
-        'Only those who need it to deliver your stay: Cashfree Payments for online payments, WhatsApp (Meta) and our email provider for messages, and our hosting and database providers. Each handles it under its own privacy terms.',
+        'Only those who need it to deliver your stay: Razorpay for online payments, WhatsApp and Instagram (Meta) and our email provider for messages, the AI service providers that help write replies (they receive the message text only), and our hosting and database providers. Each handles it under its own privacy terms.',
         'Government authorities, where the law requires it (for example the guest register or Form C).',
       ],
     },
     {
       title: 'How long we keep it',
       lines: [
+        'Instagram and WhatsApp messages are kept on our messaging server for reference so we can answer you and manage your stay, with no automatic expiry, until you ask us to delete them (see the Data deletion page).',
         'Booking and payment records are kept for as long as tax and accounting law requires. Identity documents are kept only as long as the law requires for guest registration, then deleted.',
       ],
     },
@@ -122,6 +127,35 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
       lines: [
         'You can ask to see, correct or delete the information we hold about you, except what we must keep by law. Contact us using the details below.',
         'This site uses basic analytics to understand which pages are read. It does not collect your name or contact details.',
+      ],
+    },
+  ],
+  'data-deletion': [
+    {
+      title: 'What you can ask us to delete',
+      lines: [
+        'You can ask us to delete the personal information we hold about you: your name, mobile number, email address, Instagram account link and personal message history, and non-required booking details.',
+      ],
+    },
+    {
+      title: 'What we keep',
+      lines: [
+        'Guest messages are normally kept on our messaging server for reference so we can answer enquiries and manage stays, with no automatic deletion.',
+        'Some records we must keep by law, such as booking, payment and tax records, and the guest register. When you ask for deletion, we keep those required records and non-identifying enquiry or stay notes as allowed by law, and tell you what we kept and why.',
+      ],
+    },
+    {
+      title: 'How to ask',
+      lines: [
+        `Send us a WhatsApp or Instagram direct message saying "delete my data", or call or WhatsApp us on ${CONFIG.hostPhone}. If you have a booking reference, please include it.`,
+      ],
+    },
+    {
+      title: 'What happens next',
+      lines: [
+        'We confirm your request with you.',
+        'Within 30 days of your request, we delete or anonymise your personal Instagram and WhatsApp message data and identifying details, then tell you what we had to keep and why.',
+        'Instagram and WhatsApp (Meta) handle messages on their own platforms under their own privacy terms; this page covers the copies we hold.',
       ],
     },
   ],
@@ -162,7 +196,7 @@ const CONTENT: Record<Exclude<PolicyKind, 'contact'>, Section[]> = {
     {
       title: 'How refunds are paid',
       lines: [
-        'Refunds go back to the original payment method. Online payments (UPI, card or net banking through Cashfree) are refunded through Cashfree and usually reach you within 5 to 7 working days, depending on your bank.',
+        'Refunds go back to the original payment method. Online payments (UPI, card or net banking through Razorpay) are refunded through Razorpay and usually reach you within 5 to 7 working days, depending on your bank.',
         'Any convenience fee paid on a card or net banking payment is not refundable; the refund is worked out on the advance only.',
         'Payments made directly to our UPI ID are refunded to the same UPI ID or bank account within 5 to 7 working days.',
         'To cancel, message or call us with your booking reference. We confirm the cancellation and the refund amount in writing.',
