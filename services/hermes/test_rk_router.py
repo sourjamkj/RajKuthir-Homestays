@@ -119,7 +119,10 @@ class Decide(Base):
     def test_wamid_line_in_history_does_not_count_as_digits(self):
         h = [{"role": "user", "content": "[WhatsApp message id: wamid.HBgM91987654321]\n\nhello"}, {"role": "assistant", "content": "Hi!"}]
         self.assertIsNone(r.history_problem(h))
-        self.assertEqual(r.history_problem([{"role": "assistant", "content": "Context: 1.0M tokens"}]), "digits")
+        self.assertEqual(r.history_problem([{"role": "assistant", "content": "Context: 1.0M tokens"}]), "digits_assistant")
+        stamped = [{"role": "user", "content": "[Tue 2026-12-08 19:34:12 IST] [WhatsApp message id: wamid.HBgM9198]\n\nhi"}]
+        self.assertIsNone(r.history_problem(stamped))
+        self.assertEqual(r.history_problem([{"role": "user", "content": "[call me 9876543210] hi"}]), "digits_user")
 
     def test_unknown_history_and_lookup_failure(self):
         self.assertEqual(r.decide("k", "s3", "919876543210", "hi", 3, Lookup(), ON, C_ON), ("claude", "unknown_history:no_history"))
