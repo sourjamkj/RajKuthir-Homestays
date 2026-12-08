@@ -79,6 +79,11 @@ _RK_ERROR_TEXT = re.compile(
 )
 _rk_last_handoff: dict = {{}}
 
+# The guest must never be told which AI model or company is behind the assistant (SOUL.md rule),
+# whichever model wrote the reply. A reply that names one is replaced by this fixed line.
+_RK_MODEL_NAME = re.compile(r"\\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\\d|gemini|llama)\\b", re.IGNORECASE)
+_RK_NO_MODEL = "I'm the AI assistant for Raj Kuthir Homestays – Sobuj Potro. I can't share details about the technology behind me. Can I help with dates, prices or the villa?"
+
 
 # The SOUL.md hand-off line ("I'll pass this to our host, Sourja, who will reply shortly").
 _RK_HOST_HANDOFF = re.compile(r"pass (this|it|your [a-z ]{{1,30}}) (on )?to our host|our host,? sourja,? who will", re.IGNORECASE)
@@ -112,6 +117,9 @@ def _rk_guest_safe(chat_id, content):
     text = str(content).strip()
     if text.upper() == "ESCALATE":
         return ""
+    if _RK_MODEL_NAME.search(text):
+        logger.warning("RK_MODEL_NAME_BLOCKED")
+        return _RK_NO_MODEL
     if text != _RK_HANDOFF and not text.startswith(_RK_NOTICE_START) and not _RK_ERROR_TEXT.search(text):
         if _RK_HOST_HANDOFF.search(text):
             _rk_tell_owner(chat_id, "handoff")
