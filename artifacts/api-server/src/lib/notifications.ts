@@ -14,7 +14,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositRefundProcessed, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
+import { depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -158,7 +158,11 @@ export async function scheduleForBooking(
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
-    if (kind === "deposit_refunded" && !(await depositRefundProcessed(booking.id))) continue;
+    let refundRef: string | null = null;
+    if (kind === "deposit_refunded") {
+      refundRef = await depositRefundReference(booking.id);
+      if (refundRef === null) continue;
+    }
     const at = scheduleFor(kind, booking, now);
     if (!at) continue;
 
@@ -167,6 +171,8 @@ export async function scheduleForBooking(
     if (at.getTime() < now.getTime() - 24 * 60 * 60 * 1000) continue;
 
     const spec = buildTemplate(kind, booking);
+    // The approved rk_deposit_refunded takes a second variable: the refund reference.
+    if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
 
     if (spec.category === "marketing" && (await hasOptedOutOfMarketing(booking.guestPhone))) {
       continue;

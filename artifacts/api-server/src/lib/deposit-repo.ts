@@ -251,18 +251,19 @@ export async function finishDepositRefund(id: string, providerRefundId: string |
   );
 }
 
-/** True once a refund for the booking's deposit has been processed. Never creates tables. */
-export async function depositRefundProcessed(bookingId: string): Promise<boolean> {
+/** The Razorpay refund reference once a refund for the booking's deposit has been processed (the guest message quotes it); null before then. Never creates tables. */
+export async function depositRefundReference(bookingId: string): Promise<string | null> {
   const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
-  if (!exists[0]?.t) return false;
-  const { rowCount } = await pool.query(
-    `SELECT 1 FROM security_deposit_refunds r
+  if (!exists[0]?.t) return null;
+  const { rows } = await pool.query<{ ref: string | null }>(
+    `SELECT r.provider_refund_id AS ref FROM security_deposit_refunds r
        JOIN security_deposit_payments p ON p.id = r.payment_id
        JOIN booking_security_deposits d ON d.id = p.deposit_id
-      WHERE d.booking_id = $1 AND r.status = 'processed'`,
+      WHERE d.booking_id = $1 AND r.status = 'processed'
+      ORDER BY r.created_at DESC LIMIT 1`,
     [bookingId],
   );
-  return (rowCount ?? 0) > 0;
+  return rows[0] ? (rows[0].ref ?? "") : null;
 }
 
 /** Refund rows still unfinished, for the reconciler. Never creates tables. */
