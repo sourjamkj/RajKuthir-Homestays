@@ -98,6 +98,20 @@ export function needsIntro(introSentAt: Date | null, previousMessageAt: Date | n
   return previousMessageAt !== null && now.getTime() - previousMessageAt.getTime() >= DAY_MS;
 }
 
+const REEL_MARKER = /ig_reel|\breel\b/i;
+
+/** When the sender is an allowed owner Instagram id and their latest inbound message is a Reel,
+ * return the Reel caption (if any) so it can be proposed as an owner_strategy knowledge candidate.
+ * Pure: no DB, network, or logger. Dormant unless INSTAGRAM_OWNER_IGSIDS is configured. */
+export function ownerReelInsight(igsid: string, ownerIds: readonly string[], rowsOldestFirst: IgChatRow[]): string | null {
+  if (!ownerIds.includes(igsid)) return null;
+  const last = rowsOldestFirst[rowsOldestFirst.length - 1];
+  if (!last || last.direction !== "in" || last.msgType !== "attachment") return null;
+  const raw = last.bodyText?.trim() ?? "";
+  if (!REEL_MARKER.test(raw)) return null;
+  return raw.replace(REEL_MARKER, "").trim() || null;
+}
+
 const IG_NOTICE_START = /^(?:⚠|⛔|♻|◐|⏳|⚡|⏩|📬|❌|✕|🚫|🔒|🔄)/u;
 const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|error code:|\bHTTP [45]\d\d\b|provider (failed|error|authentication)|rate limit|context (length|window)|invalid_request_error/i;
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, sanitizeIgModelReply, selectIgModelOrder, INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -84,4 +84,16 @@ test("flags Instagram handoff for collabs, refunds, host requests or bot handoff
   assert.equal(igNeedsOwnerHandoff(["I need a refund"], "Let me check."), true);
   assert.equal(igNeedsOwnerHandoff(["Interested in a reel collab"], "Thanks!"), true);
   assert.equal(igNeedsOwnerHandoff(["hello"], "Our host Sourja will help shortly."), true);
+});
+
+test("owner Reel insight is only read from allowed owner ids and returns the caption", () => {
+  const owner = "17841412431316306";
+  const reelRow = { direction: "in", msgType: "attachment", bodyText: "ig_reel A sunset stay at the villa" };
+  assert.equal(ownerReelInsight("other", [owner], [reelRow]), null);
+  assert.equal(ownerReelInsight(owner, [], [reelRow]), null);
+  assert.equal(ownerReelInsight(owner, [owner], [{ direction: "echo", msgType: "attachment", bodyText: "ig_reel x" }]), null);
+  assert.equal(ownerReelInsight(owner, [owner], [{ direction: "in", msgType: "text", bodyText: "ig_reel x" }]), null);
+  assert.equal(ownerReelInsight(owner, [owner], [{ direction: "in", msgType: "attachment", bodyText: "image x" }]), null);
+  assert.equal(ownerReelInsight(owner, [owner], [{ direction: "in", msgType: "attachment", bodyText: "ig_reel" }]), null);
+  assert.equal(ownerReelInsight(owner, [owner], [reelRow]), "A sunset stay at the villa");
 });

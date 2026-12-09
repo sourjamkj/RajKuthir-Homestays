@@ -16,7 +16,9 @@ import {
   igSystemPromptWithFacts,
   MAX_SENDS_PER_HOUR,
   needsIntro,
+  ownerReelInsight,
   selectIgModelOrder,
+  type IgChatRow,
   type IgModelAlias,
 } from "./ig-bridge-rules";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
@@ -32,13 +34,21 @@ import {
   instagramOn,
   recordNvidiaKeyReport,
 } from "./owner-settings-state";
-import { approvedKnowledgeText } from "./whatsapp-knowledge";
+import { addKnowledgeCandidate, approvedKnowledgeText } from "./whatsapp-knowledge";
 
 const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
 const busy = new Set<string>();
 
 const tag = (igsid: string) => createHash("sha256").update(igsid).digest("hex").slice(0, 12);
+
+/** Instagram ids whose inbound Reels are treated as owner strategy input, never guest auto-replies.
+ * Dormant unless INSTAGRAM_OWNER_IGSIDS is set. */
+function ownerIgIds(): Set<string> {
+  const raw = process.env["INSTAGRAM_OWNER_IGSIDS"]?.trim();
+  if (!raw) return new Set();
+  return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
+}
 
 async function askHermes(
   chat: { role: string; content: string }[],
@@ -99,6 +109,13 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       logger.info({ who, state: ctx.state }, "Instagram auto-reply skipped: conversation handled by host");
       return;
     }
+    const rows = await listIgMessages(igsid, 30).catch(() => [] as IgChatRow[]);
+    const ownerCaption = ownerReelInsight(igsid, [...ownerIgIds()], rows);
+    if (ownerCaption !== null) {
+      await addKnowledgeCandidate({ topic: "Owner Reel strategy", fact: ownerCaption, source: "Owner Reel (Instagram)", scope: "owner_strategy" }).catch(() => undefined);
+      logger.info({ who }, "Instagram owner Reel recorded as owner_strategy knowledge candidate");
+      return;
+    }
     if (!withinReplyWindow(ctx.lastInboundAt)) {
       logger.info({ who }, "Instagram auto-reply skipped: 24h reply window closed");
       return;
@@ -107,7 +124,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       logger.warn({ who }, "Instagram auto-reply paused: send cap reached");
       return;
     }
-    const chat = buildChat(await listIgMessages(igsid, 30));
+    const chat = buildChat(rows);
     if (!chat) {
       logger.info({ who }, "Instagram auto-reply skipped: no pending inbound message");
       return;
