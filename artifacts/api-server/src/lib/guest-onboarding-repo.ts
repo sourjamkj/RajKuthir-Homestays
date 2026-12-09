@@ -28,6 +28,8 @@ import { openFile, sealFile } from "./id-file-crypto.ts";
 import { whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
+import { logger } from "./logger";
+import { notifyOwner } from "./owner-alerts";
 
 const TOKEN_BYTES = 32;
 
@@ -483,6 +485,17 @@ export async function submitGuestOnboarding(input: {
       status: "verified",
       completedAt: uploadedAt,
     }).where(eq(guestOnboarding.id, found.onboarding.id));
+
+    // Alert owner via Telegram that guest submitted documents
+    await notifyOwner({
+      event: "documents_uploaded",
+      title: `Guest submitted ID documents`,
+      body: `${found.booking.guestName ?? "Guest"} (${found.booking.checkIn} → ${found.booking.checkOut}) uploaded ${checked.length} document${checked.length === 1 ? "" : "s"} for review.`,
+      href: `/admin/guests#stay-${found.booking.id}`,
+      dedupeKey: `guest-docs-submitted:${found.booking.id}:${uploadedAt.getTime()}`,
+    }, uploadedAt).catch((err) => {
+      logger.warn({ err, bookingId: found.booking.id }, "Failed to send Telegram alert for guest document submission");
+    });
 
     return guest;
   });
