@@ -27,6 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminFetch, useAdminSession, useLogout } from '@/lib/admin-api';
+import { whatsappSendDecision } from '@/lib/whatsapp-send-mode';
 import { getSettings } from '@workspace/admin-client';
 import { SOURCE_LABELS, formatRupees, type BookingSource } from '@/lib/ledger-api';
 import { CONFIG, asset } from '@/lib/site';
@@ -249,7 +250,8 @@ function waNumber(phone: string): string {
 
 /**
  * Renders the WhatsApp button for a contact based on their booking status.
- * Uses WhatsApp Business API when enabled, otherwise falls back to wa.me link.
+ * The send itself is the Cloud API in API mode, and the owner's own WhatsApp
+ * in manual mode.
  */
 function renderWhatsAppButton(
   contact: Contact,
@@ -417,7 +419,18 @@ export default function AdminGuests() {
     retry: false,
   });
 
-  const whatsappApiEnabled = settings.data?.whatsapp?.mode?.value === 'api' && settings.data?.whatsapp?.readiness?.ready === true;
+  // Manual mode is the owner's own choice: messages wait in the outbox and go
+  // from their personal WhatsApp. API mode means the Cloud API only — the
+  // console never quietly opens the owner's phone instead, because that would
+  // reach the guest as a different message from a different number, and the
+  // reason the send failed would be lost.
+  const whatsappDecision = whatsappSendDecision({
+    mode: settings.data?.whatsapp?.mode?.value,
+    ready: settings.data?.whatsapp?.readiness?.ready === true,
+    missing: settings.data?.whatsapp?.readiness?.missing,
+  });
+  const whatsappMode = whatsappDecision.path;
+  const whatsappApiEnabled = whatsappMode === 'api' && whatsappDecision.blockedReason === null;
 
   const guestStays = useQuery({
     queryKey: GUEST_STAYS_KEY,
@@ -431,37 +444,47 @@ export default function AdminGuests() {
 
   const createOnboarding = useMutation({
     mutationFn: async (stay: GuestStay) => {
+      if (!stay.guestPhone) throw new Error('This booking has no guest mobile number.');
+
+      // API mode means the Cloud API only. There is no quiet fall back to the
+      // owner's personal WhatsApp: that would reach the guest as a different
+      // message from a different number, and the reason for the failure would
+      // be lost. Manual mode still opens WhatsApp, because that is the mode
+      // the owner chose.
+      if (whatsappMode === 'api') {
+        if (!whatsappApiEnabled) throw new Error(whatsappDecision.blockedReason ?? 'The WhatsApp Business API is not ready yet.');
+
+        const result = await adminFetch<{ url: string; verificationDeadline: string }>(
+          `/api/admin/guest-stays/${stay.bookingId}/onboarding`,
+          { method: 'POST', body: JSON.stringify({}) },
+        );
+        // The "Upload ID" button's URL ends in a fresh pre-arrival token.
+        const token = result.url.split('#')[1];
+        if (!token) throw new Error('The verification link had no token, so there was nothing to send.');
+
+        const phone = waNumber(stay.guestPhone); // E.164 format with country code (e.g., 919876543210)
+        const guestName = stay.guestName || 'Guest';
+        const arrive = format(parseISO(stay.checkIn), 'd MMM');
+        await adminFetch(
+          '/api/admin/whatsapp/send-template',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              phone,
+              // Omit templateName to let the server resolve the active verification template.
+              params: [guestName, arrive],
+              urlButtonParam: token,
+            }),
+          },
+        );
+        return result;
+      }
+
+      // Manual mode: the owner's own WhatsApp.
       const result = await adminFetch<{ url: string; verificationDeadline: string }>(
         `/api/admin/guest-stays/${stay.bookingId}/onboarding`,
         { method: 'POST', body: JSON.stringify({}) },
       );
-      if (!stay.guestPhone) throw new Error('This booking has no guest mobile number.');
-
-      // Use WhatsApp Business API if enabled, otherwise fall back to wa.me
-      if (whatsappApiEnabled && result.url) {
-        // Extract token from the URL (format: /pre-arrival#<token>)
-        const token = result.url.split('#')[1];
-        if (token) {
-          const phone = waNumber(stay.guestPhone); // E.164 format with country code (e.g., 919876543210)
-          const guestName = stay.guestName || 'Guest';
-          const arrive = format(parseISO(stay.checkIn), 'd MMM');
-          await adminFetch(
-            '/api/admin/whatsapp/send-template',
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                phone,
-                // Omit templateName to let server resolve the current active verification template
-                params: [guestName, arrive],
-                urlButtonParam: token,
-              }),
-            },
-          );
-          return result;
-        }
-      }
-
-      // Fallback to wa.me link
       const message = buildGuestWhatsAppMessage(stay, result.url);
       window.open(
         `https://wa.me/${waNumber(stay.guestPhone)}?text=${encodeURIComponent(message)}`,
@@ -488,44 +511,43 @@ export default function AdminGuests() {
   const [sendingManagementPack, setSendingManagementPack] = useState<string | null>(null);
 
   const openCheckinWhatsApp = async (stay: GuestStay) => {
-    if (!stay.guestPhone) return;
+    if (!stay.guestPhone) throw new Error('This booking has no guest mobile number.');
 
-    // Use WhatsApp Business API if enabled, otherwise fall back to wa.me
-    if (whatsappApiEnabled) {
+    // API mode means the Cloud API only: a failure is reported to the owner
+    // instead of quietly opening their personal WhatsApp, which would send
+    // the guest a different message from a different number.
+    if (whatsappMode === 'api') {
+      if (!whatsappApiEnabled) throw new Error(whatsappDecision.blockedReason ?? 'The WhatsApp Business API is not ready yet.');
+
       const phone = waNumber(stay.guestPhone); // E.164 format with country code
       const guestName = stay.guestName || 'Guest';
       const caretakerPhone = CONFIG.caretakerPhone || '917872685558';
-      try {
-        await adminFetch(
-          '/api/admin/whatsapp/send-template',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              phone,
-              templateName: 'rk_checkin_welcome',
-              params: [guestName, caretakerPhone],
-              // The server endpoint will handle PDF upload for checkin_welcome
-            }),
-          },
-        );
-        // Still download the attachments for the owner to attach manually
-        for (const file of CHECKIN_ATTACHMENTS) {
-          const link = document.createElement('a');
-          link.href = asset(file);
-          link.download = file;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-        }
-        setAttachHint(stay.bookingId);
-        return;
-      } catch (error) {
-        console.error('Failed to send check-in message via API, falling back to wa.me:', error);
-        // Fall through to wa.me fallback
+      await adminFetch(
+        '/api/admin/whatsapp/send-template',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            phone,
+            templateName: 'rk_checkin_welcome',
+            params: [guestName, caretakerPhone],
+            // The server endpoint will handle PDF upload for checkin_welcome
+          }),
+        },
+      );
+      // Still download the attachments, so the owner has them to hand.
+      for (const file of CHECKIN_ATTACHMENTS) {
+        const link = document.createElement('a');
+        link.href = asset(file);
+        link.download = file;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
       }
+      setAttachHint(stay.bookingId);
+      return;
     }
 
-    // Fallback to wa.me link
+    // Manual mode: the owner's own WhatsApp.
     const chat = window.open('', '_blank');
 
     let info: ArrivalInfo | null = null;
@@ -556,6 +578,16 @@ export default function AdminGuests() {
     }
     setAttachHint(stay.bookingId);
   };
+
+  /**
+   * The check-in button lives in two places (the guest table and the contact
+   * table). Both report a failure the same way: the reason from the server,
+   * never a silent fall back to the owner's personal WhatsApp.
+   */
+  const sendCheckinWhatsApp = (stay: GuestStay) =>
+    openCheckinWhatsApp(stay).catch((e) =>
+      window.alert(e instanceof Error ? e.message : 'Could not send the check-in message.'),
+    );
 
   /**
    * Asks the server for a management access link AND the management view of
@@ -1387,6 +1419,11 @@ export default function AdminGuests() {
             title="Guest check-in readiness"
             description="Pre-arrival verification, document status, guest confirmation and management handoff. Management messages never contain pricing or payment information."
           />
+          {whatsappMode === 'api' && !whatsappApiEnabled && (
+            <p className="mt-3 rounded-lg border border-[#A65E45]/40 bg-[#A65E45]/10 px-3 py-2 text-xs text-[#A65E45]" data-testid="whatsapp-api-not-ready">
+              {whatsappDecision.blockedReason} The WhatsApp buttons below will report this instead of sending.
+            </p>
+          )}
           <div className={TABLE_SCROLL}>
             <table className="w-full min-w-[1180px] border-collapse text-sm">
               <thead className={TABLE_HEAD}>
@@ -1482,7 +1519,7 @@ export default function AdminGuests() {
                             <button type="button" onClick={() => verifyDocuments.mutate({ bookingId: stay.bookingId, verified: true })} className="rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary">Verify</button>
                           )}
                           {readyForCheckin ? (
-                            <button type="button" onClick={() => openCheckinWhatsApp(stay)} disabled={!stay.guestPhone} title="Verification is complete — sends the check-in details" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
+                            <button type="button" onClick={() => sendCheckinWhatsApp(stay)} disabled={!stay.guestPhone} title="Verification is complete — sends the check-in details" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
                               <MessageCircle size={12} /> Check-in WhatsApp
                             </button>
                           ) : (
@@ -1853,7 +1890,7 @@ export default function AdminGuests() {
                       {renderWhatsAppButton(
                         contact,
                         guestStays,
-                        openCheckinWhatsApp,
+                        sendCheckinWhatsApp,
                         createOnboarding,
                       )}
                     </td>

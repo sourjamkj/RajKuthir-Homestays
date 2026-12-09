@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** a9082d2 (#209)
+**Last updated by:** Antigravity (fork: WhatsApp console triggers) · **Date:** 10 Dec 2026 · **Main at:** fd42b1a (#210)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -65,17 +65,20 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`) merged & deployed on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. `IG_MULTIMODAL_MODEL` set on Railway. typecheck passes, 777 api-server tests pass.
 8. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
 9. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
-10. OPEN DRAFT PR #210 (`fix/ig-attachments-and-collab-reply`): extracts & stores IG DM attachment URLs/metadata (`media_json`) cleanly outside `IgEvent` logs, renders images/reels/attachment links in `/admin/instagram`, and fixes `ig-bridge.ts` dropping `collabAwaitingOwner` replies when `submitted === true` (plus `collab-negotiation-rules.ts` handling handle+insights together and Insights-without-handle). Awaiting `"merge #210"`.
-9. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-9. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-10. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
-11. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
-12. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+10. DONE — PR #210 (`fix/ig-attachments-and-collab-reply`) merged & deployed on `main` fd42b1a: IG DM attachment URLs/metadata stored outside `IgEvent` logs, attachments rendered in `/admin/instagram`, `ig-bridge.ts` no longer drops `collabAwaitingOwner` replies when `submitted === true`.
+11. OPEN DRAFT PR (this branch, `fix/wa-api-no-silent-fallback`): the admin WhatsApp buttons never fall back to the owner's personal WhatsApp in API mode. Before this, a failed Cloud API send was swallowed by `console.error` and a `wa.me` window opened instead — the guest got a different message from a different number and the real error (missing Railway variable, unapproved Meta template, bad phone) was lost. Now API mode reports the server's reason; manual mode still opens WhatsApp, because that is the mode the owner chose. Awaiting `"merge #N"`.
+12. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+13. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
+14. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
+15. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
+16. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
 - Never run `pip download` inside the repo (wheels get committed). Force-push is blocked; use merge commits.
 - Railway does not wait for CI; CI runs only on PRs. Merging = deploying.
+- Railway access from the agent (10 Dec): Railway CLI 5.80.0 is installed and the MCP server `railway` is configured in `C:\Users\User\.config\opencode\opencode.json` (remote `https://mcp.railway.com`), but **not authenticated** — Google refuses Railway's OAuth redirect ("This browser or app may not be secure"), and the saved CLI grant in `C:\Users\User\.railway\config.json` is wiped (`accessToken`/`refreshToken`/`token` are null). The project link survived: project `creative-tenderness` `209579d7-bf82-4d64-a700-b3d19129e403`, service `7aa21852-2e6e-438d-926f-b888fc7dcf3b`, environment `production` `9770cd0e-b4b3-49cc-8229-2e930ffbc96e`. **The CLI honours a `RAILWAY_TOKEN` env var** (verified), so a token from https://railway.com/account/tokens is the fastest way in — never write it to the repo.
+- The WhatsApp Cloud API send path needs ALL of: `WHATSAPP_ENABLED=true`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN` on Railway, AND the owner's console setting WhatsApp mode = `api`. Missing any one of them leaves the console in manual mode, where messages wait in the outbox for the owner to send from their own WhatsApp.
 
 ## Handover prompt (paste into ChatGPT / Antigravity / Nemotron)
 ```
