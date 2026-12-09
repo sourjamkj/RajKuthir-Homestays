@@ -49,7 +49,8 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - **Nemotron router test:** send `hi` on WhatsApp after `/reset` so `RK_ROUTE` logs `route: nemotron`.
 - **Optional email notifications:** `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` are unset on `@workspace/api-server`, so SMTP port 465 falls back and times out on Railway (`Book & Pay email failed`); WhatsApp/push/Telegram alerts still work.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
-- **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (done by Sourja). Draft PR #204 awaits `"merge #204"` to deploy multimodal IG DM analysis for collab negotiation.
+- **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (done by Sourja). PR #205 merged & deployed.
+- **Set `INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_ACCOUNT_ID` on Railway api-server** (owner generates from Meta App Dashboard — never paste into chat). Without these, Instagram backfill cannot retrieve old chats.
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
@@ -61,8 +62,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 4. DONE — PR #199 (`feat/outbox-hide-sent`) merged & deployed on `main` 9f5a100.
 5. DONE — PR #200 (`feat/staff-whatsapp-booking-context`) merged & deployed on `main` de3cae9.
 6. DONE — PR #203 (`feat/fix-notification-leakages`) merged & deployed 9 Dec on `main` abf4dea. Fixes five guest messaging leakages: auto-onboarding + verification reminders, booking_received for direct bookings, owner Telegram alert on ID submission, pending bookings with phone get reminders, scheduling triggered when OTA guest provides phone.
-7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`, merged as #204) merged & deployed 9 Dec on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. **WhatsApp API fixes included:** AdminGuests now uses WhatsApp Business API for verification/check-in messages (falls back to wa.me), `/api/admin/whatsapp/send-template` endpoint for template sends, verification retrigger via API. `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` set on Railway. typecheck passes, 777 api-server tests pass.
-8. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`) merged & deployed on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. `IG_MULTIMODAL_MODEL` set on Railway. typecheck passes, 777 api-server tests pass.
+8. OPEN DRAFT PR #206 (`fix/ig-backfill-cron`): Fix Instagram backfill — cron now calls `runInboxConvert({ fetchIgGraph: true })` so old IG DMs are retrieved; returns clear error when `INSTAGRAM_ACCESS_TOKEN`/`INSTAGRAM_ACCOUNT_ID` missing on Railway. Set those env vars, then say `"merge #206"` to deploy.
+9. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 9. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
 10. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
 11. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
