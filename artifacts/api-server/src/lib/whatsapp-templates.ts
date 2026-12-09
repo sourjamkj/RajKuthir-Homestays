@@ -372,3 +372,83 @@ export function buildEnquiryQuoteTemplate(input: {
  * One place, so the page and the message can never disagree about it.
  */
 export const HOLD_WINDOW_TEXT = `${HOLD_HOURS} hours`;
+
+/**
+ * Renders the exact guest-facing WhatsApp body for manual/console template sends,
+ * so the owner sees in /admin/whatsapp what the guest actually receives.
+ */
+export function renderTemplatePreview(
+  templateName: string,
+  params: readonly string[],
+  headerFilename?: string | null,
+): string {
+  const p = (idx: number, fallback = "") => (params[idx] ?? "").trim() || fallback;
+  const attachment = headerFilename ? `\n[Attachment: ${headerFilename}]` : "";
+
+  switch (templateName) {
+    case "rk_verification_reminder":
+      return (
+        `Hello ${p(0, "there")}, your stay at Raj Kuthir Homestays – Sobuj Potro begins on ${p(1)}. ` +
+        `Please complete the mandatory guest information and ID document verification (Upload ID below) at least 48 hours before your check-in time. ` +
+        `⚠️ Failure to complete the mandatory verification within this timeframe may result in check-in being denied without refund, in accordance with the booking terms. ` +
+        `Your confirmation, arrival details and Wi-Fi pack follow once your ID is verified.`
+      );
+
+    case "rk_verification_reminder_deposit":
+      return (
+        `Hello ${p(0, "there")}, your stay at Raj Kuthir Homestays – Sobuj Potro begins on ${p(1)}. ` +
+        `Please complete the mandatory guest information and ID document verification (Upload ID below) at least 48 hours before check-in. ` +
+        `⚠️ Failure to verify within this timeframe may result in check-in being denied without refund. ` +
+        `Note: a refundable ₹2,500 security deposit is required before/at check-in (refunded after check-out once the villa is checked). ` +
+        `Your confirmation, arrival details and Wi-Fi pack follow once verified.`
+      );
+
+    case "rk_checkin_welcome":
+    case "rk_checkin_welcome_deposit":
+      return (
+        `Hello ${p(0, "there")} 🌿 Welcome to Raj Kuthir Homestays – Sobuj Potro! The villa is ready for you from 12 noon today. ` +
+        `The attached poster has the Wi-Fi QR code (open your phone camera and scan it to connect) and our important contact numbers. ` +
+        `Caretaker (arrival, meals, local help): ${p(1, CONTACT.caretakerPhone)}.${attachment}`
+      );
+
+    case "rk_checkin_deposit":
+      return (
+        `Welcome, ${p(0, "there")}! Your villa is ready from 12 noon today. To complete check-in, please tap Pay deposit below to pay the refundable security deposit of *₹2,500* securely online. ` +
+        `Once it is received, we will send the house rules and Wi-Fi details. Caretaker: ${p(1, CONTACT.caretakerPhone)}.`
+      );
+
+    case "rk_booking_received":
+      return (
+        `Hello ${p(0, "there")}, thank you for choosing Raj Kuthir Homestays – Sobuj Potro! Your stay from ${p(1)} to ${p(2)} is confirmed (ref ${p(3)}).\n` +
+        `• Check-in 12 noon • Check-out 11 am\n• Refundable security deposit: *₹2,500*, paid before check-in and refunded after check-out once the villa is checked.\n` +
+        `Your ID upload link follows in a moment.`
+      );
+
+    case "rk_checkin_reminder":
+    case "rk_checkin_reminder_btn":
+      return (
+        `Hello ${p(0, "there")}, we are looking forward to seeing you tomorrow, ${p(1)}. ` +
+        `Check-in is from 12 noon. Caretaker: ${p(2, CONTACT.caretakerPhone)}.`
+      );
+
+    case "rk_checkout_today":
+    case "rk_checkout_deposit":
+      return (
+        `Good morning ${p(0, "there")}! Check-out is by 11 am today. Before you leave, please call our caretaker on ${p(1, CONTACT.caretakerPhone)} ` +
+        `so the villa can be checked together — that lets us refund your ₹2,500 security deposit quickly and smoothly.`
+      );
+
+    case "rk_deposit_refunded":
+      return (
+        `Hello ${p(0, "there")}, thank you for staying with us! Your refundable security deposit of *₹2,500* has been refunded (ref ${p(1, "-")}).`
+      );
+
+    case "rk_booking_confirmation_pdf":
+      return (
+        `Hello ${p(0, "there")}, thank you — your ID is verified. Your booking confirmation (ref ${p(1)}) is attached, with the house rules. See you soon!${attachment}`
+      );
+
+    default:
+      return `${params.filter(Boolean).join(" · ")}${attachment}`.trim() || templateName;
+  }
+}

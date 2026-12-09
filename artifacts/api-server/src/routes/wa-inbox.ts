@@ -13,7 +13,7 @@ import {
   storeOutbound,
 } from "../lib/wa-webhook";
 import { toWhatsappNumber, isWhatsappEnabled, sendTemplate } from "../lib/whatsapp-client";
-import { verificationTemplateName } from "../lib/whatsapp-templates";
+import { renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
 import { staffContacts, staffRole } from "../lib/staff-wa";
 import { readFile } from "node:fs/promises";
 import { findPackPdf } from "../lib/arrival-pack";
@@ -190,13 +190,14 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       return;
     }
 
-    // Mirror the outbound send into the inbox
+    // Mirror the full guest-facing message into the inbox so the owner sees what the guest saw
+    const preview = renderTemplatePreview(finalTemplateName, params, finalHeaderDocument?.filename);
     await getOrCreateConversation(phone);
     await storeOutbound({
       waId: result.providerMessageId,
       phone,
       type: "template",
-      text: `[Template: ${finalTemplateName}] ${params.join(" ")}`,
+      text: preview,
       payload: { source: "admin_template", templateName: finalTemplateName, params },
     });
     recordOwnerAudit(res, "whatsapp.send_template", {
