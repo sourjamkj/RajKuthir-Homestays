@@ -16,18 +16,24 @@ router.get("/admin/whatsapp/knowledge", async (req, res) => {
     res.status(400).json({ error: "Invalid knowledge status." });
     return;
   }
-  res.json({ entries: await listBusinessKnowledge(status as KnowledgeStatus | undefined) });
+  const scope = (typeof req.query.scope === "string" ? req.query.scope : undefined) as "guest" | "owner_strategy" | undefined;
+  if (scope && !["guest", "owner_strategy"].includes(scope)) {
+    res.status(400).json({ error: "Invalid knowledge scope." });
+    return;
+  }
+  res.json({ entries: await listBusinessKnowledge(status as KnowledgeStatus | undefined, scope) });
 });
 
 router.post("/admin/whatsapp/knowledge/candidates", async (req, res) => {
   const topic = typeof req.body?.topic === "string" ? req.body.topic : "";
   const fact = typeof req.body?.fact === "string" ? req.body.fact : "";
   const source = typeof req.body?.source === "string" ? req.body.source : "owner console";
+  const scope = req.body?.scope === "owner_strategy" ? "owner_strategy" : "guest";
   if (!topic.trim() || topic.length > 100 || !fact.trim() || fact.length > 2000 || source.length > 300) {
     res.status(400).json({ error: "Provide a topic (1–100 chars), fact (1–2,000 chars) and source (max 300 chars)." });
     return;
   }
-  const entry = await addKnowledgeCandidate({ topic, fact, source });
+  const entry = await addKnowledgeCandidate({ topic, fact, source, scope });
   const session = sessionOf(res);
   void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: "whatsapp.knowledge.candidate_created", detail: { id: entry.id, topic: entry.topic } });
   res.status(201).json({ entry });

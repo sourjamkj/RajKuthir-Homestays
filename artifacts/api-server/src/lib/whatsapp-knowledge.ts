@@ -25,6 +25,8 @@ export type KnowledgeEntry = {
   kind?: "manual" | "mined";
   evidenceCount?: number;
   minedKey?: string;
+  /** "guest" facts feed Hermes guest replies; "owner_strategy" facts come from owner Reels and are reviewed separately, never leaked to guests. Defaults to "guest". */
+  scope?: "guest" | "owner_strategy";
 };
 type Store = { entries: KnowledgeEntry[]; version: number };
 const empty: Store = { entries: [], version: 1 };
@@ -94,21 +96,22 @@ async function mutateStore<T>(mutate: (store: Store) => T | Promise<T>): Promise
   }
 }
 
-export async function listBusinessKnowledge(status?: KnowledgeStatus): Promise<KnowledgeEntry[]> {
+export async function listBusinessKnowledge(status?: KnowledgeStatus, scope?: "guest" | "owner_strategy"): Promise<KnowledgeEntry[]> {
   const store = await readStore();
-  return store.entries.filter(e => !status || e.status === status).sort((a, b) => a.topic.localeCompare(b.topic));
+  return store.entries.filter(e => !status || e.status === status).filter(e => !scope || e.scope === scope).sort((a, b) => a.topic.localeCompare(b.topic));
 }
 
-export async function addKnowledgeCandidate(input: { topic: string; fact: string; source: string }): Promise<KnowledgeEntry> {
+export async function addKnowledgeCandidate(input: { topic: string; fact: string; source: string; scope?: "guest" | "owner_strategy" }): Promise<KnowledgeEntry> {
   const topic = input.topic.trim().slice(0, 100);
   const fact = input.fact.trim().slice(0, 2000);
   if (!topic || !fact) throw new Error("Topic and fact are required.");
+  const scope = input.scope === "owner_strategy" ? "owner_strategy" : "guest";
   return mutateStore((store) => {
-    const existing = store.entries.find(e => e.status === "pending" && e.topic.toLowerCase() === topic.toLowerCase() && e.fact === fact);
+    const existing = store.entries.find(e => e.status === "pending" && e.topic.toLowerCase() === topic.toLowerCase() && e.fact === fact && e.scope === scope);
     if (existing) return existing;
     const now = new Date().toISOString();
     const entry: KnowledgeEntry = {
-      id: randomUUID(), topic, fact, status: "pending",
+      id: randomUUID(), topic, fact, status: "pending", scope,
       source: input.source.trim().slice(0, 300), createdAt: now, updatedAt: now,
     };
     store.entries.push(entry);
@@ -153,7 +156,9 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
 
 export async function approvedKnowledgeText(): Promise<string> {
   const now = new Date();
-  const entries = (await listBusinessKnowledge("approved")).filter(e => !isStale(e, now));
+  const entries = (await listBusinessKnowledge("approved")).filter(
+    e => !isStale(e, now) && (e.scope ?? "guest") === "guest",
+  );
   return entries.map(e => `[${e.topic}] ${e.fact}`).join("\n");
 }
 
