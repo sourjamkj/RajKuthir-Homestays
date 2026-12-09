@@ -9,7 +9,7 @@
 
 import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
-import { parseMessaging, shouldAlertNewDm, verifySignature, type IgEvent } from "../lib/ig-rules";
+import { extractMessagingMediaMap, parseMessaging, shouldAlertNewDm, verifySignature, type IgEvent } from "../lib/ig-rules";
 import { storeInboundIg } from "../lib/ig-repo";
 import { notifyOwner } from "../lib/owner-alerts";
 import { instagramOn } from "../lib/owner-settings-state";
@@ -53,6 +53,7 @@ router.post("/webhooks/instagram", async (req, res) => {
   }
 
   const parsed = parseMessaging(req.body, accountId);
+  const mediaByMid = extractMessagingMediaMap(req.body, accountId);
   if (parsed.length === 0) {
     const entries = (req.body as { entry?: Array<{ id?: unknown; messaging?: unknown; changes?: unknown }> } | null)?.entry;
     if (Array.isArray(entries) && entries.length > 0) {
@@ -69,7 +70,7 @@ router.post("/webhooks/instagram", async (req, res) => {
   }
   let fresh: IgEvent[];
   try {
-    fresh = await storeInboundIg(parsed);
+    fresh = await storeInboundIg(parsed, mediaByMid);
   } catch (error) {
     logger.error({ err: error }, "Instagram webhook persistence failed; asking Meta to retry");
     res.sendStatus(503);

@@ -21,7 +21,7 @@ import {
   setIgConversationCategory,
   upsertBackfilledIgConversation,
 } from "./ig-repo";
-import { parseIgGraphConversations, withinReplyWindow } from "./ig-rules";
+import { extractGraphMediaMap, parseIgGraphConversations, withinReplyWindow } from "./ig-rules";
 import {
   categorizeConversation,
   collabFirstReply,
@@ -101,9 +101,10 @@ export async function syncInstagramHistory(): Promise<{
       return { syncedMessages, conversations, error: res.error };
     }
     const parsed = parseIgGraphConversations(res.payload, accountId);
+    const mediaByMid = extractGraphMediaMap(res.payload, accountId);
     for (const conv of parsed.conversations) {
       conversations += 1;
-      syncedMessages += await upsertBackfilledIgConversation(conv).catch(() => 0);
+      syncedMessages += await upsertBackfilledIgConversation(conv, mediaByMid).catch(() => 0);
     }
     if (!parsed.nextCursor) break;
     after = parsed.nextCursor;

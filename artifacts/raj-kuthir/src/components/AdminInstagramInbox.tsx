@@ -226,15 +226,77 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
               {messages.isError && <p className="pt-4 text-sm text-destructive" role="alert">Could not load this conversation.</p>}
               {messages.data && !messages.data.messages.length && <p className="pt-4 text-sm text-muted-foreground">No messages stored.</p>}
               <ul className="mt-3 max-h-[380px] space-y-3 overflow-y-auto" aria-label="Messages">
-                {messages.data?.messages.map((m, i) => (
-                  <li key={i} className={'flex ' + (m.direction === 'echo' ? 'justify-end' : 'justify-start')}>
-                    <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (m.direction === 'echo' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground')}>
-                      <p className="text-[10px] font-bold uppercase tracking-wide opacity-70">{m.direction === 'echo' ? 'Sent by you' : 'Guest'}</p>
-                      <p className="whitespace-pre-wrap break-words text-sm">{m.bodyText ?? `[${m.msgType} message]`}</p>
-                      <p className="mt-1 text-[10px] opacity-70">{time(m.createdAt)}</p>
-                    </div>
-                  </li>
-                ))}
+                {messages.data?.messages.map((m, i) => {
+                  const attachments = m.media ?? [];
+                  const isMedia = attachments.length > 0 || m.msgType === 'attachment' || m.msgType === 'story_reply';
+                  return (
+                    <li key={i} className={'flex ' + (m.direction === 'echo' ? 'justify-end' : 'justify-start')}>
+                      <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (m.direction === 'echo' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground')}>
+                        <div className="flex items-center gap-2">
+                          <p className="text-[10px] font-bold uppercase tracking-wide opacity-70">{m.direction === 'echo' ? 'Sent by you' : 'Guest'}</p>
+                          {isMedia && (
+                            <span className="rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide opacity-80">
+                              {m.msgType === 'story_reply' ? 'Story reply' : 'Attachment'}
+                            </span>
+                          )}
+                        </div>
+                        {(m.bodyText || attachments.length === 0) && (
+                          <p className="whitespace-pre-wrap break-words text-sm">{m.bodyText ?? `[${m.msgType} message]`}</p>
+                        )}
+                        {attachments.length > 0 && (
+                          <div className="mt-1.5 space-y-1.5">
+                            {attachments.map((att, j) => {
+                              const isImage =
+                                !!att.url &&
+                                (att.type === 'image' ||
+                                  att.mimeType?.startsWith('image/') ||
+                                  /\.(jpe?g|png|webp|gif)(\?|$)/i.test(att.url));
+                              const label = att.type === 'ig_reel' ? 'Reel' : att.type === 'story_reply' ? 'Story' : att.type;
+                              if (isImage && att.url) {
+                                return (
+                                  <a key={j} href={att.url} target="_blank" rel="noreferrer" className="block">
+                                    <img
+                                      src={att.url}
+                                      alt={att.title ?? label}
+                                      loading="lazy"
+                                      className="max-h-56 max-w-full rounded-lg border border-border/50 object-contain"
+                                    />
+                                    <span className="mt-1 inline-block text-[11px] underline underline-offset-2 opacity-80">
+                                      {att.title ? `${att.title} · ` : ''}Open image ↗
+                                    </span>
+                                  </a>
+                                );
+                              }
+                              if (att.url) {
+                                return (
+                                  <a
+                                    key={j}
+                                    href={att.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1 text-xs font-medium underline-offset-2 hover:underline"
+                                  >
+                                    <span>{label}{att.title ? `: ${att.title}` : ''}</span>
+                                    <span aria-hidden="true">↗</span>
+                                  </a>
+                                );
+                              }
+                              return (
+                                <span
+                                  key={j}
+                                  className="inline-block rounded-lg border border-border/60 bg-background/40 px-2 py-0.5 text-xs opacity-85"
+                                >
+                                  [{label}]{att.title ? `: ${att.title}` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <p className="mt-1 text-[10px] opacity-70">{time(m.createdAt)}</p>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
               {current && <ReplyBox key={selected} igsid={selected} windowOpen={current.replyWindowOpen} suggestedDraft={current.draftReply} />}
             </>

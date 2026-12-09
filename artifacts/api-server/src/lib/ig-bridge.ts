@@ -174,9 +174,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       }));
       const { reply, submitted } = await runNegotiationStep(igsid, "instagram", events, mediaAnalysis);
       if (submitted) {
-        // Proposal submitted to owner for Approve tap - don't auto-reply to creator.
         logger.info({ who }, "Instagram collab proposal submitted to owner");
-        return;
       }
       if (reply) {
         const pieces = composeReply(reply, intro);
