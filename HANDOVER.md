@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** fded711 (#208)
+**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** a9082d2 (#209)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -64,8 +64,8 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 6. DONE — PR #203 (`feat/fix-notification-leakages`) merged & deployed 9 Dec on `main` abf4dea. Fixes five guest messaging leakages: auto-onboarding + verification reminders, booking_received for direct bookings, owner Telegram alert on ID submission, pending bookings with phone get reminders, scheduling triggered when OTA guest provides phone.
 7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`) merged & deployed on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. `IG_MULTIMODAL_MODEL` set on Railway. typecheck passes, 777 api-server tests pass.
 8. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
-9. OPEN DRAFT PR #209 (`fix/wa-template-preview-text`, CI green): stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent. Awaiting `"merge #209"`.
-10. READY ON BRANCH `fix/ig-attachments-and-collab-reply`: extracts & stores IG DM attachment URLs/metadata (`media_json`) cleanly outside `IgEvent` logs, renders images/reels/attachment links in `/admin/instagram`, and fixes `ig-bridge.ts` dropping `collabAwaitingOwner` replies when `submitted === true` (plus `collab-negotiation-rules.ts` handling handle+insights together and Insights-without-handle). Open Draft PR after `#209` merges (one PR at a time).
+9. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
+10. OPEN DRAFT PR #210 (`fix/ig-attachments-and-collab-reply`): extracts & stores IG DM attachment URLs/metadata (`media_json`) cleanly outside `IgEvent` logs, renders images/reels/attachment links in `/admin/instagram`, and fixes `ig-bridge.ts` dropping `collabAwaitingOwner` replies when `submitted === true` (plus `collab-negotiation-rules.ts` handling handle+insights together and Insights-without-handle). Awaiting `"merge #210"`.
 9. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 9. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
 10. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
