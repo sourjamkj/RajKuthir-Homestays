@@ -83,7 +83,7 @@ async function sendCaretakerTemplate(to: string, alert: { kind: AlertKind; booki
     templateName: caretakerTemplate()!,
     params,
   }).catch((error) => ({ ok: false as const, error: String(error), retryable: true }));
-  if (sent.ok) await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: caretakerTemplate()!, params });
+  if (sent.ok) await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: caretakerTemplate()!, params, bookingId: alert.bookingId });
   return sent.ok ? null : sent.error.slice(0, 200);
 }
 
