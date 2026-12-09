@@ -205,7 +205,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
               headerDocument: { mediaId: media.mediaId, filename },
             });
             if (!sent.ok) error = sent.error;
-            else await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: template()!, params: packTemplateParams(b), note: `Guest ID pack (PDF: ${filename})` });
+            else await logStaffSend({ to, providerMessageId: sent.providerMessageId, templateName: template()!, params: packTemplateParams(b), note: `Guest ID pack (PDF: ${filename})`, bookingId: b.id });
           }
         }
       } catch (caught) {
