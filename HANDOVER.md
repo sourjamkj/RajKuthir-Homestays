@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 9 Dec 2026 · **Main at:** 03a8b35 (#205)
+**Last updated by:** Antigravity · **Date:** 9 Dec 2026 · **Main at:** 0b30ec9 (#206)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
