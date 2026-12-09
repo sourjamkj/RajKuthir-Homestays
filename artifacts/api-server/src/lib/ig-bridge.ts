@@ -23,10 +23,11 @@ import {
 } from "./ig-bridge-rules";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
-import { withinReplyWindow } from "./ig-rules";
+import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
 import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
+import { runNegotiationStep, getNegotiationState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
 import {
   hermesInstagramClaudeFailoverOn,
@@ -146,12 +147,6 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
           }),
         )
       : null;
-    // If media analysis reveals a creator submission (handle + Insights stats),
-    // hand off to the owner for collab review instead of auto-replying.
-    if (mediaAnalysis && mediaAnalysis.handle && (mediaAnalysis.followers !== null || mediaAnalysis.avgViews !== null)) {
-      await handIgMediaCollabToOwner(igsid, mediaAnalysis).catch(() => undefined);
-      return;
-    }
     const chat = buildChat(rows);
     if (!chat) {
       logger.info({ who }, "Instagram auto-reply skipped: no pending inbound message");
@@ -159,6 +154,49 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
     const guestTexts = chat.filter((m) => m.role === "user").map((m) => m.content);
     const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
+
+    // Collab negotiation: if this looks like a creator outreach or we have an
+    // existing negotiation, drive the state machine. Hermes negotiates using
+    // guest tools and only comes to the owner for final Approve/Reject on Telegram.
+    const existingNegotiation = await getNegotiationState(igsid).catch(() => null);
+    const isCollab = looksLikeCollab(guestTexts) || existingNegotiation !== null;
+
+    if (isCollab) {
+      // Convert IgChatRow[] to IgEvent[] for the negotiation step.
+      const events: IgEvent[] = rows.map((r) => ({
+        mid: `stored:${r.createdAt.getTime()}`,
+        igsid,
+        direction: r.direction as "in" | "echo",
+        msgType: r.msgType as IgEvent["msgType"],
+        text: r.bodyText,
+        timestampMs: r.createdAt.getTime(),
+        mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
+      }));
+      const { reply, submitted } = await runNegotiationStep(igsid, "instagram", events, mediaAnalysis);
+      if (submitted) {
+        // Proposal submitted to owner for Approve tap - don't auto-reply to creator.
+        logger.info({ who }, "Instagram collab proposal submitted to owner");
+        return;
+      }
+      if (reply) {
+        const pieces = composeReply(reply, intro);
+        if (pieces.length) {
+          for (const [i, piece] of pieces.entries()) {
+            const sent = await sendIgText(igsid, piece);
+            if (!sent.ok) {
+              logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
+              await notifyIgHandoff(igsid, "error");
+              return;
+            }
+            await recordBotReplyIg(igsid, sent.mid, piece, intro && i === 0);
+          }
+        }
+        return;
+      }
+      // Negotiation returned no reply (shouldn't happen for active states);
+      // fall through to the normal model response.
+    }
+
     const mediaContext = mediaAnalysis
       ? `\n\n[Creator media analysis] ${mediaAnalysis.summary}`
       : "";

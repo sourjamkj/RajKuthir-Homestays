@@ -34,6 +34,29 @@ CREATE TABLE IF NOT EXISTS collab_offers (
   created_at        timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS collab_offers_status_idx ON collab_offers (status, created_at DESC);
+CREATE TABLE IF NOT EXISTS collab_negotiations (
+  igsid           text PRIMARY KEY,
+  channel         text NOT NULL DEFAULT 'instagram',
+  state           text NOT NULL DEFAULT 'asking_handle',
+  creator_handle  text,
+  followers       integer,
+  avg_views       integer,
+  insights_summary text,
+  content_theme   text,
+  mentions_stay   boolean NOT NULL DEFAULT false,
+  proposed_kind   text,
+  proposed_value  integer,
+  min_nights      integer,
+  max_nights      integer,
+  max_guests      integer,
+  allow_pets      boolean,
+  stay_from       text,
+  stay_to         text,
+  deliverables_note text,
+  rationale       text,
+  offer_id        uuid,
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 let migration: Promise<boolean> | null = null;
