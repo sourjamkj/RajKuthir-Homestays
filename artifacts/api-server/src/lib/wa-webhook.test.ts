@@ -229,6 +229,30 @@ describe("parseWebhookPayload", () => {
     const result = parseWebhookPayload(payload);
     assert.equal(result.messages[0]!.phone, "916290399165");
   });
+
+  it("drops reaction messages", () => {
+    const payload = {
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                messages: [
+                  { id: "wamid.react", from: "919876543210", timestamp: "1700000000", type: "reaction", reaction: { emoji: "👍", message_id: "wamid.orig" } },
+                  { id: "wamid.text", from: "919876543210", timestamp: "1700000001", type: "text", text: { body: "Hello" } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const result = parseWebhookPayload(payload);
+    assert.equal(result.messages.length, 1);
+    assert.equal(result.messages[0]!.waId, "wamid.text");
+    assert.equal(result.messages[0]!.type, "text");
+  });
 });
 
 /* ------------------------------------------------------------------ *

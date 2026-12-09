@@ -146,6 +146,10 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
           const phone = toWhatsappNumber(msg.from);
           if (!phone) continue;
 
+// WhatsApp reactions (emoji on a message) are not conversation
+// messages — drop them so they never clutter the inbox as "[reaction message]".
+if (msg.type === "reaction") continue;
+
           let text: string | null = null;
           if (msg.type === "text") {
             text = msg.text?.body ?? null;

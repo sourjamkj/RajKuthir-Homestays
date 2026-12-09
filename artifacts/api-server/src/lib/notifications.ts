@@ -26,6 +26,11 @@ import {
   requeueMessage,
   setMessageStatus,
 } from "./notifications-repo";
+import {
+  getOrCreateConversation,
+  setAssignedBooking,
+  storeOutbound,
+} from "./wa-webhook";
 import { createOrRefreshOnboarding } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
@@ -428,6 +433,23 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
 
     if (outcome.ok) {
       await markSent(message.id, outcome.providerMessageId);
+      // Mirror the outbound send into the admin inbox (wa_inbound_messages +
+      // wa_conversations) so the owner sees it as a conversation, and link it
+      // to its booking so the inbox shows stay context. Never lets a DB hiccup
+      // undo a message that WhatsApp already accepted.
+      try {
+        await getOrCreateConversation(message.toPhone);
+        await storeOutbound({
+          waId: outcome.providerMessageId,
+          phone: message.toPhone,
+          type: "template",
+          text: message.preview,
+          payload: { source: "notifications", kind: message.kind, bookingId: message.bookingId ?? null },
+        });
+        if (message.bookingId) await setAssignedBooking(message.toPhone, message.bookingId);
+      } catch (error) {
+        logger.warn({ err: error, messageId: message.id }, "Could not mirror outbound WhatsApp message into inbox");
+      }
       const next = await nextSendOf(message, now);
       // The review reminder is the short variant; never to a guest who has opted out.
       if (next && !(message.kind === "review_request" && (await hasOptedOutOfMarketing(message.toPhone)))) {
