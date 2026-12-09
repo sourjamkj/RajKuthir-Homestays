@@ -146,6 +146,93 @@ export function parseMessaging(payload: unknown, accountId: string): IgEvent[] {
   return out;
 }
 
+export type IgGraphConversation = {
+  igsid: string;
+  username: string | null;
+  displayName: string | null;
+  events: IgEvent[];
+};
+
+type GraphParticipant = { id?: unknown; username?: unknown; name?: unknown };
+type GraphMessage = {
+  id?: unknown;
+  created_time?: unknown;
+  from?: GraphParticipant;
+  to?: { data?: GraphParticipant[] };
+  message?: unknown;
+  attachments?: { data?: Array<{ type?: unknown; mime_type?: unknown; name?: unknown }> };
+};
+
+/**
+ * Parses Meta Graph `/{ig-account}/conversations?platform=instagram` pages into
+ * normalized chronological events per guest IGSID, stripping external URLs.
+ */
+export function parseIgGraphConversations(
+  payload: unknown,
+  accountId: string,
+): { conversations: IgGraphConversation[]; nextCursor: string | null } {
+  const conversations: IgGraphConversation[] = [];
+  if (!accountId || !payload || typeof payload !== "object") return { conversations, nextCursor: null };
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) return { conversations, nextCursor: null };
+
+  for (const row of data as Array<{
+    participants?: { data?: GraphParticipant[] };
+    messages?: { data?: GraphMessage[] };
+  }>) {
+    const participants = Array.isArray(row?.participants?.data) ? row.participants!.data : [];
+    const guest = participants.find((p) => {
+      const id = str(p?.id);
+      return id && id !== accountId;
+    });
+    const guestId = str(guest?.id);
+    const msgs = Array.isArray(row?.messages?.data) ? row.messages!.data : [];
+    let resolvedIgsid = guestId;
+    const events: IgEvent[] = [];
+
+    for (const m of msgs) {
+      const mid = str(m?.id);
+      const fromId = str(m?.from?.id);
+      const createdAt = typeof m?.created_time === "string" ? Date.parse(m.created_time) : NaN;
+      if (!mid || !fromId || !Number.isFinite(createdAt)) continue;
+      const echo = fromId === accountId;
+      const toGuest = Array.isArray(m?.to?.data) ? str(m.to!.data.find((t) => str(t?.id) && str(t?.id) !== accountId)?.id) : null;
+      const igsid = resolvedIgsid ?? (echo ? toGuest : fromId);
+      if (!igsid || igsid === accountId) continue;
+      if (!resolvedIgsid) resolvedIgsid = igsid;
+
+      const rawText = str(m.message);
+      const rawAtts = Array.isArray(m?.attachments?.data) ? m.attachments!.data : [];
+      let msgType: IgMsgType = "unsupported";
+      let body: string | null = null;
+      if (rawAtts.length) {
+        msgType = "attachment";
+        const attKind = str(rawAtts[0]?.type) ?? str(rawAtts[0]?.mime_type)?.split("/")[0] ?? "attachment";
+        const note = rawText ? stripUrls(rawText) : "";
+        body = [note, attKind].filter(Boolean).join("\n") || "attachment";
+      } else if (rawText) {
+        msgType = "text";
+        body = rawText;
+      }
+      events.push({ mid, igsid, direction: echo ? "echo" : "in", msgType, text: body, timestampMs: createdAt });
+    }
+
+    if (resolvedIgsid && /^\d{1,32}$/.test(resolvedIgsid) && events.length > 0) {
+      events.sort((a, b) => a.timestampMs - b.timestampMs);
+      conversations.push({
+        igsid: resolvedIgsid,
+        username: str(guest?.username),
+        displayName: str(guest?.name),
+        events,
+      });
+    }
+  }
+
+  const paging = (payload as { paging?: { next?: unknown; cursors?: { after?: unknown } } }).paging;
+  const nextCursor = paging?.next ? str(paging.cursors?.after) : null;
+  return { conversations, nextCursor };
+}
+
 /** UTF-8 byte length of a string. */
 const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
 

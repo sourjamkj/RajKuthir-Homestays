@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySignature, parseMessaging, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, replyProblem, type IgEvent } from "./ig-rules.ts";
+import { verifySignature, parseMessaging, parseIgGraphConversations, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, replyProblem, type IgEvent } from "./ig-rules.ts";
 
 const SECRET = "fake_app_secret_for_tests";
 const ACCOUNT = "17841000000000001";
@@ -215,5 +215,43 @@ describe("replyProblem", () => {
   it("spaces sends at least one second apart", () => {
     assert.equal(replyProblem({ ...ok, msSinceLastSend: 999 })?.status, 429);
     assert.equal(replyProblem({ ...ok, msSinceLastSend: 1000 }), null);
+  });
+});
+
+describe("parseIgGraphConversations", () => {
+  it("parses Graph conversations chronologically, strips URLs from attachments, and extracts nextCursor", () => {
+    const res = parseIgGraphConversations(
+      {
+        data: [
+          {
+            participants: { data: [{ id: ACCOUNT, username: "rajkuthir" }, { id: GUEST, username: "creator_x", name: "Creator X" }] },
+            messages: {
+              data: [
+                { id: "m2", created_time: "2026-12-08T10:05:00Z", from: { id: ACCOUNT }, to: { data: [{ id: GUEST }] }, message: "Thanks!" },
+                {
+                  id: "m1",
+                  created_time: "2026-12-08T10:00:00Z",
+                  from: { id: GUEST },
+                  to: { data: [{ id: ACCOUNT }] },
+                  message: "Collab? https://cdn.invalid/x",
+                  attachments: { data: [{ type: "image" }] },
+                },
+              ],
+            },
+          },
+        ],
+        paging: { next: "https://graph.facebook.com/next", cursors: { after: "cursor_abc" } },
+      },
+      ACCOUNT,
+    );
+    assert.equal(res.nextCursor, "cursor_abc");
+    assert.equal(res.conversations.length, 1);
+    const c = res.conversations[0]!;
+    assert.equal(c.igsid, GUEST);
+    assert.equal(c.username, "creator_x");
+    assert.equal(c.displayName, "Creator X");
+    assert.equal(c.events.map((e) => e.mid).join(","), "m1,m2");
+    assert.equal(c.events[0]!.direction, "in");
+    assert.ok(!JSON.stringify(c).includes("cdn.invalid"));
   });
 });

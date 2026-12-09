@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminFetch } from '@/lib/admin-api';
+import { getCollabOffers, reviewCollabOfferApi, type CollabOffer } from '@workspace/admin-client';
 
 /**
  * Collaborator codes: create one with its conditions (like a BookMyShow offer), see its uses, switch it off.
@@ -15,6 +16,7 @@ type Coupon = {
 };
 
 const KEY = ['/api/admin/coupons'];
+const COLLABS_KEY = ['/api/admin/collab/offers'];
 const FLOOR_RUPEES = 2900;
 const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
 const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', maxGuests: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
@@ -35,9 +37,22 @@ const summary = (c: Coupon) =>
 export function AdminCoupons() {
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: KEY, queryFn: () => adminFetch<{ coupons: Coupon[] }>('/api/admin/coupons') });
+  const collabs = useQuery({ queryKey: COLLABS_KEY, queryFn: getCollabOffers });
   const [form, setForm] = useState(empty);
   const [made, setMade] = useState<Coupon | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: KEY });
+  const [collabNotice, setCollabNotice] = useState<string | null>(null);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: KEY });
+    void queryClient.invalidateQueries({ queryKey: COLLABS_KEY });
+  };
+  const reviewCollab = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => reviewCollabOfferApi(id, action),
+    onSuccess: (res) => {
+      setCollabNotice(res.text);
+      refresh();
+    },
+    onError: (err) => setCollabNotice(err instanceof Error ? err.message : 'Collab action failed.'),
+  });
 
   const create = useMutation({
     mutationFn: () =>
@@ -112,6 +127,48 @@ export function AdminCoupons() {
         ))}
         {list.data?.coupons.length === 0 && <li className="text-[12px] text-muted-foreground">No codes yet.</li>}
       </ul>
+
+      <div className="mt-5 border-t border-border pt-4" data-testid="card-collab-offers">
+        <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Creator collaboration requests</p>
+        {collabNotice && <p className="mt-2 rounded-lg bg-secondary p-2.5 text-[12px] text-primary" role="status">{collabNotice}</p>}
+        <ul className="mt-3 space-y-2">
+          {(collabs.data?.offers ?? []).map((o: CollabOffer) => (
+            <li key={o.id} className="rounded-xl border border-border p-3 text-[12px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-sm text-primary">{o.handle}</strong>
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-primary">{o.channel}</span>
+                <span className="rounded-full bg-background px-2 py-0.5 text-[10px] font-bold uppercase">{o.status}</span>
+                {o.couponCode && <strong className="ml-auto select-all text-primary">{o.couponCode}</strong>}
+              </div>
+              <p className="mt-1">Insights: {o.insightsSummary}</p>
+              <p className="mt-0.5">Proposal: {o.proposedKind === 'free' ? `Free up to ${o.maxNights ?? o.minNights} nights` : o.proposedKind === 'percent' ? `${o.proposedValue}% off bill` : `₹${o.proposedValue / 100}/night`} · {o.rationale}</p>
+              {o.sendError && <p className="mt-1 text-[#A65E45]">{o.sendError}</p>}
+              {o.offerText && <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-secondary/50 p-2 text-[11px] text-primary">{o.offerText}</pre>}
+              {o.status === 'pending' && (
+                <div className="mt-2 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewCollab.isPending}
+                    onClick={() => reviewCollab.mutate({ id: o.id, action: 'approve' })}
+                    className="rounded-full bg-primary px-3 py-1 text-[10px] font-bold text-primary-foreground disabled:opacity-50"
+                  >
+                    Approve &amp; create code
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewCollab.isPending}
+                    onClick={() => reviewCollab.mutate({ id: o.id, action: 'reject' })}
+                    className="rounded-full border border-border px-3 py-1 text-[10px] font-bold text-primary disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+          {collabs.data?.offers.length === 0 && <li className="text-[12px] text-muted-foreground">No collaboration proposals yet.</li>}
+        </ul>
+      </div>
     </details>
   );
 }

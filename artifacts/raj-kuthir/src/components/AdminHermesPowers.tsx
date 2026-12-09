@@ -1,42 +1,103 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminFetch } from '@/lib/admin-api';
-import type { SettingsView } from '@workspace/admin-client';
+import type { CollabCeilings, SettingsView } from '@workspace/admin-client';
 
-/** What Hermes may do on its own on WhatsApp. Switching one off takes effect at once; changing it asks for the admin password. */
+/**
+ * Grouped Hermes (WhatsApp + creator collabs + auto-convert), collab ceilings,
+ * and Instagram settings behind a single admin password prompt.
+ */
 const SETTINGS_KEY = ['/api/admin/settings'];
-const POWERS = [
-  { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
-  { key: 'offers', field: 'hermesOffers', label: 'Offer the direct-booking discount (up to 10%, off-peak)', note: 'Off: Hermes quotes the list price only.' },
-  { key: 'nemotron', field: 'hermesNemotron', label: 'Nemotron for enquiry small talk', note: 'On: plain greetings and small talk at the enquiry stage are answered by NVIDIA Nemotron (names, numbers and IDs removed). Prices, bookings, payments, IDs, policies and every guest who has a quote or booking always go to Claude. Off: Claude answers everything.' },
-] as const;
 const NVIDIA_KEY = {
   set: 'set',
   missing: 'NOT set (add NVIDIA_API_KEY in Railway)',
   unknown: 'not reported yet (shows after the next guest message)',
 } as const;
 
+type HermesKey = 'hold' | 'offers' | 'autoConvert' | 'collab' | 'nemotron';
+type HermesField = 'hermesHold' | 'hermesOffers' | 'hermesAutoConvert' | 'hermesCollab' | 'hermesNemotron';
+
+const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; note: string }> = [
+  { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
+  { key: 'offers', field: 'hermesOffers', label: 'Offer the direct-booking discount (up to 10%, off-peak)', note: 'Off: Hermes quotes the list price only.' },
+  {
+    key: 'autoConvert',
+    field: 'hermesAutoConvert',
+    label: 'Auto-reply old inbox chats and try to convert',
+    note: 'Off by default (unticked). On: collabs get thanks + handle/Insights request only (never terms); leads get a nudge. Sends IG only inside 24h; WA/closed windows generate drafts.',
+  },
+  {
+    key: 'collab',
+    field: 'hermesCollab',
+    label: 'Propose creator collab deals for Telegram approval',
+    note: 'Off by default (unticked). On: once a creator gives handle + Insights, Hermes prepares a proposal within your ceilings for your Approve tap on Telegram (never reveals terms or creates codes alone).',
+  },
+  {
+    key: 'nemotron',
+    field: 'hermesNemotron',
+    label: 'Nemotron for enquiry small talk',
+    note: 'On: plain greetings and small talk at the enquiry stage are answered by NVIDIA Nemotron (names, numbers and IDs removed). Prices, bookings, payments, IDs, policies and every guest who has a quote or booking always go to Claude. Off: Claude answers everything.',
+  },
+];
+
+const INSTAGRAM_SWITCHES: Array<{
+  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
+  label: string;
+  note: string;
+  showNvidiaKey?: boolean;
+}> = [
+  { key: 'instagram', field: 'instagram', label: 'Instagram message alerts', note: 'Sends a push when a new Instagram DM arrives. Never includes the message text.' },
+  {
+    key: 'hermesInstagram',
+    field: 'hermesInstagram',
+    label: 'Hermes answers Instagram messages',
+    note: 'Hermes replies to new DMs (text, story replies, and attachments) on NVIDIA Nemotron by default, quotes stays, and creates Book & Pay holds/links like WhatsApp while alerts above are on and you have not taken over.',
+  },
+  {
+    key: 'hermesInstagramClaudeFailover',
+    field: 'hermesInstagramClaudeFailover',
+    label: 'Fail over Instagram replies to Claude API',
+    note: 'Off (default): Instagram runs strictly on NVIDIA Nemotron — zero Claude calls; if Nemotron is unavailable, hands to you on Telegram. On: uses Claude API only when Nemotron fails.',
+    showNvidiaKey: true,
+  },
+];
+
 export function AdminHermesPowers() {
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => adminFetch<SettingsView>('/api/admin/settings') });
   const [password, setPassword] = useState('');
+  const [ceilingsDraft, setCeilingsDraft] = useState<CollabCeilings | null>(null);
+
+  const serverCeilings = settings.data?.hermes.collabCeilings.value;
+  useEffect(() => {
+    if (serverCeilings && !ceilingsDraft) setCeilingsDraft(serverCeilings);
+  }, [serverCeilings]);
 
   const save = useMutation({
-    mutationFn: (patch: Record<string, boolean>) =>
+    mutationFn: (patch: Record<string, unknown>) =>
       adminFetch('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ ...patch, confirmPassword: password }) }),
     onSuccess: () => {
       setPassword('');
+      setCeilingsDraft(null);
       void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
     },
   });
 
   const hermes = settings.data?.hermes;
-  if (!hermes) return null;
+  const instagram = settings.data?.instagram;
+  const hermesInstagram = settings.data?.hermesInstagram;
+  const hermesInstagramClaudeFailover = settings.data?.hermesInstagramClaudeFailover;
+  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined) return null;
+
+  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover };
+  const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
   return (
-    <div className="w-full rounded-xl border border-border bg-background p-3" data-testid="card-hermes-powers">
-      <p className="text-sm font-bold text-primary">What Hermes may do on its own</p>
+    <div className="w-full rounded-xl border border-border bg-background p-3" data-testid="card-hermes-settings">
+      <p className="text-sm font-bold text-primary">Hermes &amp; Instagram settings</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">Enter your admin password once per save to change any switch or collab ceiling below.</p>
       <input
         type="password"
         aria-label="Admin password"
@@ -44,33 +105,90 @@ export function AdminHermesPowers() {
         value={password}
         onChange={(e) => setPassword(e.target.value)}
         className="mt-2 w-44 rounded-lg border border-border bg-card px-3 py-2 text-[13px] text-primary"
-        data-testid="input-hermes-powers-password"
+        data-testid="input-hermes-settings-password"
       />
-      {POWERS.map(({ key, field, label, note }) => {
-        const on = hermes[key].value;
-        return (
-          <div key={key} className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
-              <p className="text-[11px] text-muted-foreground">{note}</p>
-              {key === 'nemotron' && (
-                <p className="text-[11px] text-muted-foreground" data-testid="text-hermes-nvidia-key">
-                  NVIDIA key on the hermes service: {NVIDIA_KEY[hermes.nvidiaKey]}
-                </p>
-              )}
+
+      <div className="mt-4 space-y-3">
+        <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Hermes on WhatsApp &amp; Collabs</p>
+        {HERMES_POWERS.map(({ key, field, label, note }) => {
+          const on = hermes[key].value;
+          return (
+            <div key={key} className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="max-w-2xl">
+                <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
+                <p className="text-[11px] text-muted-foreground">{note}</p>
+                {key === 'nemotron' && (
+                  <p className="text-[11px] text-muted-foreground" data-testid="text-hermes-nvidia-key">
+                    NVIDIA key on the hermes service: {NVIDIA_KEY[hermes.nvidiaKey]}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!password || save.isPending}
+                onClick={() => save.mutate({ [field]: !on })}
+                className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
+                data-testid={`button-hermes-${key}-toggle`}
+              >
+                {on ? 'Switch off' : 'Switch on'}
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={!password || save.isPending}
-              onClick={() => save.mutate({ [field]: !on })}
-              className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
-              data-testid={`button-hermes-${key}-toggle`}
-            >
-              {on ? 'Switch off' : 'Switch on'}
-            </button>
-          </div>
-        );
-      })}
+          );
+        })}
+
+        {ceilingsDraft && (
+          <details className="rounded-lg border border-border/80 bg-card/50 p-3">
+            <summary className="cursor-pointer text-[12px] font-bold text-primary">Creator collaboration ceilings (server-only limits)</summary>
+            <div className="mt-3 flex flex-wrap items-end gap-3 text-[11px] text-muted-foreground">
+              <label>Max % off<input type="number" min={0} max={100} value={ceilingsDraft.maxPercent} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, maxPercent: Number(e.target.value) })} className={inputCls} /></label>
+              <label>Max free nights<input type="number" min={0} max={7} value={ceilingsDraft.maxFreeNights} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, maxFreeNights: Number(e.target.value) })} className={inputCls} /></label>
+              <label>Min nightly ₹<input type="number" min={0} max={25000} value={ceilingsDraft.minNightlyInr} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, minNightlyInr: Number(e.target.value) })} className={inputCls} /></label>
+              <label>Min nights<input type="number" min={1} max={14} value={ceilingsDraft.minNights} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, minNights: Number(e.target.value) })} className={inputCls} /></label>
+              <label>Max guests<input type="number" min={1} max={5} value={ceilingsDraft.maxGuests} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, maxGuests: Number(e.target.value) })} className={inputCls} /></label>
+              <label>Code expiry (days)<input type="number" min={1} max={180} value={ceilingsDraft.expiresDays} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, expiresDays: Number(e.target.value) })} className={inputCls} /></label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={ceilingsDraft.weekdaysOnly} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, weekdaysOnly: e.target.checked })} />Sun–Thu only</label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={ceilingsDraft.allowPeak} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, allowPeak: e.target.checked })} />Allow peak dates</label>
+              <button
+                type="button"
+                disabled={!password || save.isPending}
+                onClick={() => save.mutate({ collabCeilings: ceilingsDraft })}
+                className="rounded-full bg-primary px-3 py-1.5 text-[11px] font-bold text-primary-foreground disabled:opacity-50"
+              >
+                Save ceilings
+              </button>
+            </div>
+          </details>
+        )}
+      </div>
+
+      <div className="mt-4 space-y-3 border-t border-border pt-3">
+        <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Instagram</p>
+        {INSTAGRAM_SWITCHES.map(({ key, field, label, note, showNvidiaKey }) => {
+          const on = igValues[key].value;
+          return (
+            <div key={key} className="mt-2 flex flex-wrap items-center justify-between gap-2" data-testid={`card-${field}`}>
+              <div className="max-w-2xl">
+                <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
+                <p className="text-[11px] text-muted-foreground">{note}</p>
+                {showNvidiaKey && (
+                  <p className="text-[11px] text-muted-foreground" data-testid="text-ig-nvidia-key">
+                    NVIDIA key on the hermes service: {NVIDIA_KEY[hermes.nvidiaKey]}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!password || save.isPending}
+                onClick={() => save.mutate({ [field]: !on })}
+                className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
+                data-testid={`button-${field}-toggle`}
+              >
+                {on ? 'Switch off' : 'Switch on'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
       {save.isError && <p className="mt-2 text-[12px] text-[#A65E45]" role="alert">{(save.error as Error).message}</p>}
     </div>
   );

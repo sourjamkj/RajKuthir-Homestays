@@ -72,6 +72,12 @@ export type StoredOwnerSettings = {
   /** What Hermes may do alone on WhatsApp. Both default ON (live behaviour); the server refuses the action when off. */
   hermesHold?: boolean | null;
   hermesOffers?: boolean | null;
+  /** Auto-reply to old inbox chats and try to convert. Default OFF; ships unticked. */
+  hermesAutoConvert?: boolean | null;
+  /** Allow Hermes to propose creator collab deals for owner Telegram approval. Default OFF. */
+  hermesCollab?: boolean | null;
+  /** Hard ceilings for Hermes-proposed creator collaborations (never shown to guests). */
+  collabCeilings?: Partial<CollabCeilings> | null;
   /** Nemotron for enquiry small talk. Default OFF: the only switch that starts off. */
   hermesNemotron?: boolean | null;
   /** Instagram DM owner alert. Default OFF; the bot never replies on Instagram. */
@@ -190,6 +196,76 @@ export function resolveManualUpi(stored: StoredOwnerSettings): Resolved<boolean>
 /** Hermes powers are ON unless the owner switched them off (they were live before the switches existed). */
 export const resolveHermesPower = (stored: StoredOwnerSettings, key: "hermesHold" | "hermesOffers"): Resolved<boolean> =>
   typeof stored[key] === "boolean" ? { value: stored[key] as boolean, source: "console" } : { value: true, source: "default" };
+
+/** Auto-convert is OFF unless the owner switched it on (starts unticked). */
+export const resolveHermesAutoConvert = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesAutoConvert === "boolean" ? { value: stored.hermesAutoConvert, source: "console" } : { value: false, source: "default" };
+
+/** Creator collab negotiation proposals are OFF unless the owner switched them on (starts unticked). */
+export const resolveHermesCollab = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesCollab === "boolean" ? { value: stored.hermesCollab, source: "console" } : { value: false, source: "default" };
+
+export type CollabCeilings = {
+  maxPercent: number;
+  maxFreeNights: number;
+  minNightlyInr: number;
+  minNights: number;
+  maxGuests: number;
+  weekdaysOnly: boolean;
+  allowPeak: boolean;
+  expiresDays: number;
+};
+
+export const DEFAULT_COLLAB_CEILINGS: CollabCeilings = {
+  maxPercent: 50,
+  maxFreeNights: 2,
+  minNightlyInr: 2500,
+  minNights: 2,
+  maxGuests: 4,
+  weekdaysOnly: true,
+  allowPeak: false,
+  expiresDays: 30,
+};
+
+function sanitizeCollabCeilings(raw: unknown): CollabCeilings | null | undefined {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const base = { ...DEFAULT_COLLAB_CEILINGS };
+  const intIn = (k: keyof CollabCeilings, min: number, max: number): number | undefined => {
+    if (!(k in r)) return base[k] as number;
+    const n = r[k];
+    return typeof n === "number" && Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+  };
+  const maxPercent = intIn("maxPercent", 0, 100);
+  const maxFreeNights = intIn("maxFreeNights", 0, 7);
+  const minNightlyInr = intIn("minNightlyInr", 0, 25000);
+  const minNights = intIn("minNights", 1, 14);
+  const maxGuests = intIn("maxGuests", 1, 5);
+  const expiresDays = intIn("expiresDays", 1, 180);
+  if (
+    maxPercent === undefined ||
+    maxFreeNights === undefined ||
+    minNightlyInr === undefined ||
+    minNights === undefined ||
+    maxGuests === undefined ||
+    expiresDays === undefined
+  ) {
+    return undefined;
+  }
+  const weekdaysOnly = "weekdaysOnly" in r ? (typeof r.weekdaysOnly === "boolean" ? r.weekdaysOnly : undefined) : base.weekdaysOnly;
+  const allowPeak = "allowPeak" in r ? (typeof r.allowPeak === "boolean" ? r.allowPeak : undefined) : base.allowPeak;
+  if (weekdaysOnly === undefined || allowPeak === undefined) return undefined;
+  return { maxPercent, maxFreeNights, minNightlyInr, minNights, maxGuests, weekdaysOnly, allowPeak, expiresDays };
+}
+
+export function resolveCollabCeilings(stored: StoredOwnerSettings): Resolved<CollabCeilings> {
+  if (!stored.collabCeilings) return { value: { ...DEFAULT_COLLAB_CEILINGS }, source: "default" };
+  return {
+    value: { ...DEFAULT_COLLAB_CEILINGS, ...stored.collabCeilings },
+    source: "console",
+  };
+}
 
 /** Nemotron routing is OFF unless the owner switched it on in the console. */
 export const resolveHermesNemotron = (stored: StoredOwnerSettings): Resolved<boolean> =>
@@ -336,6 +412,10 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.manualUpi === "boolean") out.manualUpi = data.manualUpi;
   if (typeof data.hermesHold === "boolean") out.hermesHold = data.hermesHold;
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
+  if (typeof data.hermesAutoConvert === "boolean") out.hermesAutoConvert = data.hermesAutoConvert;
+  if (typeof data.hermesCollab === "boolean") out.hermesCollab = data.hermesCollab;
+  const ceilings = sanitizeCollabCeilings(data.collabCeilings);
+  if (ceilings) out.collabCeilings = ceilings;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
   if (typeof data.instagram === "boolean") out.instagram = data.instagram;
   if (typeof data.hermesInstagram === "boolean") out.hermesInstagram = data.hermesInstagram;
@@ -353,7 +433,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -370,7 +450,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -433,12 +513,23 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     else if (typeof v === "boolean") next.hermesInstagramClaudeFailover = v;
     else return { ok: false, status: 400, error: "Instagram Claude failover must be on or off." };
   }
-  for (const key of ["hermesHold", "hermesOffers", "hermesNemotron"] as const) {
+  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
     const v = input[key];
     if (v === null) next[key] = null;
     else if (typeof v === "boolean") next[key] = v;
     else return { ok: false, status: 400, error: "Hermes switches must be on or off." };
+  }
+  if ("collabCeilings" in input) {
+    const merged = input.collabCeilings === null
+      ? null
+      : typeof input.collabCeilings === "object" && input.collabCeilings && !Array.isArray(input.collabCeilings)
+        ? sanitizeCollabCeilings({ ...resolveCollabCeilings(next).value, ...(input.collabCeilings as Record<string, unknown>) })
+        : undefined;
+    if (merged === undefined) {
+      return { ok: false, status: 400, error: "Collab ceilings contain an out-of-range or invalid value." };
+    }
+    next.collabCeilings = merged;
   }
   if ("whatsappMode" in input) {
     const v = input.whatsappMode;
@@ -554,6 +645,9 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
     hermes: {
       hold: resolveHermesPower(stored, "hermesHold"),
       offers: resolveHermesPower(stored, "hermesOffers"),
+      autoConvert: resolveHermesAutoConvert(stored),
+      collab: resolveHermesCollab(stored),
+      collabCeilings: resolveCollabCeilings(stored),
       nemotron: resolveHermesNemotron(stored),
       nvidiaKey,
     },

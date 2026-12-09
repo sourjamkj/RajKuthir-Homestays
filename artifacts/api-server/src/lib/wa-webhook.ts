@@ -92,6 +92,10 @@ CREATE TABLE IF NOT EXISTS wa_conversations (
 INSERT INTO wa_conversations (phone, last_inbound_at)
 SELECT phone, max(created_at) FROM wa_inbound_messages WHERE direction = 'inbound' GROUP BY phone
 ON CONFLICT (phone) DO NOTHING;
+
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS categorized_at timestamptz;
 `;
 
 let migrated = false;
@@ -307,6 +311,22 @@ export async function setAssignedBooking(
   );
 }
 
+export async function setWaConversationCategory(
+  phone: string,
+  category: string,
+  draftReply: string | null,
+): Promise<void> {
+  await ensureWaInboundTables();
+  await pool.query(
+    `UPDATE wa_conversations
+       SET category = $2,
+           draft_reply = $3,
+           categorized_at = now()
+     WHERE phone = $1`,
+    [phone, category, draftReply],
+  );
+}
+
 /**
  * Owner inbox projection. Raw webhook payloads are intentionally not exposed.
  */
@@ -323,6 +343,8 @@ export type WaInboxConversation = {
   bookingStatus: string | null;
   bookingCheckIn: string | null;
   bookingCheckOut: string | null;
+  category: string | null;
+  draftReply: string | null;
 };
 
 export async function listWaConversations(limit = 100): Promise<WaInboxConversation[]> {
@@ -341,8 +363,10 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     booking_status: string | null;
     booking_check_in: string | null;
     booking_check_out: string | null;
+    category: string | null;
+    draft_reply: string | null;
   }>(
-    `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id,
+    `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id, c.category, c.draft_reply,
             b.reference AS booking_reference, b.status AS booking_status,
             b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
@@ -406,6 +430,8 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
     bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
     bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
+    category: row.category,
+    draftReply: row.draft_reply,
   };
   });
 }

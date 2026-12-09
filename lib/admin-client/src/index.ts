@@ -112,6 +112,21 @@ export const OWNER_EVENTS = [
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
 export type Resolved<T> = { value: T; source: SettingSource };
+
+export type CollabCeilings = {
+  maxPercent: number;
+  maxFreeNights: number;
+  minNightlyInr: number;
+  minNights: number;
+  maxGuests: number;
+  weekdaysOnly: boolean;
+  allowPeak: boolean;
+  expiresDays: number;
+};
+
+export type ConversationCategory = 'converted' | 'collab' | 'lead' | 'other';
+
+export type CollabOfferStatus = 'pending' | 'approved' | 'rejected' | 'sent' | 'send_failed';
 export type WhatsappMode = 'manual' | 'api';
 export type AutoSendKind = 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'dates_available' | 'enquiry_quote' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'deposit_refunded' | 'owner_new_booking';
 
@@ -134,8 +149,16 @@ export type SettingsView = {
   };
   /** Manual UPI (QR + transaction ID) on the pay page; when off it still shows while online payment is down. */
   payments: { manualUpi: Resolved<boolean> };
-  /** What Hermes may do alone on WhatsApp; both default on. */
-  hermes: { hold: Resolved<boolean>; offers: Resolved<boolean>; nemotron: Resolved<boolean>; nvidiaKey: 'set' | 'missing' | 'unknown' };
+  /** What Hermes may do alone on WhatsApp and creator collabs. */
+  hermes: {
+    hold: Resolved<boolean>;
+    offers: Resolved<boolean>;
+    autoConvert: Resolved<boolean>;
+    collab: Resolved<boolean>;
+    collabCeilings: Resolved<CollabCeilings>;
+    nemotron: Resolved<boolean>;
+    nvidiaKey: 'set' | 'missing' | 'unknown';
+  };
   /** Owner alert for a new Instagram message; Default off. */
   instagram: Resolved<boolean>;
   /** Hermes answers Instagram DMs itself (needs `instagram` on too). Default off. */
@@ -165,6 +188,9 @@ export type SettingsPatch = Partial<{
   manualUpi: boolean | null;
   hermesHold: boolean | null;
   hermesOffers: boolean | null;
+  hermesAutoConvert: boolean | null;
+  hermesCollab: boolean | null;
+  collabCeilings: Partial<CollabCeilings> | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;
   hermesInstagram: boolean | null;
@@ -217,6 +243,8 @@ export type IgConversation = {
   username: string | null;
   displayName: string | null;
   state: 'bot' | 'human';
+  category?: ConversationCategory | null;
+  draftReply?: string | null;
   lastMessageAt: string | null;
   replyWindowOpen: boolean;
 };
@@ -224,8 +252,49 @@ export type IgConversation = {
 export type IgMessage = { direction: 'in' | 'echo'; msgType: string; bodyText: string | null; createdAt: string };
 
 export const getIgConversations = () => adminFetch<{ conversations: IgConversation[] }>('/api/admin/instagram/conversations');
+export const syncInboxes = () =>
+  adminFetch<{
+    igBackfill: { syncedMessages: number; conversations: number; error: string | null };
+    counts: { total: number; converted: number; collab: number; lead: number; other: number };
+    scanned: number;
+  }>('/api/admin/inbox/sync', json('POST', {}));
 export const getIgMessages = (igsid: string) =>
   adminFetch<{ igsid: string; messages: IgMessage[] }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/messages`);
+
+export type CollabOffer = {
+  id: string;
+  channel: 'whatsapp' | 'instagram';
+  senderId: string;
+  handle: string;
+  followers: number | null;
+  avgViews: number | null;
+  insightsSummary: string;
+  proposedKind: 'percent' | 'nightly' | 'free';
+  proposedValue: number;
+  minNights: number;
+  maxNights: number | null;
+  maxGuests: number;
+  allowPets: boolean;
+  weekdaysOnly: boolean;
+  stayFrom: string | null;
+  stayTo: string | null;
+  expiresOn: string;
+  deliverablesNote: string | null;
+  rationale: string;
+  status: CollabOfferStatus;
+  couponId: string | null;
+  couponCode: string | null;
+  offerText: string | null;
+  sendError: string | null;
+  createdAt: string;
+};
+
+export const getCollabOffers = () => adminFetch<{ offers: CollabOffer[] }>('/api/admin/collab/offers');
+export const reviewCollabOfferApi = (id: string, action: 'approve' | 'reject') =>
+  adminFetch<{ ok: boolean; status: string; text: string; offer?: CollabOffer }>(
+    `/api/admin/collab/offers/${encodeURIComponent(id)}/review`,
+    json('POST', { action }),
+  );
 /** Owner-typed reply, inside the 24h window only. Throws AdminApiError with the server's reason. */
 export const sendIgReply = (igsid: string, text: string) =>
   adminFetch<{ sent: true; igsid: string; state: 'human'; warning?: string }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/reply`, json('POST', { text }));

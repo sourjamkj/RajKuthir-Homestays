@@ -79,3 +79,35 @@ export async function sendIgButtonCard(
     fetchFn,
   );
 }
+
+/** Fetches historical Instagram DM threads via Graph Conversations API (EAA / Unified Login tokens supported). */
+export async function fetchIgConversationsPage(
+  input: { limit?: number; after?: string | null } = {},
+  fetchFn: typeof fetch = fetch,
+): Promise<{ ok: true; payload: unknown } | { ok: false; error: string }> {
+  const token = activeToken();
+  const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
+  if (!token || !accountId) return { ok: false, error: "Instagram is not connected" };
+  const params = new URLSearchParams({
+    platform: "instagram",
+    limit: String(Math.max(1, Math.min(25, input.limit ?? 20))),
+    fields: "id,updated_time,participants,messages.limit(20){id,created_time,from,to,message,attachments}",
+  });
+  if (input.after) params.set("after", input.after);
+  try {
+    const url = `${igGraphHost(token)}/${IG_API_VERSION}/${accountId}/conversations?${params.toString()}`;
+    const response = await fetchFn(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body = (await response.json().catch(() => ({}))) as { error?: { message?: unknown } };
+    if (!response.ok) {
+      const detail = typeof body.error?.message === "string" ? body.error.message.split(token).join("[redacted]").slice(0, 200) : `HTTP ${response.status}`;
+      return { ok: false, error: `Instagram conversations sync failed: ${detail}` };
+    }
+    return { ok: true, payload: body };
+  } catch {
+    return { ok: false, error: "Could not reach Instagram conversations API." };
+  }
+}

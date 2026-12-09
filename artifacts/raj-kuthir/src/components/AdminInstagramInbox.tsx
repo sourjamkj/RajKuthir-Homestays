@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { getIgConversations, getIgMessages, sendIgReply, setIgConversationState, type IgConversation } from '@workspace/admin-client';
+import { getIgConversations, getIgMessages, sendIgReply, setIgConversationState, syncInboxes, type ConversationCategory, type IgConversation } from '@workspace/admin-client';
 
 /**
  * Instagram DMs. Replies are sent only when the owner presses Send; nothing
@@ -23,7 +23,7 @@ function nameOf(row: IgConversation): string {
 }
 
 /** Owner reply under the open thread. Keyed by igsid at the call site, so a draft never follows the wrong guest. */
-function ReplyBox({ igsid, windowOpen }: { igsid: string; windowOpen: boolean }) {
+function ReplyBox({ igsid, windowOpen, suggestedDraft }: { igsid: string; windowOpen: boolean; suggestedDraft?: string | null }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
   const bytes = new TextEncoder().encode(draft).length;
@@ -38,8 +38,22 @@ function ReplyBox({ igsid, windowOpen }: { igsid: string; windowOpen: boolean })
   });
 
   return (
+    <div className="mt-4 grid gap-3 border-t border-border pt-4">
+      {suggestedDraft && (
+        <div className="rounded-xl border border-border bg-secondary/50 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold uppercase tracking-wide text-primary">Suggested reply draft</span>
+            {windowOpen && (
+              <button type="button" onClick={() => setDraft(suggestedDraft)} className="rounded-full border border-border bg-card px-2.5 py-1 text-[10px] font-bold text-primary">
+                Use draft
+              </button>
+            )}
+          </div>
+          <p className="mt-1 select-all whitespace-pre-wrap text-muted-foreground">{suggestedDraft}</p>
+        </div>
+      )}
     <form
-      className="mt-4 grid gap-2 border-t border-border pt-4"
+      className="grid gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         if (windowOpen && draft.trim() && !over) send.mutate();
@@ -73,12 +87,22 @@ function ReplyBox({ igsid, windowOpen }: { igsid: string; windowOpen: boolean })
       {send.isError && <p className="text-sm text-destructive" role="alert">{send.error.message}</p>}
       {send.isSuccess && send.data.warning && <p className="text-sm text-muted-foreground" role="status">{send.data.warning}</p>}
     </form>
+    </div>
   );
 }
+
+const CAT_BADGE: Record<ConversationCategory, string> = {
+  collab: 'bg-purple-500/15 text-purple-800',
+  lead: 'bg-sky-500/15 text-sky-800',
+  converted: 'bg-emerald-500/15 text-emerald-700',
+  other: 'bg-background text-muted-foreground',
+};
 
 export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'lead' | 'collab'>('all');
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const conversations = useQuery({ queryKey: CONVERSATIONS_KEY, queryFn: () => getIgConversations(), enabled, retry: false });
   const messages = useQuery({
     queryKey: ['ig-inbox-messages', selected],
@@ -86,9 +110,18 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
     enabled: enabled && Boolean(selected),
     retry: false,
   });
-  const rows = conversations.data?.conversations ?? [];
-  const current = rows.find((row) => row.igsid === selected) ?? null;
-  const busy = conversations.isFetching || messages.isFetching;
+  const allRows = conversations.data?.conversations ?? [];
+  const rows = allRows.filter((r) => filter === 'all' || r.category === filter);
+  const current = allRows.find((row) => row.igsid === selected) ?? null;
+  const sync = useMutation({
+    mutationFn: () => syncInboxes(),
+    onSuccess: (res) => {
+      setSyncMsg(`Scanned ${res.counts.total}: ${res.counts.lead} leads, ${res.counts.collab} collabs${res.igBackfill.syncedMessages ? ` (${res.igBackfill.syncedMessages} historical IG messages imported)` : ''}.`);
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
+    },
+    onError: (err) => setSyncMsg(err instanceof Error ? err.message : 'Sync failed.'),
+  });
+  const busy = conversations.isFetching || messages.isFetching || sync.isPending;
   const toggleState = useMutation({
     mutationFn: (next: { igsid: string; state: 'bot' | 'human' }) => setIgConversationState(next.igsid, next.state),
     onSuccess: () => {
@@ -108,15 +141,31 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
           <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
           <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (manual replies pause Hermes on that thread until you click Resume bot). Works inside the 24-hour window after the guest's last message.</p>
         </div>
-        <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
-          <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
-          Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => sync.mutate()} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50" data-testid="button-ig-sync-categorize">
+            Sync &amp; categorize
+          </button>
+          <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
+            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {syncMsg && <p className="mt-2 rounded-xl bg-secondary p-2.5 text-xs text-primary" role="status">{syncMsg}</p>}
 
       <div className="mt-4 grid min-h-[360px] overflow-hidden rounded-2xl border border-border bg-card md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <div className="min-w-0 border-b border-border md:border-b-0 md:border-r">
-          <p className="border-b border-border px-4 py-3 text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
+            <div className="flex gap-1">
+              {(['all', 'lead', 'collab'] as const).map((tab) => (
+                <button key={tab} type="button" onClick={() => setFilter(tab)} className={'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground')}>
+                  {tab}
+                </button>
+              ))}
+            </div>
+          </div>
           {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
           {conversations.isError && <p className="p-4 text-sm text-destructive" role="alert">Could not load Instagram conversations. Refresh to try again.</p>}
           {!conversations.isLoading && !conversations.isError && !rows.length && <p className="p-4 text-sm text-muted-foreground">No Instagram conversations yet.</p>}
@@ -138,6 +187,11 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
                     <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.state === 'bot' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-800')}>
                       {row.state === 'bot' ? 'Bot active' : 'Host mode'}
                     </span>
+                    {row.category && (
+                      <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase ' + CAT_BADGE[row.category]}>
+                        {row.category}
+                      </span>
+                    )}
                   </div>
                 </button>
               </li>
@@ -182,7 +236,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
                   </li>
                 ))}
               </ul>
-              {current && <ReplyBox key={selected} igsid={selected} windowOpen={current.replyWindowOpen} />}
+              {current && <ReplyBox key={selected} igsid={selected} windowOpen={current.replyWindowOpen} suggestedDraft={current.draftReply} />}
             </>
           )}
         </div>

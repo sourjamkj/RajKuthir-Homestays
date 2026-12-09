@@ -1,7 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
-import { startNotificationsCron } from "./lib/notifications-cron";
+import { startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
@@ -23,6 +23,7 @@ import { ensureCaretakerMessagesTable } from "./lib/caretaker-messages";
 import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
 import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
 import { ensureCouponTables } from "./lib/coupons-repo";
+import { ensureCollabTables } from "./lib/collab-repo";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
@@ -67,6 +68,10 @@ app.listen(port, (err) => {
   // configured, and never sends unless WHATSAPP_ENABLED is explicitly true.
   startNotificationsCron();
 
+  // Categorizes all WhatsApp, Instagram, and enquiry threads and auto-converts
+  // only when `hermesAutoConvert` is switched ON (default OFF, unticked).
+  startInboxConvertCron();
+
   // Reads OTA booking emails out of the configured mailboxes. Idle until a
   // mailbox is added in the admin screen, and skipped entirely when
   // MAIL_ENCRYPTION_KEY is unset, since the stored passwords cannot be
@@ -92,7 +97,7 @@ app.listen(port, (err) => {
   // Creates the Book & Pay tables if they are missing (additive, idempotent),
   // so online booking switches itself on with no hand-run SQL.
   // Cashfree tables reference payment_requests, so they come second.
-  void ensureBookPayTables().then(ensureCashfreeTables).then(ensureCouponTables);
+  void ensureBookPayTables().then(ensureCashfreeTables).then(ensureCouponTables).then(ensureCollabTables);
   startBookPayCron();
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations

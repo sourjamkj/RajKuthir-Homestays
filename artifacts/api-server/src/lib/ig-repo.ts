@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import type { IgEvent } from "./ig-rules";
+import type { IgEvent, IgGraphConversation } from "./ig-rules";
 
 /** Instagram DM tables, created at boot (additive, idempotent). Raw SQL like wa_* in wa-webhook.ts. */
 const IG_MIGRATION_SQL = `
@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS ig_messages (
 );
 CREATE INDEX IF NOT EXISTS ig_messages_igsid_idx ON ig_messages (igsid, created_at DESC);
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS categorized_at timestamptz;
 CREATE TABLE IF NOT EXISTS ig_token (
   id           int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   sealed       text NOT NULL,
@@ -81,9 +84,14 @@ export async function listIgConversations(limit: number) {
   await ensureIgTables();
   const { rows } = await pool.query(
     `SELECT c.igsid, c.username, c.display_name AS "displayName", c.state,
-            c.last_inbound_at AS "lastInboundAt", m.last_at AS "lastMessageAt"
+            c.category, c.draft_reply AS "draftReply",
+            c.last_inbound_at AS "lastInboundAt", m.last_at AS "lastMessageAt",
+            m.last_direction AS "lastMessageDirection"
        FROM ig_conversations c
-       LEFT JOIN LATERAL (SELECT max(created_at) AS last_at FROM ig_messages WHERE igsid = c.igsid) m ON true
+       LEFT JOIN LATERAL (
+         SELECT created_at AS last_at, direction AS last_direction
+           FROM ig_messages WHERE igsid = c.igsid ORDER BY created_at DESC LIMIT 1
+       ) m ON true
       ORDER BY COALESCE(m.last_at, c.created_at) DESC
       LIMIT $1`,
     [limit],
@@ -93,9 +101,64 @@ export async function listIgConversations(limit: number) {
     username: string | null;
     displayName: string | null;
     state: string;
+    category: string | null;
+    draftReply: string | null;
     lastInboundAt: Date | null;
     lastMessageAt: Date | null;
+    lastMessageDirection: string | null;
   }[];
+}
+
+export async function setIgConversationCategory(
+  igsid: string,
+  category: string,
+  draftReply: string | null,
+): Promise<void> {
+  await ensureIgTables();
+  await pool.query(
+    `UPDATE ig_conversations
+        SET category = $2,
+            draft_reply = $3,
+            categorized_at = now()
+      WHERE igsid = $1`,
+    [igsid, category, draftReply],
+  );
+}
+
+/**
+ * Idempotently stores a backfilled Graph conversation + messages.
+ * New conversations default to `bot` when the newest message is an unanswered inbound DM,
+ * otherwise `human`. Existing conversation `state` is never overwritten.
+ */
+export async function upsertBackfilledIgConversation(conv: IgGraphConversation): Promise<number> {
+  if (!conv.events.length) return 0;
+  await ensureIgTables();
+  let inserted = 0;
+  let lastInboundMs: number | null = null;
+  for (const ev of conv.events) {
+    if (ev.direction === "in") {
+      lastInboundMs = lastInboundMs === null ? ev.timestampMs : Math.max(lastInboundMs, ev.timestampMs);
+    }
+    const { rowCount } = await pool.query(
+      `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, created_at)
+       VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision / 1000))
+       ON CONFLICT (mid) DO NOTHING`,
+      [ev.mid, conv.igsid, ev.direction, ev.msgType, ev.text, ev.timestampMs],
+    );
+    inserted += rowCount ?? 0;
+  }
+  const latest = conv.events[conv.events.length - 1]!;
+  const initialState = latest.direction === "in" ? "bot" : "human";
+  await pool.query(
+    `INSERT INTO ig_conversations (igsid, username, display_name, state, last_inbound_at)
+     VALUES ($1, $2, $3, $4, CASE WHEN $5::double precision IS NULL THEN NULL ELSE to_timestamp($5::double precision / 1000) END)
+     ON CONFLICT (igsid) DO UPDATE
+       SET username = COALESCE(EXCLUDED.username, ig_conversations.username),
+           display_name = COALESCE(EXCLUDED.display_name, ig_conversations.display_name),
+           last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at)`,
+    [conv.igsid, conv.username, conv.displayName, initialState, lastInboundMs],
+  );
+  return inserted;
 }
 
 /** One guest's messages, oldest first, the newest `limit` of them. Raw mids stay in the table. */

@@ -24,6 +24,8 @@ import knowledgeOpsRouter from "./knowledge-ops";
 import opsHandoffRouter from "./ops-handoff";
 import waKnowledgeRouter from "./wa-knowledge";
 import couponsRouter from "./coupons";
+import collabRouter from "./collab";
+import inboxConvertRouter from "./inbox-convert";
 
 const router: IRouter = Router();
 
@@ -46,6 +48,8 @@ router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
 router.use(couponsRouter);
+router.use(collabRouter);
+router.use(inboxConvertRouter);
 router.use(knowledgeOpsRouter);
 router.use(opsHandoffRouter);
 router.use(caretakerRouter);

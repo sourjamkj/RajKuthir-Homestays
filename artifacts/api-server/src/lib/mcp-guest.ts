@@ -12,6 +12,7 @@ import {
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
 import { hermesInstagramOn, hermesMay, instagramOn } from "./owner-settings-state.ts";
 import { bookUrlFor } from "./mcp-guest-rules.ts";
+import { registerCollabTools } from "./mcp-collab";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
 import { withinReplyWindow } from "./ig-rules.ts";
 
@@ -314,6 +315,8 @@ export function buildGuestMcpServer(): McpServer {
     },
     async () => json({ approvedFacts: await approvedKnowledgeText() }),
   );
+
+  registerCollabTools(server);
 
   return server;
 }
