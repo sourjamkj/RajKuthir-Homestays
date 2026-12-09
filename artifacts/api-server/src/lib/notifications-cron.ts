@@ -64,11 +64,14 @@ export function startInboxConvertCron(): void {
   inboxConvertStarted = true;
 
   const poll = () => {
-    runInboxConvert()
+    runInboxConvert({ fetchIgGraph: true })
       .then((result) => {
         jobOk("inbox_convert");
         if (result.sent > 0) {
           logger.info(result, "Inbox auto-convert sent replies");
+        }
+        if (result.igSyncedMessages > 0) {
+          logger.info(result, "Instagram backfill synced messages");
         }
       })
       .catch((error) => {

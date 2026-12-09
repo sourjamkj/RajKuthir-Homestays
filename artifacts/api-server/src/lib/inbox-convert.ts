@@ -83,7 +83,14 @@ export async function syncInstagramHistory(): Promise<{
 }> {
   const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
   if (!igConnected() || !accountId) {
-    return { syncedMessages: 0, conversations: 0, error: null };
+    const missing: string[] = [];
+    if (!process.env["INSTAGRAM_ACCESS_TOKEN"]?.trim()) missing.push("INSTAGRAM_ACCESS_TOKEN");
+    if (!accountId) missing.push("INSTAGRAM_ACCOUNT_ID");
+    return {
+      syncedMessages: 0,
+      conversations: 0,
+      error: `Instagram not connected: ${missing.join(", ")} not set on Railway`,
+    };
   }
   let after: string | null = null;
   let syncedMessages = 0;
