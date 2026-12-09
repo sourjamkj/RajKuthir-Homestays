@@ -30,6 +30,7 @@ import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput,
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
+import { scheduleForBooking } from "./notifications";
 
 const TOKEN_BYTES = 32;
 
@@ -417,6 +418,10 @@ export async function submitGuestOnboarding(input: {
           updatedAt: new Date(),
         })
         .where(eq(bookings.id, found.booking.id));
+
+      // Trigger scheduling now that the guest has provided their WhatsApp number.
+      // This is especially important for OTA bookings that previously had no phone.
+      await scheduleForBooking(found.booking, new Date());
     }
 
     // Documents the owner already rejected are superseded by this upload.
