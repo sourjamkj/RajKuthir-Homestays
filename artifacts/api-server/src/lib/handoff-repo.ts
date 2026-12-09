@@ -152,8 +152,10 @@ export async function igHandoffContext(igsid: string): Promise<{ label: string; 
   let attachments = 0;
   for (const m of msgs.rows) {
     if (m.direction !== "in") break;
-    if (m.msg_type === "attachment") attachments += 1;
-    else if (m.body_text) unanswered.unshift(m.body_text);
+    if (m.msg_type === "attachment") {
+      attachments += 1;
+      if (m.body_text && /[:\n]/.test(m.body_text)) unanswered.unshift(m.body_text);
+    } else if (m.body_text) unanswered.unshift(m.body_text);
   }
   return { label, questions: unanswered.slice(-5), attachments };
 }

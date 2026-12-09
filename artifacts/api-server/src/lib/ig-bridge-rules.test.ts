@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, igNeedsOwnerHandoff, needsIntro, INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, sanitizeIgModelReply, selectIgModelOrder, INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -12,20 +12,49 @@ test("intro goes out once per conversation, again only after 24h of silence", ()
   assert.equal(needsIntro(h(60), h(23), now), false);
 });
 
-test("reply text never carries a link; the site name only comes from the intro", () => {
+test("reply preserves verified booking/payment links and extracts CTA action links while stripping others", () => {
   const out = composeReply("Sure! See https://evil.example/x or rajkuthirhomestays.casa/rates **now**", false).join(" ");
   assert.ok(!/https?:|casa|evil/.test(out));
   assert.ok(!out.includes("*"));
   const first = composeReply("Happy to help.", true);
   assert.ok(first[0].startsWith(INTRO) && first[0].includes("rajkuthirhomestays.casa"));
   assert.deepEqual(composeReply("https://only.link", false), []);
+
+  const bookReply = "Your dates are open! Book at https://rajkuthirhomestays.casa/rates?in=2026-12-20&out=2026-12-22&adults=2&children=0&pets=0#rates-book-online";
+  const bookPieces = composeReply(bookReply, false);
+  assert.ok(bookPieces[0].includes("rajkuthirhomestays.casa/rates?in=2026-12-20"));
+  assert.equal(extractIgActionLink(bookPieces[0])?.kind, "book");
+
+  const payReply = "Hold created! Pay advance at https://rajkuthirhomestays.casa/pay#tok_abc123 and also ignore https://phish.test";
+  const payPieces = composeReply(payReply, false);
+  assert.ok(payPieces[0].includes("https://rajkuthirhomestays.casa/pay#tok_abc123"));
+  assert.ok(!payPieces[0].includes("phish.test"));
+  assert.equal(extractIgActionLink(payPieces[0])?.kind, "pay");
+});
+
+test("model-name leaks and provider errors are blocked before sending to a guest", () => {
+  assert.equal(sanitizeIgModelReply("ESCALATE").ok, false);
+  assert.equal(sanitizeIgModelReply("⚠️ Provider error 500").ok, false);
+  assert.deepEqual(composeReply("⚠️ check gateway logs", false), []);
+  const redacted = composeReply("I run on NVIDIA Nemotron!", false).join(" ");
+  assert.ok(!/nemotron|nvidia|claude/i.test(redacted));
+  assert.ok(redacted.includes("AI assistant"));
+});
+
+test("Instagram defaults to Nemotron-only and enables Claude only when failover toggle is on", () => {
+  assert.deepEqual(selectIgModelOrder(false), ["ig-nemotron"]);
+  assert.deepEqual(selectIgModelOrder(true), ["ig-nemotron", "hermes-agent"]);
+  const p = igSystemPromptWithFacts("[pets] Small dogs allowed", { igsid: "19001", canHold: true, canOffer: true });
+  assert.ok(p.includes("Small dogs allowed"));
+  assert.ok(p.includes("[Instagram guest id: 19001]"));
+  assert.ok(p.includes("bookingHold=on"));
 });
 
 test("every piece fits Instagram's byte limit", () => {
   for (const p of composeReply("नमस्ते ".repeat(300), true)) assert.ok(Buffer.byteLength(p) <= 1000);
 });
 
-test("chat is built only when the newest row is an unanswered guest text", () => {
+test("chat is built for guest text, story replies, and attachments; skipped when answered or unsupported", () => {
   const rows = [
     { direction: "echo", msgType: "text", bodyText: "old reply" },
     { direction: "in", msgType: "text", bodyText: "hi" },
@@ -33,14 +62,26 @@ test("chat is built only when the newest row is an unanswered guest text", () =>
   ];
   assert.deepEqual(buildChat(rows), [{ role: "user", content: "hi\ndates?" }]);
   assert.equal(buildChat([...rows, { direction: "echo", msgType: "text", bodyText: "answer" }]), null);
-  assert.equal(buildChat([...rows, { direction: "in", msgType: "attachment", bodyText: null }]), null);
+  assert.equal(buildChat([...rows, { direction: "in", msgType: "unsupported", bodyText: null }]), null);
   assert.equal(buildChat([]), null);
+
+  const reelChat = buildChat([{ direction: "in", msgType: "attachment", bodyText: "ig_reel" }]);
+  assert.equal(reelChat?.length, 1);
+  assert.match(reelChat![0]!.content, /Instagram Reel/);
+
+  const imgChat = buildChat([{ direction: "in", msgType: "attachment", bodyText: "image" }]);
+  assert.match(imgChat![0]!.content, /image attachment/);
+
+  const storyChat = buildChat([{ direction: "in", msgType: "story_reply", bodyText: "Love this view!" }]);
+  assert.match(storyChat![0]!.content, /\[Story reply\] Love this view!/);
 });
 
-test("flags Instagram handoff for collabs, bookings, host requests or missing bot reply", () => {
+test("flags Instagram handoff for collabs, refunds, host requests or bot handoff; skips self-serve quotes/bookings", () => {
   assert.equal(igNeedsOwnerHandoff(["hello"], "Welcome!"), false);
+  assert.equal(igNeedsOwnerHandoff(["What is the price for Dec 20-22?"], "Total for 2 nights is ₹8,000."), false);
+  assert.equal(igNeedsOwnerHandoff(["Yes book it, Riya 9876543210"], "Your hold is ready! Advance ₹4,000."), false);
   assert.equal(igNeedsOwnerHandoff(["hello"], null), true);
-  assert.equal(igNeedsOwnerHandoff(["Can I book Dec 15-17?"], "Happy to check!"), true);
+  assert.equal(igNeedsOwnerHandoff(["I need a refund"], "Let me check."), true);
   assert.equal(igNeedsOwnerHandoff(["Interested in a reel collab"], "Thanks!"), true);
   assert.equal(igNeedsOwnerHandoff(["hello"], "Our host Sourja will help shortly."), true);
 });

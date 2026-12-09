@@ -1,37 +1,60 @@
 /**
  * Hermes answers Instagram DMs through its api_server (OpenAI-style, stateless). Off unless BOTH console
  * switches (`instagram`, `hermesInstagram`) are on and HERMES_API_URL / HERMES_API_KEY are set.
+ * Routes strictly to NVIDIA Nemotron (`ig-nemotron`) by default; calls Claude API (`hermes-agent`)
+ * ONLY when the `hermesInstagramClaudeFailover` toggle is switched on and Nemotron fails.
  * Logs carry a short hash of the sender, never message text.
  */
 
 import { createHash } from "node:crypto";
 import { logger } from "./logger";
-import { buildChat, composeReply, igNeedsOwnerHandoff, needsIntro, IG_SYSTEM_PROMPT, MAX_SENDS_PER_HOUR } from "./ig-bridge-rules";
+import {
+  buildChat,
+  composeReply,
+  extractIgActionLink,
+  igNeedsOwnerHandoff,
+  igSystemPromptWithFacts,
+  MAX_SENDS_PER_HOUR,
+  needsIntro,
+  selectIgModelOrder,
+  type IgModelAlias,
+} from "./ig-bridge-rules";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow } from "./ig-rules";
-import { sendIgText, igConnected } from "./ig-client";
+import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
 import { notifyOwner } from "./owner-alerts";
-import { hermesInstagramOn, instagramOn } from "./owner-settings-state";
+import {
+  hermesInstagramClaudeFailoverOn,
+  hermesInstagramOn,
+  hermesMay,
+  instagramOn,
+  recordNvidiaKeyReport,
+} from "./owner-settings-state";
+import { approvedKnowledgeText } from "./whatsapp-knowledge";
 
-const HERMES_TIMEOUT_MS = 90_000;
+const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
 const busy = new Set<string>();
 
 const tag = (igsid: string) => createHash("sha256").update(igsid).digest("hex").slice(0, 12);
 
-async function askHermes(chat: { role: string; content: string }[]): Promise<string | null> {
+async function askHermes(
+  chat: { role: string; content: string }[],
+  systemPrompt: string,
+  model: IgModelAlias,
+): Promise<string | null> {
   const base = process.env["HERMES_API_URL"]?.trim();
   const key = process.env["HERMES_API_KEY"]?.trim();
   if (!base || !key) return null;
   const response = await fetch(`${base.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "hermes-agent", stream: false, messages: [{ role: "system", content: IG_SYSTEM_PROMPT }, ...chat] }),
+    body: JSON.stringify({ model, stream: false, messages: [{ role: "system", content: systemPrompt }, ...chat] }),
     signal: AbortSignal.timeout(HERMES_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`Hermes HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Hermes HTTP ${response.status} (${model})`);
   const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
   const text = body.choices?.[0]?.message?.content;
   return typeof text === "string" ? text : null;
@@ -53,29 +76,77 @@ async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Prom
   );
 }
 
-/** Answers the guest's newest text DM, once. Never throws; every failure is an owner alert, not a retry loop. */
+/** Answers the guest's newest inbound DM (text, story reply, or attachment), once. Never throws. */
 export async function maybeAutoReply(igsid: string): Promise<void> {
-  if (!instagramOn() || !hermesInstagramOn() || !igConnected() || busy.has(igsid)) return;
-  busy.add(igsid);
   const who = tag(igsid);
+  if (!instagramOn() || !hermesInstagramOn()) {
+    logger.info({ who, instagramOn: instagramOn(), hermesInstagramOn: hermesInstagramOn() }, "Instagram auto-reply skipped: console switch off");
+    return;
+  }
+  if (!igConnected()) {
+    logger.warn({ who }, "Instagram auto-reply skipped: Instagram credentials not configured");
+    return;
+  }
+  if (busy.has(igsid)) return;
+  busy.add(igsid);
   try {
     const ctx = await getIgBotContext(igsid);
-    if (!ctx || ctx.state !== "bot" || !withinReplyWindow(ctx.lastInboundAt)) return;
+    if (!ctx) {
+      logger.info({ who }, "Instagram auto-reply skipped: no conversation record");
+      return;
+    }
+    if (ctx.state !== "bot") {
+      logger.info({ who, state: ctx.state }, "Instagram auto-reply skipped: conversation handled by host");
+      return;
+    }
+    if (!withinReplyWindow(ctx.lastInboundAt)) {
+      logger.info({ who }, "Instagram auto-reply skipped: 24h reply window closed");
+      return;
+    }
     if (ctx.sentLastHour >= MAX_SENDS_PER_HOUR) {
       logger.warn({ who }, "Instagram auto-reply paused: send cap reached");
       return;
     }
     const chat = buildChat(await listIgMessages(igsid, 30));
-    if (!chat) return; // already answered, or an attachment
+    if (!chat) {
+      logger.info({ who }, "Instagram auto-reply skipped: no pending inbound message");
+      return;
+    }
     const guestTexts = chat.filter((m) => m.role === "user").map((m) => m.content);
-    const text = await askHermes(chat);
-    const pieces = text ? composeReply(text, needsIntro(ctx.introSentAt, ctx.previousAt)) : [];
+    const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
+    const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), {
+      igsid,
+      canHold: hermesMay("hold"),
+      canOffer: hermesMay("offers"),
+    });
+    const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn());
+
+    let rawReply: string | null = null;
+    let pieces: string[] = [];
+    let usedModel: IgModelAlias | null = null;
+    for (const model of models) {
+      try {
+        const candidate = await askHermes(chat, systemPrompt, model);
+        const candidatePieces = candidate ? composeReply(candidate, intro) : [];
+        if (candidatePieces.length) {
+          if (model === "ig-nemotron") recordNvidiaKeyReport(true);
+          rawReply = candidate;
+          pieces = candidatePieces;
+          usedModel = model;
+          break;
+        }
+        logger.warn({ who, model }, "Instagram auto-reply: model gave nothing usable");
+      } catch (err) {
+        logger.warn({ who, model, err: err instanceof Error ? err.message : "unknown" }, "Instagram auto-reply model call failed");
+      }
+    }
+
     if (!pieces.length) {
-      logger.warn({ who }, "Instagram auto-reply: Hermes gave nothing usable");
+      logger.warn({ who, claudeFailover: hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
       await notifyIgHandoff(igsid, "error");
       return;
     }
-    const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
+
     for (const [i, piece] of pieces.entries()) {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
@@ -85,8 +156,22 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       }
       await recordBotReplyIg(igsid, sent.mid, piece, intro && i === 0);
     }
-    logger.info({ who, pieces: pieces.length, intro }, "Instagram auto-reply sent");
-    if (igNeedsOwnerHandoff(guestTexts, text)) {
+    const actionLink = extractIgActionLink(pieces.join("\n"));
+    if (actionLink) {
+      const btn = await sendIgButtonCard(igsid, {
+        title: actionLink.kind === "pay" ? "Complete Advance Payment" : "Book Direct at Raj Kuthir",
+        subtitle: "Raj Kuthir Homestays – Sobuj Potro",
+        url: actionLink.url,
+        buttonTitle: actionLink.kind === "pay" ? "Pay Advance" : "Book Direct",
+      });
+      if (btn.ok) {
+        await recordBotReplyIg(igsid, btn.mid, `[${actionLink.kind === "pay" ? "Pay Advance" : "Book Direct"} button]`, false);
+      } else {
+        logger.warn({ who, error: btn.error }, "Instagram CTA button card skipped (text reply already sent)");
+      }
+    }
+    logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
+    if (igNeedsOwnerHandoff(guestTexts, rawReply)) {
       await notifyIgHandoff(igsid, "handoff");
     }
   } catch (error) {

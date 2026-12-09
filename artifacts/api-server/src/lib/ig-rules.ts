@@ -81,9 +81,21 @@ type RawMessaging = {
     is_deleted?: unknown;
     is_unsupported?: unknown;
     reply_to?: { story?: unknown };
-    attachments?: Array<{ type?: unknown }>;
+    attachments?: Array<{ type?: unknown; payload?: { title?: unknown; url?: unknown } }>;
   };
 };
+
+function formatAttachmentBody(
+  attachments: NonNullable<NonNullable<RawMessaging["message"]>["attachments"]>,
+  text: string | null,
+): string | null {
+  const attType = str(attachments[0]?.type);
+  const title = stripUrls(str(attachments[0]?.payload?.title) ?? "");
+  const note = stripUrls(text ?? "");
+  const label = title ? `${attType ?? "attachment"}: ${title}` : attType;
+  const combined = [note, label].filter((part): part is string => Boolean(part)).join("\n");
+  return combined || null;
+}
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
 
@@ -122,7 +134,7 @@ export function parseMessaging(payload: unknown, accountId: string): IgEvent[] {
         body = text;
       } else if (attachments.length) {
         msgType = "attachment";
-        body = str(attachments[0]?.type);
+        body = formatAttachmentBody(attachments, text);
       } else if (text) {
         msgType = "text";
         body = text;

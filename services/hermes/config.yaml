@@ -14,7 +14,7 @@ fallback_providers:
 # Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
   whatsapp_cloud: [clarify, raj-kuthir-guest]
-  # Instagram bridge (api_server, enabled only when API_SERVER_KEY is set): guest tools only, same lock as WhatsApp.
+  # Instagram bridge (api_server, enabled only when API_SERVER_KEY is set): guest tools enabled on both Claude failover and ig-nemotron; no Claude fallback on ig-nemotron.
   api_server: [raj-kuthir-guest]
 
 platforms:
@@ -22,6 +22,12 @@ platforms:
     allow_admin_from: ["916290399165"]
     user_allowed_commands: []
     gateway_restart_notification: false
+  api_server:
+    extra:
+      model_routes:
+        ig-nemotron:
+          model: "nvidia/nemotron-3-ultra-550b-a55b"
+          provider: "nvidia"
 
 session_reset:
   mode: idle

@@ -1,5 +1,5 @@
 /**
- * Transport for sending one Instagram DM. Used only for owner-typed replies; nothing sends automatically.
+ * Transport for sending Instagram DMs and Book & Pay button cards.
  *
  * Environment: INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_ACCOUNT_ID.
  */
@@ -7,6 +7,7 @@
 import { IG_API_VERSION, igGraphHost } from "./ig-token-rules.ts";
 
 const TIMEOUT_MS = 10_000;
+const SAFE_ORIGIN = "https://rajkuthirhomestays.casa/";
 
 export type IgSendResult = { ok: true; mid: string } | { ok: false; error: string };
 
@@ -19,8 +20,7 @@ export const activeToken = (): string | undefined => refreshed ?? process.env["I
 
 export const igConnected = (): boolean => Boolean(activeToken() && process.env["INSTAGRAM_ACCOUNT_ID"]?.trim());
 
-/** One text DM. No retries: a failed send is re-triggered by the owner, as with WhatsApp. */
-export async function sendIgText(igsid: string, text: string, fetchFn: typeof fetch = fetch): Promise<IgSendResult> {
+async function postIgMessage(message: Record<string, unknown>, igsid: string, fetchFn: typeof fetch = fetch): Promise<IgSendResult> {
   const token = activeToken();
   const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
   if (!token || !accountId) return { ok: false, error: "Instagram is not connected" };
@@ -28,7 +28,7 @@ export async function sendIgText(igsid: string, text: string, fetchFn: typeof fe
     const response = await fetchFn(`${igGraphHost(token)}/${IG_API_VERSION}/${accountId}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ recipient: { id: igsid }, message: { text } }),
+      body: JSON.stringify({ recipient: { id: igsid }, message }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const body = (await response.json().catch(() => ({}))) as {
@@ -44,4 +44,38 @@ export async function sendIgText(igsid: string, text: string, fetchFn: typeof fe
   } catch {
     return { ok: false, error: "Could not reach Instagram." };
   }
+}
+
+/** One text DM. No retries: a failed send is re-triggered by the owner, as with WhatsApp. */
+export function sendIgText(igsid: string, text: string, fetchFn: typeof fetch = fetch): Promise<IgSendResult> {
+  return postIgMessage({ text }, igsid, fetchFn);
+}
+
+/** Instagram Generic Template CTA button card, restricted strictly to rajkuthirhomestays.casa URLs. */
+export async function sendIgButtonCard(
+  igsid: string,
+  input: { title: string; subtitle: string; url: string; buttonTitle: string },
+  fetchFn: typeof fetch = fetch,
+): Promise<IgSendResult> {
+  if (!input.url.startsWith(SAFE_ORIGIN)) return { ok: false, error: "Refused unsafe button URL." };
+  return postIgMessage(
+    {
+      attachment: {
+        type: "template",
+        payload: {
+          template_type: "generic",
+          elements: [
+            {
+              title: input.title.slice(0, 80),
+              subtitle: input.subtitle.slice(0, 80),
+              default_action: { type: "web_url", url: input.url },
+              buttons: [{ type: "web_url", url: input.url, title: input.buttonTitle.slice(0, 20) }],
+            },
+          ],
+        },
+      },
+    },
+    igsid,
+    fetchFn,
+  );
 }

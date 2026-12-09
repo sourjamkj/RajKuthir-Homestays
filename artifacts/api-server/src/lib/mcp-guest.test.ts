@@ -7,7 +7,7 @@ import { test } from "node:test";
 test("guest MCP registers only the approved guest-safe tools and never reads wa_inbound_messages directly by search", () => {
   const src = readFileSync(new URL("./mcp-guest.ts", import.meta.url), "utf8");
   const tools = [...src.matchAll(/registerTool\(\s*"([a-z_]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(tools, ["create_guest_enquiry", "get_business_knowledge", "quote_stay", "start_stay_booking"]);
+  assert.deepEqual(tools, ["create_guest_enquiry", "get_business_knowledge", "quote_stay", "start_ig_stay_booking", "start_stay_booking"]);
   assert.ok(!src.includes("search_guest_conversations"));
   assert.ok(!/ILIKE/i.test(src), "no free-text search over stored messages");
 });
