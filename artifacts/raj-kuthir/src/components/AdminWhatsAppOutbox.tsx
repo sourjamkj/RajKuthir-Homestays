@@ -30,7 +30,7 @@ const KIND: Record<OutboxMessage['kind'], string> = {
 
 type Filter = 'all' | 'waiting' | 'scheduled' | 'sent';
 const FILTERS: { key: Filter; label: string; match: (m: OutboxMessage) => boolean }[] = [
-  { key: 'all', label: 'All', match: (m) => m.status !== 'cancelled' },
+  { key: 'all', label: 'All', match: (m) => m.status !== 'cancelled' && m.status !== 'sent' },
   { key: 'waiting', label: 'Needs you', match: (m) => m.status === 'draft' || m.status === 'failed' },
   { key: 'scheduled', label: 'Scheduled', match: (m) => m.status === 'pending' },
   { key: 'sent', label: 'Sent', match: (m) => m.status === 'sent' },
