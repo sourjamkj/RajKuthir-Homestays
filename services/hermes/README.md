@@ -85,7 +85,7 @@ New service from this repo, **Root Directory** `services/hermes` (builds the Doc
 | `API_SERVER_HOST` | `::` (Railway private network is IPv6; default is loopback only) | no |
 | `HERMES_INBOX_SYNC_TOKEN` | dedicated random secret; same value on Hermes and api-server | **yes** |
 
-On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_INBOX_SYNC_TOKEN` (same dedicated value as Hermes), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`. Instagram bridge: `HERMES_API_URL=http://hermes.railway.internal:8642` and `HERMES_API_KEY` (same value as Hermes `API_SERVER_KEY`); replies need console switches `instagram` and `hermesInstagram` both on.
+On the **api-server**: `HERMES_MCP_TOKEN` (same value), `HERMES_INBOX_SYNC_TOKEN` (same dedicated value as Hermes), `HERMES_WEBHOOK_URL=http://hermes.railway.internal:8090/whatsapp/webhook`, `WHATSAPP_TEST_NUMBERS=916290399165`. Instagram bridge: `HERMES_API_URL=http://hermes.railway.internal:8642` and `HERMES_API_KEY` (same value as Hermes `API_SERVER_KEY`); replies need console switches `instagram` and `hermesInstagram` both on, and default strictly to `ig-nemotron` (`NVIDIA_API_KEY`, PII-redacted, no tools, no Claude fallback via `patch_ig_router.py`) unless `hermesInstagramClaudeFailover` is switched on.
 
 Leave `WHATSAPP_CLOUD_WEBHOOK_HOST` unset (listens on all interfaces). If the forward fails with connection refused, set it to `::` (Railway's private network is IPv6).
 

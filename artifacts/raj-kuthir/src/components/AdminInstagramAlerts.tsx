@@ -5,21 +5,47 @@ import { adminFetch } from '@/lib/admin-api';
 import type { SettingsView } from '@workspace/admin-client';
 
 /**
- * Instagram switches, both off by default: owner push for a new DM (never includes the text) and
- * "Hermes answers Instagram DMs" (needs the first on). Changing either asks for the admin password.
+ * Instagram switches, all off by default: owner push for a new DM (never includes the text),
+ * "Hermes answers Instagram DMs" (Nemotron-only by default, needs alerts on), and optional
+ * failover to Claude API when Nemotron fails. Changing any switch asks for the admin password.
  */
 const SETTINGS_KEY = ['/api/admin/settings'];
+const NVIDIA_KEY = {
+  set: 'set',
+  missing: 'NOT set (add NVIDIA_API_KEY in Railway)',
+  unknown: 'not reported yet (shows after next Nemotron reply)',
+} as const;
 
 export function AdminInstagramAlerts() {
   return (
     <>
       <Toggle field="instagram" title="Instagram message alerts" note="Sends a push when a new Instagram DM arrives. Never includes the message text." />
-      <Toggle field="hermesInstagram" title="Hermes answers Instagram messages" note="Hermes replies to new DMs by itself, in plain text with no links, only while alerts above are on and you have not replied in that chat." />
+      <Toggle
+        field="hermesInstagram"
+        title="Hermes answers Instagram messages"
+        note="Hermes replies to new DMs (text, story replies, and attachments) on NVIDIA Nemotron by default, in plain text with no links, while alerts above are on and you have not taken over the thread."
+      />
+      <Toggle
+        field="hermesInstagramClaudeFailover"
+        title="Fail over Instagram replies to Claude API"
+        note="Off (default): Instagram runs strictly on NVIDIA Nemotron — zero Claude calls; if Nemotron is unavailable, the chat is handed to you on Telegram. On: uses Claude API only when Nemotron fails."
+        showNvidiaKey
+      />
     </>
   );
 }
 
-function Toggle({ field, title, note }: { field: 'instagram' | 'hermesInstagram'; title: string; note: string }) {
+function Toggle({
+  field,
+  title,
+  note,
+  showNvidiaKey,
+}: {
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
+  title: string;
+  note: string;
+  showNvidiaKey?: boolean;
+}) {
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => adminFetch<SettingsView>('/api/admin/settings') });
   const [password, setPassword] = useState('');
@@ -40,6 +66,11 @@ function Toggle({ field, title, note }: { field: 'instagram' | 'hermesInstagram'
     <div className="w-full rounded-xl border border-border bg-background p-3" data-testid={`card-${field}`}>
       <p className="text-sm font-bold text-primary">{title}: {on ? 'on' : 'off'}</p>
       <p className="mt-1 text-[11px] text-muted-foreground">{note}</p>
+      {showNvidiaKey && settings.data?.hermes && (
+        <p className="mt-1 text-[11px] text-muted-foreground" data-testid="text-ig-nvidia-key">
+          NVIDIA key on the hermes service: {NVIDIA_KEY[settings.data.hermes.nvidiaKey]}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
           type="password"

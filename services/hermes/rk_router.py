@@ -352,3 +352,25 @@ def needs_rerun(session_id, result) -> bool:
     _tainted[session_id] = reason
     _log(session_id, "claude", reason)
     return True
+
+
+def is_nvidia_route(route) -> bool:
+    """True when an api_server model_routes entry points at NVIDIA (no Claude fallback allowed)."""
+    return isinstance(route, dict) and str(route.get("provider") or "").strip().lower() == "nvidia"
+
+
+def redact_chat(user_message, history):
+    """Redact PII from an Instagram/API chat before sending to NVIDIA NIM."""
+    safe_msg = redact(user_message) if isinstance(user_message, str) else ""
+    safe_hist = []
+    for m in history or []:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or m.get("tool_calls"):
+            continue
+        content = m.get("content")
+        if isinstance(content, str) and content.strip():
+            safe_hist.append({"role": m["role"], "content": redact(content)})
+    return (safe_msg, safe_hist)
+
+
+def log_ig_route(route_name: str, reason: str = "ok") -> None:
+    log.warning("RK_IG_ROUTE %s", json.dumps({"route": route_name, "reason": reason}))

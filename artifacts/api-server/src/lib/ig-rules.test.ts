@@ -79,6 +79,21 @@ describe("parseMessaging", () => {
     assert.ok(!JSON.stringify(ev).includes("cdn.invalid"));
   });
 
+  it("keeps URL-free Reel captions and sender notes alongside attachment type", () => {
+    const [ev] = parseMessaging(
+      msg({
+        text: "Can we automate DMs like this? https://evil.invalid/x",
+        attachments: [{ type: "ig_reel", payload: { url: "https://cdn.invalid/video.mp4", title: "AI hotel automation https://spam.invalid" } }],
+      }),
+      ACCOUNT,
+    );
+    assert.equal(ev!.msgType, "attachment");
+    assert.ok(ev!.text?.includes("Can we automate DMs like this?"));
+    assert.ok(ev!.text?.includes("ig_reel: AI hotel automation"));
+    assert.ok(!JSON.stringify(ev).includes("cdn.invalid"));
+    assert.ok(!JSON.stringify(ev).includes("evil.invalid"));
+  });
+
   it("skips reads, reactions and postbacks without a message", () => {
     const payload = {
       object: "instagram",

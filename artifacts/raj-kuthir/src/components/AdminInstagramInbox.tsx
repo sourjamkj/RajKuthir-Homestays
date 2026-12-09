@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { getIgConversations, getIgMessages, sendIgReply, type IgConversation } from '@workspace/admin-client';
+import { getIgConversations, getIgMessages, sendIgReply, setIgConversationState, type IgConversation } from '@workspace/admin-client';
 
 /**
  * Instagram DMs. Replies are sent only when the owner presses Send; nothing
@@ -89,6 +89,12 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
   const rows = conversations.data?.conversations ?? [];
   const current = rows.find((row) => row.igsid === selected) ?? null;
   const busy = conversations.isFetching || messages.isFetching;
+  const toggleState = useMutation({
+    mutationFn: (next: { igsid: string; state: 'bot' | 'human' }) => setIgConversationState(next.igsid, next.state),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
+    },
+  });
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
@@ -100,7 +106,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">Replies go out only when you press Send, and only inside the 24-hour window after the guest's last message.</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (manual replies pause Hermes on that thread until you click Resume bot). Works inside the 24-hour window after the guest's last message.</p>
         </div>
         <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
@@ -125,9 +131,14 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
                 >
                   <span className="block truncate text-sm font-semibold text-primary">{nameOf(row)}</span>
                   <span className="mt-1 block text-[11px] text-muted-foreground">Last message {time(row.lastMessageAt)}</span>
-                  <span className={'mt-2 inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
-                    {row.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
-                  </span>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
+                      {row.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
+                    </span>
+                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.state === 'bot' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-800')}>
+                      {row.state === 'bot' ? 'Bot active' : 'Host mode'}
+                    </span>
+                  </div>
                 </button>
               </li>
             ))}
@@ -141,9 +152,20 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                 <p className="font-semibold text-primary">{current ? nameOf(current) : 'Account ending ' + selected.slice(-4)}</p>
                 {current && (
-                  <span className={'rounded-full px-2 py-1 text-[11px] font-bold ' + (current.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
-                    {current.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={'rounded-full px-2 py-1 text-[11px] font-bold ' + (current.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
+                      {current.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={toggleState.isPending}
+                      onClick={() => toggleState.mutate({ igsid: current.igsid, state: current.state === 'bot' ? 'human' : 'bot' })}
+                      className="rounded-full border border-border px-3 py-1 text-[11px] font-bold text-primary disabled:opacity-50"
+                      data-testid="button-ig-toggle-state"
+                    >
+                      {current.state === 'bot' ? 'Pause bot' : 'Resume bot'}
+                    </button>
+                  </div>
                 )}
               </div>
               {messages.isLoading && <p className="pt-4 text-sm text-muted-foreground">Loading messages…</p>}

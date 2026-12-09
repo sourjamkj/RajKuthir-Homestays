@@ -14,8 +14,8 @@ RUN python /opt/rk/patch_inbox_sync.py
 COPY patch_advisor.py /opt/rk/patch_advisor.py
 RUN python /opt/rk/patch_advisor.py
 # Per-turn router: enquiry small talk to Nemotron, everything else to Claude (README.md).
-COPY rk_router.py test_rk_router.py patch_router.py /opt/rk/
-RUN cd /opt/rk && python -m unittest -q test_rk_router && python patch_router.py
+COPY rk_router.py test_rk_router.py patch_router.py patch_ig_router.py /opt/rk/
+RUN cd /opt/rk && python -m unittest -q test_rk_router && python patch_router.py && python patch_ig_router.py
 
 ENV HERMES_HOME=/data/hermes
 # Owner's chat as home channel, so guests never see the "No home channel" setup prompt.

@@ -214,5 +214,29 @@ class Console(Base):
         self.assertFalse(sw({}))
 
 
+class IgRouter(Base):
+    def test_is_nvidia_route(self):
+        self.assertTrue(r.is_nvidia_route({"provider": "nvidia", "model": r.NEMOTRON_MODEL}))
+        self.assertTrue(r.is_nvidia_route({"provider": " NVIDIA "}))
+        self.assertFalse(r.is_nvidia_route({"provider": "anthropic"}))
+        self.assertFalse(r.is_nvidia_route(None))
+
+    def test_redact_chat_strips_pii_and_non_text_turns(self):
+        msg, hist = r.redact_chat(
+            "Hi call me 9876543210 or test@example.com",
+            [
+                {"role": "user", "content": "My UPI is me@okaxis"},
+                {"role": "assistant", "content": "Got it!", "tool_calls": [{"id": "1"}]},
+                {"role": "tool", "content": "secret tool result"},
+                {"role": "assistant", "content": "Welcome to Santiniketan!"},
+            ],
+        )
+        self.assertNotIn("9876543210", msg)
+        self.assertNotIn("test@example.com", msg)
+        self.assertEqual(len(hist), 2)
+        self.assertNotIn("okaxis", hist[0]["content"])
+        self.assertEqual(hist[1]["content"], "Welcome to Santiniketan!")
+
+
 if __name__ == "__main__":
     unittest.main()

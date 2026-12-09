@@ -15,6 +15,7 @@ import {
   resolveHermesNemotron,
   resolveInstagram,
   resolveHermesInstagram,
+  resolveHermesInstagramClaudeFailover,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -223,4 +224,14 @@ test("Hermes on Instagram is OFF by default, needs the password, and refuses non
   const on = applySettingsPatch({}, { hermesInstagram: true }, {});
   assert.ok(on.ok && on.next.hermesInstagram === true && on.sensitive);
   assert.equal(applySettingsPatch({}, { hermesInstagram: "yes" }, {}).ok, false);
+});
+
+test("Instagram Claude failover is OFF by default, needs the password, and refuses non-booleans", () => {
+  assert.deepEqual(resolveHermesInstagramClaudeFailover({}), { value: false, source: "default" });
+  assert.equal(settingsView({}, {}).hermesInstagramClaudeFailover.value, false);
+  assert.equal(settingsView({ hermesInstagramClaudeFailover: true }, {}).hermesInstagramClaudeFailover.value, true);
+  assert.equal(parseStoredSettings(JSON.stringify({ hermesInstagramClaudeFailover: true })).hermesInstagramClaudeFailover, true);
+  const on = applySettingsPatch({}, { hermesInstagramClaudeFailover: true }, {});
+  assert.ok(on.ok && on.next.hermesInstagramClaudeFailover === true && on.sensitive);
+  assert.equal(applySettingsPatch({}, { hermesInstagramClaudeFailover: "yes" }, {}).ok, false);
 });

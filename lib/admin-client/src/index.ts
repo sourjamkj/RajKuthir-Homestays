@@ -140,6 +140,8 @@ export type SettingsView = {
   instagram: Resolved<boolean>;
   /** Hermes answers Instagram DMs itself (needs `instagram` on too). Default off. */
   hermesInstagram: Resolved<boolean>;
+  /** Fail over Instagram DMs from Nemotron to Claude API on error/escalate. Default off (Nemotron-only). */
+  hermesInstagramClaudeFailover: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -166,6 +168,7 @@ export type SettingsPatch = Partial<{
   hermesNemotron: boolean | null;
   instagram: boolean | null;
   hermesInstagram: boolean | null;
+  hermesInstagramClaudeFailover: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;
@@ -213,6 +216,7 @@ export type IgConversation = {
   igsid: string;
   username: string | null;
   displayName: string | null;
+  state: 'bot' | 'human';
   lastMessageAt: string | null;
   replyWindowOpen: boolean;
 };
@@ -225,6 +229,8 @@ export const getIgMessages = (igsid: string) =>
 /** Owner-typed reply, inside the 24h window only. Throws AdminApiError with the server's reason. */
 export const sendIgReply = (igsid: string, text: string) =>
   adminFetch<{ sent: true; igsid: string; state: 'human'; warning?: string }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/reply`, json('POST', { text }));
+export const setIgConversationState = (igsid: string, state: 'bot' | 'human') =>
+  adminFetch<{ igsid: string; state: 'bot' | 'human' }>(`/api/admin/instagram/conversations/${encodeURIComponent(igsid)}/state`, json('POST', { state }));
 
 /* -------------------------------------------------- caretaker console */
 
