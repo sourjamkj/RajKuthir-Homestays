@@ -30,6 +30,7 @@ import {
   leadFollowUpReply,
   type ConversationCategory,
 } from "./inbox-categorize-rules";
+import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { hermesAutoConvertOn } from "./owner-settings-state";
@@ -58,6 +59,8 @@ export type ScannedInboxItem = {
   texts: string[];
   alreadyAskedCollab: boolean;
   draftReply: string | null;
+  /** Multimodal analysis of any media (Reel, image, Insights screenshot) in the thread. */
+  mediaAnalysis: { handle: string | null; followers: number | null; avgViews: number | null; contentTheme: string; mentionsStay: boolean; summary: string } | null;
 };
 
 export type InboxSyncSummary = {
@@ -175,6 +178,7 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       texts: inboundTexts,
       alreadyAskedCollab,
       draftReply,
+      mediaAnalysis: null,
     });
   }
 
@@ -186,7 +190,29 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
     const alreadyAskedCollab = msgs.some(
       (m) => m.direction === "echo" && /Insights for the last 30 days/i.test(m.bodyText ?? ""),
     );
-    const category = categorizeConversation({ texts: inboundTexts });
+
+    // Multimodal analysis of media in this thread (Reels, images, Insights screenshots).
+    // URLs are taken from the DB row (never logged); only short hashes go to logs.
+    const mediaUrls: string[] = [];
+    const mediaContexts: string[] = [];
+    for (const m of msgs) {
+      if (m.direction !== "in" || !m.media?.length) continue;
+      for (const att of m.media) {
+        if (att.url) mediaUrls.push(att.url);
+      }
+      if (m.bodyText) mediaContexts.push(m.bodyText);
+    }
+    const mediaAnalysis = mediaUrls.length
+      ? await analyzeConversationMedia(row.igsid, mediaUrls, mediaContexts.length ? mediaContexts.join(" | ") : null).catch(
+          () => null,
+        )
+      : null;
+
+    let category = categorizeConversation({ texts: inboundTexts });
+    // Upgrade to collab when media analysis reveals a creator submission (handle + Insights stats).
+    if (category === "other" && mediaAnalysis && mediaAnalysis.handle && (mediaAnalysis.followers !== null || mediaAnalysis.avgViews !== null)) {
+      category = "collab";
+    }
     const collabSubmissionReady = category === "collab" && hasCollabSubmission(inboundTexts, attachmentCount);
     const draftReply =
       category === "collab" && !collabSubmissionReady
@@ -209,6 +235,16 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       texts: inboundTexts,
       alreadyAskedCollab,
       draftReply,
+      mediaAnalysis: mediaAnalysis
+        ? {
+            handle: mediaAnalysis.handle,
+            followers: mediaAnalysis.followers,
+            avgViews: mediaAnalysis.avgViews,
+            contentTheme: mediaAnalysis.contentTheme,
+            mentionsStay: mediaAnalysis.mentionsStay,
+            summary: mediaAnalysis.summary,
+          }
+        : null,
     });
   }
 
@@ -238,6 +274,7 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       texts,
       alreadyAskedCollab: false,
       draftReply,
+      mediaAnalysis: null,
     });
   }
 

@@ -7,6 +7,7 @@
 
 import { splitByBytes, stripUrls } from "./ig-rules.ts";
 import { looksLikeCollab } from "./handoff-rules.ts";
+import type { IgMediaAttachment } from "./ig-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const HISTORY_MAX = 20;
@@ -56,7 +57,7 @@ export function selectIgModelOrder(claudeFailover: boolean): readonly IgModelAli
   return claudeFailover ? ["ig-nemotron", "hermes-agent"] : ["ig-nemotron"];
 }
 
-export type IgChatRow = { direction: string; msgType: string; bodyText: string | null };
+export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 function chatContentOf(row: IgChatRow): string | null {
@@ -65,9 +66,9 @@ function chatContentOf(row: IgChatRow): string | null {
   if (row.msgType === "text") return raw || null;
   if (row.msgType === "story_reply") return raw ? `[Story reply] ${raw}` : "[Guest replied to a story]";
   if (row.msgType === "attachment") {
-    if (/ig_reel|\breel\b/i.test(raw)) return `[Guest sent an Instagram Reel: ${raw}]`;
-    if (/^image\b/i.test(raw)) return `[Guest sent an image attachment${raw.length > 5 ? `: ${raw}` : " (could be Insights screenshots if discussing collaboration)"}]`;
-    return `[Guest sent an attachment${raw ? `: ${raw}` : ""}]`;
+    if (/ig_reel|\breel\b/i.test(raw)) return `[Guest sent an Instagram Reel: ${raw}]${row.media?.length ? `\nMedia URLs: ${row.media.map(m => m.url).filter(Boolean).join(", ")}` : ""}`;
+    if (/^image\b/i.test(raw)) return `[Guest sent an image attachment${raw.length > 5 ? `: ${raw}` : " (could be Insights screenshots if discussing collaboration)"}]${row.media?.length ? `\nMedia URLs: ${row.media.map(m => m.url).filter(Boolean).join(", ")}` : ""}`;
+    return `[Guest sent an attachment${raw ? `: ${raw}` : ""}]${row.media?.length ? `\nMedia URLs: ${row.media.map(m => m.url).filter(Boolean).join(", ")}` : ""}`;
   }
   return raw || null;
 }

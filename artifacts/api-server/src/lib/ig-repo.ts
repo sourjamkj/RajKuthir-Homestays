@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import type { IgEvent, IgGraphConversation } from "./ig-rules";
+import type { IgEvent, IgGraphConversation, IgMediaAttachment } from "./ig-rules";
 
 /** Instagram DM tables, created at boot (additive, idempotent). Raw SQL like wa_* in wa-webhook.ts. */
 const IG_MIGRATION_SQL = `
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS ig_messages (
   direction   text NOT NULL,
   msg_type    text NOT NULL,
   body_text   text,
+  media_json  jsonb DEFAULT '[]'::jsonb,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ig_messages_igsid_idx ON ig_messages (igsid, created_at DESC);
@@ -56,8 +57,8 @@ export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
   for (const ev of events) {
     const { rows } = await pool.query<{ n: number }>(
       `WITH inserted AS (
-         INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, created_at)
-         VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision / 1000))
+         INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, media_json, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::double precision / 1000))
          ON CONFLICT (mid) DO NOTHING
          RETURNING igsid, created_at
        ), conv AS (
@@ -71,7 +72,7 @@ export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
          RETURNING 1
        )
        SELECT count(*)::int AS n FROM inserted`,
-      [ev.mid, ev.igsid, ev.direction, ev.msgType, ev.text, ev.timestampMs],
+      [ev.mid, ev.igsid, ev.direction, ev.msgType, ev.text, JSON.stringify(ev.mediaUrls ?? []), ev.timestampMs],
     );
     if (rows[0]?.n) fresh.push(ev);
   }
@@ -140,10 +141,10 @@ export async function upsertBackfilledIgConversation(conv: IgGraphConversation):
       lastInboundMs = lastInboundMs === null ? ev.timestampMs : Math.max(lastInboundMs, ev.timestampMs);
     }
     const { rowCount } = await pool.query(
-      `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, created_at)
-       VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision / 1000))
+      `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, media_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::double precision / 1000))
        ON CONFLICT (mid) DO NOTHING`,
-      [ev.mid, conv.igsid, ev.direction, ev.msgType, ev.text, ev.timestampMs],
+      [ev.mid, conv.igsid, ev.direction, ev.msgType, ev.text, JSON.stringify(ev.mediaUrls ?? []), ev.timestampMs],
     );
     inserted += rowCount ?? 0;
   }
@@ -165,12 +166,12 @@ export async function upsertBackfilledIgConversation(conv: IgGraphConversation):
 export async function listIgMessages(igsid: string, limit: number) {
   await ensureIgTables();
   const { rows } = await pool.query(
-    `SELECT direction, msg_type AS "msgType", body_text AS "bodyText", created_at AS "createdAt"
+    `SELECT direction, msg_type AS "msgType", body_text AS "bodyText", COALESCE(media_json, '[]'::jsonb) AS "media", created_at AS "createdAt"
        FROM (SELECT * FROM ig_messages WHERE igsid = $1 ORDER BY created_at DESC LIMIT $2) recent
       ORDER BY "createdAt" ASC`,
     [igsid, limit],
   );
-  return rows as { direction: string; msgType: string; bodyText: string | null; createdAt: Date }[];
+  return rows as { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[]; createdAt: Date }[];
 }
 
 /** The guest's last inbound message time, or null if we have never heard from them (window closed). */
@@ -202,8 +203,8 @@ export async function setIgConversationState(igsid: string, state: "bot" | "huma
 /** What the Hermes bridge needs: hand-off state, intro flag, the time of the message before the newest one, and recent sends. */
 export async function getIgBotContext(igsid: string) {
   await ensureIgTables();
-  const { rows } = await pool.query<{ state: string; introSentAt: Date | null; lastInboundAt: Date | null; previousAt: Date | null; sentLastHour: number }>(
-    `SELECT c.state, c.intro_sent_at AS "introSentAt", c.last_inbound_at AS "lastInboundAt",
+  const { rows } = await pool.query<{ state: string; username: string | null; introSentAt: Date | null; lastInboundAt: Date | null; previousAt: Date | null; sentLastHour: number }>(
+    `SELECT c.state, c.username AS "username", c.intro_sent_at AS "introSentAt", c.last_inbound_at AS "lastInboundAt",
             (SELECT created_at FROM ig_messages WHERE igsid = c.igsid ORDER BY created_at DESC OFFSET 1 LIMIT 1) AS "previousAt",
             (SELECT count(*)::int FROM ig_messages WHERE igsid = c.igsid AND direction = 'echo' AND created_at > now() - interval '1 hour') AS "sentLastHour"
        FROM ig_conversations c WHERE c.igsid = $1`,

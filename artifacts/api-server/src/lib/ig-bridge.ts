@@ -26,6 +26,7 @@ import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rule
 import { withinReplyWindow } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
+import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
 import { notifyOwner } from "./owner-alerts";
 import {
   hermesInstagramClaudeFailoverOn,
@@ -124,6 +125,33 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       logger.warn({ who }, "Instagram auto-reply paused: send cap reached");
       return;
     }
+    // Multimodal analysis of any media (Reels, images, Insights screenshots) in this conversation.
+    // Runs on every media-bearing inbound message so the model can see creator content for negotiation.
+    // URLs are taken from the DB row (never logged); only short hashes go to logs.
+    const mediaUrls: string[] = [];
+    const mediaContexts: string[] = [];
+    for (const r of rows) {
+      if (r.direction !== "in" || !r.media?.length) continue;
+      for (const m of r.media) {
+        if (m.url) mediaUrls.push(m.url);
+      }
+      if (r.bodyText) mediaContexts.push(r.bodyText);
+    }
+    const mediaAnalysis = mediaUrls.length
+      ? await analyzeConversationMedia(igsid, mediaUrls, mediaContexts.length ? mediaContexts.join(" | ") : null).catch(
+          () => ({
+            handle: null, followers: null, avgViews: null,
+            contentTheme: "text_only", mentionsStay: false,
+            summary: "multimodal analysis failed", raw: null,
+          }),
+        )
+      : null;
+    // If media analysis reveals a creator submission (handle + Insights stats),
+    // hand off to the owner for collab review instead of auto-replying.
+    if (mediaAnalysis && mediaAnalysis.handle && (mediaAnalysis.followers !== null || mediaAnalysis.avgViews !== null)) {
+      await handIgMediaCollabToOwner(igsid, mediaAnalysis).catch(() => undefined);
+      return;
+    }
     const chat = buildChat(rows);
     if (!chat) {
       logger.info({ who }, "Instagram auto-reply skipped: no pending inbound message");
@@ -131,11 +159,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
     const guestTexts = chat.filter((m) => m.role === "user").map((m) => m.content);
     const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
+    const mediaContext = mediaAnalysis
+      ? `\n\n[Creator media analysis] ${mediaAnalysis.summary}`
+      : "";
     const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), {
       igsid,
       canHold: hermesMay("hold"),
       canOffer: hermesMay("offers"),
-    });
+    }) + mediaContext;
     const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn());
 
     let rawReply: string | null = null;
@@ -197,4 +228,33 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
   } finally {
     busy.delete(igsid);
   }
+}
+
+/** Hands a media-bearing creator submission to the owner for collab review on Telegram. */
+async function handIgMediaCollabToOwner(
+  igsid: string,
+  analysis: { handle: string | null; followers: number | null; avgViews: number | null; contentTheme: string; mentionsStay: boolean; summary: string; raw: string | null },
+): Promise<void> {
+  const who = tag(igsid);
+  const ctx = await getIgBotContext(igsid).catch(() => null);
+  const lines = [
+    `Instagram collab submission (media analyzed)`,
+    `Account: @${ctx?.username ?? igsid.slice(-4)}`,
+    `Analysis: ${analysis.summary}`,
+    `Theme: ${analysis.contentTheme}`,
+    analysis.mentionsStay ? "Mentions stay/villa/café: yes" : null,
+    analysis.handle ? `Creator handle: ${analysis.handle}` : null,
+    analysis.followers !== null ? `Followers: ${analysis.followers.toLocaleString("en-IN")}` : null,
+    analysis.avgViews !== null ? `Avg views: ${analysis.avgViews.toLocaleString("en-IN")}` : null,
+    "",
+    "Review in the Instagram inbox. Approve to create a collaborator coupon and send the templated offer.",
+  ].filter(Boolean).join("\n");
+  await notifyOwner({
+    event: "guest_wants_host",
+    title: `IG collab: ${analysis.handle ?? igsid.slice(-4)}`,
+    body: lines,
+    dedupeKey: `ig-media-collab:${igsid}`,
+    href: "/admin/instagram",
+  }).catch(() => undefined);
+  logger.info({ who }, "Instagram media collab handed to owner");
 }
