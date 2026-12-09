@@ -375,8 +375,34 @@ export default function AdminGuests() {
         `/api/admin/guest-stays/${stay.bookingId}/onboarding`,
         { method: 'POST', body: JSON.stringify({}) },
       );
-      const message = buildGuestWhatsAppMessage(stay, result.url);
       if (!stay.guestPhone) throw new Error('This booking has no guest mobile number.');
+
+      // Use WhatsApp Business API if enabled, otherwise fall back to wa.me
+      if (whatsappApiEnabled && result.url) {
+        // Extract token from the URL (format: /pre-arrival#<token>)
+        const token = result.url.split('#')[1];
+        if (token) {
+          const phone = waNumber(stay.guestPhone).replace(/^91/, ''); // API expects E.164 without +
+          const guestName = stay.guestName || 'Guest';
+          const arrive = format(parseISO(stay.checkIn), 'd MMM');
+          await adminFetch(
+            '/api/admin/whatsapp/send-template',
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                phone,
+                templateName: 'rk_verification_reminder',
+                params: [guestName, arrive],
+                urlButtonParam: token,
+              }),
+            },
+          );
+          return result;
+        }
+      }
+
+      // Fallback to wa.me link
+      const message = buildGuestWhatsAppMessage(stay, result.url);
       window.open(
         `https://wa.me/${waNumber(stay.guestPhone)}?text=${encodeURIComponent(message)}`,
         '_blank',
