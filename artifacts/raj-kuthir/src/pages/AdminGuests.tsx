@@ -248,6 +248,66 @@ function waNumber(phone: string): string {
 }
 
 /**
+ * Renders the WhatsApp button for a contact based on their booking status.
+ * Uses WhatsApp Business API when enabled, otherwise falls back to wa.me link.
+ */
+function renderWhatsAppButton(
+  contact: Contact,
+  guestStays: { data?: { stays: GuestStay[] }; isError?: boolean } | undefined,
+  openCheckinWhatsApp: (stay: GuestStay) => void,
+  createOnboarding: { mutate: (stay: GuestStay) => void; isPending: boolean },
+): React.ReactNode {
+  const matchingStays = (guestStays?.data?.stays ?? []).filter(
+    (stay) => stay.guestPhone?.replace(/\D/g, '') === contact.phone.replace(/\D/g, ''),
+  );
+  const stay = matchingStays.find((item) => item.status !== 'cancelled') ?? matchingStays[0];
+  const stayReady = Boolean(stay && stay.onboardingStatus === 'verified' && stay.documents.rejected === 0);
+
+  if (stay) {
+    const onClick = stayReady ? () => openCheckinWhatsApp(stay) : () => createOnboarding.mutate(stay);
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={createOnboarding.isPending || !stay.guestPhone}
+        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40"
+        data-testid={`button-whatsapp-contact-${contact.phone}`}
+        title={stayReady
+          ? 'Verification is complete — sends the check-in details on WhatsApp'
+          : 'Send the booking confirmation and document-verification link on WhatsApp'}
+      >
+        <MessageCircle size={12} /> {stayReady ? 'Check-in WhatsApp' : 'WhatsApp'}
+      </button>
+    );
+  }
+  if (guestStays?.isError) {
+    return (
+      <button
+        type="button"
+        disabled
+        className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-[#A65E45]/40 px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-[#A65E45] opacity-70"
+        data-testid={`button-whatsapp-contact-${contact.phone}`}
+        title="Guest stays could not be loaded, so the verification link cannot be attached"
+      >
+        <MessageCircle size={12} /> Unavailable
+      </button>
+    );
+  }
+  return (
+    <a
+      href={waLink(contact.phone, contact.name)}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary"
+      data-testid={`button-whatsapp-contact-${contact.phone}`}
+      title="No booking found for this number — opens WhatsApp without a verification link"
+    >
+      <MessageCircle size={12} /> WhatsApp
+    </a>
+  );
+}
+
+/**
  * The WhatsApp follow-up for a website enquiry.
  *
  * Status picks the message: a "new" enquiry gets a proper first reply (with
@@ -382,7 +442,7 @@ export default function AdminGuests() {
         // Extract token from the URL (format: /pre-arrival#<token>)
         const token = result.url.split('#')[1];
         if (token) {
-          const phone = waNumber(stay.guestPhone).replace(/^91/, ''); // API expects E.164 without +
+          const phone = waNumber(stay.guestPhone); // E.164 format with country code (e.g., 919876543210)
           const guestName = stay.guestName || 'Guest';
           const arrive = format(parseISO(stay.checkIn), 'd MMM');
           await adminFetch(
@@ -391,7 +451,7 @@ export default function AdminGuests() {
               method: 'POST',
               body: JSON.stringify({
                 phone,
-                templateName: 'rk_verification_reminder',
+                // Omit templateName to let server resolve the current active verification template
                 params: [guestName, arrive],
                 urlButtonParam: token,
               }),
@@ -432,7 +492,7 @@ export default function AdminGuests() {
 
     // Use WhatsApp Business API if enabled, otherwise fall back to wa.me
     if (whatsappApiEnabled) {
-      const phone = waNumber(stay.guestPhone).replace(/^91/, '');
+      const phone = waNumber(stay.guestPhone); // E.164 format with country code
       const guestName = stay.guestName || 'Guest';
       const caretakerPhone = CONFIG.caretakerPhone || '917872685558';
       try {
@@ -444,8 +504,7 @@ export default function AdminGuests() {
               phone,
               templateName: 'rk_checkin_welcome',
               params: [guestName, caretakerPhone],
-              // Note: Document header (Wi-Fi poster PDF) is not included here.
-              // The PDF can be downloaded separately from the admin console.
+              // The server endpoint will handle PDF upload for checkin_welcome
             }),
           },
         );
@@ -1791,53 +1850,12 @@ export default function AdminGuests() {
                       </button>
                     </td>
                     <td className="px-5 py-3 text-right">
-                      {(() => {
-                        const matchingStays = (guestStays.data?.stays ?? []).filter(
-                          (stay) => stay.guestPhone?.replace(/\D/g, '') === contact.phone.replace(/\D/g, ''),
-                        );
-                        const stay = matchingStays.find((item) => item.status !== 'cancelled') ?? matchingStays[0];
-                        const stayReady = Boolean(stay && stay.onboardingStatus === 'verified' && stay.documents.rejected === 0);
-                        return stay ? (
-                          <button
-                            type="button"
-                            onClick={() => (stayReady ? openCheckinWhatsApp(stay) : createOnboarding.mutate(stay))}
-                            disabled={createOnboarding.isPending || !stay.guestPhone}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40"
-                            data-testid={`button-whatsapp-contact-${contact.phone}`}
-                            title={stayReady
-                              ? 'Verification is complete — sends the check-in details on WhatsApp'
-                              : 'Send the booking confirmation and document-verification link on WhatsApp'}
-                          >
-                            <MessageCircle size={12} /> {stayReady ? 'Check-in WhatsApp' : 'WhatsApp'}
-                          </button>
-                        ) : guestStays.isError ? (
-                          // The stays list failed to load, so we cannot tell
-                          // whether this guest has a booking. Sending the
-                          // generic message here would quietly omit the
-                          // mandatory verification link, which is the one part
-                          // that must not go missing. Refuse instead.
-                          <button
-                            type="button"
-                            disabled
-                            className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-[#A65E45]/40 px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-[#A65E45] opacity-70"
-                            data-testid={`button-whatsapp-contact-${contact.phone}`}
-                            title="Guest stays could not be loaded, so the verification link cannot be attached"
-                          >
-                            <MessageCircle size={12} /> Unavailable
-                          </button>
-                        ) : (
-                          <a
-                            href={waLink(contact.phone, contact.name)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary"
-                            data-testid={`button-whatsapp-contact-${contact.phone}`}
-                            title="No booking found for this number — opens WhatsApp without a verification link"
-                          >
-                            <MessageCircle size={12} /> WhatsApp
-                          </a>
-                        );
-                      })()}
+                      {renderWhatsAppButton(
+                        contact,
+                        guestStays,
+                        openCheckinWhatsApp,
+                        createOnboarding,
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -1854,11 +1872,6 @@ function prettyGuestDate(value: string): string {
   return format(parseISO(value), 'd MMMM yyyy (EEEE)');
 }
 
-/**
- * Sent when the owner rejects an ID upload, in place of the booking message:
- * the reason, the fresh link, and exactly how to upload again (each
- * instruction, e.g. all four corners visible, comes from UPLOAD_INSTRUCTIONS).
- */
 /**
  * Sent when the owner rejects one or more guests' IDs: names each guest and
  * what to fix, says the others are accepted, and gives the link and checklist.
