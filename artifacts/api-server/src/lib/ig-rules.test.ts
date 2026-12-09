@@ -4,7 +4,19 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySignature, parseMessaging, parseIgGraphConversations, withinReplyWindow, splitByBytes, stripUrls, shouldAlertNewDm, replyProblem, type IgEvent } from "./ig-rules.ts";
+import {
+  extractGraphMediaMap,
+  extractMessagingMediaMap,
+  verifySignature,
+  parseMessaging,
+  parseIgGraphConversations,
+  withinReplyWindow,
+  splitByBytes,
+  stripUrls,
+  shouldAlertNewDm,
+  replyProblem,
+  type IgEvent,
+} from "./ig-rules.ts";
 
 const SECRET = "fake_app_secret_for_tests";
 const ACCOUNT = "17841000000000001";
@@ -253,5 +265,72 @@ describe("parseIgGraphConversations", () => {
     assert.equal(c.events.map((e) => e.mid).join(","), "m1,m2");
     assert.equal(c.events[0]!.direction, "in");
     assert.ok(!JSON.stringify(c).includes("cdn.invalid"));
+  });
+});
+
+describe("extractMessagingMediaMap & extractGraphMediaMap", () => {
+  it("extracts webhook attachment URLs and story_reply URLs keyed by mid", () => {
+    const payload = {
+      object: "instagram",
+      entry: [
+        {
+          id: ACCOUNT,
+          messaging: [
+            {
+              sender: { id: GUEST },
+              recipient: { id: ACCOUNT },
+              timestamp: 1000,
+              message: {
+                mid: "m_att",
+                attachments: [
+                  { type: "image", mime_type: "image/jpeg", payload: { url: "https://cdn.example/img.jpg", title: "Insights" } },
+                  { type: "ig_reel", payload: { url: "https://cdn.example/reel.mp4", title: "Tour" } },
+                ],
+                reply_to: { story: { url: "https://cdn.example/story.jpg" } },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const map = extractMessagingMediaMap(payload, ACCOUNT);
+    const items = map.get("m_att") ?? [];
+    assert.equal(items.length, 3);
+    assert.equal(items[0]!.type, "image");
+    assert.equal(items[0]!.url, "https://cdn.example/img.jpg");
+    assert.equal(items[0]!.mimeType, "image/jpeg");
+    assert.equal(items[1]!.type, "ig_reel");
+    assert.equal(items[2]!.type, "story_reply");
+    assert.equal(items[2]!.url, "https://cdn.example/story.jpg");
+  });
+
+  it("extracts Graph attachment URLs keyed by message id", () => {
+    const payload = {
+      data: [
+        {
+          participants: { data: [{ id: ACCOUNT }, { id: GUEST }] },
+          messages: {
+            data: [
+              {
+                id: "m_graph",
+                from: { id: GUEST },
+                attachments: {
+                  data: [
+                    { mime_type: "image/png", name: "reach.png", image_data: { url: "https://cdn.example/reach.png" } },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const map = extractGraphMediaMap(payload, ACCOUNT);
+    const items = map.get("m_graph") ?? [];
+    assert.equal(items.length, 1);
+    assert.equal(items[0]!.type, "image");
+    assert.equal(items[0]!.url, "https://cdn.example/reach.png");
+    assert.equal(items[0]!.title, "reach.png");
+    assert.equal(items[0]!.mimeType, "image/png");
   });
 });

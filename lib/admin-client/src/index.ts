@@ -248,8 +248,21 @@ export type IgConversation = {
   lastMessageAt: string | null;
   replyWindowOpen: boolean;
 };
+export type IgMediaAttachment = {
+  type: string;
+  url: string | null;
+  title: string | null;
+  mimeType: string | null;
+};
+
 /** direction "in" = the guest, "echo" = sent from the business account. */
-export type IgMessage = { direction: 'in' | 'echo'; msgType: string; bodyText: string | null; createdAt: string };
+export type IgMessage = {
+  direction: 'in' | 'echo';
+  msgType: string;
+  bodyText: string | null;
+  media?: IgMediaAttachment[];
+  createdAt: string;
+};
 
 export const getIgConversations = () => adminFetch<{ conversations: IgConversation[] }>('/api/admin/instagram/conversations');
 export const syncInboxes = () =>

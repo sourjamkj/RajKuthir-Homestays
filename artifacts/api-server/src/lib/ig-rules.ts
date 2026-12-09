@@ -316,3 +316,122 @@ const BARE_LINK = /\b(?:[a-z0-9-]+\.)+(?:com|in|org|net|co|io|me|app|casa|link|i
 export function stripUrls(text: string): string {
   return text.replace(SCHEME_LINK, "").replace(BARE_LINK, "").replace(/ {2,}/g, " ").trim();
 }
+
+function cleanHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function cleanAttachmentTitle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 200);
+  return trimmed || null;
+}
+
+/**
+ * Extracts attachment URLs/metadata keyed by message id (`mid`) from a Meta webhook payload.
+ * Kept separate from `parseMessaging` so `IgEvent` stays URL-free for logs.
+ */
+export function extractMessagingMediaMap(payload: unknown, accountId: string): Map<string, IgMediaAttachment[]> {
+  const map = new Map<string, IgMediaAttachment[]>();
+  const body = payload as {
+    object?: unknown;
+    entry?: Array<{ messaging?: Array<Record<string, unknown>> }>;
+  } | null;
+  if (!body || body.object !== "instagram" || !Array.isArray(body.entry)) return map;
+
+  for (const entry of body.entry) {
+    if (!Array.isArray(entry?.messaging)) continue;
+    for (const ev of entry.messaging) {
+      const senderId = (ev.sender as { id?: unknown } | undefined)?.id;
+      const recipientId = (ev.recipient as { id?: unknown } | undefined)?.id;
+      const msg = ev.message as {
+        mid?: unknown;
+        is_deleted?: unknown;
+        attachments?: Array<{ type?: unknown; payload?: { url?: unknown; title?: unknown }; mime_type?: unknown }>;
+        reply_to?: { story?: { url?: unknown } };
+      } | undefined;
+      if (typeof senderId !== "string" || typeof recipientId !== "string" || !msg || typeof msg.mid !== "string") continue;
+      if (msg.is_deleted === true) continue;
+      if (senderId !== accountId && recipientId !== accountId) continue;
+
+      const items: IgMediaAttachment[] = [];
+      if (Array.isArray(msg.attachments)) {
+        for (const att of msg.attachments) {
+          const type = typeof att?.type === "string" && att.type.trim() ? att.type.trim() : "attachment";
+          const url = cleanHttpUrl(att?.payload?.url);
+          const title = cleanAttachmentTitle(att?.payload?.title);
+          const mimeType = typeof att?.mime_type === "string" && att.mime_type.trim() ? att.mime_type.trim() : null;
+          items.push({ type, url, title, mimeType });
+        }
+      }
+      const storyUrl = cleanHttpUrl(msg.reply_to?.story?.url);
+      if (storyUrl) {
+        items.push({ type: "story_reply", url: storyUrl, title: "Story reply", mimeType: null });
+      }
+      if (items.length > 0) map.set(msg.mid, items);
+    }
+  }
+  return map;
+}
+
+/**
+ * Extracts attachment URLs/metadata keyed by Graph message `id` from a Graph API `/conversations` payload.
+ * Kept separate from `parseIgGraphConversations` so `IgEvent` stays URL-free for logs.
+ */
+export function extractGraphMediaMap(payload: unknown, accountId: string): Map<string, IgMediaAttachment[]> {
+  const map = new Map<string, IgMediaAttachment[]>();
+  const root = payload as {
+    data?: Array<{
+      participants?: { data?: Array<{ id?: unknown }> };
+      messages?: {
+        data?: Array<{
+          id?: unknown;
+          from?: { id?: unknown };
+          attachments?: {
+            data?: Array<{
+              type?: unknown;
+              mime_type?: unknown;
+              name?: unknown;
+              file_url?: unknown;
+              url?: unknown;
+              image_data?: { url?: unknown };
+              video_data?: { url?: unknown };
+            }>;
+          };
+        }>;
+      };
+    }>;
+  } | null;
+  if (!root || !Array.isArray(root.data)) return map;
+
+  for (const conv of root.data) {
+    const msgs = conv?.messages?.data;
+    if (!Array.isArray(msgs)) continue;
+    const hasAccount = Array.isArray(conv?.participants?.data)
+      ? conv.participants.data.some((p) => p?.id === accountId)
+      : true;
+    if (!hasAccount) continue;
+    for (const m of msgs) {
+      if (typeof m?.id !== "string" || !Array.isArray(m.attachments?.data)) continue;
+      const items: IgMediaAttachment[] = [];
+      for (const att of m.attachments.data) {
+        const mimeType = typeof att?.mime_type === "string" && att.mime_type.trim() ? att.mime_type.trim() : null;
+        const type =
+          typeof att?.type === "string" && att.type.trim()
+            ? att.type.trim()
+            : mimeType?.startsWith("image/")
+              ? "image"
+              : mimeType?.startsWith("video/")
+                ? "video"
+                : "attachment";
+        const url = cleanHttpUrl(att?.image_data?.url ?? att?.video_data?.url ?? att?.file_url ?? att?.url);
+        const title = cleanAttachmentTitle(att?.name);
+        items.push({ type, url, title, mimeType });
+      }
+      if (items.length > 0) map.set(m.id, items);
+    }
+  }
+  return map;
+}

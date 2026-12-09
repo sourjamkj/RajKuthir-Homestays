@@ -53,10 +53,14 @@ export async function ensureIgTables(): Promise<void> {
  * failure so the webhook answers 503 and Meta retries. Returns only the events that
  * were newly inserted (a retry or duplicate mid comes back empty).
  */
-export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
+export async function storeInboundIg(
+  events: IgEvent[],
+  mediaByMid?: Map<string, IgMediaAttachment[]>,
+): Promise<IgEvent[]> {
   await ensureIgTables();
   const fresh: IgEvent[] = [];
   for (const ev of events) {
+    const media = mediaByMid?.get(ev.mid) ?? ev.mediaUrls ?? [];
     const { rows } = await pool.query<{ n: number }>(
       `WITH inserted AS (
          INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, media_json, created_at)
@@ -74,7 +78,7 @@ export async function storeInboundIg(events: IgEvent[]): Promise<IgEvent[]> {
          RETURNING 1
        )
        SELECT count(*)::int AS n FROM inserted`,
-      [ev.mid, ev.igsid, ev.direction, ev.msgType, ev.text, JSON.stringify(ev.mediaUrls ?? []), ev.timestampMs],
+      [ev.mid, ev.igsid, ev.direction, ev.msgType, ev.text, JSON.stringify(media), ev.timestampMs],
     );
     if (rows[0]?.n) fresh.push(ev);
   }
@@ -133,7 +137,10 @@ export async function setIgConversationCategory(
  * New conversations default to `bot` when the newest message is an unanswered inbound DM,
  * otherwise `human`. Existing conversation `state` is never overwritten.
  */
-export async function upsertBackfilledIgConversation(conv: IgGraphConversation): Promise<number> {
+export async function upsertBackfilledIgConversation(
+  conv: IgGraphConversation,
+  mediaByMid?: Map<string, IgMediaAttachment[]>,
+): Promise<number> {
   if (!conv.events.length) return 0;
   await ensureIgTables();
   let inserted = 0;
@@ -142,12 +149,23 @@ export async function upsertBackfilledIgConversation(conv: IgGraphConversation):
     if (ev.direction === "in") {
       lastInboundMs = lastInboundMs === null ? ev.timestampMs : Math.max(lastInboundMs, ev.timestampMs);
     }
+    const media = mediaByMid?.get(ev.mid) ?? ev.mediaUrls ?? [];
+    const mediaJson = JSON.stringify(media);
     const { rowCount } = await pool.query(
       `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, media_json, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::double precision / 1000))
        ON CONFLICT (mid) DO NOTHING`,
-      [ev.mid, conv.igsid, ev.direction, ev.msgType, ev.text, JSON.stringify(ev.mediaUrls ?? []), ev.timestampMs],
+      [ev.mid, conv.igsid, ev.direction, ev.msgType, ev.text, mediaJson, ev.timestampMs],
     );
+    if ((rowCount ?? 0) === 0 && media.length > 0) {
+      await pool.query(
+        `UPDATE ig_messages
+            SET media_json = $2
+          WHERE mid = $1
+            AND (media_json IS NULL OR media_json = '[]'::jsonb)`,
+        [ev.mid, mediaJson],
+      );
+    }
     inserted += rowCount ?? 0;
   }
   const latest = conv.events[conv.events.length - 1]!;

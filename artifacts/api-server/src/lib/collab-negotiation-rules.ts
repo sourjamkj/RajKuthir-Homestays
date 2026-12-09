@@ -12,7 +12,7 @@
  * No DB, network, or logger — fully testable.
  */
 import type { CollabCeilings } from "./owner-settings-rules.ts";
-import type { IgMediaAnalysis } from "./ig-multimodal-rules";
+import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
 import {
   contentTheme,
   extractCreatorHandle,
@@ -22,8 +22,8 @@ import {
   mediaUrls,
   parseMediaAnalysis,
   type IgMediaAnalysis as IgMediaAnalysisType,
-} from "./ig-multimodal-rules";
-import type { IgEvent } from "./ig-rules";
+} from "./ig-multimodal-rules.ts";
+import type { IgEvent } from "./ig-rules.ts";
 
 export type NegotiationState =
   | "asking_handle"
@@ -92,7 +92,7 @@ export function collabAskHandle(channel: "instagram" | "whatsapp"): string {
 
 /** Reply when we have the handle but still need Insights. */
 export function collabAskInsights(handle: string): string {
-  return `Thanks, ${handle}. Could you also share a screenshot of your Instagram Insights for the last 30 days (followers, reach, impressions)? Our host will review and get back to you.`;
+  return `Thanks${handle ? `, ${handle}` : ""}. Could you also share a screenshot of your Instagram Insights for the last 30 days (followers, reach, impressions)? Our host will review and get back to you.`;
 }
 
 /** Reply when negotiation is complete and proposal is with the owner. */
@@ -144,10 +144,42 @@ export function negotiateStep(
 
   switch (state) {
     case "asking_handle":
+      if (creatorHandle && (insightsSummary || mentionsStay || mediaAnalysis)) {
+        return {
+          next: {
+            ...entry,
+            state: "negotiating",
+            creatorHandle,
+            followers,
+            avgViews,
+            insightsSummary: insightsSummary ?? "",
+            contentTheme,
+            mentionsStay,
+            updatedAt: new Date().toISOString(),
+          },
+          reply: collabNegotiatingReply(creatorHandle, followers, avgViews),
+          submitProposal: false,
+        };
+      }
       if (creatorHandle) {
         return {
           next: { ...entry, state: "asking_insights", creatorHandle, updatedAt: new Date().toISOString() },
           reply: collabAskInsights(creatorHandle),
+          submitProposal: false,
+        };
+      }
+      if (insightsSummary || mentionsStay || mediaAnalysis) {
+        return {
+          next: {
+            ...entry,
+            followers,
+            avgViews,
+            insightsSummary: insightsSummary ?? entry.insightsSummary,
+            contentTheme,
+            mentionsStay,
+            updatedAt: new Date().toISOString(),
+          },
+          reply: collabAskHandle(entry.channel),
           submitProposal: false,
         };
       }
@@ -168,6 +200,22 @@ export function negotiateStep(
             updatedAt: new Date().toISOString(),
           },
           reply: collabNegotiatingReply(creatorHandle, followers, avgViews),
+          submitProposal: false,
+        };
+      }
+      if (insightsSummary || mentionsStay || mediaAnalysis) {
+        return {
+          next: {
+            ...entry,
+            state: "asking_handle",
+            followers,
+            avgViews,
+            insightsSummary: insightsSummary ?? entry.insightsSummary,
+            contentTheme,
+            mentionsStay,
+            updatedAt: new Date().toISOString(),
+          },
+          reply: "Thanks for sharing your Insights! Could you also share your Instagram @handle so our host can review?",
           submitProposal: false,
         };
       }
