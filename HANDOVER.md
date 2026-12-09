@@ -48,7 +48,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - **Nemotron router test:** send `hi` on WhatsApp after `/reset` so `RK_ROUTE` logs `route: nemotron`.
 - **Optional email notifications:** `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` are unset on `@workspace/api-server`, so SMTP port 465 falls back and times out on Railway (`Book & Pay email failed`); WhatsApp/push/Telegram alerts still work.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
-- **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (owner enters via Railway dashboard) to enable multimodal IG DM analysis for collab negotiation. Draft PR #204 awaits this env var + `"merge #204"`.
+- **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (done by Sourja). Draft PR #204 awaits `"merge #204"` to deploy multimodal IG DM analysis for collab negotiation.
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
