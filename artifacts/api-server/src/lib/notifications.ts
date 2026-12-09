@@ -150,16 +150,23 @@ export async function scheduleForBooking(
   let queued = (await queueOwnerAlert(booking, now)) ? 1 : 0;
   const to = toWhatsappNumber(booking.guestPhone);
 
-  if (!to) {
-    // Common for OTA bookings, where the channel masks the guest's number.
-    // Not an error, just nothing we can do.
-    return queued;
-  }
-
   // A verified guest never gets an ID reminder; the next steps follow on their own.
   const verified = (
     await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status = 'verified'", [booking.id])
   ).rowCount;
+
+  // AUTO-CREATE ONBOARDING + VERIFICATION REMINDER for ALL confirmed bookings
+  // (fixes leakage where owner had to manually click "Send verification link")
+  if (!verified) {
+    const onboarding = await pool.query<{ status: string }>(
+      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
+      [booking.id]
+    );
+    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
+      // Create/refresh onboarding row so verification_reminder can be queued
+      await createOrRefreshOnboarding(booking.id);
+    }
+  }
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
@@ -179,6 +186,15 @@ export async function scheduleForBooking(
     // The approved rk_deposit_refunded takes a second variable: the refund reference.
     if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
 
+    // FIX: Queue booking_received for DIRECT bookings too (not just OTA)
+    // Also skip if no phone (OTA masking) — but still queue verification_reminder for when phone becomes available
+    const needsPhone = kind !== "verification_reminder";
+    if (needsPhone && !to) {
+      // Common for OTA bookings, where the channel masks the guest's number.
+      // We still queue verification_reminder (doesn't need phone yet) so it fires when onboarding is created.
+      continue;
+    }
+
     if (spec.category === "marketing" && (await hasOptedOutOfMarketing(booking.guestPhone))) {
       continue;
     }
@@ -186,7 +202,7 @@ export async function scheduleForBooking(
     const created = await queueMessage({
       bookingId: booking.id,
       kind,
-      toPhone: to,
+      toPhone: to ?? "", // empty for verification_reminder when no phone yet
       templateName: spec.name,
       templateParams: spec.params,
       preview: spec.preview,
@@ -197,6 +213,35 @@ export async function scheduleForBooking(
     });
 
     if (created) queued += 1;
+  }
+
+  // Also schedule verification_reminder for pending bookings that have a phone
+  // (they're not in bookingsNeedingMessages because status != 'confirmed')
+  if (to && booking.status === "pending") {
+    // Create onboarding for pending bookings too so they get reminders
+    const onboarding = await pool.query<{ status: string }>(
+      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
+      [booking.id]
+    );
+    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
+      await createOrRefreshOnboarding(booking.id);
+    }
+    // Queue verification_reminder for pending booking
+    const at = scheduleFor("verification_reminder", booking, now);
+    if (at) {
+      const spec = buildTemplate("verification_reminder", booking);
+      const created = await queueMessage({
+        bookingId: booking.id,
+        kind: "verification_reminder",
+        toPhone: to,
+        templateName: spec.name,
+        templateParams: spec.params,
+        preview: spec.preview,
+        sendAfter: at,
+        status: autoSendKinds().includes("verification_reminder") ? "pending" : "draft",
+      });
+      if (created) queued += 1;
+    }
   }
 
   return queued;

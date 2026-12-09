@@ -67,6 +67,17 @@ export type IgEvent = {
   /** Text for text and story replies; the attachment type for attachments (never a URL). */
   text: string | null;
   timestampMs: number;
+  /** Media URLs - only set by callers that have them (DB rows, multimodal analysis).
+   *  parseMessaging deliberately does NOT populate this (security: URLs never logged). */
+  mediaUrls?: string[];
+};
+
+/** A single media attachment extracted from the DB (URLs included - DB only, never logged). */
+export type IgMediaAttachment = {
+  type: string; // "image", "video", "reel", "carousel", ...
+  url: string | null;
+  title: string | null;
+  mimeType: string | null;
 };
 
 type Party = { id?: unknown };
@@ -98,6 +109,25 @@ function formatAttachmentBody(
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/**
+ * Extracts media attachments (type + title only, never URLs) from a raw IG webhook
+ * message's `attachments` array. URLs are kept out of IgEvent for security (they are
+ * stored separately in the DB and passed directly to the multimodal model).
+ * Returns empty array when no media.
+ */
+export function extractMediaAttachments(
+  attachments: NonNullable<NonNullable<RawMessaging["message"]>["attachments"]>,
+): { type: string; title: string | null }[] {
+  const out: { type: string; title: string | null }[] = [];
+  for (const a of attachments) {
+    const type = str(a?.type) ?? "attachment";
+    const payload = a?.payload as { url?: unknown; title?: unknown } | undefined;
+    const title = str(payload?.title);
+    out.push({ type, title });
+  }
+  return out;
+}
 
 /**
  * Flattens an Instagram webhook into message events for one account. Entries for other
@@ -140,7 +170,14 @@ export function parseMessaging(payload: unknown, accountId: string): IgEvent[] {
         body = text;
       } else msgType = "unsupported";
 
-      out.push({ mid, igsid: echo ? recipient : sender, direction: echo ? "echo" : "in", msgType, text: body, timestampMs });
+      out.push({
+        mid,
+        igsid: echo ? recipient : sender,
+        direction: echo ? "echo" : "in",
+        msgType,
+        text: body,
+        timestampMs,
+      });
     }
   }
   return out;

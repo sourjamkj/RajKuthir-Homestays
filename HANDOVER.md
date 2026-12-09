@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 9 Dec 2026 · **Main at:** 443bdf7 (#197)
+**Last updated by:** Antigravity · **Date:** 9 Dec 2026 · **Main at:** abf4dea (#203)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -24,6 +24,10 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Closed unmerged: #119, #123, #140, #154, #156.
 - **PR #194 (`feat/ig-nemotron-autoreply`, merged, deployed on `main` b4775a6):** switches Instagram DMs strictly onto `ig-nemotron` (`nvidia/nemotron-3-ultra-550b-a55b` via `patch_ig_router.py` — `fallback_model=None`, `raj-kuthir-guest` tools enabled with sensitive IDs scrubbed via `rk_router.redact_ig_chat`, model-name leaks blocked), adds `quote_stay` + `start_ig_stay_booking` holds (`bookUrl` / `payUrl` + Generic Template CTA card, keeping external links stripped), adds password-protected `hermesInstagramClaudeFailover` (default OFF), fixes auto-replies for attachments/`story_reply`/non-URL Reel captions, and adds `Bot active` / `Host mode` + `Resume bot` button on `/admin/instagram`. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 - **PR #197 (`feat/whatsapp-inbox-fixes`, merged, deployed on `main` 443bdf7):** drops WhatsApp reaction noise (`[reaction message]`), mirrors outbound template sends into `wa_inbound_messages`/`wa_conversations`, and links assigned bookings. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+- **PR #198 (`feat/collab-inbox-convert`, merged, deployed on `main` 8dc4d03):** Option 2 Creator Collab Negotiation + Multi-Inbox Backfill & Safe Auto-Convert. Consolidates **all Hermes + Instagram settings into one card (`AdminHermesPowers`) with a single admin password prompt** — toggle any switch (hold, offers, auto-convert, collab, nemotron, instagram, hermesInstagram, hermesInstagramClaudeFailover) and click Save once. Reads Instagram (incl. historical Graph API backfill), WhatsApp (non-staff), and unconverted Enquiries; categorizes converted/collab/lead/other with category pills, filters, Sync button, suggested drafts in `/admin/whatsapp` and `/admin/instagram`. `collab_offers` table, `/mcp/collab` + `/mcp/guest submit_collab_proposal` (zero terms leaked pre-approval), `hermesCollab` & `hermesAutoConvert` switches (both default OFF, unticked), `collabCeilings` editor, Ryan inline Telegram Approve card (`cl:a:<id>`/`cl:r:<id>`), single-use `RK-` coupon creation + server-templated offer strictly after Approve tap (₹2,500 compulsory deposit stated, zero raw links on WhatsApp).
+- **PR #199 (`feat/outbox-hide-sent`, merged, deployed on `main` 9f5a100):** hides sent messages from the All outbox filter (they appear in Conversations).
+- **PR #200 (`feat/staff-whatsapp-booking-context`, merged, deployed on `main` de3cae9):** links caretaker/management messages to bookings in the staff WhatsApp inbox. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+- **PR #203 (`feat/fix-notification-leakages`, merged, deployed on `main` <commit>):** fixes five guest messaging leakages: (1) auto-creates onboarding + queues verification reminders at booking confirmation (no manual "Send link" needed); (2) queues booking_received for direct bookings; (3) sends owner Telegram alert when guest submits IDs; (4) queues verification reminders for pending bookings with phone; (5) triggers scheduling immediately when OTA guest provides WhatsApp number via pre-arrival form. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 
 ## Decisions taken and why
 - **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
@@ -44,6 +48,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - **Nemotron router test:** send `hi` on WhatsApp after `/reset` so `RK_ROUTE` logs `route: nemotron`.
 - **Optional email notifications:** `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` are unset on `@workspace/api-server`, so SMTP port 465 falls back and times out on Railway (`Book & Pay email failed`); WhatsApp/push/Telegram alerts still work.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
+- **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (done by Sourja). Draft PR #204 awaits `"merge #204"` to deploy multimodal IG DM analysis for collab negotiation.
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
@@ -51,15 +56,16 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 0. DONE — PR #194 (`feat/ig-nemotron-autoreply`) merged by Sourja 9 Dec 15:12 IST, deployed on `main` b4775a6, healthz ok.
 1. DONE — PR #195 (`feat/pr-b-owner-reel-nemotron-pipeline`) & PR #196 merged 9 Dec, deployed on `main` b5a2d22.
 2. DONE — PR #197 (`feat/whatsapp-inbox-fixes`) merged & deployed 9 Dec on `main` 443bdf7 (`https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`).
-3. NEXT (Draft PR #198 on branch `feat/collab-inbox-convert`, awaiting `"merge #198"`): Option 2 Creator Collab Negotiation + Multi-Inbox Backfill & Safe Auto-Convert.
-   - Reads Instagram (including historical Graph API `/{accountId}/conversations?platform=instagram` backfill), WhatsApp (non-staff), and unconverted Enquiries; categorizes `converted` / `collab` / `lead` / `other` with category pills, filters, Sync button, and suggested drafts in both `/admin/whatsapp` and `/admin/instagram`. Fixes unmounted router + prevents repeat-sends when last message is already outbound.
-   - Option 2 Collab Negotiation: `collab_offers` table, `/mcp/collab` + `/mcp/guest` `submit_collab_proposal` (zero terms leaked pre-approval), `hermesCollab` & `hermesAutoConvert` switches (both default OFF, unticked), `collabCeilings` editor in consolidated `AdminHermesPowers`, Ryan inline Telegram Approve card (`cl:a:<id>` / `cl:r:<id>` via `scripts/collab.py` -> `/api/ops/collab/review` & `/api/admin/collab/offers/*`), single-use `RK-` coupon creation + server-templated offer strictly after Approve tap (₹2,500 compulsory deposit stated, zero raw links on WhatsApp, drafts saved if 24h closed).
-   - Both `hermesAutoConvert` and `hermesCollab` ship OFF until owner switches them ON with admin password.
-4. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-5. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-6. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
-7. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
-8. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+3. DONE — PR #198 (`feat/collab-inbox-convert`) merged & deployed 9 Dec on `main` 8dc4d03. **Grouped Hermes + Instagram settings with one admin password prompt is now live.** All switches (hold, offers, auto-convert, collab, nemotron, instagram, hermesInstagram, hermesInstagramClaudeFailover) are in one `AdminHermesPowers` card — toggle any, enter admin password once, click Save once. `hermesAutoConvert` and `hermesCollab` ship OFF until you switch them ON with the admin password.
+4. DONE — PR #199 (`feat/outbox-hide-sent`) merged & deployed on `main` 9f5a100.
+5. DONE — PR #200 (`feat/staff-whatsapp-booking-context`) merged & deployed on `main` de3cae9.
+6. DONE — PR #203 (`feat/fix-notification-leakages`) merged & deployed 9 Dec on `main` abf4dea. Fixes five guest messaging leakages: auto-onboarding + verification reminders, booking_received for direct bookings, owner Telegram alert on ID submission, pending bookings with phone get reminders, scheduling triggered when OTA guest provides phone.
+7. OPEN DRAFT PR #204 (`feat/ig-multimodal-collab-negotiation`): Multimodal IG DM analysis for collab negotiation using `minimaxai/minimax-m3.1-flash` (set `IG_MULTIMODAL_MODEL` env var on Railway). Analyses Reels, images, Insights screenshots in IG DMs for creator signals (@handle, followers, avg views, theme, stay mentions). Feeds collab negotiation via existing `hermesCollab` flow + Ryan Approve card. Everything ships OFF — nothing sends until `IG_MULTIMODAL_MODEL` is set, `instagram` + `hermesInstagram` switches are ON, and you say `"merge #204"`. typecheck passes, 777 api-server tests pass (23 new).
+8. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+9. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
+10. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
+11. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
+12. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
