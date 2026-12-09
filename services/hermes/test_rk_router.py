@@ -221,21 +221,25 @@ class IgRouter(Base):
         self.assertFalse(r.is_nvidia_route({"provider": "anthropic"}))
         self.assertFalse(r.is_nvidia_route(None))
 
-    def test_redact_chat_strips_pii_and_non_text_turns(self):
-        msg, hist = r.redact_chat(
-            "Hi call me 9876543210 or test@example.com",
+    def test_redact_ig_chat_keeps_booking_phone_and_dates_while_stripping_ids(self):
+        msg, hist = r.redact_ig_chat(
+            "Book 2026-12-20 to 2026-12-22, mobile 9876543210, aadhaar 1234 5678 9012 card 4111 1111 1111 1111",
             [
-                {"role": "user", "content": "My UPI is me@okaxis"},
+                {"role": "user", "content": "See https://evil.example/x and https://rajkuthirhomestays.casa/pay#tok1"},
                 {"role": "assistant", "content": "Got it!", "tool_calls": [{"id": "1"}]},
                 {"role": "tool", "content": "secret tool result"},
-                {"role": "assistant", "content": "Welcome to Santiniketan!"},
+                {"role": "assistant", "content": "Your UPI me@okaxis and PAN ABCDE1234F should not stay."},
             ],
         )
-        self.assertNotIn("9876543210", msg)
-        self.assertNotIn("test@example.com", msg)
+        self.assertIn("2026-12-20", msg)
+        self.assertIn("9876543210", msg)
+        self.assertNotIn("9012", msg)
+        self.assertNotIn("4111", msg)
         self.assertEqual(len(hist), 2)
-        self.assertNotIn("okaxis", hist[0]["content"])
-        self.assertEqual(hist[1]["content"], "Welcome to Santiniketan!")
+        self.assertNotIn("evil.example", hist[0]["content"])
+        self.assertIn("https://rajkuthirhomestays.casa/pay#tok1", hist[0]["content"])
+        self.assertNotIn("okaxis", hist[1]["content"])
+        self.assertNotIn("ABCDE1234F", hist[1]["content"])
 
 
 if __name__ == "__main__":

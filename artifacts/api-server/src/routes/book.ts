@@ -280,6 +280,7 @@ export async function startGuestBookingHold(input: {
     /** The agent's offer step the guest accepted (0 = list price). */
     offerStep?: OfferStep;
   };
+  channel?: "whatsapp" | "instagram";
 }): Promise<
   | {
       ok: true;
@@ -304,7 +305,9 @@ export async function startGuestBookingHold(input: {
   if (!upiDetails() && !onlinePaymentMode()) {
     return { ok: false, reason: "not_ready", message: "Online booking payments are not enabled right now. Please hand this enquiry to the host." };
   }
-  if (startLimiter(`wa-agent:${phone}`)) {
+  const channelKey = input.channel === "instagram" ? "ig-agent" : "wa-agent";
+  const channelLabel = input.channel === "instagram" ? "Instagram" : "WhatsApp";
+  if (startLimiter(`${channelKey}:${phone}`)) {
     return { ok: false, reason: "rate_limited", message: "Too many booking attempts for this phone number. Please contact the host." };
   }
 
@@ -358,7 +361,7 @@ export async function startGuestBookingHold(input: {
         email,
         // The owner sees the agent's offer on the enquiry.
         requests: offered.percent > 0
-          ? [requests, `WhatsApp offer: ${offered.percent}% off (₹${offered.savedPaise / 100} saved)`].filter(Boolean).join(" · ")
+          ? [requests, `${channelLabel} offer: ${offered.percent}% off (₹${offered.savedPaise / 100} saved)`].filter(Boolean).join(" · ")
           : requests,
       },
       quote,
@@ -377,7 +380,7 @@ export async function startGuestBookingHold(input: {
 
     logger.info(
       { paymentRequestId: result.paymentRequestId, enquiryId: result.enquiryId },
-      result.resumed ? "WhatsApp agent resumed a Book & Pay hold" : "WhatsApp agent started a Book & Pay hold",
+      result.resumed ? `${channelLabel} agent resumed a Book & Pay hold` : `${channelLabel} agent started a Book & Pay hold`,
     );
     if (!result.resumed) void sendSummaryEmails(result.paymentRequestId);
 

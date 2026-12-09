@@ -10,9 +10,10 @@ import {
   parseWaFlowAnswers,
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
-import { hermesMay } from "./owner-settings-state.ts";
+import { hermesInstagramOn, hermesMay, instagramOn } from "./owner-settings-state.ts";
 import { bookUrlFor } from "./mcp-guest-rules.ts";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
+import { withinReplyWindow } from "./ig-rules.ts";
 
 const flowResponseSchema = z
   .object({
@@ -39,6 +40,42 @@ const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 const json = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
+
+const acceptedQuoteSchema = z.object({
+  checkIn: ISO,
+  checkOut: ISO,
+  adults: z.number().int().min(1).max(5),
+  children: z.number().int().min(0).max(5),
+  pets: z.number().int().min(0).max(4),
+  totalPaise: z.number().int().positive().safe(),
+  advancePaise: z.number().int().nonnegative().safe(),
+  offerStep: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+});
+
+function stayFieldsMatch(
+  q: { checkIn: string; checkOut: string; adults: number; children: number; pets: number },
+  i: { checkIn: string; checkOut: string; adults: number; children: number; pets: number },
+): boolean {
+  return q.checkIn === i.checkIn && q.checkOut === i.checkOut && q.adults === i.adults && q.children === i.children && q.pets === i.pets;
+}
+
+function holdResponse(result: Extract<Awaited<ReturnType<typeof startGuestBookingHold>>, { ok: true }>) {
+  return json({
+    holdCreated: true,
+    confirmed: false,
+    reference: result.reference,
+    payUrl: result.payUrl,
+    holdExpiresAt: result.holdExpiresAt,
+    totalPaise: result.totalPaise,
+    advancePaise: result.advancePaise,
+    resumed: result.resumed,
+    paymentInstructions: {
+      onlinePaymentAutoConfirmsOnlyAfterProviderVerification: result.onlinePayment,
+      upiAvailable: result.upiAvailable,
+      upiUtrOrScreenshotNeedsOwnerVerification: result.upiAvailable,
+    },
+  });
+}
 
 export function buildGuestMcpServer(): McpServer {
   const server = new McpServer({ name: "raj-kuthir-guest", version: "1.0.0" });
@@ -105,27 +142,12 @@ export function buildGuestMcpServer(): McpServer {
         adults: z.number().int().min(1).max(5),
         children: z.number().int().min(0).max(5),
         pets: z.number().int().min(0).max(4),
-        acceptedQuote: z.object({
-          checkIn: ISO,
-          checkOut: ISO,
-          adults: z.number().int().min(1).max(5),
-          children: z.number().int().min(0).max(5),
-          pets: z.number().int().min(0).max(4),
-          totalPaise: z.number().int().positive().safe(),
-          advancePaise: z.number().int().nonnegative().safe(),
-          offerStep: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
-        }),
+        acceptedQuote: acceptedQuoteSchema,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async ({ acceptedQuote, messageId, ...input }) => {
-      if (
-        acceptedQuote.checkIn !== input.checkIn ||
-        acceptedQuote.checkOut !== input.checkOut ||
-        acceptedQuote.adults !== input.adults ||
-        acceptedQuote.children !== input.children ||
-        acceptedQuote.pets !== input.pets
-      ) {
+      if (!stayFieldsMatch(acceptedQuote, input)) {
         logger.warn({ reason: "quote_mismatch" }, "WhatsApp hold refused");
         return { content: [{ type: "text" as const, text: "The stay details do not match the accepted quote. Re-check availability and ask the guest to accept the current quote." }], isError: true };
       }
@@ -157,21 +179,60 @@ export function buildGuestMcpServer(): McpServer {
           isError: true,
         };
       }
-      return json({
-        holdCreated: true,
-        confirmed: false,
-        reference: result.reference,
-        payUrl: result.payUrl,
-        holdExpiresAt: result.holdExpiresAt,
-        totalPaise: result.totalPaise,
-        advancePaise: result.advancePaise,
-        resumed: result.resumed,
-        paymentInstructions: {
-          onlinePaymentAutoConfirmsOnlyAfterProviderVerification: result.onlinePayment,
-          upiAvailable: result.upiAvailable,
-          upiUtrOrScreenshotNeedsOwnerVerification: result.upiAvailable,
-        },
-      });
+      return holdResponse(result);
+    },
+  );
+
+  server.registerTool(
+    "start_ig_stay_booking",
+    {
+      title: "Hold dates and create a payment link for an Instagram guest",
+      description:
+        "Use on Instagram ONLY after the guest has explicitly accepted the exact quote from quote_stay AND given their full name and 10-digit Indian mobile number. Copy acceptedQuote verbatim from quote_stay, pass igsid from the '[Instagram guest id: ...]' system line (never invent or ask for igsid), and pass name and phone from the guest. Creates a temporary hold and secure Book & Pay link (payUrl), NOT a confirmed booking.",
+      inputSchema: {
+        igsid: z.string().regex(/^\d{1,32}$/),
+        name: z.string().trim().min(2).max(120),
+        phone: z.string().trim().min(8).max(24),
+        email: z.string().trim().email().max(200).optional(),
+        requests: z.string().trim().max(1000).optional(),
+        checkIn: ISO,
+        checkOut: ISO,
+        adults: z.number().int().min(1).max(5),
+        children: z.number().int().min(0).max(5),
+        pets: z.number().int().min(0).max(4),
+        acceptedQuote: acceptedQuoteSchema,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ acceptedQuote, igsid, phone, ...input }) => {
+      if (!stayFieldsMatch(acceptedQuote, input)) {
+        logger.warn({ reason: "quote_mismatch" }, "Instagram hold refused");
+        return { content: [{ type: "text" as const, text: "The stay details do not match the accepted quote. Re-check availability and ask the guest to accept the current quote." }], isError: true };
+      }
+      if (!hermesMay("hold")) {
+        return { content: [{ type: "text" as const, text: "Holding dates is switched off. Hand off to the host." }], isError: true };
+      }
+      if (acceptedQuote.offerStep && !hermesMay("offers")) {
+        return { content: [{ type: "text" as const, text: "Discount offers are switched off. Quote the list price again." }], isError: true };
+      }
+      if (!instagramOn() || !hermesInstagramOn()) {
+        return { content: [{ type: "text" as const, text: "Instagram auto-reply is switched off. Hand off to the host." }], isError: true };
+      }
+      const { rows } = await pool.query<{ state: string; last_inbound_at: Date | null }>(
+        `SELECT state, last_inbound_at FROM ig_conversations WHERE igsid = $1 LIMIT 1`,
+        [igsid],
+      );
+      const conv = rows[0];
+      if (!conv || conv.state !== "bot" || !withinReplyWindow(conv.last_inbound_at)) {
+        logger.warn({ reason: conv ? `state_${conv.state}_or_window_closed` : "igsid_not_found" }, "Instagram hold refused");
+        return { content: [{ type: "text" as const, text: "No active Instagram DM window was found for this guest. Hand off to the host." }], isError: true };
+      }
+      const result = await startGuestBookingHold({ ...input, phone, acceptedQuote, channel: "instagram" });
+      if (!result.ok) {
+        logger.warn({ reason: result.reason }, "Instagram hold refused");
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], isError: true };
+      }
+      return holdResponse(result);
     },
   );
 

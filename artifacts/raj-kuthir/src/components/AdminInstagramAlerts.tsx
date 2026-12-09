@@ -23,7 +23,7 @@ export function AdminInstagramAlerts() {
       <Toggle
         field="hermesInstagram"
         title="Hermes answers Instagram messages"
-        note="Hermes replies to new DMs (text, story replies, and attachments) on NVIDIA Nemotron by default, in plain text with no links, while alerts above are on and you have not taken over the thread."
+        note="Hermes replies to new DMs (text, story replies, and attachments) on NVIDIA Nemotron by default, quotes stays, and creates Book & Pay holds/links like WhatsApp while alerts above are on and you have not taken over the thread."
       />
       <Toggle
         field="hermesInstagramClaudeFailover"

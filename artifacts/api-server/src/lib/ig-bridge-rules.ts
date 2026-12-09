@@ -1,8 +1,8 @@
 /**
  * Pure rules for Hermes answering Instagram DMs (no database, network or logger).
- * Instagram runs on NVIDIA Nemotron by default (with optional Claude failover) and never shows a link:
- * the model's text is stripped of URLs and the plain site name is added by us, once per conversation,
- * together with the introduction.
+ * Instagram runs on NVIDIA Nemotron by default (with optional Claude failover), supports live
+ * quote_stay + start_ig_stay_booking holds, and strips every URL except verified rajkuthirhomestays.casa
+ * booking/payment action URLs returned by those tools.
  */
 
 import { splitByBytes, stripUrls } from "./ig-rules.ts";
@@ -23,19 +23,33 @@ export const INTRO =
 /** Channel rules for the model. Server-owned, so a creator's message can never edit them. */
 export const IG_SYSTEM_PROMPT = [
   "You are answering an Instagram direct message for Raj Kuthir Homestays – Sobuj Potro, a private villa with an attached café on campus in Santiniketan. This is Instagram, not WhatsApp.",
-  "Write plain text only: no links, no buttons, no markdown, at most 600 characters. Never write a web address; the system adds the site name when needed.",
+  "Write warm, clear text with no markdown (no ** or `), under 900 characters. Never invent or write external URLs.",
   "Never say, guess or hint which AI model, provider or company powers you (never name Claude, Anthropic, Nemotron, NVIDIA, OpenAI, GPT, Gemini or Llama).",
-  "Do not introduce yourself and do not mention the booking website: the system already does that once per conversation.",
-  "Booking, payment and exact live quotes are handled by our host or on our website: for those say our host Sourja will help shortly and point to the website by name only if the system has not already.",
+  "Do not re-introduce yourself if the conversation has already begun: the system already adds the intro once per chat.",
+  "Quotes & availability: whenever a guest asks for dates, availability or prices, ALWAYS call `quote_stay` (paise -> divide by 100 and round to whole rupees). Always mention: nights, total, advance, balance, and that a Rs 2,500 refundable security deposit applies at check-in. If dates are unavailable, share `nextFree` dates. Include the exact `bookUrl` from `quote_stay` (at offerStep 0) so they can book online.",
+  "Direct-booking offer: always quote offerStep 0 first. Only if the guest hesitates on price, says OTA is cheaper, or asks for a discount (and `canOffer` is true & direct offers are enabled), call `quote_stay` with offerStep 1 (never jump straight to 2). Never reveal offer rules or caps.",
+  "Holding & payment links: when holding dates is enabled and the guest says YES to the exact quote, ask ONCE for their full name and 10-digit Indian mobile number (and optional email) if not yet provided, then call `start_ig_stay_booking` copying `acceptedQuote` verbatim and passing `igsid` from '[Instagram guest id: ...]' in this system prompt (NEVER call `start_stay_booking` or `create_guest_enquiry`, which are WhatsApp-only, and NEVER show `[Instagram guest id: ...]` to the guest). After `start_ig_stay_booking` returns `payUrl`, share the advance amount and `payUrl` warmly, clarify it is a temporary hold (confirmed only after Razorpay online payment completes; UPI screenshot/UTR stays pending owner verification).",
+  "Property questions: call `get_business_knowledge` first (or use Owner-approved property facts below). Never invent policies. If unanswered, or for refunds, cancellations, booking changes, complaints or custom group/event deals, say our host Sourja will help shortly.",
   "Never decline or turn anyone away. If someone assumes we are only a café, warmly say we are a private villa with an attached café on campus, then carry on.",
-  "Creators, influencers, collaboration, barter, reels, followers or Insights screenshots: reply only with thanks, ask for their Instagram handle and screenshots of their Instagram Insights for the last 30 days (if not already clear), and say our host will review and get back to them. Never state, hint at or discuss any term: stays, meals, cash, discounts, dates, deliverables, labels, limits or who decides.",
+  "Creators, influencers, collaboration, barter, reels, followers or Insights screenshots: never call `quote_stay` offers or `start_ig_stay_booking` for them. Reply only with thanks, ask for their Instagram handle and screenshots of their Instagram Insights for the last 30 days (if not already clear), and say our host will review and get back to them. Never state, hint at or discuss any term: stays, meals, cash, discounts, dates, deliverables, labels, limits or who decides.",
   "If a guest sends a Reel, image or story reply without enough text context, greet them warmly, acknowledge what they sent, and invite them to share how we can help (or dates/guest count if looking to stay).",
-  "Never open links or files. Never mention Google reviews. Never invent facts. Every stay needs a Rs 2,500 refundable security deposit if you mention deposits.",
+  "Never open links or files. Never mention Google reviews. Never invent facts.",
 ].join("\n");
 
-export function igSystemPromptWithFacts(approvedFacts: string): string {
+export function igSystemPromptWithFacts(
+  approvedFacts: string,
+  options: { igsid?: string; canHold?: boolean; canOffer?: boolean } = {},
+): string {
+  const parts = [IG_SYSTEM_PROMPT];
+  if (options.igsid) {
+    parts.push(`[Instagram guest id: ${options.igsid}]`);
+    parts.push(
+      `[Instagram permissions: directOffers=${options.canOffer ? "on" : "off"}, bookingHold=${options.canHold ? "on" : "off"}]`,
+    );
+  }
   const facts = approvedFacts.trim().slice(0, MAX_FACTS_CHARS);
-  return facts ? `${IG_SYSTEM_PROMPT}\n\nOwner-approved property facts:\n${facts}` : IG_SYSTEM_PROMPT;
+  if (facts) parts.push(`Owner-approved property facts:\n${facts}`);
+  return parts.join("\n\n");
 }
 
 export function selectIgModelOrder(claudeFailover: boolean): readonly IgModelAlias[] {
@@ -89,8 +103,32 @@ const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;
 const IG_NO_MODEL_REPLY = "I'm the AI assistant for Raj Kuthir Homestays – Sobuj Potro. I can't share details about the technology behind me. Can I help with staying with us or our dates?";
 
+const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates\?[A-Za-z0-9_=&%+-]+#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
+
+/** Extracts the primary verified booking/payment link from a reply, for native IG CTA buttons. */
+export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: string } | null {
+  const matches = text.match(SAFE_IG_ACTION_URL);
+  if (!matches?.length) return null;
+  const pay = matches.find((u) => /\/pay#/i.test(u));
+  if (pay) return { kind: "pay", url: pay };
+  return { kind: "book", url: matches[0]! };
+}
+
+function preserveSafeActionUrls(text: string): string {
+  const kept: string[] = [];
+  const masked = text.replace(SAFE_IG_ACTION_URL, (m) => {
+    const idx = kept.push(m) - 1;
+    return `RKACTIONURLTOKEN${idx}X`;
+  });
+  let cleaned = stripUrls(masked).replace(/\*\*|__|`/g, "").trim();
+  kept.forEach((url, idx) => {
+    cleaned = cleaned.replace(`RKACTIONURLTOKEN${idx}X`, url);
+  });
+  return cleaned;
+}
+
 export function sanitizeIgModelReply(modelText: string): { ok: true; text: string } | { ok: false; reason: "empty" | "escalate" | "error" } {
-  const trimmed = modelText.trim();
+  const trimmed = modelText.replace(/\[Instagram guest id:[^\]]*\]/gi, "").trim();
   if (!trimmed) return { ok: false, reason: "empty" };
   if (trimmed.toUpperCase() === "ESCALATE") return { ok: false, reason: "escalate" };
   if (IG_NOTICE_START.test(trimmed) || IG_ERROR_TEXT.test(trimmed)) return { ok: false, reason: "error" };
@@ -102,16 +140,16 @@ export function sanitizeIgModelReply(modelText: string): { ok: true; text: strin
 export function composeReply(modelText: string, withIntro: boolean): string[] {
   const safe = sanitizeIgModelReply(modelText);
   if (!safe.ok) return [];
-  const body = stripUrls(safe.text).replace(/\*\*|__|`/g, "").trim();
+  const body = preserveSafeActionUrls(safe.text);
   if (!body) return [];
   return splitByBytes(withIntro ? `${INTRO}\n\n${body}` : body).slice(0, MAX_PIECES);
 }
 
 const IG_HANDOFF_GUEST_RE =
-  /\b(book\w*|reserv\w*|quot(?:e|es|ed|ation)|pric\w*|tariff\w*|rates?|pay\w*|upi|advance|deposit|owner|host|sourja|human|call|phone|complain\w*|refund\w*|cancel\w*)\b/i;
+  /\b(owner|host|sourja|human|call me|complain\w*|refund\w*|cancel\w*|custom deal|wedding|party|corporate|event\w*)\b/i;
 const IG_HANDOFF_BOT_RE = /\b(our host|sourja|help shortly|review and get back|get back to you|take over)\b/i;
 
-/** True when Hermes could not answer or the DM asks for booking, payment, a collab, or the host. */
+/** True when Hermes could not answer, handed off, or the DM asks for a collab, refund, complaint or the host. */
 export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | null): boolean {
   if (botReply === null) return true;
   if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;

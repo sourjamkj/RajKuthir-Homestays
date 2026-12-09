@@ -354,21 +354,40 @@ def needs_rerun(session_id, result) -> bool:
     return True
 
 
+_IG_SENSITIVE = [
+    (re.compile(r"\[WhatsApp message id:[^\]]*\]"), ""),
+    (re.compile(r"https?://(?!(?:www\.)?rajkuthirhomestays\.casa(?:/|\?|#|$))\S+", re.I), "[link]"),
+    (re.compile(r"\b[a-z]{4}0[a-z0-9]{6}\b", re.I), "[ifsc]"),
+    (re.compile(r"\b[a-z]{5}\d{4}[a-z]\b", re.I), "[id]"),
+    (re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}\b"), "[id]"),
+    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[number]"),
+    (re.compile(r"\b[\w.-]{2,}@[a-z]{2,}\b", re.I), "[upi]"),
+]
+
+
+def redact_ig_text(text) -> str:
+    """Scrub cards, Aadhaar, PAN, IFSC, UPI IDs, and external links while keeping booking dates and phone numbers."""
+    out = str(text or "")
+    for rx, repl in _IG_SENSITIVE:
+        out = rx.sub(repl, out)
+    return out
+
+
 def is_nvidia_route(route) -> bool:
     """True when an api_server model_routes entry points at NVIDIA (no Claude fallback allowed)."""
     return isinstance(route, dict) and str(route.get("provider") or "").strip().lower() == "nvidia"
 
 
-def redact_chat(user_message, history):
-    """Redact PII from an Instagram/API chat before sending to NVIDIA NIM."""
-    safe_msg = redact(user_message) if isinstance(user_message, str) else ""
+def redact_ig_chat(user_message, history):
+    """Prepare Instagram history/message for tool-enabled Nemotron without breaking quote dates or booking mobiles."""
+    safe_msg = redact_ig_text(user_message) if isinstance(user_message, str) else ""
     safe_hist = []
     for m in history or []:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or m.get("tool_calls"):
             continue
         content = m.get("content")
         if isinstance(content, str) and content.strip():
-            safe_hist.append({"role": m["role"], "content": redact(content)})
+            safe_hist.append({"role": m["role"], "content": redact_ig_text(content)})
     return (safe_msg, safe_hist)
 
 

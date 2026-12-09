@@ -2,8 +2,9 @@
 1. When a model_routes entry targets provider 'nvidia' (e.g. ig-nemotron):
    - ignore any session /model override
    - fail immediately if NVIDIA credentials fail (never fall back to Anthropic creds)
-   - disable tools (enabled_toolsets = []) and fallback_model = None so Claude is never called silently
-   - redact PII in user_message and conversation_history via rk_router.redact_chat
+   - keep configured platform tools (raj-kuthir-guest) enabled, but set fallback_model = None
+     so Claude is NEVER called unless the owner failover toggle calls hermes-agent explicitly
+   - strip sensitive IDs (cards, Aadhaar, PAN, IFSC, UPI, external links) via rk_router.redact_ig_chat
 Fails the Docker build if any upstream anchor in gateway.platforms.api_server moves.
 """
 import importlib.util
@@ -49,7 +50,6 @@ sub(
     "        fallback_model = GatewayRunner._load_fallback_model()\n",
     "        fallback_model = GatewayRunner._load_fallback_model()\n"
     "        if _rk_ig_nvidia:\n"
-    "            enabled_toolsets = []\n"
     "            fallback_model = None\n"
     "            _rk.log_ig_route(\"nemotron\")\n",
 )
@@ -60,7 +60,7 @@ sub(
     "                        conversation_history=conversation_history,\n",
     "                    from gateway import rk_router as _rk\n"
     "                    _rk_msg, _rk_hist = (\n"
-    "                        _rk.redact_chat(user_message, conversation_history)\n"
+    "                        _rk.redact_ig_chat(user_message, conversation_history)\n"
     "                        if _rk.is_nvidia_route(route)\n"
     "                        else (user_message, conversation_history)\n"
     "                    )\n"

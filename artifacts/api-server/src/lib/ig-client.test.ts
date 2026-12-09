@@ -1,6 +1,6 @@
 import test, { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { sendIgText, igConnected } from "./ig-client.ts";
+import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client.ts";
 
 const TOKEN = "fake_token_for_tests";
 const ACCOUNT = "17841000000000001";
@@ -70,6 +70,29 @@ describe("sendIgText", () => {
     const result = await sendIgText(GUEST, "Hi", reply(200, {}) as typeof fetch);
     assert.equal(result.ok, false);
   });
+});
+
+test("sendIgButtonCard sends a generic template and blocks off-origin URLs", async () => {
+  process.env["INSTAGRAM_ACCESS_TOKEN"] = TOKEN;
+  process.env["INSTAGRAM_ACCOUNT_ID"] = ACCOUNT;
+  const blocked = await sendIgButtonCard(GUEST, { title: "Hi", subtitle: "Sub", url: "https://evil.example/x", buttonTitle: "Pay" });
+  assert.equal(blocked.ok, false);
+
+  let sentBody: unknown;
+  const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+    sentBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ recipient_id: GUEST, message_id: "mid_btn_1" }), { status: 200 });
+  }) as typeof fetch;
+
+  const ok = await sendIgButtonCard(
+    GUEST,
+    { title: "Pay advance", subtitle: "Raj Kuthir", url: "https://rajkuthirhomestays.casa/pay#tok1", buttonTitle: "Pay Advance" },
+    fetchFn,
+  );
+  assert.deepEqual(ok, { ok: true, mid: "mid_btn_1" });
+  assert.equal((sentBody as { message: { attachment: { payload: { template_type: string } } } }).message.attachment.payload.template_type, "generic");
+  delete process.env["INSTAGRAM_ACCESS_TOKEN"];
+  delete process.env["INSTAGRAM_ACCOUNT_ID"];
 });
 
 test("igConnected needs both the token and the account id", () => {

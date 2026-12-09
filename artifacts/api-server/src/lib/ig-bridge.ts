@@ -11,6 +11,7 @@ import { logger } from "./logger";
 import {
   buildChat,
   composeReply,
+  extractIgActionLink,
   igNeedsOwnerHandoff,
   igSystemPromptWithFacts,
   MAX_SENDS_PER_HOUR,
@@ -21,13 +22,19 @@ import {
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow } from "./ig-rules";
-import { sendIgText, igConnected } from "./ig-client";
+import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
 import { notifyOwner } from "./owner-alerts";
-import { hermesInstagramClaudeFailoverOn, hermesInstagramOn, instagramOn, recordNvidiaKeyReport } from "./owner-settings-state";
+import {
+  hermesInstagramClaudeFailoverOn,
+  hermesInstagramOn,
+  hermesMay,
+  instagramOn,
+  recordNvidiaKeyReport,
+} from "./owner-settings-state";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
 
-const HERMES_TIMEOUT_MS = 90_000;
+const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
 const busy = new Set<string>();
 
@@ -107,7 +114,11 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
     const guestTexts = chat.filter((m) => m.role === "user").map((m) => m.content);
     const intro = needsIntro(ctx.introSentAt, ctx.previousAt);
-    const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""));
+    const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), {
+      igsid,
+      canHold: hermesMay("hold"),
+      canOffer: hermesMay("offers"),
+    });
     const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn());
 
     let rawReply: string | null = null;
@@ -145,7 +156,21 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       }
       await recordBotReplyIg(igsid, sent.mid, piece, intro && i === 0);
     }
-    logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro }, "Instagram auto-reply sent");
+    const actionLink = extractIgActionLink(pieces.join("\n"));
+    if (actionLink) {
+      const btn = await sendIgButtonCard(igsid, {
+        title: actionLink.kind === "pay" ? "Complete Advance Payment" : "Book Direct at Raj Kuthir",
+        subtitle: "Raj Kuthir Homestays – Sobuj Potro",
+        url: actionLink.url,
+        buttonTitle: actionLink.kind === "pay" ? "Pay Advance" : "Book Direct",
+      });
+      if (btn.ok) {
+        await recordBotReplyIg(igsid, btn.mid, `[${actionLink.kind === "pay" ? "Pay Advance" : "Book Direct"} button]`, false);
+      } else {
+        logger.warn({ who, error: btn.error }, "Instagram CTA button card skipped (text reply already sent)");
+      }
+    }
+    logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
     if (igNeedsOwnerHandoff(guestTexts, rawReply)) {
       await notifyIgHandoff(igsid, "handoff");
     }
