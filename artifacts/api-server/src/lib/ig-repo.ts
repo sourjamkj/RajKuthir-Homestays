@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS ig_messages (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ig_messages_igsid_idx ON ig_messages (igsid, created_at DESC);
+-- Ensure media_json column exists for existing tables (added after initial migration)
+ALTER TABLE ig_messages ADD COLUMN IF NOT EXISTS media_json jsonb DEFAULT '[]'::jsonb;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS category text;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
