@@ -72,6 +72,8 @@ export type StoredOwnerSettings = {
   /** What Hermes may do alone on WhatsApp. Both default ON (live behaviour); the server refuses the action when off. */
   hermesHold?: boolean | null;
   hermesOffers?: boolean | null;
+  /** Auto-reply to old inbox chats and try to convert (leads: quote → hold; collabs: thanks + ask for handle/Insights). Default OFF; ships unticked. */
+  hermesAutoConvert?: boolean | null;
   /** Nemotron for enquiry small talk. Default OFF: the only switch that starts off. */
   hermesNemotron?: boolean | null;
   /** Instagram DM owner alert. Default OFF; the bot never replies on Instagram. */
@@ -190,6 +192,10 @@ export function resolveManualUpi(stored: StoredOwnerSettings): Resolved<boolean>
 /** Hermes powers are ON unless the owner switched them off (they were live before the switches existed). */
 export const resolveHermesPower = (stored: StoredOwnerSettings, key: "hermesHold" | "hermesOffers"): Resolved<boolean> =>
   typeof stored[key] === "boolean" ? { value: stored[key] as boolean, source: "console" } : { value: true, source: "default" };
+
+/** Auto-convert is OFF unless the owner switched it on (it starts unticked). */
+export const resolveHermesAutoConvert = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesAutoConvert === "boolean" ? { value: stored.hermesAutoConvert as boolean, source: "console" } : { value: false, source: "default" };
 
 /** Nemotron routing is OFF unless the owner switched it on in the console. */
 export const resolveHermesNemotron = (stored: StoredOwnerSettings): Resolved<boolean> =>
@@ -336,6 +342,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.manualUpi === "boolean") out.manualUpi = data.manualUpi;
   if (typeof data.hermesHold === "boolean") out.hermesHold = data.hermesHold;
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
+  if (typeof data.hermesAutoConvert === "boolean") out.hermesAutoConvert = data.hermesAutoConvert;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
   if (typeof data.instagram === "boolean") out.instagram = data.instagram;
   if (typeof data.hermesInstagram === "boolean") out.hermesInstagram = data.hermesInstagram;
@@ -353,7 +360,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -370,7 +377,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -433,7 +440,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     else if (typeof v === "boolean") next.hermesInstagramClaudeFailover = v;
     else return { ok: false, status: 400, error: "Instagram Claude failover must be on or off." };
   }
-  for (const key of ["hermesHold", "hermesOffers", "hermesNemotron"] as const) {
+  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
     const v = input[key];
     if (v === null) next[key] = null;
@@ -555,6 +562,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
       hold: resolveHermesPower(stored, "hermesHold"),
       offers: resolveHermesPower(stored, "hermesOffers"),
       nemotron: resolveHermesNemotron(stored),
+      autoConvert: resolveHermesAutoConvert(stored),
       nvidiaKey,
     },
     instagram: resolveInstagram(stored),

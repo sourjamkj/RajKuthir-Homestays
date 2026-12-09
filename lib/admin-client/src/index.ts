@@ -135,7 +135,7 @@ export type SettingsView = {
   /** Manual UPI (QR + transaction ID) on the pay page; when off it still shows while online payment is down. */
   payments: { manualUpi: Resolved<boolean> };
   /** What Hermes may do alone on WhatsApp; both default on. */
-  hermes: { hold: Resolved<boolean>; offers: Resolved<boolean>; nemotron: Resolved<boolean>; nvidiaKey: 'set' | 'missing' | 'unknown' };
+  hermes: { hold: Resolved<boolean>; offers: Resolved<boolean>; nemotron: Resolved<boolean>; autoConvert: Resolved<boolean>; nvidiaKey: 'set' | 'missing' | 'unknown' };
   /** Owner alert for a new Instagram message; Default off. */
   instagram: Resolved<boolean>;
   /** Hermes answers Instagram DMs itself (needs `instagram` on too). Default off. */
@@ -165,6 +165,7 @@ export type SettingsPatch = Partial<{
   manualUpi: boolean | null;
   hermesHold: boolean | null;
   hermesOffers: boolean | null;
+  hermesAutoConvert: boolean | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;
   hermesInstagram: boolean | null;

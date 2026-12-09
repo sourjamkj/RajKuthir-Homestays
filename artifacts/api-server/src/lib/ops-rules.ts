@@ -25,6 +25,7 @@ export const JOBS = {
   notifications: { label: "WhatsApp outbox", everyMs: 15 * 60_000, severity: "P1" },
   owner_alerts: { label: "Owner alerts", everyMs: 2 * 60_000, severity: "P1" },
   mail: { label: "OTA booking emails", everyMs: 15 * 60_000, severity: "P2" },
+  inbox_convert: { label: "Inbox auto-convert", everyMs: 15 * 60_000, severity: "P2" },
 } as const satisfies Record<string, { label: string; everyMs: number; severity: Severity }>;
 
 export type JobId = keyof typeof JOBS;

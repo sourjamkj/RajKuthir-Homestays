@@ -24,6 +24,7 @@ import knowledgeOpsRouter from "./knowledge-ops";
 import opsHandoffRouter from "./ops-handoff";
 import waKnowledgeRouter from "./wa-knowledge";
 import couponsRouter from "./coupons";
+import inboxConvertRouter from "./inbox-convert";
 
 const router: IRouter = Router();
 

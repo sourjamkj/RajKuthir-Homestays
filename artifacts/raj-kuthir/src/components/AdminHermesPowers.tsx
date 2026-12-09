@@ -10,6 +10,7 @@ const POWERS = [
   { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
   { key: 'offers', field: 'hermesOffers', label: 'Offer the direct-booking discount (up to 10%, off-peak)', note: 'Off: Hermes quotes the list price only.' },
   { key: 'nemotron', field: 'hermesNemotron', label: 'Nemotron for enquiry small talk', note: 'On: plain greetings and small talk at the enquiry stage are answered by NVIDIA Nemotron (names, numbers and IDs removed). Prices, bookings, payments, IDs, policies and every guest who has a quote or booking always go to Claude. Off: Claude answers everything.' },
+  { key: 'autoConvert', field: 'hermesAutoConvert', label: 'Auto-reply old inbox chats and try to convert', note: 'Off by default (unticked). On: collabs get thanks + a request for handle and Insights only (never terms); leads get a quote offer. WhatsApp chats are handed to you to reply from the inbox; Instagram chats are auto-replied.' },
 ] as const;
 const NVIDIA_KEY = {
   set: 'set',

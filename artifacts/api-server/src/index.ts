@@ -1,7 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
-import { startNotificationsCron } from "./lib/notifications-cron";
+import { startNotificationsCron, startInboxConvertCron } from "./lib/notifications-cron";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
@@ -66,6 +66,10 @@ app.listen(port, (err) => {
   // Queues and sends guest WhatsApp messages. Idle unless WhatsApp is
   // configured, and never sends unless WHATSAPP_ENABLED is explicitly true.
   startNotificationsCron();
+
+  // Categorizes every inbox and auto-converts only when `hermesAutoConvert`
+  // is switched on in Settings (off by default, ships unticked).
+  startInboxConvertCron();
 
   // Reads OTA booking emails out of the configured mailboxes. Idle until a
   // mailbox is added in the admin screen, and skipped entirely when
