@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, MessageSquare, RefreshCw, Send, UserRound, Clock3 } from 'lucide-react';
-import type { OutboxMessage, WhatsappMode } from '@workspace/admin-client';
+import type { ConversationCategory, OutboxMessage, WhatsappMode } from '@workspace/admin-client';
+import { syncInboxes } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
 import { AdminWhatsAppOutbox, OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
@@ -22,6 +23,8 @@ type Conversation = {
   bookingStatus: string | null;
   bookingCheckIn: string | null;
   bookingCheckOut: string | null;
+  category?: ConversationCategory | null;
+  draftReply?: string | null;
 };
 
 type InboxMessage = {
@@ -75,6 +78,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const [view, setView] = useState<'conversations' | 'scheduled' | 'knowledge'>('conversations');
   const [selectedPhone, setSelectedPhone] = useState('');
+  const [filter, setFilter] = useState<'all' | 'lead' | 'collab'>('all');
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const conversations = useQuery({
@@ -89,7 +93,20 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const outboxMessages = outbox.data?.messages ?? [];
   const staff = conversations.data?.staff ?? [];
   const roleOf = (phone: string) => rows.find((r) => r.phone === phone)?.staffRole ?? staff.find((s) => s.phone === phone)?.role ?? null;
-  const phones = [...new Set([...staff.map((s) => s.phone), ...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])];
+  const phones = [...new Set([...staff.map((s) => s.phone), ...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])].filter((phone) => {
+    if (filter === 'all') return true;
+    const r = rows.find((x) => x.phone === phone);
+    return r?.category === filter;
+  });
+
+  const sync = useMutation({
+    mutationFn: () => syncInboxes(),
+    onSuccess: (res) => {
+      setNotice(`Synced all inboxes: ${res.counts.lead} leads, ${res.counts.collab} collabs, ${res.counts.converted} converted.`);
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
+    },
+    onError: (err) => setNotice(err instanceof Error ? err.message : 'Sync failed.'),
+  });
 
   const selected = rows.find((row) => row.phone === selectedPhone) ?? null;
 
@@ -153,10 +170,15 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
           <h2 className="font-serif text-2xl text-primary">Guest inbox</h2>
           <p className="mt-1 text-[13px] text-muted-foreground">Guest chats with takeover, and the outbox: every message the site sends, scheduled or sent.</p>
         </div>
-        <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching || outbox.isFetching}>
-          <RefreshCw size={14} className={conversations.isFetching || messages.isFetching || outbox.isFetching ? 'animate-spin' : ''} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => sync.mutate()} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={sync.isPending}>
+            Sync &amp; categorize
+          </button>
+          <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending}>
+            <RefreshCw size={14} className={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {notice && (
@@ -177,9 +199,16 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
       </div>
       {view === 'scheduled' ? <AdminWhatsAppOutbox enabled={enabled} /> : view === 'knowledge' ? <div className="p-5"><AdminWhatsAppKnowledge enabled={enabled} /></div> : <div className="grid h-[min(76vh,820px)] min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
         <aside className="min-h-0 min-w-0 overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
             <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {phones.length}</p>
-            <MessageSquare size={15} className="text-muted-foreground" />
+            <div className="flex items-center gap-1">
+              {(['all', 'lead', 'collab'] as const).map((tab) => (
+                <button key={tab} type="button" onClick={() => setFilter(tab)} className={'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground')}>
+                  {tab}
+                </button>
+              ))}
+              <MessageSquare size={15} className="ml-1 text-muted-foreground" />
+            </div>
           </div>
           {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
           {conversations.isError && <p className="p-4 text-sm text-destructive">Could not load the inbox. Refresh to try again.</p>}
@@ -202,10 +231,17 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                     <span className="text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
                   </span>
                   <span className="mt-1 block truncate text-xs text-muted-foreground">{row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_',' ')} · ${scheduled.status}` : 'No message preview'}</span>
-                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-background px-2 py-1 text-[10px] font-semibold text-muted-foreground">
-                    {row ? (row.state === 'human' ? <UserRound size={11} /> : <Bot size={11} />) : <Clock3 size={11} />}
-                    {row ? (row.state === 'human' ? 'Human-owned' : 'AI enabled') : 'Scheduled message'}
-                  </span>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-1 text-[10px] font-semibold text-muted-foreground">
+                      {row ? (row.state === 'human' ? <UserRound size={11} /> : <Bot size={11} />) : <Clock3 size={11} />}
+                      {row ? (row.state === 'human' ? 'Human-owned' : 'AI enabled') : 'Scheduled message'}
+                    </span>
+                    {row?.category && (
+                      <span className="inline-flex items-center rounded-full bg-secondary px-2 py-1 text-[10px] font-bold uppercase text-primary">
+                        {row.category}
+                      </span>
+                    )}
+                  </div>
                 </button>
               </li>
               );
@@ -263,6 +299,19 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
               </div>
 
               <form onSubmit={submit} className="border-t border-border p-3">
+                {selected?.draftReply && (
+                  <div className="mb-2 rounded-xl border border-border bg-secondary/50 p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold uppercase tracking-wide text-primary">Suggested reply draft</span>
+                      {selected.replyWindowOpen && (
+                        <button type="button" onClick={() => setDraft(selected.draftReply!)} className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                          Use draft
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 select-all whitespace-pre-wrap text-muted-foreground">{selected.draftReply}</p>
+                  </div>
+                )}
                 {!selected?.replyWindowOpen && (
                   <p className="mb-2 text-xs text-[#A65E45]">Free-form replies are disabled because the 24-hour window has closed. Use an approved WhatsApp template instead.</p>
                 )}

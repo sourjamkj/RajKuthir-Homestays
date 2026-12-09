@@ -2,6 +2,7 @@ import express, { Router, type IRouter } from "express";
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { buildGuestMcpServer } from "../lib/mcp-guest";
+import { buildCollabMcpServer } from "../lib/mcp-collab";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
@@ -151,6 +152,27 @@ router.post("/mcp/guest", async (req, res) => {
   }
 });
 
+/** Dedicated creator collaboration proposal connector (/mcp/collab, HERMES_MCP_TOKEN). */
+router.post("/mcp/collab", async (req, res) => {
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized." }, id: null });
+    return;
+  }
+  const server = buildCollabMcpServer();
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on("close", () => {
+    void transport.close();
+    void server.close();
+  });
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error) {
+    logger.error({ err: error }, "Collab connector request failed");
+    if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
+  }
+});
+
 /** Hermes tells the owner a guest was handed over to him (same token as the guest connector). */
 router.post("/mcp/guest/handoff", async (req, res) => {
   if (!guestTokenMatches(req.headers.authorization)) {
@@ -212,7 +234,7 @@ router.post("/mcp/guest/routing", (req, res) => {
   res.json({ nemotron: hermesNemotronOn() });
 });
 
-router.all(["/mcp", "/mcp/guest"], (_req, res) => {
+router.all(["/mcp", "/mcp/guest", "/mcp/collab"], (_req, res) => {
   res.setHeader("Allow", "POST");
   res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
 });

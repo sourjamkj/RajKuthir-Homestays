@@ -12,6 +12,9 @@ import {
   resolveAutoSend,
   AUTO_SEND_KINDS,
   resolveCaretakerWhatsapp,
+  resolveCollabCeilings,
+  resolveHermesAutoConvert,
+  resolveHermesCollab,
   resolveHermesNemotron,
   resolveInstagram,
   resolveHermesInstagram,
@@ -234,4 +237,21 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   const on = applySettingsPatch({}, { hermesInstagramClaudeFailover: true }, {});
   assert.ok(on.ok && on.next.hermesInstagramClaudeFailover === true && on.sensitive);
   assert.equal(applySettingsPatch({}, { hermesInstagramClaudeFailover: "yes" }, {}).ok, false);
+});
+
+test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {
+  assert.deepEqual(resolveHermesAutoConvert({}), { value: false, source: "default" });
+  assert.deepEqual(resolveHermesCollab({}), { value: false, source: "default" });
+  assert.equal(settingsView({}, {}).hermes.autoConvert.value, false);
+  assert.equal(settingsView({}, {}).hermes.collab.value, false);
+  assert.equal(resolveCollabCeilings({}).value.allowPeak, false);
+
+  const toggle = applySettingsPatch({}, { hermesAutoConvert: true, hermesCollab: true }, {});
+  assert.ok(toggle.ok && toggle.sensitive && toggle.next.hermesAutoConvert && toggle.next.hermesCollab);
+  assert.equal(applySettingsPatch({}, { hermesAutoConvert: "on" }, {}).ok, false);
+
+  const ceilOk = applySettingsPatch({}, { collabCeilings: { maxPercent: 40, weekdaysOnly: false } }, {});
+  assert.ok(ceilOk.ok && ceilOk.sensitive && ceilOk.next.collabCeilings?.maxPercent === 40);
+  assert.equal(applySettingsPatch({}, { collabCeilings: { maxPercent: 150 } }, {}).ok, false);
+  assert.equal(applySettingsPatch({}, { collabCeilings: { maxFreeNights: 99 } }, {}).ok, false);
 });

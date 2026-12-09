@@ -31,3 +31,4 @@ export * from "./payments";
 export * from "./security-deposits";
 export * from "./gateway";
 export * from "./reviews";
+export * from "./collabs";

@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Nemotron · **Date:** 9 Dec 2026 · **Main at:** 8f46836 (#195)
+**Last updated by:** Antigravity · **Date:** 9 Dec 2026 · **Main at:** 443bdf7 (#197)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -23,6 +23,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Raj Kuthir MCP (`2.3`): `"rajkuthir"` configured in local Antigravity `mcp_config.json` (`https://rajkuthirhomestays.casa/mcp`, OAuth discovery verified `200`/`201`, awaiting owner clicking Authenticate in Antigravity UI).
 - Closed unmerged: #119, #123, #140, #154, #156.
 - **PR #194 (`feat/ig-nemotron-autoreply`, merged, deployed on `main` b4775a6):** switches Instagram DMs strictly onto `ig-nemotron` (`nvidia/nemotron-3-ultra-550b-a55b` via `patch_ig_router.py` — `fallback_model=None`, `raj-kuthir-guest` tools enabled with sensitive IDs scrubbed via `rk_router.redact_ig_chat`, model-name leaks blocked), adds `quote_stay` + `start_ig_stay_booking` holds (`bookUrl` / `payUrl` + Generic Template CTA card, keeping external links stripped), adds password-protected `hermesInstagramClaudeFailover` (default OFF), fixes auto-replies for attachments/`story_reply`/non-URL Reel captions, and adds `Bot active` / `Host mode` + `Resume bot` button on `/admin/instagram`. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+- **PR #197 (`feat/whatsapp-inbox-fixes`, merged, deployed on `main` 443bdf7):** drops WhatsApp reaction noise (`[reaction message]`), mirrors outbound template sends into `wa_inbound_messages`/`wa_conversations`, and links assigned bookings. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 
 ## Decisions taken and why
 - **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
@@ -48,14 +49,17 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 
 ## Next steps, in order (one PR at a time, drafts, he says "merge #N")
 0. DONE — PR #194 (`feat/ig-nemotron-autoreply`) merged by Sourja 9 Dec 15:12 IST, deployed on `main` b4775a6, healthz ok.
-1. DONE — PR #195 (`feat/pr-b-owner-reel-nemotron-pipeline`, PR B Owner Reel Nemotron Pipeline) merged by me 9 Dec after `"merge #195"`, deployed on `main` 8f46836, healthz ok. Nothing is live on Instagram yet: owner must flip `instagram` + `hermesInstagram` ON in `/admin` Settings (keep `hermesInstagramClaudeFailover` OFF) and populate `INSTAGRAM_OWNER_IGSIDS` to activate owner-Reel detection.
-2. NEXT — branch `feat/inbox-convert-auto-categorize` pushed (not yet a PR): inbox auto-categorize + convert — reads all WhatsApp + Instagram conversations, categorizes collab / lead / other, `hermesAutoConvert` switch (default OFF, unticked), IG auto-send + WA owner handoff, `/api/ops/inbox/convert` endpoint + 15-min cron. typecheck passes, 757 api-server tests pass. Say `"open PR for inbox-convert"` to open it as the next draft PR.
-3. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-3. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
-4. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-5. Instagram chain, remaining: collab offers + Ryan Approve card on IG, digest, App Review screencasts + submission for Advanced Access on `1102118502865956`. Creator outreach itself is owned by the "Negotiate influencer collab stay" thread.
-6. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
-7. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+1. DONE — PR #195 (`feat/pr-b-owner-reel-nemotron-pipeline`) & PR #196 merged 9 Dec, deployed on `main` b5a2d22.
+2. DONE — PR #197 (`feat/whatsapp-inbox-fixes`) merged & deployed 9 Dec on `main` 443bdf7 (`https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`).
+3. NEXT (Draft PR on branch `feat/collab-inbox-convert`, awaiting `"merge #N"`): Option 2 Creator Collab Negotiation + Multi-Inbox Backfill & Safe Auto-Convert.
+   - Reads Instagram (including historical Graph API `/{accountId}/conversations?platform=instagram` backfill), WhatsApp (non-staff), and unconverted Enquiries; categorizes `converted` / `collab` / `lead` / `other` with category pills, filters, Sync button, and suggested drafts in both `/admin/whatsapp` and `/admin/instagram`. Fixes unmounted router + prevents repeat-sends when last message is already outbound.
+   - Option 2 Collab Negotiation: `collab_offers` table, `/mcp/collab` + `/mcp/guest` `submit_collab_proposal` (zero terms leaked pre-approval), `hermesCollab` & `hermesAutoConvert` switches (both default OFF, unticked), `collabCeilings` editor in consolidated `AdminHermesPowers`, Ryan inline Telegram Approve card (`cl:a:<id>` / `cl:r:<id>` via `scripts/collab.py` -> `/api/ops/collab/review` & `/api/admin/collab/offers/*`), single-use `RK-` coupon creation + server-templated offer strictly after Approve tap (₹2,500 compulsory deposit stated, zero raw links on WhatsApp, drafts saved if 24h closed).
+   - Both `hermesAutoConvert` and `hermesCollab` ship OFF until owner switches them ON with admin password.
+4. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+5. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
+6. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
+7. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
+8. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
