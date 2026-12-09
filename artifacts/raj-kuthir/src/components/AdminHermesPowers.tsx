@@ -7,6 +7,10 @@ import type { CollabCeilings, SettingsView } from '@workspace/admin-client';
 /**
  * Grouped Hermes (WhatsApp + creator collabs + auto-convert), collab ceilings,
  * and Instagram settings behind a single admin password prompt.
+ *
+ * All toggle changes are collected locally and applied in ONE PATCH transaction
+ * when the user clicks "Save changes". The admin password is entered once per
+ * save session and covers every switch toggled in that session.
  */
 const SETTINGS_KEY = ['/api/admin/settings'];
 const NVIDIA_KEY = {
@@ -69,6 +73,8 @@ export function AdminHermesPowers() {
   const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => adminFetch<SettingsView>('/api/admin/settings') });
   const [password, setPassword] = useState('');
   const [ceilingsDraft, setCeilingsDraft] = useState<CollabCeilings | null>(null);
+  /** Pending toggle changes collected before a single save transaction. */
+  const [pendingChanges, setPendingChanges] = useState<Record<string, boolean | CollabCeilings>>({});
 
   const serverCeilings = settings.data?.hermes.collabCeilings.value;
   useEffect(() => {
@@ -81,6 +87,7 @@ export function AdminHermesPowers() {
     onSuccess: () => {
       setPassword('');
       setCeilingsDraft(null);
+      setPendingChanges({});
       void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
     },
   });
@@ -94,10 +101,21 @@ export function AdminHermesPowers() {
   const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover };
   const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
+  const hasPendingChanges = Object.keys(pendingChanges).length > 0;
+
+  const toggleField = (field: string, nextValue: boolean) => {
+    setPendingChanges((prev) => ({ ...prev, [field]: nextValue }));
+  };
+
+  const savePending = () => {
+    if (!hasPendingChanges || !password) return;
+    save.mutate({ ...pendingChanges });
+  };
+
   return (
     <div className="w-full rounded-xl border border-border bg-background p-3" data-testid="card-hermes-settings">
       <p className="text-sm font-bold text-primary">Hermes &amp; Instagram settings</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">Enter your admin password once per save to change any switch or collab ceiling below.</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">Enter your admin password once, toggle any switches below, then click Save changes.</p>
       <input
         type="password"
         aria-label="Admin password"
@@ -112,10 +130,12 @@ export function AdminHermesPowers() {
         <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Hermes on WhatsApp &amp; Collabs</p>
         {HERMES_POWERS.map(({ key, field, label, note }) => {
           const on = hermes[key].value;
+          const pending = pendingChanges[field];
+          const effective = pending !== undefined ? pending : on;
           return (
             <div key={key} className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div className="max-w-2xl">
-                <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
+                <p className="text-[13px] font-bold text-primary">{label}: {effective ? 'on' : 'off'}{pending !== undefined ? ' (pending)' : ''}</p>
                 <p className="text-[11px] text-muted-foreground">{note}</p>
                 {key === 'nemotron' && (
                   <p className="text-[11px] text-muted-foreground" data-testid="text-hermes-nvidia-key">
@@ -125,8 +145,8 @@ export function AdminHermesPowers() {
               </div>
               <button
                 type="button"
-                disabled={!password || save.isPending}
-                onClick={() => save.mutate({ [field]: !on })}
+                disabled={save.isPending || effective === on}
+                onClick={() => toggleField(field, !on)}
                 className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
                 data-testid={`button-hermes-${key}-toggle`}
               >
@@ -150,11 +170,11 @@ export function AdminHermesPowers() {
               <label className="flex items-center gap-1.5"><input type="checkbox" checked={ceilingsDraft.allowPeak} onChange={(e) => setCeilingsDraft({ ...ceilingsDraft, allowPeak: e.target.checked })} />Allow peak dates</label>
               <button
                 type="button"
-                disabled={!password || save.isPending}
-                onClick={() => save.mutate({ collabCeilings: ceilingsDraft })}
+                disabled={save.isPending}
+                onClick={() => setPendingChanges((prev) => ({ ...prev, collabCeilings: ceilingsDraft }))}
                 className="rounded-full bg-primary px-3 py-1.5 text-[11px] font-bold text-primary-foreground disabled:opacity-50"
               >
-                Save ceilings
+                Queue ceilings
               </button>
             </div>
           </details>
@@ -165,10 +185,12 @@ export function AdminHermesPowers() {
         <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Instagram</p>
         {INSTAGRAM_SWITCHES.map(({ key, field, label, note, showNvidiaKey }) => {
           const on = igValues[key].value;
+          const pending = pendingChanges[field];
+          const effective = pending !== undefined ? pending : on;
           return (
             <div key={key} className="mt-2 flex flex-wrap items-center justify-between gap-2" data-testid={`card-${field}`}>
               <div className="max-w-2xl">
-                <p className="text-[13px] font-bold text-primary">{label}: {on ? 'on' : 'off'}</p>
+                <p className="text-[13px] font-bold text-primary">{label}: {effective ? 'on' : 'off'}{pending !== undefined ? ' (pending)' : ''}</p>
                 <p className="text-[11px] text-muted-foreground">{note}</p>
                 {showNvidiaKey && (
                   <p className="text-[11px] text-muted-foreground" data-testid="text-ig-nvidia-key">
@@ -178,8 +200,8 @@ export function AdminHermesPowers() {
               </div>
               <button
                 type="button"
-                disabled={!password || save.isPending}
-                onClick={() => save.mutate({ [field]: !on })}
+                disabled={save.isPending || effective === on}
+                onClick={() => toggleField(field, !on)}
                 className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
                 data-testid={`button-${field}-toggle`}
               >
@@ -189,6 +211,27 @@ export function AdminHermesPowers() {
           );
         })}
       </div>
+
+      {hasPendingChanges && (
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!password || save.isPending}
+            onClick={savePending}
+            className="rounded-full bg-primary px-4 py-2 text-[11px] font-bold text-primary-foreground disabled:opacity-50"
+            data-testid="button-hermes-settings-save"
+          >
+            {save.isPending ? 'Saving…' : 'Save changes'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setPendingChanges({}); setPassword(''); }}
+            className="rounded-full border border-border px-4 py-2 text-[11px] font-bold text-primary disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
       {save.isError && <p className="mt-2 text-[12px] text-[#A65E45]" role="alert">{(save.error as Error).message}</p>}
     </div>
   );
