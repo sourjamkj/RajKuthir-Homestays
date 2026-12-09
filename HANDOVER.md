@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Nemotron · **Date:** 9 Dec 2026 ~now · **Main at:** b4775a6 (#194)
+**Last updated by:** Nemotron · **Date:** 9 Dec 2026 · **Main at:** 8f46836 (#195)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -38,8 +38,8 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 
 ## Awaiting his approval / action (only he can do)
 - Tick the newly approved WhatsApp deposit message kinds in the console when ready (all 7 Meta templates — `rk_checkin_deposit`, `rk_checkin_reminder_deposit`, `rk_checkin_welcome_deposit`, `rk_deposit_refunded`, `rk_booking_received`, `rk_verification_reminder_deposit`, `rk_checkout_deposit` — are approved at Meta).
-- **Instagram / Meta app:** PR #194 is merged and deployed (healthz ok). Enter admin password in `/admin` Settings to flip `instagram` + `hermesInstagram` ON (keeping `hermesInstagramClaudeFailover` OFF); test DM from tester IG account; film App Review screencasts and say `"submit review"` when ready for Advanced Access to external users.
-- Review draft PR #195 (PR B Owner Reel Nemotron Pipeline) and say `"merge #195"` when ready; confirm the `scope` approach and decide the multimodal Reel analysis path before populating `INSTAGRAM_OWNER_IGSIDS`.
+- **Instagram / Meta app:** PR #194 merged and deployed (healthz ok). Enter admin password in `/admin` Settings to flip `instagram` + `hermesInstagram` ON (keeping `hermesInstagramClaudeFailover` OFF); test DM from tester IG account; film App Review screencasts and say `"submit review"` when ready for Advanced Access to external users.
+- **PR #195 (PR B Owner Reel Nemotron Pipeline) MERGED and deployed** on `main` 8f46836, `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`. `scope: "owner_strategy"` knowledge field isolated from guest `approvedKnowledgeText()` (DONE), Knowledge Centre scope filter (DONE), `INSTAGRAM_OWNER_IGSIDS` allowlist + owner-Reel detection proposing pending owner_strategy candidates (DONE, dormant until both Instagram switches are on and allowlist is populated), review via existing `kn:` Telegram Approve/Reject buttons. NOT wired: full Reel MP4 audio/video analysis — `nvidia/nemotron-3-ultra-550b-a55b` is text-only so the pipeline proposes the Reel caption text; full AV analysis needs a multimodal model decision from Sourja before populating `INSTAGRAM_OWNER_IGSIDS`.
 - **Nemotron router test:** send `hi` on WhatsApp after `/reset` so `RK_ROUTE` logs `route: nemotron`.
 - **Optional email notifications:** `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` are unset on `@workspace/api-server`, so SMTP port 465 falls back and times out on Railway (`Book & Pay email failed`); WhatsApp/push/Telegram alerts still work.
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
@@ -47,9 +47,10 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Phones missing on some MakeMyTrip bookings.
 
 ## Next steps, in order (one PR at a time, drafts, he says "merge #N")
-0. DONE — PR #194 (`feat/ig-nemotron-autoreply`) merged by Sourja 9 Dec 15:12 IST, deployed on `main` b4775a6, `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`. Remaining: flip `instagram` + `hermesInstagram` ON in `/admin` Settings (keep `hermesInstagramClaudeFailover` OFF).
-1. OPEN DRAFT PR #195 (`feat/pr-b-owner-reel-nemotron-pipeline`): PR B Owner Reel Nemotron Pipeline — `scope: "owner_strategy"` knowledge field isolated from guest `approvedKnowledgeText()` (DONE), Knowledge Centre scope filter (DONE), `INSTAGRAM_OWNER_IGSIDS` allowlist + owner-Reel detection proposing pending owner_strategy candidates (DONE, dormant until both Instagram switches are on and allowlist is populated), review via existing `kn:` Telegram Approve/Reject buttons. NOT wired: full Reel MP4 audio/video analysis on Nemotron — `nvidia/nemotron-3-ultra-550b-a55b` is text-only so the pipeline proposes the Reel caption text; full AV analysis needs a multimodal model decision from Sourja before `INSTAGRAM_OWNER_IGSIDS` is populated. typecheck passes, 753 api-server tests pass.
-2. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+0. DONE — PR #194 (`feat/ig-nemotron-autoreply`) merged by Sourja 9 Dec 15:12 IST, deployed on `main` b4775a6, healthz ok.
+1. DONE — PR #195 (`feat/pr-b-owner-reel-nemotron-pipeline`, PR B Owner Reel Nemotron Pipeline) merged by me 9 Dec after `"merge #195"`, deployed on `main` 8f46836, healthz ok. Nothing is live on Instagram yet: owner must flip `instagram` + `hermesInstagram` ON in `/admin` Settings (keep `hermesInstagramClaudeFailover` OFF) and populate `INSTAGRAM_OWNER_IGSIDS` to activate owner-Reel detection.
+2. NEXT — branch `feat/inbox-convert-auto-categorize` pushed (not yet a PR): inbox auto-categorize + convert — reads all WhatsApp + Instagram conversations, categorizes collab / lead / other, `hermesAutoConvert` switch (default OFF, unticked), IG auto-send + WA owner handoff, `/api/ops/inbox/convert` endpoint + 15-min cron. typecheck passes, 757 api-server tests pass. Say `"open PR for inbox-convert"` to open it as the next draft PR.
+3. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 3. Hermes collab PR: collab offers + `/mcp/collab` + ceilings, switch `hermesCollab`, Ryan `cb:` Approve card creates the coupon and sends the templated offer (EXTERNAL text never shows terms before approval). Per-code UTM tracking + monthly summary.
 4. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
 5. Instagram chain, remaining: collab offers + Ryan Approve card on IG, digest, App Review screencasts + submission for Advanced Access on `1102118502865956`. Creator outreach itself is owned by the "Negotiate influencer collab stay" thread.
