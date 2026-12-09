@@ -27,6 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminFetch, useAdminSession, useLogout } from '@/lib/admin-api';
+import { getSettings } from '@workspace/admin-client';
 import { SOURCE_LABELS, formatRupees, type BookingSource } from '@/lib/ledger-api';
 import { CONFIG, asset } from '@/lib/site';
 import { useFocusTarget } from '@/hooks/use-focus-target';
@@ -349,6 +350,15 @@ export default function AdminGuests() {
     retry: false,
   });
 
+  const settings = useQuery({
+    queryKey: ['/api/admin/settings'],
+    queryFn: () => getSettings(),
+    enabled: signedIn,
+    retry: false,
+  });
+
+  const whatsappApiEnabled = settings.data?.whatsapp?.mode?.value === 'api' && settings.data?.whatsapp?.readiness?.ready === true;
+
   const guestStays = useQuery({
     queryKey: GUEST_STAYS_KEY,
     queryFn: () => adminFetch<{ stays: GuestStay[] }>('/api/admin/guest-stays'),
@@ -393,6 +403,44 @@ export default function AdminGuests() {
 
   const openCheckinWhatsApp = async (stay: GuestStay) => {
     if (!stay.guestPhone) return;
+
+    // Use WhatsApp Business API if enabled, otherwise fall back to wa.me
+    if (whatsappApiEnabled) {
+      const phone = waNumber(stay.guestPhone).replace(/^91/, '');
+      const guestName = stay.guestName || 'Guest';
+      const caretakerPhone = CONFIG.caretakerPhone || '917872685558';
+      try {
+        await adminFetch(
+          '/api/admin/whatsapp/send-template',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              phone,
+              templateName: 'rk_checkin_welcome',
+              params: [guestName, caretakerPhone],
+              // Note: Document header (Wi-Fi poster PDF) is not included here.
+              // The PDF can be downloaded separately from the admin console.
+            }),
+          },
+        );
+        // Still download the attachments for the owner to attach manually
+        for (const file of CHECKIN_ATTACHMENTS) {
+          const link = document.createElement('a');
+          link.href = asset(file);
+          link.download = file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        setAttachHint(stay.bookingId);
+        return;
+      } catch (error) {
+        console.error('Failed to send check-in message via API, falling back to wa.me:', error);
+        // Fall through to wa.me fallback
+      }
+    }
+
+    // Fallback to wa.me link
     const chat = window.open('', '_blank');
 
     let info: ArrivalInfo | null = null;
