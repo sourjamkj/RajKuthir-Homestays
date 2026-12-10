@@ -174,7 +174,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         timestampMs: r.createdAt.getTime(),
         mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
       }));
-      const { reply, submitted } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis);
+      const { reply, submitted } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, null);
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }

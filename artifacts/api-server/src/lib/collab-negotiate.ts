@@ -2,14 +2,17 @@
  * Autonomous collab negotiation service.
  *
  * Drives the per-conversation negotiation state machine:
- *   asking_handle → asking_insights → awaiting_owner_approval → approved
+ *   asking_handle   → ask for Instagram handle
+ *   asking_insights → ask for Insights screenshot
+ *   negotiating_dates → ask for dates, check availability via quote_stay
+ *   negotiating_rate → propose offer within ceilings
+ *   proposed        → submitted to owner for Approve tap on Telegram
+ *   approved        → owner approved, offer sent
+ *   handed_off      → handed to owner manually
  *
- * Hermes NEVER negotiates terms with creators. It only collects:
- *   1. Instagram handle
- *   2. Insights screenshot (last 30 days)
- * Then submits a proposal via submit_collab_proposal for the owner's
- * Approve tap on Telegram. No dates, rates, discounts, or deliverables
- * are ever discussed with the creator.
+ * Hermes negotiates using guest tools (quote_stay) and only comes to the
+ * owner for final Approve/Reject on Telegram. No terms are shared with the
+ * creator until Approve is tapped.
  *
  * Never throws — failures fall back to handing the conversation to the owner.
  */
@@ -19,6 +22,9 @@ import {
   buildProposalInput,
   collabAskHandle,
   collabAskInsights,
+  collabAskDates,
+  collabCheckingDates,
+  collabNegotiatingRate,
   collabAwaitingOwner,
   collabHandOff,
   initialCollabEntry,
@@ -27,6 +33,9 @@ import {
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
 import { collabCeilings } from "./owner-settings-state";
+import { getPeaks } from "./rates-repo";
+import { addDaysIso } from "./collab-rules";
+import { sendOwnerTelegramMessage } from "./telegram-owner";
 import { type IgEvent } from "./ig-rules";
 import { type IgMediaAnalysis } from "./ig-multimodal-rules";
 
@@ -41,8 +50,14 @@ CREATE TABLE IF NOT EXISTS collab_negotiations (
   insights_summary text,
   content_theme   text,
   mentions_stay   boolean NOT NULL DEFAULT false,
-  offer_id        uuid,
-  updated_at      timestamptz NOT NULL DEFAULT now()
+  proposed_check_in text,
+  proposed_check_out text,
+  proposed_nights   integer,
+  proposed_party    integer,
+  proposed_kind     text,
+  proposed_value    integer,
+  offer_id          uuid,
+  updated_at        timestamptz NOT NULL DEFAULT now()
 );
 `;
 
@@ -65,7 +80,14 @@ function rowToEntry(row: any): CollabEntry {
     insightsSummary: row.insights_summary,
     contentTheme: row.content_theme,
     mentionsStay: row.mentions_stay,
+    proposedCheckIn: row.proposed_check_in,
+    proposedCheckOut: row.proposed_check_out,
+    proposedNights: row.proposed_nights,
+    proposedParty: row.proposed_party,
+    proposedKind: row.proposed_kind,
+    proposedValue: row.proposed_value,
     offerId: row.offer_id,
+    rationale: row.rationale,
     updatedAt: row.updated_at?.toISOString() ?? new Date().toISOString(),
   };
 }
@@ -81,6 +103,12 @@ function entryToRow(entry: CollabEntry): any {
     insights_summary: entry.insightsSummary,
     content_theme: entry.contentTheme,
     mentions_stay: entry.mentionsStay,
+    proposed_check_in: entry.proposedCheckIn,
+    proposed_check_out: entry.proposedCheckOut,
+    proposed_nights: entry.proposedNights,
+    proposed_party: entry.proposedParty,
+    proposed_kind: entry.proposedKind,
+    proposed_value: entry.proposedValue,
     offer_id: entry.offerId,
     updated_at: new Date(),
   };
@@ -113,12 +141,16 @@ export async function saveCollabEntry(entry: CollabEntry): Promise<void> {
     `UPDATE collab_negotiations
      SET channel = $2, state = $3, creator_handle = $4, followers = $5, avg_views = $6,
          insights_summary = $7, content_theme = $8, mentions_stay = $9,
-         offer_id = $10, updated_at = now()
+         proposed_check_in = $10, proposed_check_out = $11,
+         proposed_nights = $12, proposed_party = $13,
+         proposed_kind = $14, proposed_value = $15,
+         offer_id = $16, updated_at = now()
      WHERE igsid = $1`,
     [
       entry.igsid, entry.channel, entry.state, entry.creatorHandle, entry.followers,
       entry.avgViews, entry.insightsSummary, entry.contentTheme, entry.mentionsStay,
-      entry.offerId,
+      entry.proposedCheckIn, entry.proposedCheckOut, entry.proposedNights,
+      entry.proposedParty, entry.proposedKind, entry.proposedValue, entry.offerId,
     ],
   );
 }
@@ -133,13 +165,14 @@ export async function runCollabNegotiationStep(
   channel: "instagram" | "whatsapp",
   events: IgEvent[],
   mediaAnalysis: IgMediaAnalysis | null,
+  quoteResult: { available: boolean; checkIn: string; checkOut: string; nights: number; totalPaise: number; advancePaise: number; nextFree?: string[] } | null,
 ): Promise<{ reply: string | null; submitted: boolean }> {
   const entry = await getOrCreateCollabEntry(igsid, channel);
-  if (entry.state === "awaiting_owner_approval" || entry.state === "approved" || entry.state === "handed_off") {
+  if (entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
     return { reply: null, submitted: false };
   }
 
-  const { next, reply, submitProposal } = collabNegotiateStep(entry, events, mediaAnalysis);
+  const { next, reply, submitProposal } = collabNegotiateStep(entry, events, mediaAnalysis, quoteResult);
 
   if (submitProposal) {
     const proposalInput = buildProposalInput(next, collabCeilings());
@@ -149,6 +182,8 @@ export async function runCollabNegotiationStep(
       return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false };
     }
 
+    const peaks = await getPeaks().catch(() => []);
+    const today = new Date().toISOString().slice(0, 10);
     const result = await proposeCollabDeal({
       channel: proposalInput.channel,
       senderRef: entry.igsid,
@@ -173,6 +208,7 @@ export async function runCollabNegotiationStep(
         ...next,
         state: "awaiting_owner_approval",
         offerId: result.offerId,
+        rationale: proposalInput.rationale,
       });
       return { reply: collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true };
     }

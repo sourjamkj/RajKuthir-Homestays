@@ -42,11 +42,11 @@ describe("collab-negotiation-rules", () => {
     assert.ok(res.reply?.includes("Insights"));
   });
 
-  it("submits proposal when handle and insights are both present (asking_handle)", () => {
+  it("asks for dates when handle and insights are both present", () => {
     const entry = initialCollabEntry("12345", "instagram");
-    entry.state = "asking_handle";
+    entry.state = "asking_insights";
     entry.creatorHandle = "@creator_one";
-    entry.insightsSummary = "45K followers, 12K avg views";
+    entry.insightsSummary = "45K followers";
     const res = collabNegotiateStep(entry, [baseEvent("Hi")], {
       summary: "45K followers, 12K avg views",
       handle: "@creator_one",
@@ -55,27 +55,25 @@ describe("collab-negotiation-rules", () => {
       contentTheme: "travel",
       mentionsStay: true,
     });
-    assert.equal(res.next.state, "awaiting_owner_approval");
-    assert.equal(res.submitProposal, true);
-    assert.equal(res.reply, null); // No reply to creator - hand off to owner
+    assert.equal(res.next.state, "negotiating_dates");
+    assert.equal(res.submitProposal, false);
+    assert.ok(res.reply?.includes("dates"));
   });
 
-  it("submits proposal when handle and insights are both present (asking_insights)", () => {
+  it("asks for dates when asking_handle but only insights provided", () => {
     const entry = initialCollabEntry("12345", "instagram");
-    entry.state = "asking_insights";
-    entry.creatorHandle = "@creator_one";
+    entry.state = "asking_handle";
     entry.insightsSummary = "45K followers";
     const res = collabNegotiateStep(entry, [baseEvent("Hi")], {
-      summary: "30K reach in last 30 days",
+      summary: "45K followers, 12K avg views",
       handle: "@creator_one",
-      followers: 22000,
-      avgViews: 5000,
-      contentTheme: "lifestyle",
-      mentionsStay: false,
+      followers: 45000,
+      avgViews: 12000,
+      contentTheme: "travel",
+      mentionsStay: true,
     });
-    assert.equal(res.next.state, "awaiting_owner_approval");
-    assert.equal(res.submitProposal, true);
-    assert.equal(res.reply, null); // Hand off to owner immediately
+    assert.equal(res.next.state, "negotiating_dates");
+    assert.ok(res.reply?.includes("dates"));
   });
 
   it("asks for handle when already asking_insights but only gets insights", () => {

@@ -5,6 +5,7 @@ import { ensureCollabTables, listCollabOffers } from "../lib/collab-repo";
 import { reviewCollabOffer } from "../lib/collab-service";
 import { logger } from "../lib/logger";
 import { recordOwnerAudit } from "./wa-inbox";
+import { priceCheck, readParty } from "../routes/book";
 
 const router: IRouter = Router();
 const ACTIONS = { approve: "approve", reject: "reject" } as const;
@@ -57,6 +58,39 @@ router.post("/admin/collab/offers/:id/review", requireAdmin, async (req, res) =>
   }
   recordOwnerAudit(res, `collab.${action}`, { collabId: id, status: result.status });
   res.json(result);
+});
+
+/** Check availability and pricing for collab negotiation via quote_stay tool. */
+router.post("/ops/collab/quote", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { checkIn, checkOut, adults = 2, children = 0, pets = 0 } = req.body;
+
+  if (!checkIn || !checkOut) {
+    return res.status(400).json({ error: "checkIn and checkOut are required" });
+  }
+
+  try {
+    const read = readParty({ checkIn, checkOut, adults, children, pets });
+    if (!read.ok) {
+      return res.status(400).json({ error: read.error || "Invalid party" });
+    }
+
+    const quote = await priceCheck(read.party, 0);
+
+    return res.json({
+      available: quote.available,
+      checkIn,
+      checkOut,
+      nights: quote.nights,
+      totalPaise: quote.totalPaise,
+      advancePaise: quote.advancePaise,
+      nextFree: quote.nextFree,
+      reason: quote.reason,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "Collab quote failed");
+    return res.status(500).json({ error: "Could not check availability" });
+  }
 });
 
 export default router;
