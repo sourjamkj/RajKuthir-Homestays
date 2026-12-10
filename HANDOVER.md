@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** a9082d2 (#209)
+**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** fd42b1a (#210)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -65,7 +65,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`) merged & deployed on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. `IG_MULTIMODAL_MODEL` set on Railway. typecheck passes, 777 api-server tests pass.
 8. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
 9. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
-10. OPEN DRAFT PR #210 (`fix/ig-attachments-and-collab-reply`): extracts & stores IG DM attachment URLs/metadata (`media_json`) cleanly outside `IgEvent` logs, renders images/reels/attachment links in `/admin/instagram`, and fixes `ig-bridge.ts` dropping `collabAwaitingOwner` replies when `submitted === true` (plus `collab-negotiation-rules.ts` handling handle+insights together and Insights-without-handle). Awaiting `"merge #210"`.
+10. DONE — PR #210 (`fd42b1a`) merged & deployed: extracts & stores IG DM attachment URLs/metadata (`media_json`), renders images/reels/attachment links in `/admin/instagram`, and sends `collabAwaitingOwner` replies when `submitted === true`.
+11. OPEN DRAFT PR #211 (`fix/wa-api-no-silent-fallback`): WhatsApp console buttons never fall back to personal WhatsApp in API mode. Awaiting `"merge #211"`.
+12. READY ON BRANCH `feat/inbox-convert-concurrent`: converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle. Open Draft PR after `#211` merges (one PR at a time).
 9. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 9. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
 10. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
