@@ -145,12 +145,12 @@ export function AdminHermesPowers() {
               </div>
               <button
                 type="button"
-                disabled={save.isPending || effective === on}
+                disabled={save.isPending}
                 onClick={() => toggleField(field, !on)}
                 className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
                 data-testid={`button-hermes-${key}-toggle`}
               >
-                {on ? 'Switch off' : 'Switch on'}
+                {effective ? 'Switch off' : 'Switch on'}
               </button>
             </div>
           );
@@ -200,12 +200,12 @@ export function AdminHermesPowers() {
               </div>
               <button
                 type="button"
-                disabled={save.isPending || effective === on}
+                disabled={save.isPending}
                 onClick={() => toggleField(field, !on)}
                 className="rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50"
                 data-testid={`button-${field}-toggle`}
               >
-                {on ? 'Switch off' : 'Switch on'}
+                {effective ? 'Switch off' : 'Switch on'}
               </button>
             </div>
           );
