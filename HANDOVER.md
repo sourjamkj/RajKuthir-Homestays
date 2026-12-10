@@ -51,6 +51,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 - Say "on" before enabling `HERMES_NEMOTRON_ROUTING` (also needs NVIDIA_API_KEY on hermes).
 - **Set `IG_MULTIMODAL_MODEL=minimaxai/minimax-m3.1-flash` on Railway api-server** (done by Sourja). PR #205 merged & deployed.
 - **Set `INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_ACCOUNT_ID` on Railway api-server** (owner generates from Meta App Dashboard — never paste into chat). Without these, Instagram backfill cannot retrieve old chats.
+- **PR #206 (`fix/ig-backfill-cron`)** merged & deployed on `main` 728fa2a: cron now calls `runInboxConvert({ fetchIgGraph: true })` so old IG DMs are retrieved; returns clear error when `INSTAGRAM_ACCESS_TOKEN`/`INSTAGRAM_ACCOUNT_ID` missing on Railway.
 - Confirm whether EMI is live in Razorpay (until then Hermes must not mention EMI).
 - Phones missing on some MakeMyTrip bookings.
 
@@ -63,16 +64,14 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 5. DONE — PR #200 (`feat/staff-whatsapp-booking-context`) merged & deployed on `main` de3cae9.
 6. DONE — PR #203 (`feat/fix-notification-leakages`) merged & deployed 9 Dec on `main` abf4dea. Fixes five guest messaging leakages: auto-onboarding + verification reminders, booking_received for direct bookings, owner Telegram alert on ID submission, pending bookings with phone get reminders, scheduling triggered when OTA guest provides phone.
 7. DONE — PR #205 (`feat/ig-multimodal-collab-negotiation`) merged & deployed on `main` 03a8b35. Autonomous IG collab negotiation + multimodal IG DM analysis using `minimaxai/minimax-m3.1-flash`. `IG_MULTIMODAL_MODEL` set on Railway. typecheck passes, 777 api-server tests pass.
-8. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
-9. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
-10. DONE — PR #210 (`fix/ig-attachments-and-collab-reply`) merged & deployed on `main` fd42b1a: IG DM attachment URLs/metadata stored outside `IgEvent` logs, attachments rendered in `/admin/instagram`, `ig-bridge.ts` no longer drops `collabAwaitingOwner` replies when `submitted === true`.
-11. DONE — PR #211 (`fix/wa-api-no-silent-fallback`) merged on `main` ae22c35: admin WhatsApp buttons never fall back to personal WhatsApp in API mode; surfaces server errors instead of swallowing them.
-12. PR #212 (`feat/inbox-convert-concurrent`): converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle.
-13. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-14. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-15. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
-16. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
-17. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+8. DONE — PR #206 (`fix/ig-backfill-cron`) merged & deployed on `main` 728fa2a. Instagram backfill now runs via cron (`runInboxConvert({ fetchIgGraph: true })`) — old IG DMs are retrieved and categorized. Set `INSTAGRAM_ACCESS_TOKEN` + `INSTAGRAM_ACCOUNT_ID` on Railway api-server to enable.
+9. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
+10. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
+11. DONE — PR #210 (`fix/ig-attachments-and-collab-reply`) merged & deployed on `main` fd42b1a: IG DM attachment URLs/metadata stored outside `IgEvent` logs, attachments rendered in `/admin/instagram`, `ig-bridge.ts` no longer drops `collabAwaitingOwner` replies when `submitted === true`.
+12. DONE — PR #211 (`fix/wa-api-no-silent-fallback`) merged on `main` ae22c35: admin WhatsApp buttons never fall back to personal WhatsApp in API mode; surfaces server errors instead of swallowing them.
+13. DONE — PR #212 (`feat/inbox-convert-concurrent`): converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle.
+14. OPEN DRAFT PR on `feat/ig-multimodal-collab-negotiation`: Fixes Hermes collab negotiation — Hermes NO LONGER asks for dates/rates from creators. New flow: asks for Instagram handle → asks for Insights → submits proposal to owner for Telegram Approve tap. Never negotiates terms with creator. All 789 api-server tests pass. Say `"merge feat/ig-multimodal-collab-negotiation"` when ready to deploy.
+15. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
