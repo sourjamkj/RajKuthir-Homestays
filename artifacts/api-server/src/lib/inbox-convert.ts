@@ -127,6 +127,30 @@ function waTextsFromHistory(
   return { allTexts: allTexts.length ? allTexts : inboundTexts, inboundTexts, alreadyAskedCollab };
 }
 
+const INBOX_CONCURRENCY = 5;
+
+/** Bounded concurrent worker pool so multi-chat scans/replies run in parallel without overloading DB or LLM APIs. */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (!items.length) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= items.length) return;
+        results[idx] = await worker(items[idx]!);
+      }
+    }),
+  );
+  return results;
+}
+
 /**
  * Syncs + reads every WhatsApp conversation, Instagram conversation, and unconverted enquiry,
  * persists category + draft replies, and sends ZERO guest messages.
@@ -143,121 +167,123 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
   ]);
 
   const ownerIgs = ownerIgIds();
-  const items: ScannedInboxItem[] = [];
+  const nonStaffWa = waRows.filter((row) => !staffRole(row.phone));
+  const nonOwnerIg = igRows.filter((row) => !ownerIgs.has(row.igsid));
+  const openEnquiries = enquiries.filter(
+    (enq) => !enq.convertedBookingId && enq.status !== "converted" && enq.status !== "closed",
+  );
 
-  for (const row of waRows) {
-    if (staffRole(row.phone)) continue;
-    const msgs = await listWaMessages(row.phone, 15).catch((): Awaited<ReturnType<typeof listWaMessages>> => []);
-    const { inboundTexts, alreadyAskedCollab } = waTextsFromHistory(row, msgs);
-    const hasBooking = Boolean(row.assignedBookingId);
-    const category = categorizeConversation({
-      texts: inboundTexts.length ? inboundTexts : row.lastMessageText ? [row.lastMessageText] : [],
-      hasBooking,
-      bookingStatus: row.bookingStatus,
-    });
-    const collabSubmissionReady =
-      category === "collab" &&
-      hasCollabSubmission(
-        inboundTexts,
-        msgs.filter((m) => m.direction === "inbound" && (m.type === "image" || m.type === "document")).length,
+  const [waItems, igItems] = await Promise.all([
+    mapWithConcurrency(nonStaffWa, INBOX_CONCURRENCY, async (row): Promise<ScannedInboxItem> => {
+      const msgs = await listWaMessages(row.phone, 15).catch((): Awaited<ReturnType<typeof listWaMessages>> => []);
+      const { inboundTexts, alreadyAskedCollab } = waTextsFromHistory(row, msgs);
+      const hasBooking = Boolean(row.assignedBookingId);
+      const category = categorizeConversation({
+        texts: inboundTexts.length ? inboundTexts : row.lastMessageText ? [row.lastMessageText] : [],
+        hasBooking,
+        bookingStatus: row.bookingStatus,
+      });
+      const collabSubmissionReady =
+        category === "collab" &&
+        hasCollabSubmission(
+          inboundTexts,
+          msgs.filter((m) => m.direction === "inbound" && (m.type === "image" || m.type === "document")).length,
+        );
+      const draftReply =
+        category === "collab" && !collabSubmissionReady
+          ? collabFirstReply("whatsapp", inboundTexts)
+          : category === "lead"
+            ? leadFollowUpReply("whatsapp", inboundTexts)
+            : null;
+
+      await setWaConversationCategory(row.phone, category, draftReply).catch(() => undefined);
+
+      const unanswered = msgs.length
+        ? lastMessageIsUnansweredInbound(msgs)
+        : row.lastMessageDirection === "inbound";
+
+      return {
+        channel: "whatsapp",
+        id: row.phone,
+        label: row.phone,
+        category,
+        state: row.state,
+        windowOpen: isWithin24h(row.lastInboundAt),
+        unanswered,
+        collabSubmissionReady,
+        texts: inboundTexts,
+        alreadyAskedCollab,
+        draftReply,
+        mediaAnalysis: null,
+      };
+    }),
+    mapWithConcurrency(nonOwnerIg, INBOX_CONCURRENCY, async (row): Promise<ScannedInboxItem> => {
+      const msgs = await listIgMessages(row.igsid, 15).catch((): Awaited<ReturnType<typeof listIgMessages>> => []);
+      const inboundTexts = msgs.filter((m) => m.direction === "in" && m.bodyText).map((m) => m.bodyText!.trim());
+      const attachmentCount = msgs.filter((m) => m.direction === "in" && m.msgType === "attachment").length;
+      const alreadyAskedCollab = msgs.some(
+        (m) => m.direction === "echo" && /Insights for the last 30 days/i.test(m.bodyText ?? ""),
       );
-    const draftReply =
-      category === "collab" && !collabSubmissionReady
-        ? collabFirstReply("whatsapp", inboundTexts)
-        : category === "lead"
-          ? leadFollowUpReply("whatsapp", inboundTexts)
-          : null;
 
-    await setWaConversationCategory(row.phone, category, draftReply).catch(() => undefined);
-
-    const unanswered = msgs.length
-      ? lastMessageIsUnansweredInbound(msgs)
-      : row.lastMessageDirection === "inbound";
-
-    items.push({
-      channel: "whatsapp",
-      id: row.phone,
-      label: row.phone,
-      category,
-      state: row.state,
-      windowOpen: isWithin24h(row.lastInboundAt),
-      unanswered,
-      collabSubmissionReady,
-      texts: inboundTexts,
-      alreadyAskedCollab,
-      draftReply,
-      mediaAnalysis: null,
-    });
-  }
-
-  for (const row of igRows) {
-    if (ownerIgs.has(row.igsid)) continue;
-    const msgs = await listIgMessages(row.igsid, 15).catch((): Awaited<ReturnType<typeof listIgMessages>> => []);
-    const inboundTexts = msgs.filter((m) => m.direction === "in" && m.bodyText).map((m) => m.bodyText!.trim());
-    const attachmentCount = msgs.filter((m) => m.direction === "in" && m.msgType === "attachment").length;
-    const alreadyAskedCollab = msgs.some(
-      (m) => m.direction === "echo" && /Insights for the last 30 days/i.test(m.bodyText ?? ""),
-    );
-
-    // Multimodal analysis of media in this thread (Reels, images, Insights screenshots).
-    // URLs are taken from the DB row (never logged); only short hashes go to logs.
-    const mediaUrls: string[] = [];
-    const mediaContexts: string[] = [];
-    for (const m of msgs) {
-      if (m.direction !== "in" || !m.media?.length) continue;
-      for (const att of m.media) {
-        if (att.url) mediaUrls.push(att.url);
+      // Multimodal analysis of media in this thread (Reels, images, Insights screenshots).
+      // URLs are taken from the DB row (never logged); only short hashes go to logs.
+      const mediaUrls: string[] = [];
+      const mediaContexts: string[] = [];
+      for (const m of msgs) {
+        if (m.direction !== "in" || !m.media?.length) continue;
+        for (const att of m.media) {
+          if (att.url) mediaUrls.push(att.url);
+        }
+        if (m.bodyText) mediaContexts.push(m.bodyText);
       }
-      if (m.bodyText) mediaContexts.push(m.bodyText);
-    }
-    const mediaAnalysis = mediaUrls.length
-      ? await analyzeConversationMedia(row.igsid, mediaUrls, mediaContexts.length ? mediaContexts.join(" | ") : null).catch(
-          () => null,
-        )
-      : null;
+      const mediaAnalysis = mediaUrls.length
+        ? await analyzeConversationMedia(row.igsid, mediaUrls, mediaContexts.length ? mediaContexts.join(" | ") : null).catch(
+            () => null,
+          )
+        : null;
 
-    let category = categorizeConversation({ texts: inboundTexts });
-    // Upgrade to collab when media analysis reveals a creator submission (handle + Insights stats).
-    if (category === "other" && mediaAnalysis && mediaAnalysis.handle && (mediaAnalysis.followers !== null || mediaAnalysis.avgViews !== null)) {
-      category = "collab";
-    }
-    const collabSubmissionReady = category === "collab" && hasCollabSubmission(inboundTexts, attachmentCount);
-    const draftReply =
-      category === "collab" && !collabSubmissionReady
-        ? collabFirstReply("instagram", inboundTexts)
-        : category === "lead"
-          ? leadFollowUpReply("instagram", inboundTexts)
-          : null;
+      let category = categorizeConversation({ texts: inboundTexts });
+      // Upgrade to collab when media analysis reveals a creator submission (handle + Insights stats).
+      if (category === "other" && mediaAnalysis && mediaAnalysis.handle && (mediaAnalysis.followers !== null || mediaAnalysis.avgViews !== null)) {
+        category = "collab";
+      }
+      const collabSubmissionReady = category === "collab" && hasCollabSubmission(inboundTexts, attachmentCount);
+      const draftReply =
+        category === "collab" && !collabSubmissionReady
+          ? collabFirstReply("instagram", inboundTexts)
+          : category === "lead"
+            ? leadFollowUpReply("instagram", inboundTexts)
+            : null;
 
-    await setIgConversationCategory(row.igsid, category, draftReply).catch(() => undefined);
+      await setIgConversationCategory(row.igsid, category, draftReply).catch(() => undefined);
 
-    items.push({
-      channel: "instagram",
-      id: row.igsid,
-      label: row.username ? `@${row.username}` : row.displayName ?? row.igsid,
-      category,
-      state: row.state,
-      windowOpen: withinReplyWindow(row.lastInboundAt),
-      unanswered: lastMessageIsUnansweredInbound(msgs),
-      collabSubmissionReady,
-      texts: inboundTexts,
-      alreadyAskedCollab,
-      draftReply,
-      mediaAnalysis: mediaAnalysis
-        ? {
-            handle: mediaAnalysis.handle,
-            followers: mediaAnalysis.followers,
-            avgViews: mediaAnalysis.avgViews,
-            contentTheme: mediaAnalysis.contentTheme,
-            mentionsStay: mediaAnalysis.mentionsStay,
-            summary: mediaAnalysis.summary,
-          }
-        : null,
-    });
-  }
+      return {
+        channel: "instagram",
+        id: row.igsid,
+        label: row.username ? `@${row.username}` : row.displayName ?? row.igsid,
+        category,
+        state: row.state,
+        windowOpen: withinReplyWindow(row.lastInboundAt),
+        unanswered: lastMessageIsUnansweredInbound(msgs),
+        collabSubmissionReady,
+        texts: inboundTexts,
+        alreadyAskedCollab,
+        draftReply,
+        mediaAnalysis: mediaAnalysis
+          ? {
+              handle: mediaAnalysis.handle,
+              followers: mediaAnalysis.followers,
+              avgViews: mediaAnalysis.avgViews,
+              contentTheme: mediaAnalysis.contentTheme,
+              mentionsStay: mediaAnalysis.mentionsStay,
+              summary: mediaAnalysis.summary,
+            }
+          : null,
+      };
+    }),
+  ]);
 
-  for (const enq of enquiries) {
-    if (enq.convertedBookingId || enq.status === "converted" || enq.status === "closed") continue;
+  const enquiryItems: ScannedInboxItem[] = openEnquiries.map((enq) => {
     const texts = [
       enq.requests ?? "",
       enq.checkIn ? `Check-in ${enq.checkIn}` : "",
@@ -270,7 +296,7 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
         : category === "lead"
           ? leadFollowUpReply("draft", texts)
           : null;
-    items.push({
+    return {
       channel: "enquiry",
       id: enq.id,
       label: `${enq.name} (${enq.phone})`,
@@ -283,8 +309,10 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       alreadyAskedCollab: false,
       draftReply,
       mediaAnalysis: null,
-    });
-  }
+    };
+  });
+
+  const items: ScannedInboxItem[] = [...waItems, ...igItems, ...enquiryItems];
 
   const counts = {
     total: items.length,
@@ -351,52 +379,48 @@ export async function runInboxConvert(options: { fetchIgGraph?: boolean } = {}):
     };
   }
 
-  let sent = 0;
-  let skipped = 0;
-  const results: Array<{ id: string; channel: string; category: string; sent: boolean; skipped: string | null }> = [];
-
-  for (const { item, wouldSend, skipped: preSkip } of plans) {
+  const results = await mapWithConcurrency(plans, INBOX_CONCURRENCY, async ({ item, wouldSend, skipped: preSkip }) => {
     if (preSkip) {
       if (preSkip === "collab_ready_for_owner_review" || preSkip === "reply_window_closed") {
         await handChatToOwner(item, item.draftReply ?? "Creator shared handle & Insights — review for collab offer.").catch(
           () => undefined,
         );
       }
-      skipped += 1;
-      results.push({ id: item.id, channel: item.channel, category: item.category, sent: false, skipped: preSkip });
-      continue;
+      return { id: item.id, channel: item.channel, category: item.category, sent: false, skipped: preSkip };
     }
 
     if (item.channel === "instagram" && wouldSend) {
       const outcome = await sendIgConvert(item, wouldSend);
-      if (outcome.sent) sent += 1;
-      else skipped += 1;
-      results.push({
+      return {
         id: item.id,
         channel: "instagram",
         category: item.category,
         sent: outcome.sent,
         skipped: outcome.skipped,
-      });
-    } else if ((item.channel === "whatsapp" || item.channel === "enquiry") && wouldSend) {
+      };
+    }
+
+    if ((item.channel === "whatsapp" || item.channel === "enquiry") && wouldSend) {
       const handed = await handChatToOwner(item, wouldSend);
-      skipped += 1;
-      results.push({
+      return {
         id: item.id,
         channel: item.channel,
         category: item.category,
         sent: false,
         skipped: handed.handed ? "owner_follow_up" : handed.skipped ?? "not_handed",
-      });
-    } else {
-      skipped += 1;
-      results.push({ id: item.id, channel: item.channel, category: item.category, sent: false, skipped: "no_reply" });
+      };
     }
-  }
 
-  if (sent > 0) {
-    logger.info({ scanned: summary.counts.total, sent, skipped }, "Inbox auto-convert completed");
+    return { id: item.id, channel: item.channel, category: item.category, sent: false, skipped: "no_reply" };
+  });
+
+  const sent = results.filter((r) => r.sent).length;
+  const skipped = results.length - sent;
+  const skipReasons: Record<string, number> = {};
+  for (const r of results) {
+    if (!r.sent && r.skipped) skipReasons[r.skipped] = (skipReasons[r.skipped] ?? 0) + 1;
   }
+  logger.info({ scanned: summary.counts.total, sent, skipped, skipReasons }, "Inbox auto-convert cycle finished");
   return {
     scanned: summary.counts.total,
     counts: summary.counts,

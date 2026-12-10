@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity (fork: WhatsApp console triggers) · **Date:** 10 Dec 2026 · **Main at:** fd42b1a (#210)
+**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** ae22c35 (#211)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -66,12 +66,13 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 8. DONE — PR #208 (`fded711`) merged & deployed: fixed IG `media_json` column migration & `POST /api/admin/whatsapp/send-template` route registration.
 9. DONE — PR #209 (`a9082d2`) merged & deployed: stores & displays full guest-facing message copy in WhatsApp inbox when templates are sent.
 10. DONE — PR #210 (`fix/ig-attachments-and-collab-reply`) merged & deployed on `main` fd42b1a: IG DM attachment URLs/metadata stored outside `IgEvent` logs, attachments rendered in `/admin/instagram`, `ig-bridge.ts` no longer drops `collabAwaitingOwner` replies when `submitted === true`.
-11. OPEN DRAFT PR #211 (`fix/wa-api-no-silent-fallback`): the admin WhatsApp buttons never fall back to the owner's personal WhatsApp in API mode. Before this, a failed Cloud API send was swallowed by `console.error` and a `wa.me` window opened instead — the guest got a different message from a different number and the real error (missing Railway variable, unapproved Meta template, bad phone) was lost. Now API mode reports the server's reason; manual mode still opens WhatsApp, because that is the mode the owner chose. Adds `whatsappSendDecision` with tests. Awaiting `"merge #211"`.
-12. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-13. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
-14. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
-15. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
-16. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
+11. DONE — PR #211 (`fix/wa-api-no-silent-fallback`) merged on `main` ae22c35: admin WhatsApp buttons never fall back to personal WhatsApp in API mode; surfaces server errors instead of swallowing them.
+12. PR #212 (`feat/inbox-convert-concurrent`): converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle.
+13. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+14. Deposit enforcement PR: check-in cards (Telegram button to him + WhatsApp quick-reply to the caretaker, no links), first "Checked In" press starts hourly deposit reminders, warning at +1.5 h, PIN revoke at +2 h (toggle, default off), new PIN after payment.
+15. Instagram chain, remaining: digest, App Review screencasts + submission for Advanced Access on `1102118502865956`.
+16. Remove raw-link lines from Hermes SOUL.md (WhatsApp) per the no-links rule; audit enquiry-quote template bodies.
+17. After every merge: wait for the Railway deploy, check `https://rajkuthirhomestays.casa/api/healthz` returns `{"status":"ok"}`.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
