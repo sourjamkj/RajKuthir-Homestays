@@ -1,7 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collabAskInsights, initialNegotiation, negotiateStep } from "./collab-negotiation-rules.ts";
+import {
+  collabAskHandle,
+  collabAskInsights,
+  collabNegotiateStep,
+  initialCollabEntry,
+} from "./collab-negotiation-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
+import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
 
 const baseEvent = (text: string): IgEvent => ({
   mid: "m_1",
@@ -19,9 +25,29 @@ describe("collab-negotiation-rules", () => {
     assert.ok(msg.startsWith("Thanks."));
   });
 
-  it("jumps from asking_handle to negotiating when handle and insights arrive together", () => {
-    const entry = initialNegotiation("12345", "instagram");
-    const res = negotiateStep(entry, [baseEvent("Hi I am @creator_one")], {
+  it("asks for handle when starting fresh", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    const res = collabNegotiateStep(entry, [baseEvent("Hi there")], null);
+    assert.equal(res.next.state, "asking_handle");
+    assert.ok(res.reply?.includes("Instagram handle"));
+  });
+
+  it("moves to asking_insights when handle is provided", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    entry.state = "asking_handle";
+    entry.creatorHandle = "@creator_one";
+    const res = collabNegotiateStep(entry, [baseEvent("Hi there")], null);
+    assert.equal(res.next.state, "asking_insights");
+    assert.equal(res.next.creatorHandle, "@creator_one");
+    assert.ok(res.reply?.includes("Insights"));
+  });
+
+  it("submits proposal when handle and insights are both present (asking_handle)", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    entry.state = "asking_handle";
+    entry.creatorHandle = "@creator_one";
+    entry.insightsSummary = "45K followers, 12K avg views";
+    const res = collabNegotiateStep(entry, [baseEvent("Hi")], {
       summary: "45K followers, 12K avg views",
       handle: "@creator_one",
       followers: 45000,
@@ -29,36 +55,57 @@ describe("collab-negotiation-rules", () => {
       contentTheme: "travel",
       mentionsStay: true,
     });
-    assert.equal(res.next.state, "negotiating");
-    assert.equal(res.submitProposal, false);
-    assert.ok(res.reply?.includes("@creator_one"));
-    assert.ok(res.reply?.includes("check-in"));
+    assert.equal(res.next.state, "awaiting_owner_approval");
+    assert.equal(res.submitProposal, true);
+    assert.equal(res.reply, null); // No reply to creator - hand off to owner
   });
 
-  it("asks for handle when asking_insights receives mediaAnalysis without handle", () => {
-    const entry = initialNegotiation("12345", "instagram");
+  it("submits proposal when handle and insights are both present (asking_insights)", () => {
+    const entry = initialCollabEntry("12345", "instagram");
     entry.state = "asking_insights";
-    const res = negotiateStep(entry, [baseEvent("image")], {
+    entry.creatorHandle = "@creator_one";
+    entry.insightsSummary = "45K followers";
+    const res = collabNegotiateStep(entry, [baseEvent("Hi")], {
       summary: "30K reach in last 30 days",
-      handle: null,
+      handle: "@creator_one",
       followers: 22000,
       avgViews: 5000,
       contentTheme: "lifestyle",
       mentionsStay: false,
     });
+    assert.equal(res.next.state, "awaiting_owner_approval");
+    assert.equal(res.submitProposal, true);
+    assert.equal(res.reply, null); // Hand off to owner immediately
+  });
+
+  it("asks for handle when already asking_insights but only gets insights", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    entry.state = "asking_insights";
+    entry.insightsSummary = "45K followers";
+    const res = collabNegotiateStep(entry, [baseEvent("image")], null);
     assert.equal(res.next.state, "asking_handle");
-    assert.equal(res.next.followers, 22000);
     assert.ok(res.reply?.includes("@handle"));
   });
 
-  it("submits proposal AND returns non-empty awaiting-owner reply in negotiating", () => {
-    const entry = initialNegotiation("12345", "instagram");
-    entry.state = "negotiating";
+  it("returns null reply when already awaiting_owner_approval", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    entry.state = "awaiting_owner_approval";
     entry.creatorHandle = "@creator_one";
-    entry.insightsSummary = "45K followers";
-    const res = negotiateStep(entry, [baseEvent("Jan 10 to Jan 12, 2 guests")], null);
-    assert.equal(res.next.state, "proposed");
-    assert.equal(res.submitProposal, true);
-    assert.ok(res.reply && res.reply.includes("Sourja"));
+    const res = collabNegotiateStep(entry, [baseEvent("Hi")], null);
+    assert.equal(res.next.state, "awaiting_owner_approval");
+    assert.equal(res.reply, null);
+    assert.equal(res.submitProposal, false);
+  });
+
+  it("collabAskHandle asks for handle and insights", () => {
+    const msg = collabAskHandle("instagram");
+    assert.ok(msg.includes("Instagram handle"));
+    assert.ok(msg.includes("Insights"));
+  });
+
+  it("collabAskInsights asks for insights with handle", () => {
+    const msg = collabAskInsights("@creator_one");
+    assert.ok(msg.includes("@creator_one"));
+    assert.ok(msg.includes("Insights"));
   });
 });

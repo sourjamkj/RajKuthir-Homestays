@@ -27,7 +27,7 @@ import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
 import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
-import { runNegotiationStep, getNegotiationState } from "./collab-negotiate";
+import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
 import {
   hermesInstagramClaudeFailoverOn,
@@ -158,8 +158,8 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     // Collab negotiation: if this looks like a creator outreach or we have an
     // existing negotiation, drive the state machine. Hermes negotiates using
     // guest tools and only comes to the owner for final Approve/Reject on Telegram.
-    const existingNegotiation = await getNegotiationState(igsid).catch(() => null);
-    const isCollab = looksLikeCollab(guestTexts) || existingNegotiation !== null;
+    const existingEntry = await getCollabEntryState(igsid).catch(() => null);
+    const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null;
 
     if (isCollab) {
       // Convert IgChatRow[] to IgEvent[] for the negotiation step.
@@ -172,7 +172,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         timestampMs: r.createdAt.getTime(),
         mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
       }));
-      const { reply, submitted } = await runNegotiationStep(igsid, "instagram", events, mediaAnalysis);
+      const { reply, submitted } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis);
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }
@@ -191,8 +191,8 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         }
         return;
       }
-      // Negotiation returned no reply (shouldn't happen for active states);
-      // fall through to the normal model response.
+      // Collab entry moved to awaiting_owner_approval or handed_off;
+      // fall through to hand off to owner for Telegram Approve card.
     }
 
     const mediaContext = mediaAnalysis
