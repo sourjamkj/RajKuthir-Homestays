@@ -376,7 +376,12 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
   const confirmationTpl = confirmationTemplateName();
   const invoiceTpl = invoiceTemplateName();
   const crmCtx = await getWaCrmContext(phone).catch(() => null);
-  let resolvedBookingId: string | null = requestedBookingId ?? crmCtx?.booking?.id ?? null;
+  // Only use CRM context booking if it's confirmed (getWaCrmContext now enforces this,
+  // but defend in depth here as well).
+  let resolvedBookingId: string | null =
+    requestedBookingId ??
+    (crmCtx?.booking?.status === "confirmed" ? crmCtx.booking.id : null) ??
+    null;
 
   // Auto-generate verification token for verification templates when phone has a booking
   let finalUrlButtonParam = urlButtonParam;

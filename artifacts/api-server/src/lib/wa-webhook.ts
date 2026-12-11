@@ -730,7 +730,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
     }>(
       conv?.assigned_booking_id
         ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
-             FROM bookings WHERE id = $1 LIMIT 1`
+             FROM bookings WHERE id = $1 AND status = 'confirmed' LIMIT 1`
         : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
              FROM bookings
             WHERE status <> 'cancelled'
