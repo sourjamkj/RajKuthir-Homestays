@@ -74,7 +74,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 15. DONE — PR #215/#216 (`14bf791`) merged & deployed: 2-minute outbox polling (`POLL_INTERVAL_MS = 2 * 60 * 1000`) and fixed `AdminWhatsAppOutbox` false `Held: waiting for the ID check` label for non-ID-gated past-due messages.
 16. DONE — PR #217 (`73aefc4`) & PR #218 (`6cc887f`) merged & deployed: outbox immediate drain, Send now buttons/UX, sidebar status.
 17. OPEN PR #215 (`fix/ig-collab-negotiation-auto-detect`): auto-detect handle from Reels; awaiting `"merge #215"`.
-18. OPEN DRAFT PR #219 (`feat/hermes-nemotron-30m-cycle`): Nemotron default on WhatsApp for small talk & queries + secured details Claude-only + global/per-chat 30-min Nemotron cooldown & resume check + Claude-failure failover. Awaiting `"merge #219"`.
+18. OPEN DRAFT PR #219 (`feat/hermes-nemotron-30m-cycle`): Nemotron default on WhatsApp for small talk & queries + secured details Claude-only + global/per-chat 30-min Nemotron cooldown & resume check + Claude-failure failover + durable `ai_retry_queue` in Postgres (`ai-retry-queue.ts` / `ai-retry-rules.ts`, 2-min cron + silent AI probe + immediate drain on live success) so failed/interrupted WhatsApp, Flow, and Instagram AI tasks never drop and auto-resume once AI engines recover. Awaiting `"merge #219"`.
 19. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 
 ## Gotchas

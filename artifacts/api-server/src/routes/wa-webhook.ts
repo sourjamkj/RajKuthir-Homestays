@@ -30,6 +30,8 @@ import { acceptWaFlowSubmission } from "../lib/wa-flow-enquiry";
 import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
 import { captureWhatsappProspect } from "../lib/enquiries-repo";
 import { staffRole } from "../lib/staff-wa";
+import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
+import { aiRetryDedupeKey } from "../lib/ai-retry-rules";
 
 const router: IRouter = Router();
 
@@ -95,6 +97,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
   // delivery is durable. ON CONFLICT makes Meta retries safe and idempotent.
   const newMessages: ReturnType<typeof parseWebhookPayload>["messages"] = [];
   const acceptedFlowIds = new Set<string>();
+  const acceptedFlowPhones = new Map<string, string>();
   try {
     for (const msg of parsed.messages) {
       if (!expectedPhoneNumberIdMatches(msg.phoneNumberId)) {
@@ -125,6 +128,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
       // The enquiry is always recorded; a chat the owner has taken over never goes to the AI.
       const humanOwned = (await getOrCreateConversation(flow.phone)).state === "human";
       if (accepted.newlyCreated && !humanOwned) acceptedFlowIds.add(flow.waId);
+      if (accepted.newlyCreated && !humanOwned) acceptedFlowPhones.set(flow.waId, flow.phone);
     }
   } catch (error) {
     logger.error({ err: error }, "WhatsApp webhook persistence failed; asking Meta to retry");
@@ -139,7 +143,24 @@ router.post("/webhooks/whatsapp", async (req, res) => {
   // Hermes sees only newly accepted, validated Flow submissions, so it can answer with the
   // matching quote; the API already sent the acknowledgement and Hermes must not repeat it.
   const hermesUrl = process.env["HERMES_WEBHOOK_URL"]?.trim();
-  if (acceptedFlowIds.size && hermesUrl) void forwardSigned(hermesUrl, filterWebhookForHermes(req.body, acceptedFlowIds, true));
+  if (acceptedFlowIds.size && hermesUrl) {
+    void (async () => {
+      const flowKeys: string[] = [];
+      for (const waId of acceptedFlowIds) {
+        const phone = acceptedFlowPhones.get(waId) ?? "";
+        const dedupeKey = aiRetryDedupeKey("wa_flow_forward", waId);
+        flowKeys.push(dedupeKey);
+        await enqueueAiRetry({
+          kind: "wa_flow_forward",
+          dedupeKey,
+          targetKey: phone,
+          payload: { phone, waId, body: filterWebhookForHermes(req.body, new Set([waId]), true) },
+          status: "inflight",
+        }).catch(() => undefined);
+      }
+      await forwardSigned(hermesUrl, filterWebhookForHermes(req.body, acceptedFlowIds, true), flowKeys);
+    })();
+  }
 });
 
 /**
@@ -187,13 +208,25 @@ async function dispatchNewMessages(
   if (!eligible.length) return;
 
   if (hermesUrl) {
+    const keys: string[] = [];
+    for (const msg of eligible) {
+      const dedupeKey = aiRetryDedupeKey("wa_forward", msg.waId);
+      keys.push(dedupeKey);
+      await enqueueAiRetry({
+        kind: "wa_forward",
+        dedupeKey,
+        targetKey: msg.phone,
+        payload: { phone: msg.phone, waId: msg.waId, body: filterWebhookForHermes(body, new Set([msg.waId])) },
+        status: "inflight",
+      }).catch(() => undefined);
+    }
     if (eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
-      await forwardToHermes(hermesUrl, rawBody, signature);
+      await forwardToHermes(hermesUrl, rawBody, signature, keys);
       return;
     }
     // Mixed batch (a human-owned chat or a duplicate alongside): forward only the eligible
     // messages, re-signed with the same app secret, so no guest is silently dropped.
-    await forwardSigned(hermesUrl, filterWebhookForHermes(body, new Set(eligible.map((msg) => msg.waId))));
+    await forwardSigned(hermesUrl, filterWebhookForHermes(body, new Set(eligible.map((msg) => msg.waId))), keys);
     return;
   }
 
@@ -210,13 +243,18 @@ async function dispatchNewMessages(
 }
 
 /** Forwards a filtered webhook body to Hermes, re-signed with the same Meta app secret. */
-async function forwardSigned(url: string, body: unknown): Promise<void> {
+async function forwardSigned(url: string, body: unknown, queueKeys: string[] = []): Promise<void> {
   const raw = Buffer.from(JSON.stringify(body));
   const secret = process.env["WHATSAPP_APP_SECRET"]?.trim() ?? "";
-  await forwardToHermes(url, raw, `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`);
+  await forwardToHermes(url, raw, `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`, queueKeys);
 }
 
-async function forwardToHermes(url: string, rawBody: Buffer, signature: string): Promise<void> {
+async function forwardToHermes(
+  url: string,
+  rawBody: Buffer,
+  signature: string,
+  queueKeys: string[] = [],
+): Promise<void> {
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -226,9 +264,12 @@ async function forwardToHermes(url: string, rawBody: Buffer, signature: string):
     });
     if (!response.ok) {
       logger.warn({ status: response.status }, "Hermes agent refused a forwarded WhatsApp message");
+      for (const k of queueKeys) void demoteInflightToPending(k, `hermes_http_${response.status}`).catch(() => undefined);
     }
   } catch (error) {
     logger.error({ err: error }, "Could not reach the Hermes agent");
+    const msg = error instanceof Error ? error.message : "hermes_unreachable";
+    for (const k of queueKeys) void demoteInflightToPending(k, msg).catch(() => undefined);
   }
 }
 

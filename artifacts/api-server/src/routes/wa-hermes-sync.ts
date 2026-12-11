@@ -1,6 +1,8 @@
 import { Router, type IRouter } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { storeOutbound } from "../lib/wa-webhook";
+import { completeAiRetriesForTarget } from "../lib/ai-retry-queue";
+import { isSubstantiveOutboundReply } from "../lib/ai-retry-rules";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -55,6 +57,9 @@ router.post("/internal/whatsapp/hermes-outbound", async (req, res) => {
       text,
       payload: { source: "hermes", ...(timestamp ? { providerTimestamp: timestamp } : {}) },
     });
+    if (isSubstantiveOutboundReply(text)) {
+      void completeAiRetriesForTarget(phone, true);
+    }
     res.status(202).json({ accepted: true, waId });
   } catch (error) {
     logger.error({ err: error, waId }, "Could not persist Hermes outbound WhatsApp message");

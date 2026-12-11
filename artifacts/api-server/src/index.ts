@@ -1,7 +1,8 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
-import { startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
+import { startAiRetryCron, startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
+import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
@@ -71,6 +72,10 @@ app.listen(port, (err) => {
   // Categorizes all WhatsApp, Instagram, and enquiry threads and auto-converts
   // only when `hermesAutoConvert` is switched ON (default OFF, unticked).
   startInboxConvertCron();
+
+  // Durable recovery queue for failed/interrupted WhatsApp & Instagram AI turns.
+  void ensureAiRetryQueueTable().catch((error) => logger.error({ err: error }, "Could not create AI retry queue table"));
+  startAiRetryCron();
 
   // Reads OTA booking emails out of the configured mailboxes. Idle until a
   // mailbox is added in the admin screen, and skipped entirely when
