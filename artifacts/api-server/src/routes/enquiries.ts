@@ -35,6 +35,8 @@ import {
 import { sendTemplate, toWhatsappNumber } from "../lib/whatsapp-client";
 import { guestApiSendingOn } from "../lib/whatsapp-mode";
 import { autoSendKinds } from "../lib/owner-settings-state";
+import { listStoredCrmGuests, scrapeAndCategorizeGuestsToCrm } from "../lib/guest-crm-sync";
+import { recordOwnerAudit } from "./wa-inbox";
 
 const router: IRouter = Router();
 
@@ -575,6 +577,22 @@ router.delete("/enquiries/:id", requireAdmin, async (req, res) => {
 router.get("/contacts", requireAdmin, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({ contacts: await listContacts() });
+});
+
+router.get("/admin/crm/guests", requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const guests = await listStoredCrmGuests();
+  res.json({ guests });
+});
+
+router.post("/admin/crm/scrape", requireAdmin, async (_req, res) => {
+  const result = await scrapeAndCategorizeGuestsToCrm();
+  recordOwnerAudit(res, "crm.scrape_sync", {
+    totalGuests: result.totalGuests,
+    syncedContacts: result.syncedContacts,
+    updatedWaConversations: result.updatedWaConversations,
+  });
+  res.json({ ok: true, ...result });
 });
 
 router.patch("/contacts/:phone", requireAdmin, async (req, res) => {

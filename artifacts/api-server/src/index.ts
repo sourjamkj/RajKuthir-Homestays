@@ -34,6 +34,7 @@ import { ensureMcpTables } from "./lib/mcp-oauth";
 import { startOwnerAlertWatch } from "./lib/owner-alerts-watch";
 import { startOwnerSettingsRefresh } from "./lib/owner-settings";
 import { startOpsWatch } from "./lib/ops-watch";
+import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 
 const rawPort = process.env["PORT"];
 
@@ -108,6 +109,13 @@ app.listen(port, (err) => {
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.
   void ensureWaInboundTables();
+  // Categorize all historical guests across bookings, enquiries, KYC, WhatsApp & IG into the CRM.
+  setTimeout(() => {
+    void scrapeAndCategorizeGuestsToCrm().catch((error) => logger.warn({ err: error }, "Initial CRM guest scrape failed"));
+  }, 12_000);
+  setInterval(() => {
+    void scrapeAndCategorizeGuestsToCrm().catch((error) => logger.warn({ err: error }, "Periodic CRM guest scrape failed"));
+  }, 6 * 60 * 60 * 1000);
   // Instagram DM tables (ig_conversations, ig_messages): additive, idempotent.
   void ensureIgTables().catch((error) => logger.error({ err: error }, "Could not create Instagram tables"));
   startIgTokenCron();

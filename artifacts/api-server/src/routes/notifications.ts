@@ -77,6 +77,16 @@ router.post("/notifications/:id/approve", async (req, res) => {
     return;
   }
 
+  // Refuse to approve when WhatsApp mode is "manual" — the owner must send from their own phone.
+  const currentMode = whatsappMode();
+  if (currentMode === "manual") {
+    res.status(409).json({
+      error: "WhatsApp is in manual mode. Send this message from your own WhatsApp using the provided link, then mark it sent.",
+      code: "WHATSAPP_MANUAL_MODE",
+    });
+    return;
+  }
+
   const updated = await setMessageStatus(id, "pending", true);
 
   if (!updated) {

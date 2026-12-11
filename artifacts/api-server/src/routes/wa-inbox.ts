@@ -27,6 +27,7 @@ import { staffContacts, staffRole } from "../lib/staff-wa";
 import { readFile } from "node:fs/promises";
 import { findPackPdf } from "../lib/arrival-pack";
 import { withHouseRules } from "../lib/house-rules";
+import { createOrRefreshOnboarding } from "../lib/guest-onboarding-repo";
 
 const router: IRouter = Router();
 
@@ -337,6 +338,31 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     return;
   }
 
+  // Auto-generate verification token for verification templates when phone has a booking
+  let finalUrlButtonParam = urlButtonParam;
+  const isVerificationTemplate = finalTemplateName === verificationTemplateName() || finalTemplateName === "rk_verification_reminder";
+  if (isVerificationTemplate && !finalUrlButtonParam) {
+    try {
+      // Try to find a booking by phone to generate verification token
+      const phoneNorm = toWhatsappNumber(phone);
+      if (phoneNorm) {
+        const { pool } = await import("@workspace/db");
+        const { rows } = await pool.query(
+          `SELECT b.id FROM bookings b WHERE b.guest_phone = $1 AND b.status = 'confirmed' ORDER BY b.check_in DESC LIMIT 1`,
+          [phoneNorm]
+        );
+        if (rows[0]) {
+          const onboarding = await createOrRefreshOnboarding(rows[0].id);
+          if (onboarding?.token) {
+            finalUrlButtonParam = onboarding.token;
+          }
+        }
+      }
+    } catch (e) {
+      logger.warn({ err: e, phone }, "Failed to auto-generate verification token, sending without button");
+    }
+  }
+
   try {
     let finalHeaderDocument = headerDocument;
 
@@ -362,7 +388,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       templateName: finalTemplateName,
       languageCode: "en",
       params,
-      urlButtonParam,
+      urlButtonParam: finalUrlButtonParam,
       headerDocument: finalHeaderDocument,
     });
 

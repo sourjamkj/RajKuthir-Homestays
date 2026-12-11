@@ -94,6 +94,7 @@ export type InboundMessage = {
   payload: unknown;
   timestamp: number;
   phoneNumberId: string | null;
+  profileName?: string | null;
 };
 
 type WaWebhookEntry = {
@@ -101,6 +102,10 @@ type WaWebhookEntry = {
     value?: {
       messaging_product?: string;
       metadata?: { phone_number_id?: string };
+      contacts?: Array<{
+        wa_id?: string;
+        profile?: { name?: string };
+      }>;
       messages?: Array<{
         id?: string;
         from?: string;
@@ -137,6 +142,15 @@ export function parseWebhookPayload(body: unknown): ParsedInbound {
       const value = change.value;
       if (!value || value.messaging_product !== "whatsapp") continue;
 
+      const contactNames = new Map<string, string>();
+      if (Array.isArray(value.contacts)) {
+        for (const c of value.contacts) {
+          const id = c?.wa_id ? toWhatsappNumber(c.wa_id) : null;
+          const name = typeof c?.profile?.name === "string" && c.profile.name.trim() ? c.profile.name.trim() : null;
+          if (id && name) contactNames.set(id, name);
+        }
+      }
+
       // Inbound messages
       if (value.messages) {
         for (const msg of value.messages) {
@@ -167,14 +181,20 @@ if (msg.type === "reaction") continue;
             }
           }
 
+          const profileName = contactNames.get(phone) ?? null;
           result.messages.push({
             waId: msg.id,
             phone,
             type: msg.type ?? "unknown",
             text,
-            payload: { ...msg, phone_number_id: value.metadata?.phone_number_id ?? null },
+            payload: {
+              ...msg,
+              phone_number_id: value.metadata?.phone_number_id ?? null,
+              ...(profileName ? { profile_name: profileName } : {}),
+            },
             timestamp,
             phoneNumberId: value.metadata?.phone_number_id ?? null,
+            profileName,
           });
           const nfm = msg.type === "interactive" && msg.interactive?.type === "nfm_reply" ? msg.interactive.nfm_reply : undefined;
           if (nfm?.name === "flow" && typeof nfm.response_json !== "undefined") {

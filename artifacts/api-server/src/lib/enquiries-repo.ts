@@ -8,6 +8,8 @@ import {
   normalisePhone,
   type Enquiry,
 } from "@workspace/db";
+import { loadCrmMetadataByPhone } from "./guest-crm-sync";
+import type { GuestCrmCategory } from "./guest-crm-rules";
 
 export type EnquiryStatus = Enquiry["status"];
 
@@ -244,6 +246,15 @@ export type Contact = {
   marketingOptOut: boolean;
   note: string | null;
   tags: string | null;
+  category?: GuestCrmCategory;
+  categoryLabel?: string;
+  crmTags?: string[];
+  sources?: string[];
+  city?: string | null;
+  kycVerified?: boolean;
+  depositStatus?: string;
+  reviewRating?: number | null;
+  whatsappPhone?: string | null;
 };
 
 /**
@@ -346,6 +357,22 @@ export async function listContacts(): Promise<Contact[]> {
     contact.marketingOptOut = row.marketingOptOut;
     contact.note = row.note;
     contact.tags = row.tags;
+  }
+
+  const crmMeta = await loadCrmMetadataByPhone();
+  for (const [phone, meta] of crmMeta.entries()) {
+    const contact = byPhone.get(phone);
+    if (!contact) continue;
+    contact.email ??= meta.email;
+    contact.category = meta.category;
+    contact.categoryLabel = meta.categoryLabel;
+    contact.crmTags = meta.crmTags;
+    contact.sources = meta.sources;
+    contact.city = meta.city;
+    contact.kycVerified = meta.kycVerified;
+    contact.depositStatus = meta.depositStatus;
+    contact.reviewRating = meta.reviewRating;
+    contact.whatsappPhone = meta.whatsappPhone;
   }
 
   return [...byPhone.values()].sort((left, right) =>

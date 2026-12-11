@@ -132,6 +132,13 @@ export async function ensureWaInboundTables(): Promise<void> {
  */
 export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
   await ensureWaInboundTables();
+  const payloadObj = msg.payload && typeof msg.payload === "object"
+    ? (msg.payload as Record<string, unknown>)
+    : null;
+  const profileNameRaw = msg.profileName ?? (typeof payloadObj?.["profile_name"] === "string" ? payloadObj["profile_name"] : null);
+  const profileName = typeof profileNameRaw === "string" && profileNameRaw.trim()
+    ? profileNameRaw.trim().slice(0, 120)
+    : null;
   const result = await pool.query(
     `WITH inserted AS (
        INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload, created_at)
@@ -140,18 +147,19 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
        RETURNING phone, created_at
      ),
      conversation AS (
-       INSERT INTO wa_conversations (phone, last_inbound_at)
-       SELECT phone, created_at FROM inserted
+       INSERT INTO wa_conversations (phone, last_inbound_at, contact_name)
+       SELECT phone, created_at, $7 FROM inserted
        ON CONFLICT (phone) DO UPDATE
          SET last_inbound_at = GREATEST(
            COALESCE(wa_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
            EXCLUDED.last_inbound_at
          ),
+         contact_name = COALESCE(NULLIF(wa_conversations.contact_name, ''), EXCLUDED.contact_name),
          updated_at = now()
        RETURNING phone
      )
      SELECT inserted.phone FROM inserted JOIN conversation USING (phone)`,
-    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp],
+    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName],
   );
   const inserted = (result.rowCount ?? 0) > 0;
   if (inserted) emitWaInboxEvent("message", msg.phone);
