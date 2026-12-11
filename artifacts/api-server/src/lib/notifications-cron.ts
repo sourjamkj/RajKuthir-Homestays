@@ -5,9 +5,9 @@ import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { runInboxConvert } from "./inbox-convert";
 
 /**
- * Runs the scheduler and drains the outbox every 15 minutes. Frequent enough
- * that a confirmation feels prompt, rare enough that a stuck message backs
- * off rather than hammering the provider.
+ * Runs the scheduler and drains the outbox every 2 minutes. Frequent enough
+ * that due verification reminders and confirmations go out promptly, rare enough
+ * that a stuck message backs off rather than hammering the provider.
  *
  * Mirrors startCalendarCron: unref'd so it never holds the process open, and
  * every error is swallowed and logged, because a failed send must not take
@@ -15,7 +15,7 @@ import { runInboxConvert } from "./inbox-convert";
  */
 
 let started = false;
-const POLL_INTERVAL_MS = 15 * 60 * 1000;
+const POLL_INTERVAL_MS = 2 * 60 * 1000;
 
 export function startNotificationsCron(): void {
   if (started) return;

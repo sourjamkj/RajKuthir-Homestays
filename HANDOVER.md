@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 10 Dec 2026 · **Main at:** ae22c35 (#211)
+**Last updated by:** Antigravity · **Date:** 11 Dec 2026 · **Main at:** a0935ff (#214)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -70,8 +70,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 11. DONE — PR #210 (`fix/ig-attachments-and-collab-reply`) merged & deployed on `main` fd42b1a: IG DM attachment URLs/metadata stored outside `IgEvent` logs, attachments rendered in `/admin/instagram`, `ig-bridge.ts` no longer drops `collabAwaitingOwner` replies when `submitted === true`.
 12. DONE — PR #211 (`fix/wa-api-no-silent-fallback`) merged on `main` ae22c35: admin WhatsApp buttons never fall back to personal WhatsApp in API mode; surfaces server errors instead of swallowing them.
 13. DONE — PR #212 (`feat/inbox-convert-concurrent`): converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle.
-14. OPEN DRAFT PR on `feat/ig-multimodal-collab-negotiation`: Fixes Hermes collab negotiation — Hermes NO LONGER asks for dates/rates from creators. New flow: asks for Instagram handle → asks for Insights → submits proposal to owner for Telegram Approve tap. Never negotiates terms with creator. All 789 api-server tests pass. Say `"merge feat/ig-multimodal-collab-negotiation"` when ready to deploy.
-15. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+14. DONE — PR #213 (`d5c6020`) & PR #214 (`a0935ff`) merged & deployed: collab negotiation never negotiates terms; settings toggles clickable & show pending state.
+15. PR #215 (`fix/outbox-held-label-and-poll`): reduces notification outbox polling from 15 min to 2 min (`POLL_INTERVAL_MS = 2 * 60 * 1000`) so due verification reminders send promptly, and fixes `AdminWhatsAppOutbox` falsely labeling non-ID-gated past-due messages (`verification_reminder`, etc.) as `Held: waiting for the ID check`.
+16. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.
