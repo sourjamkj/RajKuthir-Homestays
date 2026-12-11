@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** DeepSeek V4.1 Flash · **Date:** 12 Dec 2026 · **Main at:** 64c1dc7 (#229)
+**Last updated by:** DeepSeek V4.1 Flash · **Date:** 12 Dec 2026 · **Main at:** cd82877 (#230)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -90,6 +90,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
    - **Hotfix in PR #227 (12 Dec)**: Added `forceFreshToken` toggle in AdminGuests UI and API (`forceFreshToken: true` forces `createOrRefreshOnboarding` to issue a brand-new link even if one was already provided). Ensures guests always receive a fresh verification link.
    Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 24. DONE — PR #229 (`feat/send-to-new-number`, merged, deployed on `main` 64c1dc7): Added "Send to new number" drawer in AdminWhatsAppInbox. Owner can now send any approved WhatsApp template to **any phone number** (not just existing conversations) via a manual button. Includes phone input (E.164), template dropdown, param fields, send button. Works inside & outside 24h window. typecheck passes, 804 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+25. OPEN DRAFT PR #231 (`feat/manual-document-upload`): Admin can manually upload ID documents on behalf of guests from AdminGuests panel. New `POST /admin/guest-stays/:bookingId/documents/upload` endpoint accepts multipart form with file + metadata (documentType, documentNumber, guestName, guestAge, idType, side). Document marked verified immediately (admin upload = pre-verified). Links to guest slot if guestName provided. UI: toggleable manual upload form in each stay's document panel with fields for documentType, documentNumber, guestName, guestAge, idType, side, file picker (PDF/JPG/PNG, max 15MB). typecheck passes, 804 api-server tests pass, 17 raj-kuthir tests pass.
 
 ## Gotchas
 - **Repo location (11 Dec):** the working copy is `D:\Personal Projects\Rajkuthir Homestays` (C: ran out of space). The old `C:\Users\User\.gemini\antigravity\scratch\RajKuthir-Homestays` lost its `.git` during a server restart; origin has everything (`main` `98e4722`), so a fresh clone restores it. Treat the empty C: directory as dead.
