@@ -23,6 +23,7 @@ import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
 import { guestHasConverted, handoffContext, ticketForPhone } from "../lib/handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
+import { completeAiRetriesForTarget, queueWaErrorRetry } from "../lib/ai-retry-queue";
 
 /**
  * The Raj Kuthir connector for Claude: an MCP server at /mcp, behind OAuth.
@@ -196,6 +197,11 @@ router.post("/mcp/guest/handoff", async (req, res) => {
   // blocked SMTP port long after Telegram has been sent. Delivery carries on in the background.
   const sending = notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
   void sending.catch((error) => logger.error({ err: error }, "Guest handoff alert failed"));
+  if (reason === "error") {
+    void queueWaErrorRetry(phone, "hermes_ai_error").catch((error) => logger.error({ err: error }, "Could not queue failed WhatsApp turn"));
+  } else {
+    void completeAiRetriesForTarget(phone, true);
+  }
   res.json({ ok: true, queued: true });
 });
 

@@ -153,6 +153,11 @@ if (msg.type === "reaction") continue;
           let text: string | null = null;
           if (msg.type === "text") {
             text = msg.text?.body ?? null;
+          } else if (msg.type === "image" || msg.type === "video" || msg.type === "document") {
+            const media = msg[msg.type] as { caption?: unknown; filename?: unknown } | undefined;
+            const caption = typeof media?.caption === "string" && media.caption.trim() ? media.caption.trim() : null;
+            const filename = typeof media?.filename === "string" && media.filename.trim() ? media.filename.trim() : null;
+            text = caption ?? filename;
           } else if (msg.type === "interactive") {
             const interactive = msg.interactive;
             if (interactive?.type === "button_reply") {

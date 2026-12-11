@@ -7,18 +7,26 @@ import { isWithin24h } from "../lib/wa-webhook-rules";
 import { sendOwnerWhatsappReply } from "../lib/wa-owner-reply";
 import {
   getOrCreateConversation,
+  getWaCrmContext,
+  getWaMediaForMessage,
   listWaConversations,
   listWaMessages,
+  markWaConversationRead,
+  searchBookingsForCrm,
   setConversationState,
   storeOutbound,
+  updateWaCrmMetadata,
 } from "../lib/wa-webhook";
-import { toWhatsappNumber, isWhatsappEnabled, sendTemplate } from "../lib/whatsapp-client";
-import { renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
+import { downloadWhatsappMedia, isWhatsappEnabled, markRead, sendTemplate, toWhatsappNumber, uploadMedia } from "../lib/whatsapp-client";
+import { checkoutTemplateName, prettyDate, renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
+import { buildCrmTemplateOptions } from "../lib/wa-crm-rules";
+import { subscribeWaInboxEvents } from "../lib/wa-events";
+import { priceCheck, readParty } from "./book";
+import { bookUrlFor } from "../lib/mcp-guest-rules";
 import { staffContacts, staffRole } from "../lib/staff-wa";
 import { readFile } from "node:fs/promises";
 import { findPackPdf } from "../lib/arrival-pack";
 import { withHouseRules } from "../lib/house-rules";
-import { uploadMedia } from "../lib/whatsapp-client";
 
 const router: IRouter = Router();
 
@@ -44,10 +52,33 @@ export function recordOwnerAudit(res: Response, action: string, detail: Record<s
 
 router.use("/admin/whatsapp", requireAdmin);
 
+/** Real-time Server-Sent Events stream for the admin WhatsApp CRM. */
+router.get("/admin/whatsapp/stream", (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-store, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ type: "ready", at: new Date().toISOString() })}\n\n`);
+
+  const unsub = subscribeWaInboxEvents((ev) => {
+    res.write(`data: ${JSON.stringify(ev)}\n\n`);
+  });
+  const keepalive = setInterval(() => {
+    res.write(": ping\n\n");
+  }, 25_000);
+  keepalive.unref?.();
+
+  req.on("close", () => {
+    clearInterval(keepalive);
+    unsub();
+  });
+});
+
 /** Owner-only inbox conversation summaries. */
-router.get("/admin/whatsapp/conversations", async (_req, res) => {
+router.get("/admin/whatsapp/conversations", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const rows = await listWaConversations(100);
+  const limit = limitFromQuery(req.query.limit, 200);
+  const rows = await listWaConversations(limit);
   res.json({
     conversations: rows.map((row) => ({
       ...row,
@@ -57,6 +88,156 @@ router.get("/admin/whatsapp/conversations", async (_req, res) => {
     // Staff always listed, even before the first message, so the owner can open their log.
     staff: staffContacts(),
   });
+});
+
+/** Full CRM context for one conversation (notes, tags, booking, deposit, IDs, enquiry, AI queue). */
+router.get("/admin/whatsapp/conversations/:phone/context", async (req, res) => {
+  const phone = phoneFromParam(Array.isArray(req.params.phone) ? null : req.params.phone);
+  if (!phone) {
+    res.status(400).json({ error: "Invalid WhatsApp phone number." });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await getWaCrmContext(phone));
+});
+
+/** Updates CRM metadata (name, tags, private host notes, or linked booking). */
+router.patch("/admin/whatsapp/conversations/:phone/crm", async (req, res) => {
+  const phone = phoneFromParam(Array.isArray(req.params.phone) ? null : req.params.phone);
+  if (!phone) {
+    res.status(400).json({ error: "Invalid WhatsApp phone number." });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const bookingId =
+    body.assignedBookingId === null || body.assignedBookingId === ""
+      ? null
+      : typeof body.assignedBookingId === "string"
+        ? body.assignedBookingId.trim()
+        : undefined;
+  if (bookingId && !/^[0-9a-f-]{36}$/i.test(bookingId)) {
+    res.status(400).json({ error: "Invalid booking ID." });
+    return;
+  }
+  await updateWaCrmMetadata(phone, {
+    ...(body.contactName !== undefined ? { contactName: typeof body.contactName === "string" ? body.contactName : null } : {}),
+    ...(body.tags !== undefined ? { tags: Array.isArray(body.tags) ? body.tags.map(String) : [] } : {}),
+    ...(body.hostNotes !== undefined ? { hostNotes: typeof body.hostNotes === "string" ? body.hostNotes : null } : {}),
+    ...(bookingId !== undefined ? { assignedBookingId: bookingId } : {}),
+  });
+  recordOwnerAudit(res, "whatsapp.conversation.crm_update", { phone });
+  res.json(await getWaCrmContext(phone));
+});
+
+/** Marks a thread read in CRM and sends a Meta read receipt for the latest inbound message. */
+router.post("/admin/whatsapp/conversations/:phone/read", async (req, res) => {
+  const phone = phoneFromParam(Array.isArray(req.params.phone) ? null : req.params.phone);
+  if (!phone) {
+    res.status(400).json({ error: "Invalid WhatsApp phone number." });
+    return;
+  }
+  const latestWaId = await markWaConversationRead(phone);
+  if (latestWaId) void markRead(latestWaId);
+  res.json({ ok: true, markedWaId: latestWaId });
+});
+
+/** Server-computed live villa quote + prefilled Book & Pay link for CRM quick-quote insertion. */
+router.post("/admin/whatsapp/conversations/:phone/quote", async (req, res) => {
+  const phone = phoneFromParam(Array.isArray(req.params.phone) ? null : req.params.phone);
+  if (!phone) {
+    res.status(400).json({ error: "Invalid WhatsApp phone number." });
+    return;
+  }
+  const parsed = readParty(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const checked = await priceCheck(parsed.party, 0);
+  if (
+    !checked.available ||
+    !checked.checkIn ||
+    !checked.checkOut ||
+    checked.totalPaise === undefined ||
+    checked.advancePaise === undefined
+  ) {
+    res.json({ available: false, reason: checked.reason, nextFree: checked.nextFree });
+    return;
+  }
+  const bookUrl = bookUrlFor({
+    checkIn: checked.checkIn,
+    checkOut: checked.checkOut,
+    adults: parsed.party.adults,
+    children: parsed.party.children,
+    pets: parsed.party.pets,
+  });
+  const totalRupees = Math.round(checked.totalPaise / 100);
+  const advanceRupees = Math.round(checked.advancePaise / 100);
+  const replyText =
+    `Here is your stay quote for Raj Kuthir Homestays – Sobuj Potro (${prettyDate(checked.checkIn)} to ${prettyDate(checked.checkOut)}, ${checked.nights} night${checked.nights === 1 ? "" : "s"}):\n` +
+    `• Villa total: ₹${totalRupees.toLocaleString("en-IN")}\n` +
+    `• Advance to hold (${checked.advancePercent}%): ₹${advanceRupees.toLocaleString("en-IN")}\n` +
+    `• Refundable security deposit: ₹2,500 (paid at check-in, returned at check-out)\n` +
+    `• Book direct in one step: ${bookUrl}`;
+  res.json({
+    available: true,
+    totalPaise: checked.totalPaise,
+    advancePaise: checked.advancePaise,
+    advancePercent: checked.advancePercent,
+    nights: checked.nights,
+    bookUrl,
+    replyText,
+  });
+});
+
+/** Admin proxy for WhatsApp Cloud media (guest IDs, payment screenshots, voice notes). */
+router.get("/admin/whatsapp/media/:waId", async (req, res) => {
+  const waId = typeof req.params.waId === "string" ? req.params.waId.trim() : "";
+  if (!waId || waId.length > 256) {
+    res.status(400).json({ error: "Invalid message id." });
+    return;
+  }
+  const media = await getWaMediaForMessage(waId);
+  if (!media) {
+    res.status(404).json({ error: "No media found for this message." });
+    return;
+  }
+  const downloaded = await downloadWhatsappMedia(media.mediaId);
+  if (!downloaded.ok) {
+    res.status(downloaded.status).json({ error: downloaded.error });
+    return;
+  }
+  res.setHeader("Content-Type", downloaded.mimeType);
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (media.filename) {
+    const safeName = media.filename.replace(/["\r\n]/g, "_");
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+  }
+  res.send(downloaded.bytes);
+});
+
+/** Lists approved WhatsApp templates with parameter defaults from the conversation's linked booking. */
+router.get("/admin/whatsapp/templates", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const rawPhone = typeof req.query.phone === "string" ? phoneFromParam(req.query.phone) : null;
+  const ctx = rawPhone ? await getWaCrmContext(rawPhone) : null;
+  const templates = buildCrmTemplateOptions({
+    guestName: ctx?.booking?.guestName ?? ctx?.contactName ?? ctx?.latestEnquiry?.name ?? null,
+    arrive: ctx?.booking?.checkIn ? prettyDate(ctx.booking.checkIn) : null,
+    depart: ctx?.booking?.checkOut ? prettyDate(ctx.booking.checkOut) : null,
+    reference: ctx?.booking?.reference ?? null,
+    verificationTemplate: verificationTemplateName(),
+    checkoutTemplate: checkoutTemplateName(),
+  });
+  res.json({ templates });
+});
+
+/** Searches non-cancelled bookings so the owner can link an OTA conversation manually. */
+router.get("/admin/whatsapp/bookings/search", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const q = typeof req.query.q === "string" ? req.query.q : "";
+  res.json({ bookings: await searchBookingsForCrm(q) });
 });
 
 /** Owner-only message history for one guest. Raw provider payloads are withheld. */

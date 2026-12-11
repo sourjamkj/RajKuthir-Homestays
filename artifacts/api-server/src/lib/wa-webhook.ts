@@ -23,6 +23,17 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
+import { emitWaInboxEvent } from "./wa-events";
+import { staffRole } from "./staff-wa";
+import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
+import {
+  computeThreadFlags,
+  extractWaLocation,
+  extractWaMedia,
+  normalizeCrmTags,
+  type WaLocationInfo,
+  type WaMediaInfo,
+} from "./wa-crm-rules";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -96,6 +107,10 @@ ON CONFLICT (phone) DO NOTHING;
 ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS category text;
 ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
 ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS categorized_at timestamptz;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS contact_name text;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS host_notes text;
+ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS last_read_at timestamptz;
 `;
 
 let migrated = false;
@@ -138,7 +153,9 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
      SELECT inserted.phone FROM inserted JOIN conversation USING (phone)`,
     [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp],
   );
-  return (result.rowCount ?? 0) > 0;
+  const inserted = (result.rowCount ?? 0) > 0;
+  if (inserted) emitWaInboxEvent("message", msg.phone);
+  return inserted;
 }
 
 /**
@@ -164,6 +181,7 @@ export async function storeOutbound(input: {
      ON CONFLICT (wa_id) DO NOTHING`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
+  emitWaInboxEvent("message", input.phone);
 }
 
 /* ------------------------------------------------------------------ *
@@ -245,6 +263,7 @@ export async function updateMessageStatus(
        AND event.wa_id = $1`,
     [waId],
   );
+  emitWaInboxEvent("status");
 }
 
 /* ------------------------------------------------------------------ *
@@ -299,6 +318,7 @@ export async function setConversationState(
     `UPDATE wa_conversations SET state = $2, updated_at = now() WHERE phone = $1`,
     [phone, state],
   );
+  emitWaInboxEvent("conversation", phone);
 }
 
 export async function setAssignedBooking(
@@ -309,6 +329,54 @@ export async function setAssignedBooking(
     `UPDATE wa_conversations SET assigned_booking_id = $2, updated_at = now() WHERE phone = $1`,
     [phone, bookingId],
   );
+  emitWaInboxEvent("conversation", phone);
+}
+
+export async function updateWaCrmMetadata(
+  phone: string,
+  patch: {
+    contactName?: string | null;
+    tags?: string[];
+    hostNotes?: string | null;
+    assignedBookingId?: string | null;
+  },
+): Promise<void> {
+  await ensureWaInboundTables();
+  await getOrCreateConversation(phone);
+  const sets: string[] = ["updated_at = now()"];
+  const params: unknown[] = [phone];
+  if (patch.contactName !== undefined) {
+    params.push(patch.contactName?.trim().slice(0, 120) || null);
+    sets.push(`contact_name = $${params.length}`);
+  }
+  if (patch.tags !== undefined) {
+    params.push(JSON.stringify(normalizeCrmTags(patch.tags)));
+    sets.push(`tags = $${params.length}::jsonb`);
+  }
+  if (patch.hostNotes !== undefined) {
+    params.push(patch.hostNotes?.trim().slice(0, 4000) || null);
+    sets.push(`host_notes = $${params.length}`);
+  }
+  if (patch.assignedBookingId !== undefined) {
+    params.push(patch.assignedBookingId || null);
+    sets.push(`assigned_booking_id = $${params.length}`);
+  }
+  await pool.query(`UPDATE wa_conversations SET ${sets.join(", ")} WHERE phone = $1`, params);
+  emitWaInboxEvent("conversation", phone);
+}
+
+export async function markWaConversationRead(phone: string): Promise<string | null> {
+  await ensureWaInboundTables();
+  await getOrCreateConversation(phone);
+  await pool.query(`UPDATE wa_conversations SET last_read_at = now() WHERE phone = $1`, [phone]);
+  const { rows } = await pool.query<{ wa_id: string }>(
+    `SELECT wa_id FROM wa_inbound_messages
+      WHERE phone = $1 AND direction = 'inbound'
+      ORDER BY created_at DESC LIMIT 1`,
+    [phone],
+  );
+  emitWaInboxEvent("conversation", phone);
+  return rows[0]?.wa_id ?? null;
 }
 
 export async function setWaConversationCategory(
@@ -333,6 +401,15 @@ export async function setWaConversationCategory(
 export type WaInboxConversation = {
   phone: string;
   guestName: string | null;
+  contactName: string | null;
+  tags: string[];
+  hostNotes: string | null;
+  lastReadAt: Date | null;
+  unread: boolean;
+  needsReply: boolean;
+  aiQueued: boolean;
+  aiQueueError: string | null;
+  windowHoursLeft: number;
   state: "bot" | "human";
   lastInboundAt: Date | null;
   lastMessageAt: Date | null;
@@ -348,17 +425,22 @@ export type WaInboxConversation = {
   draftReply: string | null;
 };
 
-export async function listWaConversations(limit = 100): Promise<WaInboxConversation[]> {
+export async function listWaConversations(limit = 200): Promise<WaInboxConversation[]> {
   await ensureWaInboundTables();
-  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const safeLimit = Math.max(1, Math.min(300, Math.floor(limit)));
   const { rows } = await pool.query<{
     phone: string;
     state: string;
     last_inbound_at: Date | null;
+    last_read_at: Date | null;
+    contact_name: string | null;
+    tags: unknown;
+    host_notes: string | null;
     last_message_at: Date | null;
     last_message_direction: string | null;
     last_message_text: string | null;
     last_message_type: string | null;
+    last_sub_outbound_at: Date | null;
     assigned_booking_id: string | null;
     booking_guest_name: string | null;
     booking_reference: string | null;
@@ -368,11 +450,13 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     category: string | null;
     draft_reply: string | null;
   }>(
-    `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id, c.category, c.draft_reply,
+    `SELECT c.phone, c.state, c.last_inbound_at, c.last_read_at, c.contact_name, c.tags, c.host_notes,
+            c.assigned_booking_id, c.category, c.draft_reply,
             b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
             b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
-            m.body_text AS last_message_text, m.msg_type AS last_message_type
+            m.body_text AS last_message_text, m.msg_type AS last_message_type,
+            sub.created_at AS last_sub_outbound_at
      FROM wa_conversations c
      LEFT JOIN bookings b ON b.id = c.assigned_booking_id
      LEFT JOIN LATERAL (
@@ -382,14 +466,36 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
        ORDER BY created_at DESC
        LIMIT 1
      ) m ON true
+     LEFT JOIN LATERAL (
+       SELECT created_at
+       FROM wa_inbound_messages
+       WHERE phone = c.phone
+         AND direction = 'outbound'
+         AND COALESCE(trim(body_text), '') <> ''
+         AND trim(body_text) <> $2
+       ORDER BY created_at DESC
+       LIMIT 1
+     ) sub ON true
      ORDER BY COALESCE(m.created_at, c.updated_at) DESC
      LIMIT $1`,
-    [safeLimit],
+    [safeLimit, HERMES_ERROR_HANDOFF_TEXT],
   );
+  // Best-effort lookup of active AI recovery queue entries per phone.
+  const queueByPhone = new Map<string, string | null>();
+  try {
+    const queued = await pool.query<{ target_key: string; last_error: string | null }>(
+      `SELECT DISTINCT ON (target_key) target_key, last_error
+         FROM ai_retry_queue
+        WHERE status IN ('pending', 'inflight')
+          AND kind IN ('wa_forward', 'wa_flow_forward', 'wa_error_retry')
+        ORDER BY target_key, created_at DESC`,
+    );
+    for (const q of queued.rows) queueByPhone.set(q.target_key, q.last_error);
+  } catch {
+    // Table may not exist yet during initial boot.
+  }
+
   // Backfill the display projection for conversations that pre-date booking assignment.
-  // This is deliberately best-effort: a historical association must never take
-  // down the live inbox. enquiries has created_at (not updated_at) in the
-  // canonical Drizzle schema.
   const bookingByPhone = new Map<string, {
     phone: string;
     booking_id: string;
@@ -419,25 +525,43 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     logger.warn({ err: error }, "WhatsApp inbox historical booking backfill failed; showing conversations without historical booking labels");
   }
 
+  const now = new Date();
   return rows.map((row) => {
     const historicalBooking = bookingByPhone.get(row.phone);
+    const flags = computeThreadFlags({
+      lastInboundAt: row.last_inbound_at,
+      lastReadAt: row.last_read_at,
+      lastMessageDirection: row.last_message_direction,
+      lastSubstantiveOutboundAt: row.last_sub_outbound_at,
+      staffRole: staffRole(row.phone),
+      now,
+    });
     return {
-    phone: row.phone,
-    guestName: row.booking_guest_name ?? historicalBooking?.guest_name ?? null,
-    state: row.state === "human" ? "human" : "bot",
-    lastInboundAt: row.last_inbound_at,
-    lastMessageAt: row.last_message_at,
-    lastMessageDirection: row.last_message_direction,
-    lastMessageText: row.last_message_text,
-    lastMessageType: row.last_message_type,
-    assignedBookingId: row.assigned_booking_id ?? historicalBooking?.booking_id ?? null,
-    bookingReference: row.booking_reference ?? historicalBooking?.reference ?? null,
-    bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
-    bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
-    bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
-    category: row.category,
-    draftReply: row.draft_reply,
-  };
+      phone: row.phone,
+      guestName: row.contact_name ?? row.booking_guest_name ?? historicalBooking?.guest_name ?? null,
+      contactName: row.contact_name,
+      tags: normalizeCrmTags(row.tags),
+      hostNotes: row.host_notes,
+      lastReadAt: row.last_read_at,
+      unread: flags.unread,
+      needsReply: flags.needsReply,
+      aiQueued: queueByPhone.has(row.phone),
+      aiQueueError: queueByPhone.get(row.phone) ?? null,
+      windowHoursLeft: flags.windowHoursLeft,
+      state: row.state === "human" ? "human" : "bot",
+      lastInboundAt: row.last_inbound_at,
+      lastMessageAt: row.last_message_at,
+      lastMessageDirection: row.last_message_direction,
+      lastMessageText: row.last_message_text,
+      lastMessageType: row.last_message_type,
+      assignedBookingId: row.assigned_booking_id ?? historicalBooking?.booking_id ?? null,
+      bookingReference: row.booking_reference ?? historicalBooking?.reference ?? null,
+      bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
+      bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
+      bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
+      category: row.category,
+      draftReply: row.draft_reply,
+    };
   });
 }
 
@@ -446,6 +570,8 @@ export type WaInboxMessage = {
   direction: string;
   type: string;
   text: string | null;
+  media: WaMediaInfo | null;
+  location: WaLocationInfo | null;
   status: string | null;
   statusAt: Date | null;
   errorCode: string | null;
@@ -456,7 +582,7 @@ export type WaInboxMessage = {
   readAt: Date | null;
 };
 
-export async function listWaMessages(phone: string, limit = 100): Promise<WaInboxMessage[]> {
+export async function listWaMessages(phone: string, limit = 150): Promise<WaInboxMessage[]> {
   await ensureWaInboundTables();
   const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
   const { rows } = await pool.query<{
@@ -464,6 +590,7 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     direction: string;
     msg_type: string;
     body_text: string | null;
+    payload: unknown;
     status: string | null;
     status_at: Date | null;
     error_code: string | null;
@@ -473,14 +600,14 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     delivered_at: Date | null;
     read_at: Date | null;
   }>(
-    `SELECT recent.wa_id, direction, msg_type, body_text, recent.status, recent.status_at,
+    `SELECT recent.wa_id, direction, msg_type, body_text, payload, recent.status, recent.status_at,
             error_code, error_title, created_at,
             (SELECT at FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status = 'sent') AS sent_at,
             -- a read receipt implies delivery even if Meta never sent the delivered callback
             (SELECT min(at) FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status IN ('delivered', 'read')) AS delivered_at,
             (SELECT at FROM wa_status_log l WHERE l.wa_id = recent.wa_id AND l.status = 'read') AS read_at
      FROM (
-       SELECT wa_id, direction, msg_type, body_text, status, status_at,
+       SELECT wa_id, direction, msg_type, body_text, payload, status, status_at,
               error_code, error_title, created_at
        FROM wa_inbound_messages
        WHERE phone = $1
@@ -495,6 +622,8 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     direction: row.direction,
     type: row.msg_type,
     text: row.body_text,
+    media: extractWaMedia(row.msg_type, row.payload),
+    location: extractWaLocation(row.msg_type, row.payload),
     status: row.status,
     statusAt: row.status_at,
     errorCode: row.error_code,
@@ -503,6 +632,285 @@ export async function listWaMessages(phone: string, limit = 100): Promise<WaInbo
     sentAt: row.sent_at,
     deliveredAt: row.delivered_at,
     readAt: row.read_at,
+  }));
+}
+
+export async function getWaMediaForMessage(waId: string): Promise<WaMediaInfo | null> {
+  await ensureWaInboundTables();
+  const { rows } = await pool.query<{ msg_type: string; payload: unknown }>(
+    `SELECT msg_type, payload FROM wa_inbound_messages WHERE wa_id = $1 LIMIT 1`,
+    [waId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return extractWaMedia(row.msg_type, row.payload);
+}
+
+export type WaCrmContext = {
+  phone: string;
+  contactName: string | null;
+  tags: string[];
+  hostNotes: string | null;
+  state: "bot" | "human";
+  booking: {
+    id: string;
+    reference: string | null;
+    source: string;
+    guestName: string | null;
+    checkIn: string;
+    checkOut: string;
+    guests: number | null;
+    pets: number | null;
+    status: string;
+    grossPaise: number | null;
+    receivedPaise: number | null;
+    depositStatus: "paid" | "refunded" | "pending" | "none";
+    onboardingStatus: string | null;
+    verifiedDocs: number;
+    totalDocs: number;
+  } | null;
+  latestEnquiry: {
+    id: string;
+    name: string;
+    checkIn: string | null;
+    checkOut: string | null;
+    adults: number | null;
+    children: number | null;
+    pets: number | null;
+    status: string;
+    quotedTotalPaise: number | null;
+    quotedAdvancePaise: number | null;
+  } | null;
+  aiQueue: {
+    status: string;
+    attempts: number;
+    lastError: string | null;
+    nextRetryAt: Date;
+  } | null;
+};
+
+export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
+  await ensureWaInboundTables();
+  const convRes = await pool.query<{
+    state: string;
+    contact_name: string | null;
+    tags: unknown;
+    host_notes: string | null;
+    assigned_booking_id: string | null;
+  }>(
+    `SELECT state, contact_name, tags, host_notes, assigned_booking_id
+       FROM wa_conversations WHERE phone = $1 LIMIT 1`,
+    [phone],
+  );
+  const conv = convRes.rows[0];
+  const tail10 = phone.slice(-10);
+
+  let booking: WaCrmContext["booking"] = null;
+  try {
+    const bRes = await pool.query<{
+      id: string;
+      reference: string | null;
+      source: string;
+      guest_name: string | null;
+      check_in: string;
+      check_out: string;
+      guests: number | null;
+      pets: number | null;
+      status: string;
+      gross_paise: number | null;
+      received_paise: number | null;
+    }>(
+      conv?.assigned_booking_id
+        ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+             FROM bookings WHERE id = $1 LIMIT 1`
+        : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+             FROM bookings
+            WHERE status <> 'cancelled'
+              AND regexp_replace(COALESCE(guest_phone, ''), '\\D', '', 'g') LIKE '%' || $1
+            ORDER BY check_in DESC
+            LIMIT 1`,
+      [conv?.assigned_booking_id ?? tail10],
+    );
+    const b = bRes.rows[0];
+    if (b) {
+      let depositStatus: "paid" | "refunded" | "pending" | "none" = "none";
+      let onboardingStatus: string | null = null;
+      let verifiedDocs = 0;
+      let totalDocs = 0;
+      try {
+        const depRes = await pool.query<{ pay_status: string | null; refund_status: string | null }>(
+          `SELECT p.status AS pay_status, r.status AS refund_status
+             FROM booking_security_deposits d
+             LEFT JOIN security_deposit_payments p ON p.deposit_id = d.id
+             LEFT JOIN security_deposit_refunds r ON r.payment_id = p.id
+            WHERE d.booking_id = $1
+            ORDER BY p.created_at DESC NULLS LAST, r.created_at DESC NULLS LAST
+            LIMIT 1`,
+          [b.id],
+        );
+        const dep = depRes.rows[0];
+        if (dep) {
+          if (dep.refund_status === "processed") depositStatus = "refunded";
+          else if (dep.pay_status === "captured" || dep.pay_status === "paid") depositStatus = "paid";
+          else depositStatus = "pending";
+        }
+      } catch {
+        // Ignore if deposit tables not migrated yet.
+      }
+      try {
+        const obRes = await pool.query<{ status: string }>(
+          `SELECT status FROM guest_onboarding WHERE booking_id = $1 LIMIT 1`,
+          [b.id],
+        );
+        onboardingStatus = obRes.rows[0]?.status ?? null;
+        const docRes = await pool.query<{ verified_count: number; total_count: number }>(
+          `SELECT count(*) FILTER (WHERE status = 'verified')::int AS verified_count,
+                  count(*)::int AS total_count
+             FROM guest_documents
+            WHERE booking_id = $1 AND deleted_at IS NULL`,
+          [b.id],
+        );
+        verifiedDocs = docRes.rows[0]?.verified_count ?? 0;
+        totalDocs = docRes.rows[0]?.total_count ?? 0;
+      } catch {
+        // Ignore if onboarding tables not migrated yet.
+      }
+      booking = {
+        id: b.id,
+        reference: b.reference,
+        source: b.source,
+        guestName: b.guest_name,
+        checkIn: b.check_in,
+        checkOut: b.check_out,
+        guests: b.guests,
+        pets: b.pets,
+        status: b.status,
+        grossPaise: b.gross_paise,
+        receivedPaise: b.received_paise,
+        depositStatus,
+        onboardingStatus,
+        verifiedDocs,
+        totalDocs,
+      };
+    }
+  } catch (error) {
+    logger.warn({ err: error, phone }, "Could not load booking context for WhatsApp CRM");
+  }
+
+  let latestEnquiry: WaCrmContext["latestEnquiry"] = null;
+  try {
+    const enqRes = await pool.query<{
+      id: string;
+      name: string;
+      check_in: string | null;
+      check_out: string | null;
+      adults: number | null;
+      children: number | null;
+      pets: number | null;
+      status: string;
+      quoted_total_paise: number | null;
+      quoted_advance_paise: number | null;
+    }>(
+      `SELECT id, name, check_in::text, check_out::text, adults, children, pets, status, quoted_total_paise, quoted_advance_paise
+         FROM enquiries
+        WHERE regexp_replace(phone, '\\D', '', 'g') LIKE '%' || $1
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [tail10],
+    );
+    const e = enqRes.rows[0];
+    if (e) {
+      latestEnquiry = {
+        id: e.id,
+        name: e.name,
+        checkIn: e.check_in,
+        checkOut: e.check_out,
+        adults: e.adults,
+        children: e.children,
+        pets: e.pets,
+        status: e.status,
+        quotedTotalPaise: e.quoted_total_paise,
+        quotedAdvancePaise: e.quoted_advance_paise,
+      };
+    }
+  } catch {
+    // Best effort.
+  }
+
+  let aiQueue: WaCrmContext["aiQueue"] = null;
+  try {
+    const qRes = await pool.query<{ status: string; attempts: number; last_error: string | null; next_retry_at: Date }>(
+      `SELECT status, attempts, last_error, next_retry_at
+         FROM ai_retry_queue
+        WHERE target_key = $1 AND status IN ('pending', 'inflight')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [phone],
+    );
+    const q = qRes.rows[0];
+    if (q) {
+      aiQueue = { status: q.status, attempts: q.attempts, lastError: q.last_error, nextRetryAt: q.next_retry_at };
+    }
+  } catch {
+    // Best effort.
+  }
+
+  return {
+    phone,
+    contactName: conv?.contact_name ?? null,
+    tags: normalizeCrmTags(conv?.tags),
+    hostNotes: conv?.host_notes ?? null,
+    state: conv?.state === "human" ? "human" : "bot",
+    booking,
+    latestEnquiry,
+    aiQueue,
+  };
+}
+
+export async function searchBookingsForCrm(query: string): Promise<Array<{
+  id: string;
+  reference: string | null;
+  guestName: string | null;
+  guestPhone: string | null;
+  source: string;
+  checkIn: string;
+  checkOut: string;
+  status: string;
+}>> {
+  const clean = query.trim();
+  const { rows } = await pool.query<{
+    id: string;
+    reference: string | null;
+    guest_name: string | null;
+    guest_phone: string | null;
+    source: string;
+    check_in: string;
+    check_out: string;
+    status: string;
+  }>(
+    clean
+      ? `SELECT id, reference, guest_name, guest_phone, source, check_in::text, check_out::text, status
+           FROM bookings
+          WHERE status <> 'cancelled'
+            AND (COALESCE(reference, '') ILIKE $1 OR COALESCE(guest_name, '') ILIKE $1 OR COALESCE(guest_phone, '') ILIKE $1)
+          ORDER BY check_in DESC
+          LIMIT 20`
+      : `SELECT id, reference, guest_name, guest_phone, source, check_in::text, check_out::text, status
+           FROM bookings
+          WHERE status <> 'cancelled'
+          ORDER BY check_in DESC
+          LIMIT 20`,
+    clean ? [`%${clean}%`] : [],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    reference: r.reference,
+    guestName: r.guest_name,
+    guestPhone: r.guest_phone,
+    source: r.source,
+    checkIn: r.check_in,
+    checkOut: r.check_out,
+    status: r.status,
   }));
 }
 

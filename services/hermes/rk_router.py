@@ -1,8 +1,11 @@
-"""Per-turn model router for the WhatsApp guest agent: Nemotron only for enquiry small talk.
+"""Per-turn model router for the WhatsApp guest agent with 30-min Nemotron/Claude auto-switching.
 
-Claude (Opus) answers everything by default. A chat moves to Nemotron only while EVERY
-turn so far was answered by Nemotron; any doubt, risk, media, failed lookup or a
-converted guest pins the chat to Claude until Hermes's own idle session reset.
+Nemotron is the default for WhatsApp enquiries (with guest tools). High-risk categories
+(refunds, cancellations, complaints/handoffs, collabs, payment/ID checks, injection, media)
+stay on Claude. When a chat switches to Claude (by escalation, high-risk turn, or Nemotron
+failure), it auto-switches back to Nemotron after 30 minutes; if Nemotron fails again, it
+returns to Claude for 30 minutes and repeats. If Claude itself fails on a non-high-risk turn,
+it fails over immediately to Nemotron.
 Stdlib only. Patched into gateway/ by patch_router.py; see README.md ("Model routing").
 """
 import hashlib
@@ -19,11 +22,22 @@ log = logging.getLogger("gateway.rk_router")
 NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 ESCALATE = "ESCALATE"
 MAX_CHARS = 300
+COOLDOWN_SECONDS = 30 * 60  # 30 minutes before auto-switching Claude -> Nemotron
 
-_tainted: dict = {}  # session_id -> "" while clean, else the reason it went to Claude for good
+# High-risk categories that must stay Claude-only (hand off to host if Claude is down).
+HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty"})
+_HANDOFF_TEXT = (
+    "Sorry, I couldn't reply just now. Our host Sourja will get back to you shortly, "
+    "or you can call him on +91 62903 99165."
+)
+
 _media: set = set()  # session_keys whose pending inbound carried media
-_converted: set = set()  # last-10-digit phones seen as converted (permanent, in-process)
-_last_nemo: set = set()  # session_ids whose current turn went to Nemotron
+_claude_until: dict = {}  # session_id -> monotonic timestamp when per-chat 30-min Claude window ends
+_nemotron_down_until: float = 0.0  # global timestamp when Nemotron resumes after failure cooldown
+_probe_session: str = ""  # single session_id currently probing Nemotron after cooldown
+_force_route: dict = {}  # session_id -> "claude" | "nemotron" for immediate same-turn rerun
+_turn_state: dict = {}  # session_id -> {"route", "hard_claude", "tried", "phone", "was_probe"}
+_carry_tried: dict = {}  # session_id -> set of routes already attempted this turn
 
 
 SWITCH_TTL = 30  # seconds the console's answer is reused
@@ -134,8 +148,8 @@ _KEYWORDS = [
 
 
 def classify(text):
-    """Why a message must go to Claude, or None if it is plain small talk."""
-    t = strip_wamid(text).strip()
+    """Category requiring Claude or special handling, or None for normal enquiries."""
+    t = _STAMP.sub("", strip_wamid(text)).strip()
     if not t:
         return "empty"
     if len(t) > MAX_CHARS or t.count("\n") > 3:
@@ -183,42 +197,54 @@ def redact(text) -> str:
     return out
 
 
+_WA_SENSITIVE = [
+    (re.compile(r"https?://(?!(?:www\.)?rajkuthirhomestays\.casa(?:/|\?|#|$)|maps\.app\.goo\.gl(?:/|$))\S+", re.I), "[link]"),
+    (re.compile(r"\b[a-z]{4}0[a-z0-9]{6}\b", re.I), "[ifsc]"),
+    (re.compile(r"\b[a-z]{5}\d{4}[a-z]\b", re.I), "[id]"),
+    (re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}\b"), "[id]"),
+    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[number]"),
+    (re.compile(r"\b[\w.-]{2,}@[a-z]{2,}\b", re.I), "[upi]"),
+]
+
+
+def redact_wa_text(text) -> str:
+    """Scrub financial/ID/external-link secrets while keeping WhatsApp message ids, dates, pax and villa links."""
+    out = str(text or "")
+    for rx, repl in _WA_SENSITIVE:
+        out = rx.sub(repl, out)
+    return out
+
+
 _SYSTEM_DROP = re.compile(r"^\s*\*\*(?:Source|User|User ID|Home|Chat)")
 _ROUTING_NOTE = (
-    "[Routing note] In this chat you have NO tools and no booking data. Reply only to greetings, "
-    "thanks and general chat about Santiniketan. If the message needs prices, availability, dates, "
-    "a booking, payment, refunds, ID, house policies or villa facts, or a hand-off to the host, "
-    "reply with exactly ESCALATE and nothing else."
+    "[Routing note] Handle enquiries, villa FAQs, live quotes and booking holds using your guest tools. "
+    "Never promise refunds, cancellations, custom discounts or unverified payment confirmations. "
+    "If the guest asks for refunds, cancellations, complaints, creator collabs, payment verification, "
+    "or anything your tools cannot safely handle, reply with exactly ESCALATE and nothing else."
 )
 
 
 def nemotron_system(ephemeral) -> str:
     kept = "\n".join(ln for ln in str(ephemeral or "").split("\n") if not _SYSTEM_DROP.search(ln)).strip()
-    return (redact(kept) + "\n\n" if kept else "") + _ROUTING_NOTE
+    return (redact_wa_text(kept) + "\n\n" if kept else "") + _ROUTING_NOTE
 
 
-def nemotron_payload(message, history, tools):
-    """(message, history) safe for NVIDIA, or None when the turn must not go to Nemotron."""
-    if tools or not isinstance(message, str):
+def nemotron_payload(message, history, tools=None):
+    """(message, history) safe for NVIDIA while keeping wamid and guest tool flow intact."""
+    if not isinstance(message, str):
         return None
     out = []
     for m in history or []:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or m.get("tool_calls"):
-            return None
-        if not isinstance(m.get("content"), str):
-            return None
-        out.append(dict(m, content=redact(m["content"])))
-    return redact(message), out
-
-
-def _taint(sid, reason):
-    _last_nemo.discard(sid)
-    _tainted[sid] = reason
-    return ("claude", reason)
+            continue
+        content = m.get("content")
+        if isinstance(content, str) and content.strip():
+            out.append(dict(m, content=redact_wa_text(content)))
+    return redact_wa_text(message), out
 
 
 def lookup_converted(phone) -> bool:
-    """Live check on the website (boolean only). Raises on any problem; the caller then uses Claude."""
+    """Live check on the website (boolean only). Kept for callers; no longer blocks Nemotron."""
     body = guest_post("/stage", {"phone": str(phone)})
     if not isinstance(body, dict) or not isinstance(body.get("converted"), bool):
         raise ValueError("unexpected stage response")
@@ -226,8 +252,8 @@ def lookup_converted(phone) -> bool:
 
 
 def shown_model(model) -> str:
-    """What the admin's new-session notice says. Honest about the router: small talk may be Nemotron."""
-    return "NVIDIA Nemotron for plain small talk, %s for everything else" % model if enabled() else str(model)
+    """What the admin's new-session notice says."""
+    return "NVIDIA Nemotron default (%s for escalations/30m cooldown)" % model if enabled() else str(model)
 
 
 def shown_provider(provider) -> str:
@@ -242,8 +268,7 @@ _STAMP = re.compile(r"^\[(?:[A-Z][a-z]{2} )?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}[^\]
 
 
 def history_problem(history):
-    """None when an unseen chat's earlier turns are all plain text; else a short reason code (never text).
-    Every user turn starts with the WhatsApp message-id line, which holds digits: strip it first."""
+    """None when earlier turns are plain text; else a short reason code (never text)."""
     for m in history or []:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
             return "role"
@@ -264,34 +289,57 @@ def history_problem(history):
     return None
 
 
-def decide(session_key, session_id, phone, text, history_len, lookup, env=os.environ, console=None, history=None):
-    """Returns (route, reason); route is "nemotron" or "claude"."""
+def _prune_maps() -> None:
+    if len(_claude_until) > 20000:
+        _claude_until.clear()
+    if len(_turn_state) > 20000:
+        _turn_state.clear()
+
+
+def _decide_turn(session_key, session_id, text, env=os.environ, console=None, clock=time.monotonic):
+    """Returns (route, reason, hard_claude, is_probe)."""
+    global _nemotron_down_until, _probe_session
     if not enabled(env, console):
-        return ("claude", "off")
+        return ("claude", "off", True, False)
+    _prune_maps()
+    now = clock()
+    forced = _force_route.pop(session_id, None)
+    if forced == "claude":
+        return ("claude", "force_claude", False, False)
+    if forced == "nemotron":
+        return ("nemotron", "claude_failover", False, False)
     if session_key and session_key in _media:
         _media.discard(session_key)
-        return _taint(session_id, "media")
-    if session_id not in _tainted:
-        if len(_tainted) > 20000:
-            _tainted.clear()
-        problem = None if history_len == 0 else (history_problem(history) if history is not None else "no_history")
-        _tainted[session_id] = "" if problem is None else "unknown_history:" + problem
-    if _tainted[session_id]:
-        return _taint(session_id, _tainted[session_id])
+        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        return ("claude", "media", True, False)
     reason = classify(text)
-    if reason:
-        return _taint(session_id, reason)
-    if _last10(phone) in _converted:
-        return _taint(session_id, "converted")
-    try:
-        converted = lookup(phone)
-    except Exception:
-        return _taint(session_id, "lookup_failed")
-    if converted:
-        _converted.add(_last10(phone))
-        return _taint(session_id, "converted")
-    _last_nemo.add(session_id)
-    return ("nemotron", "ok")
+    if reason in HARD_CLAUDE:
+        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        return ("claude", reason, True, False)
+    if reason == "script":
+        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        return ("claude", reason, False, False)
+    if _nemotron_down_until > now:
+        return ("claude", "nemotron_cooldown", False, False)
+    if _nemotron_down_until and now >= _nemotron_down_until:
+        if _probe_session and _probe_session != session_id:
+            return ("claude", "nemotron_probing", False, False)
+        _probe_session = session_id
+        _claude_until.pop(session_id, None)
+        return ("nemotron", "nemotron_resume_check", False, True)
+    until = _claude_until.get(session_id)
+    if until is not None and now < until:
+        return ("claude", "cooldown", False, False)
+    if until is not None:
+        _claude_until.pop(session_id, None)
+        return ("nemotron", "cooldown_expired", False, False)
+    return ("nemotron", "ok", False, False)
+
+
+def decide(session_key, session_id, phone, text, history_len, lookup=None, env=os.environ, console=None, history=None, clock=time.monotonic):
+    """Returns (route, reason); route is "nemotron" or "claude"."""
+    route, reason, _, _ = _decide_turn(session_key, session_id, text, env, console, clock)
+    return (route, reason)
 
 
 def _log(phone, route, reason):
@@ -302,18 +350,27 @@ def _log(phone, route, reason):
     }))
 
 
-def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None):
+def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic):
     """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
+    global _nemotron_down_until, _probe_session
     if not enabled(env, console):
+        _turn_state.pop(session_id, None)
         return None
-    route, reason = decide(session_key, session_id, phone, message, len(history or []), lookup or lookup_converted, env, console, history or [])
+    route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
+    tried = set(_carry_tried.pop(session_id, ()))
+    tried.add(route)
     if route != "nemotron":
+        _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
         _log(phone, route, reason)
         return None
     try:
         rt = resolve_runtime("nvidia")
     except Exception:
-        _taint(session_id, "nemotron_unavailable")
+        _nemotron_down_until = clock() + COOLDOWN_SECONDS
+        if _probe_session == session_id:
+            _probe_session = ""
+        tried.add("claude")
+        _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": False}
         _log(phone, "claude", "nemotron_unavailable")
         return None
     runtime = {
@@ -326,6 +383,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "credential_pool": rt.get("credential_pool"),
         "max_tokens": None,
     }
+    _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
     _log(phone, route, reason)
     return {
         "model": NEMOTRON_MODEL,
@@ -336,22 +394,55 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     }
 
 
-def needs_rerun(session_id, result) -> bool:
-    """True when a Nemotron answer must be re-answered by Claude (the chat is then pinned to Claude)."""
-    if session_id not in _last_nemo:
-        return False
-    _last_nemo.discard(session_id)
+def _is_failure(result, allow_escalate: bool) -> tuple:
     res = result if isinstance(result, dict) else {}
     text = str(res.get("final_response") or "").strip()
-    if ESCALATE in text.upper():
-        reason = "escalate"
-    elif res.get("failed") or not text or text.startswith("⚠"):
-        reason = "nemotron_failed"
-    else:
+    if allow_escalate and ESCALATE in text.upper():
+        return (True, "escalate")
+    if res.get("failed") or not text or text.startswith("⚠") or text == _HANDOFF_TEXT:
+        return (True, "failed")
+    return (False, "")
+
+
+def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
+    """True when the turn should be immediately re-answered by the other provider."""
+    global _nemotron_down_until, _probe_session
+    turn = _turn_state.pop(session_id, None)
+    if not turn:
         return False
-    _tainted[session_id] = reason
-    _log(session_id, "claude", reason)
-    return True
+    now = clock()
+    route = turn["route"]
+    failed, fail_kind = _is_failure(result, allow_escalate=(route == "nemotron"))
+    if route == "nemotron":
+        if _probe_session == session_id:
+            _probe_session = ""
+        if not failed:
+            if turn["is_probe"] or _nemotron_down_until:
+                _nemotron_down_until = 0.0
+            return False
+        if fail_kind == "escalate":
+            _claude_until[session_id] = now + COOLDOWN_SECONDS
+        else:
+            # Provider/runtime failure: cool down Nemotron globally for 30 minutes across all chats.
+            _nemotron_down_until = now + COOLDOWN_SECONDS
+        if "claude" not in turn["tried"]:
+            _force_route[session_id] = "claude"
+            _carry_tried[session_id] = turn["tried"]
+            _log(turn["phone"], "claude", "escalate" if fail_kind == "escalate" else "nemotron_failed")
+            return True
+        return False
+    # Claude ran this turn.
+    if failed:
+        if not turn["hard_claude"] and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
+            _force_route[session_id] = "nemotron"
+            _carry_tried[session_id] = turn["tried"]
+            _log(turn["phone"], "nemotron", "claude_failed")
+            return True
+        return False
+    until = _claude_until.get(session_id)
+    if until is None or now >= until:
+        _claude_until[session_id] = now + COOLDOWN_SECONDS
+    return False
 
 
 _IG_SENSITIVE = [

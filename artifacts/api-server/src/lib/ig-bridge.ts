@@ -37,6 +37,8 @@ import {
   recordNvidiaKeyReport,
 } from "./owner-settings-state";
 import { addKnowledgeCandidate, approvedKnowledgeText } from "./whatsapp-knowledge";
+import { completeAiRetryByKey, enqueueAiRetry } from "./ai-retry-queue";
+import { aiRetryDedupeKey } from "./ai-retry-rules";
 
 const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
@@ -183,6 +185,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
             const sent = await sendIgText(igsid, piece);
             if (!sent.ok) {
               logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
+              await enqueueAiRetry({
+                kind: "ig_reply",
+                dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+                targetKey: igsid,
+                payload: { igsid },
+                delayMs: 60_000,
+                lastError: sent.error ?? "ig_send_failed",
+              }).catch(() => undefined);
               await notifyIgHandoff(igsid, "error");
               return;
             }
@@ -227,6 +237,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
 
     if (!pieces.length) {
       logger.warn({ who, claudeFailover: hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
+      await enqueueAiRetry({
+        kind: "ig_reply",
+        dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+        targetKey: igsid,
+        payload: { igsid },
+        delayMs: 60_000,
+        lastError: "ig_models_unavailable",
+      }).catch(() => undefined);
       await notifyIgHandoff(igsid, "error");
       return;
     }
@@ -235,6 +253,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
         logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
+        await enqueueAiRetry({
+          kind: "ig_reply",
+          dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+          targetKey: igsid,
+          payload: { igsid },
+          delayMs: 60_000,
+          lastError: sent.error ?? "ig_send_failed",
+        }).catch(() => undefined);
         await notifyIgHandoff(igsid, "error");
         return;
       }
@@ -255,11 +281,20 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       }
     }
     logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
+    void completeAiRetryByKey(aiRetryDedupeKey("ig_reply", igsid), true);
     if (igNeedsOwnerHandoff(guestTexts, rawReply)) {
       await notifyIgHandoff(igsid, "handoff");
     }
   } catch (error) {
     logger.error({ who, err: error instanceof Error ? error.message : "unknown" }, "Instagram auto-reply failed");
+    await enqueueAiRetry({
+      kind: "ig_reply",
+      dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+      targetKey: igsid,
+      payload: { igsid },
+      delayMs: 60_000,
+      lastError: error instanceof Error ? error.message : "ig_auto_reply_error",
+    }).catch(() => undefined);
     await notifyIgHandoff(igsid, "error");
   } finally {
     busy.delete(igsid);

@@ -3,6 +3,7 @@ import { runNotifications } from "./notifications";
 import { isWhatsappConfigured } from "./whatsapp-client";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { runInboxConvert } from "./inbox-convert";
+import { drainAiRetryQueue } from "./ai-retry-queue";
 
 /**
  * Runs the scheduler and drains the outbox every 2 minutes. Frequent enough
@@ -85,4 +86,33 @@ export function startInboxConvertCron(): void {
   interval.unref?.();
   setTimeout(poll, 30_000);
   logger.info({ intervalMs: INBOX_CONVERT_INTERVAL_MS }, "Inbox auto-convert polling scheduled");
+}
+
+let aiRetryStarted = false;
+const AI_RETRY_INTERVAL_MS = 2 * 60 * 1000;
+
+/** Periodically probes AI engines and resumes queued WhatsApp/Instagram tasks once back up. */
+export function startAiRetryCron(): void {
+  if (aiRetryStarted) return;
+  aiRetryStarted = true;
+
+  const poll = () => {
+    drainAiRetryQueue()
+      .then((result) => {
+        jobOk("ai_retry_queue");
+        if (result.attempted > 0) {
+          logger.info(result, "AI retry queue tick finished");
+        }
+      })
+      .catch((error) => {
+        jobFailed("ai_retry_queue", error);
+        logger.error({ err: error }, "AI retry queue poll failed unexpectedly");
+      });
+  };
+
+  jobStarted("ai_retry_queue");
+  const interval = setInterval(poll, AI_RETRY_INTERVAL_MS);
+  interval.unref?.();
+  setTimeout(poll, 30_000).unref?.();
+  logger.info({ intervalMs: AI_RETRY_INTERVAL_MS }, "AI retry queue recovery scheduled");
 }
