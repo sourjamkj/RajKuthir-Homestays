@@ -280,6 +280,12 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [templateParams, setTemplateParams] = useState<string[]>([]);
 
+  // Send to arbitrary number drawer state.
+  const [showSendToNumberDrawer, setShowSendToNumberDrawer] = useState(false);
+  const [sendToNumberPhone, setSendToNumberPhone] = useState('');
+  const [sendToNumberTemplate, setSendToNumberTemplate] = useState('');
+  const [sendToNumberParams, setSendToNumberParams] = useState<string[]>([]);
+
   // Quick Quote Builder state.
   const [showQuoteBox, setShowQuoteBox] = useState(false);
   const [quoteIn, setQuoteIn] = useState('');
@@ -495,6 +501,25 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     onSuccess: () => {
       setNotice('Approved template sent.');
       setShowTemplatesDrawer(false);
+      refresh();
+    },
+    onError: (error) => setNotice(error instanceof Error ? error.message : 'Template send failed.'),
+  });
+
+  const sendToNumber = useMutation({
+    mutationFn: (input: { phone: string; templateName: string; params: string[] }) =>
+      adminFetch<{ sent: boolean }>('/api/admin/whatsapp/send-template', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: input.phone,
+          templateName: input.templateName,
+          params: input.params,
+        }),
+      }),
+    onSuccess: () => {
+      setNotice('Template sent to ' + sendToNumberPhone);
+      setShowSendToNumberDrawer(false);
+      setSendToNumberPhone('');
       refresh();
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : 'Template send failed.'),
@@ -1034,6 +1059,78 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                       </div>
                     );
 
+                    // Send to arbitrary number composer
+                    const activeSendToNumberTemplate = tplOptions.find((t) => t.name === sendToNumberTemplate);
+                    const sendToNumberComposer = (
+                      <div className="border-t border-border bg-secondary/20 p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-primary">
+                            Send WhatsApp template to any phone number (works inside & outside 24h):
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowSendToNumberDrawer(false)}
+                            className="text-[11px] font-semibold text-muted-foreground hover:text-primary"
+                          >
+                            Hide
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          <input
+                            type="tel"
+                            placeholder="Phone (E.164, e.g. 919876543210)"
+                            value={sendToNumberPhone}
+                            onChange={(e) => setSendToNumberPhone(e.target.value)}
+                            className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-primary"
+                          />
+                          <select
+                            value={sendToNumberTemplate}
+                            onChange={(e) => {
+                              const next = tplOptions.find((t) => t.name === e.target.value);
+                              setSendToNumberTemplate(e.target.value);
+                              if (next) setSendToNumberParams(next.defaultParams);
+                            }}
+                            className="w-full rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none"
+                          >
+                            {tplOptions.map((t) => (
+                              <option key={t.name} value={t.name}>
+                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — needs booking' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="grid gap-1.5 sm:grid-cols-2">
+                            {activeSendToNumberTemplate?.paramLabels.map((lbl, idx) => (
+                              <input
+                                key={lbl}
+                                type="text"
+                                value={sendToNumberParams[idx] ?? ''}
+                                onChange={(e) =>
+                                  setSendToNumberParams((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                                }
+                                placeholder={lbl}
+                                className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-primary"
+                              />
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!sendToNumberPhone || !sendToNumberTemplate || sendToNumber.isPending}
+                            onClick={() =>
+                              sendToNumber.mutate({
+                                phone: sendToNumberPhone,
+                                templateName: sendToNumberTemplate,
+                                params: sendToNumberParams,
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-40"
+                          >
+                            <Send size={12} />
+                            {sendToNumber.isPending ? 'Sending…' : 'Send to ' + sendToNumberPhone}
+                          </button>
+                        </div>
+                      </div>
+                    );
+
                     if (!selected?.replyWindowOpen) return templateComposer;
 
                     return (
@@ -1078,6 +1175,13 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                               className="rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[10px] font-bold text-primary hover:bg-secondary"
                             >
                               {showTemplatesDrawer ? 'Close templates' : `All templates & PDFs (${tplOptions.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowSendToNumberDrawer((v) => !v)}
+                              className="rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[10px] font-bold text-primary hover:bg-secondary ml-1"
+                            >
+                              {showSendToNumberDrawer ? 'Close send-to-number' : `Send to new number`}
                             </button>
                           </div>
                           <div className="flex items-end gap-2">
