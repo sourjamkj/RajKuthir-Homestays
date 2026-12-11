@@ -193,7 +193,9 @@ test("auth · guests have no document read path at all", () => {
   assert.doesNotMatch(lookup, /document|fileData/i, "the guest lookup started returning documents");
   // A guest's token can only ever write to its own booking.
   const repo = strip(read("./guest-onboarding-repo.ts"));
-  const submit = repo.slice(repo.indexOf("export async function submitGuestOnboarding"));
+  const submitStart = repo.indexOf("export async function submitGuestOnboarding");
+  const submitEnd = repo.indexOf("export async function ", submitStart + 1);
+  const submit = submitEnd > 0 ? repo.slice(submitStart, submitEnd) : repo.slice(submitStart);
   assert.match(submit, /bookingId: found\.booking\.id/);
   assert.doesNotMatch(submit, /bookingId: input\./);
 });

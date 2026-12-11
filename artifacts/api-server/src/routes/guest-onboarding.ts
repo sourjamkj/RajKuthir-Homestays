@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { and, eq, gte } from "drizzle-orm";
 import { pool } from "@workspace/db";
 import { db, bookings, guestOnboarding } from "@workspace/db";
-import { requireAdmin } from "../lib/admin-auth";
+import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import {
   buildManagementDto,
   createOrRefreshManagementAccess,
@@ -18,6 +18,7 @@ import {
   partyForPage,
   submitGuestOnboarding,
   verifyGuestDocuments,
+  adminUploadDocument,
 } from "../lib/guest-onboarding-repo";
 import { documentDownloadHeaders } from "../lib/document-security";
 import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack";
@@ -305,6 +306,98 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
   // Fixed octet-stream + attachment: the uploader's MIME claim is never echoed.
   res.set(documentDownloadHeaders(document));
   res.send(document.fileData);
+});
+
+/**
+ * Admin manual document upload.
+ *
+ * Owner can upload a document (PDF/JPG/PNG) on behalf of a guest.
+ * The document is marked as verified immediately (owner-uploaded = pre-verified).
+ * Body: multipart/form-data with fields:
+ *   - file (the document file)
+ *   - documentType (e.g., "Aadhaar Card", "Passport")
+ *   - documentNumber (optional)
+ *   - guestName (optional, for slot assignment)
+ *   - guestAge (optional, "adult" or "child")
+ *   - idType (optional, e.g., "aadhaar", "passport")
+ *   - side (optional, "Front" or "Back")
+ */
+router.post("/admin/guest-stays/:bookingId/documents/upload", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  if (!bookingId) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+
+  // Parse multipart form data
+  const busboy = (await import("busboy")).default;
+  const bb = busboy({ headers: req.headers, limits: { fileSize: 15 * 1024 * 1024 } });
+
+  const fields: Record<string, string> = {};
+  let fileBuffer: Buffer | null = null;
+  let fileMimeType: string | null = null;
+  let fileOriginalName: string | null = null;
+
+  bb.on("file", (fieldname, file, info) => {
+    const { filename, mimeType } = info;
+    fileOriginalName = filename ?? "upload";
+    fileMimeType = mimeType ?? "application/octet-stream";
+    const chunks: Buffer[] = [];
+    file.on("data", (chunk) => chunks.push(chunk));
+    file.on("end", () => {
+      fileBuffer = Buffer.concat(chunks);
+    });
+  });
+
+  bb.on("field", (fieldname, val) => {
+    fields[fieldname] = val;
+  });
+
+  bb.on("error", (err) => {
+    logger.warn({ err, bookingId }, "Upload parse error");
+    res.status(400).json({ error: "Upload parse error." });
+  });
+
+  bb.on("finish", async () => {
+    try {
+      if (!fileBuffer) {
+        res.status(400).json({ error: "No file uploaded." });
+        return;
+      }
+      if (!fields.documentType || !fields.documentType.trim()) {
+        res.status(400).json({ error: "documentType is required." });
+        return;
+      }
+
+      const session = sessionOf(res);
+      const result = await adminUploadDocument({
+        bookingId,
+        documentType: fields.documentType,
+        documentNumber: fields.documentNumber?.trim() || null,
+        originalFilename: fileOriginalName ?? "upload",
+        mimeType: fileMimeType ?? "application/octet-stream",
+        fileData: fileBuffer,
+        uploadedBy: session.via === "app" ? `app:${session.deviceId}` : "web",
+        guestName: fields.guestName?.trim() || null,
+        guestAge: fields.guestAge?.trim() || null,
+        idType: fields.idType?.trim() || null,
+        side: fields.side?.trim() || null,
+      });
+
+      if (!result.ok) {
+        res.status(400).json({ error: result.reason });
+        return;
+      }
+
+      res.json({ ok: true, documentId: result.documentId });
+    } catch (err) {
+      logger.error({ err, bookingId }, "Admin document upload failed");
+      res.status(500).json({ error: "Upload failed." });
+    }
+  });
+
+  req.pipe(bb);
 });
 
 /**

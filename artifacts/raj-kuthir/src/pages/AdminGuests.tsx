@@ -25,6 +25,7 @@ import {
   Star,
   Timer,
   Trash2,
+  Upload,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -939,6 +940,35 @@ export default function AdminGuests() {
         body: JSON.stringify({ verified }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
+  });
+
+  // Manual document upload for admin
+  const [manualUploadOpen, setManualUploadOpen] = useState<string | null>(null);
+  const [manualUploadForm, setManualUploadForm] = useState<Record<string, {
+    file: File | null;
+    documentType: string;
+    documentNumber: string;
+    guestName: string;
+    guestAge: string;
+    idType: string;
+    side: string;
+  }>>({});
+
+  const manualUpload = useMutation({
+    mutationFn: async ({ bookingId, formData }: { bookingId: string; formData: FormData }) => {
+      return adminFetch(`/api/admin/guest-stays/${bookingId}/documents/upload`, {
+        method: 'POST',
+        body: formData,
+        // Don't set Content-Type - let browser set it with boundary for multipart
+      });
+    },
+    onSuccess: (_, { bookingId }) => {
+      queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+      documents.refetch();
+    },
+    onError: (error) => {
+      window.alert(error instanceof Error ? error.message : 'Upload failed');
+    },
   });
 
   const refresh = () => {
@@ -1905,6 +1935,107 @@ export default function AdminGuests() {
                                     </div>
                                   );
                                 })}
+                              </div>
+
+                              {/* Manual document upload by admin */}
+                              <div className="mt-4 border-t border-border pt-4">
+                                <div className="flex items-center gap-2 mb-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setManualUploadOpen(manualUploadOpen === stay.bookingId ? null : stay.bookingId)}
+                                    className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] transition-colors ${manualUploadOpen === stay.bookingId ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'}`}
+                                    data-testid={`button-manual-upload-toggle-${stay.bookingId}`}
+                                  >
+                                    <Upload size={12} />
+                                    {manualUploadOpen === stay.bookingId ? 'Close manual upload' : 'Manual upload'}
+                                  </button>
+                                  <span className="text-[11px] text-muted-foreground">Upload ID documents on behalf of the guest</span>
+                                </div>
+
+                                {manualUploadOpen === stay.bookingId && (
+                                  <div className="mt-3 space-y-3 border border-border rounded-xl p-4 bg-background/50">
+                                    <p className="text-xs text-muted-foreground">Upload ID documents on behalf of the guest. The document will be marked as verified immediately.</p>
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                      <input
+                                        type="text"
+                                        placeholder="Document type (e.g., Aadhaar Card, Passport)"
+                                        value={manualUploadForm[stay.bookingId]?.documentType ?? ''}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], documentType: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                        required
+                                      />
+                                      <input
+                                        type="text"
+                                        placeholder="Document number (optional)"
+                                        value={manualUploadForm[stay.bookingId]?.documentNumber ?? ''}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], documentNumber: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                      />
+                                      <input
+                                        type="text"
+                                        placeholder="Guest name (for slot assignment)"
+                                        value={manualUploadForm[stay.bookingId]?.guestName ?? ''}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], guestName: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                      />
+                                      <select
+                                        value={manualUploadForm[stay.bookingId]?.guestAge ?? 'adult'}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], guestAge: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                      >
+                                        <option value="adult">Adult</option>
+                                        <option value="child">Child</option>
+                                      </select>
+                                      <select
+                                        value={manualUploadForm[stay.bookingId]?.idType ?? 'aadhaar'}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], idType: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                      >
+                                        <option value="aadhaar">Aadhaar</option>
+                                        <option value="passport">Passport</option>
+                                        <option value="driving_license">Driving License</option>
+                                        <option value="voter_id">Voter ID</option>
+                                      </select>
+                                      <select
+                                        value={manualUploadForm[stay.bookingId]?.side ?? 'Front'}
+                                        onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], side: e.target.value}}))}
+                                        className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                                      >
+                                        <option value="Front">Front</option>
+                                        <option value="Back">Back</option>
+                                      </select>
+                                    </div>
+                                    <input
+                                      type="file"
+                                      accept="application/pdf,image/jpeg,image/png,.jpg,.jpeg,.png"
+                                      onChange={(e) => setManualUploadForm((prev) => ({...prev, [stay.bookingId]: {...prev[stay.bookingId], file: e.target.files?.[0] ?? null}}))}
+                                      className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary file:mr-4 file:rounded file:border-border file:bg-background/50 file:text-[10px] file:font-medium file:text-muted-foreground"
+                                      required
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const form = manualUploadForm[stay.bookingId];
+                                        if (!form?.file) return window.alert('Please select a file');
+                                        if (!form?.documentType) return window.alert('Please enter document type');
+                                        const fd = new FormData();
+                                        fd.append('file', form.file);
+                                        fd.append('documentType', form.documentType);
+                                        fd.append('documentNumber', form.documentNumber ?? '');
+                                        fd.append('guestName', form.guestName ?? '');
+                                        fd.append('guestAge', form.guestAge ?? 'adult');
+                                        fd.append('idType', form.idType ?? 'aadhaar');
+                                        fd.append('side', form.side ?? 'Front');
+                                        manualUpload.mutate({ bookingId: stay.bookingId, formData: fd });
+                                      }}
+                                      disabled={manualUpload.isPending || !manualUploadForm[stay.bookingId]?.file || !manualUploadForm[stay.bookingId]?.documentType}
+                                      className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40"
+                                    >
+                                      {manualUpload.isPending ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                                      {manualUpload.isPending ? 'Uploading...' : 'Upload document'}
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                               {!stay.guestPhone && (documents.data?.documents ?? []).length > 0 && (
                                 <p className="mt-3 text-xs text-muted-foreground">No mobile number on this booking, so a new link cannot be sent.</p>
