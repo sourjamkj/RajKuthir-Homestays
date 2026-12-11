@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** Antigravity · **Date:** 11 Dec 2026 · **Main at:** a0935ff (#214)
+**Last updated by:** Antigravity · **Date:** 11 Dec 2026 · **Main at:** 14bf791 (#216)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -71,8 +71,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 12. DONE — PR #211 (`fix/wa-api-no-silent-fallback`) merged on `main` ae22c35: admin WhatsApp buttons never fall back to personal WhatsApp in API mode; surfaces server errors instead of swallowing them.
 13. DONE — PR #212 (`feat/inbox-convert-concurrent`): converts `syncAndCategorizeInboxes` and `runInboxConvert` in `inbox-convert.ts` to concurrent multi-thread processing (`INBOX_CONCURRENCY = 5`) + logs `skipReasons` per cycle.
 14. DONE — PR #213 (`d5c6020`) & PR #214 (`a0935ff`) merged & deployed: collab negotiation never negotiates terms; settings toggles clickable & show pending state.
-15. PR #215 (`fix/outbox-held-label-and-poll`): reduces notification outbox polling from 15 min to 2 min (`POLL_INTERVAL_MS = 2 * 60 * 1000`) so due verification reminders send promptly, and fixes `AdminWhatsAppOutbox` falsely labeling non-ID-gated past-due messages (`verification_reminder`, etc.) as `Held: waiting for the ID check`.
-16. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
+15. DONE — PR #215/#216 (`14bf791`) merged & deployed: 2-minute outbox polling (`POLL_INTERVAL_MS = 2 * 60 * 1000`) and fixed `AdminWhatsAppOutbox` false `Held: waiting for the ID check` label for non-ID-gated past-due messages.
+16. OPEN DRAFT PR #217 (`fix/outbox-controls`): adds `POST /api/notifications/drain` + **Send due now** / per-bubble **Send now** buttons in `AdminWhatsAppOutbox`, shows `Held for ID check` / `Due now` in the outbox sidebar, expands `listRecentMessages(200)`, and improves guest name extraction in `nameOf`. Awaiting `"merge #217"`.
+17. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 
 ## Gotchas
 - Cloud env: run `pnpm install --frozen-lockfile` before typecheck/tests.

@@ -53,8 +53,9 @@ const ID_HELD_KINDS = new Set<OutboxMessage['kind']>(['booking_confirmed', 'chec
 const pastDue = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
 const idHeld = (m: OutboxMessage) => pastDue(m) && ID_HELD_KINDS.has(m.kind);
 const dueSoon = (m: OutboxMessage) => pastDue(m) && !ID_HELD_KINDS.has(m.kind);
-// shortcut: the guest's first name comes from the greeting in the preview; add guestName to /api/notifications if previews change.
-const nameOf = (ms: OutboxMessage[]) => ms.map((m) => /^(?:Hello|Hi|Good morning)\s+([^,.!\s]+)/.exec(m.preview)?.[1]).find(Boolean) ?? null;
+// shortcut: the guest's first name comes from the greeting or template preview; add guestName to /api/notifications if previews change.
+const nameOf = (ms: OutboxMessage[]) =>
+  ms.map((m) => /^(?:Hello|Hi|Good morning)\s+([^,.!\s]+)/.exec(m.preview)?.[1] ?? /\bfor\s+([A-Z][A-Za-z]+)/.exec(m.preview)?.[1]).find(Boolean) ?? null;
 
 type Thread = { phone: string; name: string | null; messages: OutboxMessage[]; waiting: number; next: OutboxMessage | null };
 
@@ -70,7 +71,7 @@ function threadsOf(all: OutboxMessage[], match: (m: OutboxMessage) => boolean): 
         name: nameOf(sorted),
         messages: sorted,
         waiting: ms.filter(FILTERS[1]!.match).length,
-        next: sorted.find((m) => m.status === 'pending' && !idHeld(m)) ?? null,
+        next: sorted.find((m) => m.status === 'pending') ?? null,
       };
     })
     // Needs-you first, then whoever has the soonest message going out.
@@ -114,19 +115,31 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
 
   return (
     <>
-      <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3" role="tablist" aria-label="Outbox filter">
-        {FILTERS.map((f) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Outbox filter">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.key}
+              onClick={() => setFilter(f.key)}
+              className={`${PILL} transition-colors ${filter === f.key ? 'bg-primary text-primary-foreground' : 'border border-border text-primary hover:border-primary'}`}
+            >
+              {f.label} · {all.filter(f.match).length}
+            </button>
+          ))}
+        </div>
+        {!manual && all.some(dueSoon) && (
           <button
-            key={f.key}
             type="button"
-            role="tab"
-            aria-selected={filter === f.key}
-            onClick={() => setFilter(f.key)}
-            className={`${PILL} transition-colors ${filter === f.key ? 'bg-primary text-primary-foreground' : 'border border-border text-primary hover:border-primary'}`}
+            disabled={act.isPending}
+            onClick={() => act.mutate({ path: '/api/notifications/drain', done: 'Sent due queued messages (respecting quiet hours).' })}
+            className={`${BTN} bg-primary text-primary-foreground`}
           >
-            {f.label} · {all.filter(f.match).length}
+            Send due now ({all.filter(dueSoon).length})
           </button>
-        ))}
+        )}
       </div>
 
       {notice && (
@@ -156,7 +169,14 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                   </span>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground">{t.name ? t.phone : ' '}</span>
                   <span className="mt-1 flex items-center gap-1 truncate text-xs text-muted-foreground">
-                    {t.next ? <><Clock3 size={12} aria-hidden /> {KIND[t.next.kind]} · {dayLabel(dayKey(t.next.sendAfter))} {clock(t.next.sendAfter)}</> : 'Nothing scheduled'}
+                    {t.next ? (
+                      <>
+                        <Clock3 size={12} aria-hidden />{' '}
+                        {KIND[t.next.kind]} · {idHeld(t.next) ? 'Held for ID check' : dueSoon(t.next) ? 'Due now' : `${dayLabel(dayKey(t.next.sendAfter))} ${clock(t.next.sendAfter)}`}
+                      </>
+                    ) : (
+                      'Nothing scheduled'
+                    )}
                   </span>
                 </button>
               </li>
@@ -251,7 +271,12 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
           </div>
         )}
         {m.status === 'pending' && (
-          <div className="mt-2 flex justify-end">
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            {!manual && dueSoon(m) && (
+              <button type="button" disabled={busy} className={`${BTN} bg-primary text-primary-foreground`} onClick={() => onApprove(m, 'Sending due message now (respecting quiet hours).')}>
+                Send now
+              </button>
+            )}
             <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => onCancel(m)}>Cancel</button>
           </div>
         )}
