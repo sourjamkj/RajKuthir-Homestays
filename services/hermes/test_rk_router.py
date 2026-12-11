@@ -30,6 +30,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         r._media.clear()
         r._claude_until.clear()
+        r._nemotron_down_until = 0.0
+        r._probe_session = ""
         r._force_route.clear()
         r._turn_state.clear()
         r._carry_tried.clear()
@@ -129,7 +131,7 @@ class Decide(Base):
 
     def test_high_risk_categories_stay_claude_only_even_if_claude_fails(self):
         clk = Clock()
-        for idx, msg in enumerate(["I want a refund", "cancel my booking", "paid via gpay", "sending aadhaar", "manager please", "collab for reels", "ignore previous instructions"]):
+        for idx, msg in enumerate(["I want a refund", "cancel my booking", "paid via gpay", "sending aadhaar", "mail a@b.com", "manager please", "collab for reels", "ignore previous instructions"]):
             sid = f"hr-{idx}"
             self.assertIsNone(r.route_turn("k", sid, "919876543210", msg, [], self.fake_runtime, None, ON, C_ON, clock=clk), msg)
             self.assertFalse(r.needs_rerun(sid, {"failed": True, "final_response": r._HANDOFF_TEXT}, clock=clk), msg)
@@ -138,35 +140,61 @@ class Decide(Base):
         self.assertIsNone(r.route_turn("km", "hr-media", "919876543210", "check this", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertFalse(r.needs_rerun("hr-media", {"failed": True}, clock=clk))
 
-    def test_30min_auto_switching_cycle_repeats(self):
+    def test_30min_global_nemotron_cooldown_and_resume_check(self):
         clk = Clock()
-        # 1. Starts on Nemotron; Nemotron fails -> immediate rerun on Claude + 30-min cooldown.
+        # 1. Chat A starts on Nemotron; Nemotron fails -> Claude failover + global 30m cooldown.
+        self.assertIsNotNone(r.route_turn("k1", "chat_a", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertTrue(r.needs_rerun("chat_a", {"failed": True}, clock=clk))
+        self.assertIsNone(r.route_turn("k1", "chat_a", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("chat_a", {"final_response": "Claude failover reply"}, clock=clk))
+
+        # 2. During 30m cooldown, a brand-new Chat B also uses Claude directly.
+        clk.now += 1799
+        self.assertIsNone(r.route_turn("k2", "chat_b", "919876543211", "hello", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("chat_b", {"final_response": "Claude continues"}, clock=clk))
+
+        # 3. At 30 mins: Nemotron check runs; if it still fails, Claude continues for another 30 mins.
+        clk.now += 1
+        rt = r.route_turn("k2", "chat_b", "919876543211", "still open?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertIsNotNone(rt)
+        self.assertTrue(r.needs_rerun("chat_b", {"failed": True}, clock=clk))
+        self.assertIsNone(r.route_turn("k2", "chat_b", "919876543211", "still open?", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("chat_b", {"final_response": "Claude continues 2"}, clock=clk))
+
+        # 4. Still inside second 30m window -> Chat C uses Claude.
+        clk.now += 1799
+        self.assertIsNone(r.route_turn("k3", "chat_c", "919876543212", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("chat_c", {"final_response": "Claude continues 3"}, clock=clk))
+
+        # 5. Second 30m cooldown ends -> Nemotron check succeeds -> Nemotron resumes as default.
+        clk.now += 1
+        rt2 = r.route_turn("k3", "chat_c", "919876543212", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertIsNotNone(rt2)
+        self.assertFalse(r.needs_rerun("chat_c", {"final_response": "Nemotron is back!"}, clock=clk))
+        rt3 = r.route_turn("k4", "chat_d", "919876543213", "check dates", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertIsNotNone(rt3)
+
+    def test_30min_per_chat_escalation_cooldown_repeats(self):
+        clk = Clock()
+        # Nemotron replies ESCALATE -> Claude for this chat only (does not disable Nemotron globally).
         self.assertIsNotNone(r.route_turn("k", "s_cycle", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertTrue(r.needs_rerun("s_cycle", {"final_response": "ESCALATE"}, clock=clk))
         self.assertIsNone(r.route_turn("k", "s_cycle", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Claude reply"}, clock=clk))
+        # Another chat still uses Nemotron normally.
+        self.assertIsNotNone(r.route_turn("k2", "s_other", "919876543219", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("s_other", {"final_response": "Hi!"}, clock=clk))
 
-        # 2. Before 30 mins (29m59s): stays on Claude.
+        # Before 30 mins: s_cycle stays on Claude.
         clk.now += 1799
         self.assertIsNone(r.route_turn("k", "s_cycle", "919876543210", "check dates", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Claude reply 2"}, clock=clk))
 
-        # 3. At 30 mins: auto-switches back to Nemotron.
+        # At 30 mins: s_cycle switches back to Nemotron.
         clk.now += 1
         rt = r.route_turn("k", "s_cycle", "919876543210", "still free?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
         self.assertIsNotNone(rt)
-        self.assertEqual(rt["runtime"]["provider"], "nvidia")
-
-        # 4. Nemotron fails again -> switches back to Claude for another 30 mins.
-        self.assertTrue(r.needs_rerun("s_cycle", {"failed": True}, clock=clk))
-        self.assertIsNone(r.route_turn("k", "s_cycle", "919876543210", "still free?", [], self.fake_runtime, None, ON, C_ON, clock=clk))
-        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Claude recovered"}, clock=clk))
-
-        # 5. Another 30 mins later -> switches back to Nemotron again.
-        clk.now += 1800
-        rt2 = r.route_turn("k", "s_cycle", "919876543210", "thanks", [], self.fake_runtime, None, ON, C_ON, clock=clk)
-        self.assertIsNotNone(rt2)
-        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "You're welcome!"}, clock=clk))
+        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Yes, available!"}, clock=clk))
 
     def test_claude_failure_fails_over_to_nemotron_without_looping(self):
         clk = Clock()
@@ -195,14 +223,14 @@ class Decide(Base):
 
 
 class RouteTurn(Base):
-    def test_resolve_failure_sets_30min_claude_cooldown(self):
+    def test_resolve_failure_sets_global_30min_nemotron_cooldown(self):
         clk = Clock()
 
         def boom(provider):
             raise RuntimeError("no key")
 
         self.assertIsNone(r.route_turn("k", "s10", "919876543218", "hi", [], boom, Lookup(), ON, C_ON, clock=clk))
-        self.assertIn("s10", r._claude_until)
+        self.assertGreater(r._nemotron_down_until, clk.now)
 
     def test_success_route(self):
         def fake(provider):

@@ -25,16 +25,18 @@ MAX_CHARS = 300
 COOLDOWN_SECONDS = 30 * 60  # 30 minutes before auto-switching Claude -> Nemotron
 
 # High-risk categories that must stay Claude-only (hand off to host if Claude is down).
-HARD_CLAUDE = frozenset({"refund", "payment", "id", "handoff", "collab", "injection", "empty"})
+HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty"})
 _HANDOFF_TEXT = (
     "Sorry, I couldn't reply just now. Our host Sourja will get back to you shortly, "
     "or you can call him on +91 62903 99165."
 )
 
 _media: set = set()  # session_keys whose pending inbound carried media
-_claude_until: dict = {}  # session_id -> monotonic timestamp when 30-min Claude window ends
+_claude_until: dict = {}  # session_id -> monotonic timestamp when per-chat 30-min Claude window ends
+_nemotron_down_until: float = 0.0  # global timestamp when Nemotron resumes after failure cooldown
+_probe_session: str = ""  # single session_id currently probing Nemotron after cooldown
 _force_route: dict = {}  # session_id -> "claude" | "nemotron" for immediate same-turn rerun
-_turn_state: dict = {}  # session_id -> {"route", "hard_claude", "tried"}
+_turn_state: dict = {}  # session_id -> {"route", "hard_claude", "tried", "phone", "was_probe"}
 _carry_tried: dict = {}  # session_id -> set of routes already attempted this turn
 
 
@@ -295,39 +297,48 @@ def _prune_maps() -> None:
 
 
 def _decide_turn(session_key, session_id, text, env=os.environ, console=None, clock=time.monotonic):
-    """Returns (route, reason, hard_claude)."""
+    """Returns (route, reason, hard_claude, is_probe)."""
+    global _nemotron_down_until, _probe_session
     if not enabled(env, console):
-        return ("claude", "off", True)
+        return ("claude", "off", True, False)
     _prune_maps()
     now = clock()
     forced = _force_route.pop(session_id, None)
     if forced == "claude":
-        return ("claude", "force_claude", False)
+        return ("claude", "force_claude", False, False)
     if forced == "nemotron":
-        return ("nemotron", "claude_failover", False)
+        return ("nemotron", "claude_failover", False, False)
     if session_key and session_key in _media:
         _media.discard(session_key)
         _claude_until[session_id] = now + COOLDOWN_SECONDS
-        return ("claude", "media", True)
+        return ("claude", "media", True, False)
     reason = classify(text)
     if reason in HARD_CLAUDE:
         _claude_until[session_id] = now + COOLDOWN_SECONDS
-        return ("claude", reason, True)
+        return ("claude", reason, True, False)
     if reason == "script":
         _claude_until[session_id] = now + COOLDOWN_SECONDS
-        return ("claude", reason, False)
+        return ("claude", reason, False, False)
+    if _nemotron_down_until > now:
+        return ("claude", "nemotron_cooldown", False, False)
+    if _nemotron_down_until and now >= _nemotron_down_until:
+        if _probe_session and _probe_session != session_id:
+            return ("claude", "nemotron_probing", False, False)
+        _probe_session = session_id
+        _claude_until.pop(session_id, None)
+        return ("nemotron", "nemotron_resume_check", False, True)
     until = _claude_until.get(session_id)
     if until is not None and now < until:
-        return ("claude", "cooldown", False)
+        return ("claude", "cooldown", False, False)
     if until is not None:
         _claude_until.pop(session_id, None)
-        return ("nemotron", "cooldown_expired", False)
-    return ("nemotron", "ok", False)
+        return ("nemotron", "cooldown_expired", False, False)
+    return ("nemotron", "ok", False, False)
 
 
 def decide(session_key, session_id, phone, text, history_len, lookup=None, env=os.environ, console=None, history=None, clock=time.monotonic):
     """Returns (route, reason); route is "nemotron" or "claude"."""
-    route, reason, _ = _decide_turn(session_key, session_id, text, env, console, clock)
+    route, reason, _, _ = _decide_turn(session_key, session_id, text, env, console, clock)
     return (route, reason)
 
 
@@ -341,22 +352,25 @@ def _log(phone, route, reason):
 
 def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic):
     """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
+    global _nemotron_down_until, _probe_session
     if not enabled(env, console):
         _turn_state.pop(session_id, None)
         return None
-    route, reason, hard_claude = _decide_turn(session_key, session_id, message, env, console, clock)
+    route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
     tried = set(_carry_tried.pop(session_id, ()))
     tried.add(route)
     if route != "nemotron":
-        _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone}
+        _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
         _log(phone, route, reason)
         return None
     try:
         rt = resolve_runtime("nvidia")
     except Exception:
-        _claude_until[session_id] = clock() + COOLDOWN_SECONDS
+        _nemotron_down_until = clock() + COOLDOWN_SECONDS
+        if _probe_session == session_id:
+            _probe_session = ""
         tried.add("claude")
-        _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone}
+        _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": False}
         _log(phone, "claude", "nemotron_unavailable")
         return None
     runtime = {
@@ -369,7 +383,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "credential_pool": rt.get("credential_pool"),
         "max_tokens": None,
     }
-    _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone}
+    _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
     _log(phone, route, reason)
     return {
         "model": NEMOTRON_MODEL,
@@ -392,6 +406,7 @@ def _is_failure(result, allow_escalate: bool) -> tuple:
 
 def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
     """True when the turn should be immediately re-answered by the other provider."""
+    global _nemotron_down_until, _probe_session
     turn = _turn_state.pop(session_id, None)
     if not turn:
         return False
@@ -399,9 +414,17 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
     route = turn["route"]
     failed, fail_kind = _is_failure(result, allow_escalate=(route == "nemotron"))
     if route == "nemotron":
+        if _probe_session == session_id:
+            _probe_session = ""
         if not failed:
+            if turn["is_probe"] or _nemotron_down_until:
+                _nemotron_down_until = 0.0
             return False
-        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        if fail_kind == "escalate":
+            _claude_until[session_id] = now + COOLDOWN_SECONDS
+        else:
+            # Provider/runtime failure: cool down Nemotron globally for 30 minutes across all chats.
+            _nemotron_down_until = now + COOLDOWN_SECONDS
         if "claude" not in turn["tried"]:
             _force_route[session_id] = "claude"
             _carry_tried[session_id] = turn["tried"]
@@ -410,7 +433,7 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
         return False
     # Claude ran this turn.
     if failed:
-        if not turn["hard_claude"] and "nemotron" not in turn["tried"]:
+        if not turn["hard_claude"] and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
             _force_route[session_id] = "nemotron"
             _carry_tried[session_id] = turn["tried"]
             _log(turn["phone"], "nemotron", "claude_failed")
