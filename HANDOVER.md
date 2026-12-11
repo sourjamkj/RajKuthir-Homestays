@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** DeepSeek V4.1 Flash · **Date:** 11 Dec 2026 · **Main at:** 606d649 (#225)
+**Last updated by:** DeepSeek V4.1 Flash · **Date:** 12 Dec 2026 · **Main at:** df86690 (#226)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -85,6 +85,9 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 20. DONE — PR #224 (`fix/reaction-filter-safety-net`, merged, deployed on `main` c9e8a23): Added defense-in-depth filtering for WhatsApp reaction messages (emoji reactions). `parseWebhookPayload` already drops reactions; now `dispatchNewMessages` (wa-webhook.ts) and `filterWebhookForHermes` (wa-webhook-rules.ts) also explicitly filter `msg.type === "reaction"` as a safety net. Prevents Hermes from replying ambiguously to emoji reactions. typecheck passes, 802 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 21. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
 22. DONE — PR #225 (`fix/wa-verification-phone-match`, merged, deployed on `main` 606d649): ID-request sends from the console no longer fail with Meta #131008. Matches the booking on the last ten phone digits (as `handoff-repo.ts` already does) instead of exact `guest_phone` equality, and returns a clear `422` when no confirmed booking matches instead of letting Meta reject the template for a missing button parameter. Adds `wa-inbox-verification-button.test.ts`. typecheck passes, 804 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+23. OPEN DRAFT PR #227 (`feat/crm-all-whatsapp-templates`): All enabled WhatsApp templates (Booking Confirmation + House Rules PDF, Guest Invoice PDF, Check-in Welcome + Wi-Fi PDF, ID verification reminder, Booking Received, Day-before Arrival Reminder, Deposit Pay Link, Check-out Reminder, Deposit Refunded, Review Requests) added to `/api/admin/whatsapp/templates`, `POST /api/admin/whatsapp/send-template` (auto-building PDFs/onboarding/deposit links and recording `whatsapp_sent_at` on `guest_invoices`), and `AdminWhatsAppInbox.tsx` reply suggestions + template drawer — available **both within and beyond the 24h session window**.
+   - **Hotfix in PR #227 (12 Dec)**: `getWaCrmContext` now filters `assigned_booking_id` lookup by `status = 'confirmed'`; `send-template` double-checks CRM context booking status before generating verification tokens. Fixes guest Arpita's broken link — CRM context was returning a cancelled booking, token created but lookup rejected it (404). typecheck passes, 804 api-server tests pass.
+   - **Hotfix in PR #227 (12 Dec)**: Added `forceFreshToken` toggle in AdminGuests UI and API (`forceFreshToken: true` forces `createOrRefreshOnboarding` to issue a brand-new link even if one was already provided). Ensures guests always receive a fresh verification link.
 
 ## Gotchas
 - **Repo location (11 Dec):** the working copy is `D:\Personal Projects\Rajkuthir Homestays` (C: ran out of space). The old `C:\Users\User\.gemini\antigravity\scratch\RajKuthir-Homestays` lost its `.git` during a server restart; origin has everything (`main` `98e4722`), so a fresh clone restores it. Treat the empty C: directory as dead.

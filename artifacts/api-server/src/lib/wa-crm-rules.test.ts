@@ -97,16 +97,30 @@ describe("matchesCrmThread", () => {
 });
 
 describe("buildCrmTemplateOptions", () => {
-  it("prefills guest first name, dates, and reference", () => {
+  it("includes PDF, dynamic-link, utility, and review templates prefilled from booking context", () => {
     const opts = buildCrmTemplateOptions({
       guestName: "Riya Sen",
       arrive: "15 Dec 2026",
       depart: "17 Dec 2026",
       reference: "RK-15DEC-1234",
+      hasBooking: true,
       verificationTemplate: "rk_verification_reminder_deposit",
       checkoutTemplate: "rk_checkout_deposit",
+      confirmationTemplate: "rk_booking_confirmation_pdf",
+      invoiceTemplate: "rk_invoice_pdf",
+      depositTemplatesOn: true,
+      depositPaid: false,
+      pets: 1,
     });
-    assert.equal(opts[0]!.name, "rk_verification_reminder_deposit");
-    assert.deepEqual(opts[0]!.defaultParams, ["Riya", "15 Dec 2026"]);
+    const byName = new Map(opts.map((o) => [o.name, o]));
+    assert.equal(byName.get("rk_booking_confirmation_pdf")?.attachmentKind, "confirmation_pdf");
+    assert.deepEqual(byName.get("rk_booking_confirmation_pdf")?.defaultParams, ["Riya", "RK-15DEC-1234"]);
+    assert.equal(byName.get("rk_invoice_pdf")?.attachmentKind, "invoice_pdf");
+    assert.equal(byName.get("rk_checkin_welcome_deposit")?.attachmentKind, "wifi_poster_pdf");
+    assert.equal(byName.get("rk_verification_reminder_deposit")?.requiresUrlToken, "verification");
+    assert.deepEqual(byName.get("rk_verification_reminder_deposit")?.defaultParams, ["Riya", "15 Dec 2026"]);
+    assert.equal(byName.get("rk_checkin_deposit")?.requiresUrlToken, "deposit");
+    assert.ok(byName.has("rk_deposit_refunded"));
+    assert.equal(byName.get("rk_review_pet")?.category, "marketing");
   });
 });

@@ -299,7 +299,8 @@ function renderWhatsAppButton(
   contact: Contact,
   guestStays: { data?: { stays: GuestStay[] }; isError?: boolean } | undefined,
   openCheckinWhatsApp: (stay: GuestStay) => void,
-  createOnboarding: { mutate: (stay: GuestStay) => void; isPending: boolean },
+  createOnboarding: { mutate: (vars: { stay: GuestStay; forceFresh?: boolean }) => void; isPending: boolean },
+  forceFreshToken: boolean,
 ): React.ReactNode {
   const matchingStays = (guestStays?.data?.stays ?? []).filter(
     (stay) => stay.guestPhone?.replace(/\D/g, '') === contact.phone.replace(/\D/g, ''),
@@ -308,7 +309,7 @@ function renderWhatsAppButton(
   const stayReady = Boolean(stay && stay.onboardingStatus === 'verified' && stay.documents.rejected === 0);
 
   if (stay) {
-    const onClick = stayReady ? () => openCheckinWhatsApp(stay) : () => createOnboarding.mutate(stay);
+    const onClick = stayReady ? () => openCheckinWhatsApp(stay) : () => createOnboarding.mutate({ stay, forceFresh: forceFreshToken });
     return (
       <button
         type="button"
@@ -487,8 +488,11 @@ export default function AdminGuests() {
   // Invoice number and check-out email status for every stay listed.
   const invoices = useInvoiceStatuses((guestStays.data?.stays ?? []).map((stay) => stay.bookingId));
 
+  // State for the force fresh token toggle
+  const [forceFreshToken, setForceFreshToken] = useState(false);
+
   const createOnboarding = useMutation({
-    mutationFn: async (stay: GuestStay) => {
+    mutationFn: async ({ stay, forceFresh }: { stay: GuestStay; forceFresh?: boolean }) => {
       if (!stay.guestPhone) throw new Error('This booking has no guest mobile number.');
 
       // API mode means the Cloud API only. There is no quiet fall back to the
@@ -519,6 +523,7 @@ export default function AdminGuests() {
               // Omit templateName to let the server resolve the active verification template.
               params: [guestName, arrive],
               urlButtonParam: token,
+              forceFreshToken: forceFresh ?? forceFreshToken,
             }),
           },
         );
@@ -1667,9 +1672,15 @@ export default function AdminGuests() {
                               <MessageCircle size={12} /> Check-in WhatsApp
                             </button>
                           ) : (
-                            <button type="button" onClick={() => createOnboarding.mutate(stay)} disabled={createOnboarding.isPending || !stay.guestPhone} title="Sends the document verification link" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
-                              {createOnboarding.isPending ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />} Verification WhatsApp
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer" title="Generate a brand-new verification link instead of reusing the current one">
+                                <input type="checkbox" checked={forceFreshToken} onChange={(e) => setForceFreshToken(e.target.checked)} className="h-3 w-3 rounded border-border text-primary focus:ring-primary" />
+                                Fresh link
+                              </label>
+                              <button type="button" onClick={() => createOnboarding.mutate({ stay, forceFresh: forceFreshToken })} disabled={createOnboarding.isPending || !stay.guestPhone} title="Sends the document verification link" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
+                                {createOnboarding.isPending ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />} Verification WhatsApp
+                              </button>
+                            </div>
                           )}
                           {stay.documents.verified > 0 && stay.documents.verified === filed && (
                             <button type="button" onClick={() => downloadManagementPack(stay).catch((e) => window.alert(e instanceof Error ? e.message : 'Could not create the guest ID PDF.'))} disabled={downloadingPack === stay.bookingId} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40" data-testid={`button-download-management-pack-${stay.bookingId}`}>
@@ -1699,7 +1710,7 @@ export default function AdminGuests() {
                             </a>
                           )}
                         </div>
-                        {createOnboarding.isError && createOnboarding.variables?.bookingId === stay.bookingId && <p className="mt-2 text-xs text-[#A65E45]">{createOnboarding.error instanceof Error ? createOnboarding.error.message : 'Could not prepare WhatsApp.'}</p>}
+                        {createOnboarding.isError && createOnboarding.variables?.stay?.bookingId === stay.bookingId && <p className="mt-2 text-xs text-[#A65E45]">{createOnboarding.error instanceof Error ? createOnboarding.error.message : 'Could not prepare WhatsApp.'}</p>}
                         {attachHint === stay.bookingId && (
                           <p className="mt-2 text-xs text-muted-foreground" role="status" data-testid={`text-attach-hint-${stay.bookingId}`}>
                             House rules PDF downloaded — attach it in the WhatsApp chat with the 📎 before sending.
@@ -2133,6 +2144,7 @@ export default function AdminGuests() {
                           guestStays,
                           sendCheckinWhatsApp,
                           createOnboarding,
+                          forceFreshToken,
                         )}
                       </td>
                     </tr>

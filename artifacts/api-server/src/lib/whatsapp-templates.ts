@@ -93,6 +93,16 @@ export function verificationTemplateName(): string {
   return process.env["WHATSAPP_VERIFICATION_TEMPLATE"]?.trim() || "rk_verification_reminder";
 }
 
+/** The Booking Confirmation PDF template name (document header + [firstName, bookingRef]). */
+export function confirmationTemplateName(): string {
+  return process.env["WHATSAPP_CONFIRMATION_TEMPLATE"]?.trim() || "rk_booking_confirmation_pdf";
+}
+
+/** The Guest Invoice PDF template name when configured on Railway (document header + [firstName, invoiceNumber]). */
+export function invoiceTemplateName(): string | null {
+  return process.env["WHATSAPP_INVOICE_TEMPLATE"]?.trim() || null;
+}
+
 /**
  * Owner's rule (8 Dec 2026): a guest never gets a bare link in WhatsApp text, always a call-to-action button.
  * WHATSAPP_BUTTON_TEMPLATES=on sends the "_btn" twin of a template that carried a link in its body
@@ -448,7 +458,22 @@ export function renderTemplatePreview(
         `Hello ${p(0, "there")}, thank you — your ID is verified. Your booking confirmation (ref ${p(1)}) is attached, with the house rules. See you soon!${attachment}`
       );
 
+    case "rk_review_general":
+    case "rk_review_general_btn":
+    case "rk_review_pet":
+    case "rk_review_pet_btn":
+    case "rk_review_short":
+    case "rk_review_short_btn":
+    case "rk_review_request":
+      return `Hi ${p(0, "there")}, thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro! We'd really appreciate a quick Google review about your stay${p(1) ? `: ${p(1)}` : "."}`;
+
     default:
+      if (templateName === confirmationTemplateName()) {
+        return `Hello ${p(0, "there")}, please find your booking confirmation (ref ${p(1)}) attached, with the house rules. See you soon!${attachment}`;
+      }
+      if (invoiceTemplateName() && templateName === invoiceTemplateName()) {
+        return `Hello ${p(0, "there")}, thank you for staying at Raj Kuthir Homestays – Sobuj Potro! Please find your invoice (${p(1, "-")}) attached.${attachment}`;
+      }
       return `${params.filter(Boolean).join(" · ")}${attachment}`.trim() || templateName;
   }
 }
