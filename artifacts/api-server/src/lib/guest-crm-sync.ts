@@ -435,7 +435,8 @@ async function runScrapeAndPersist(): Promise<CrmScrapeResult> {
     waConversations,
     igConversations,
     existingContacts,
-    staffPhones: staffContacts().map((s) => s.phone),
+    caretakerPhones: staffContacts().filter((s) => s.role === "caretaker").map((s) => s.phone),
+    managementPhones: staffContacts().filter((s) => s.role === "management").map((s) => s.phone),
   });
 
   const countsByCategory: Record<GuestCrmCategory, number> = {
@@ -446,7 +447,8 @@ async function runScrapeAndPersist(): Promise<CrmScrapeResult> {
     active_lead: 0,
     creator_collab: 0,
     cancelled_only: 0,
-    staff: 0,
+    caretaker: 0,
+    management: 0,
     general: 0,
   };
 
@@ -545,7 +547,7 @@ async function runScrapeAndPersist(): Promise<CrmScrapeResult> {
         ],
       );
 
-      if (rec.phone && rec.category !== "staff") {
+      if (rec.phone && rec.category !== "caretaker" && rec.category !== "management") {
         const tagCsv = rec.tags.join(", ").slice(0, 200) || null;
         await client.query(
           `INSERT INTO guest_contacts (phone, marketing_opt_out, note, tags, updated_at)

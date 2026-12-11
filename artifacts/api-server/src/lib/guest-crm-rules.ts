@@ -21,7 +21,8 @@ export type GuestCrmCategory =
   | "active_lead"
   | "creator_collab"
   | "cancelled_only"
-  | "staff"
+  | "caretaker"
+  | "management"
   | "general";
 
 export const GUEST_CATEGORY_LABELS: Record<GuestCrmCategory, string> = {
@@ -32,7 +33,8 @@ export const GUEST_CATEGORY_LABELS: Record<GuestCrmCategory, string> = {
   active_lead: "Active Lead",
   creator_collab: "Creator / Collab",
   cancelled_only: "Cancelled Only",
-  staff: "Staff",
+  caretaker: "Caretaker",
+  management: "Management",
   general: "General",
 };
 
@@ -151,7 +153,8 @@ export type ScrapeCrmInput = {
   waConversations: RawWaConversationRow[];
   igConversations: RawIgConversationRow[];
   existingContacts: RawExistingContactRow[];
-  staffPhones: ReadonlyArray<string>;
+  caretakerPhones: ReadonlyArray<string>;
+  managementPhones: ReadonlyArray<string>;
 };
 
 export type CategorizedGuestRecord = {
@@ -221,7 +224,8 @@ function splitLegacyTags(raw: string | null | undefined): string[] {
 
 /** Deterministic priority classification matching Raj Kuthir's hospitality workflow. */
 export function classifyGuestCategory(input: {
-  isStaff: boolean;
+  isCaretaker: boolean;
+  isManagement: boolean;
   staysCount: number;
   cancelledStays: number;
   totalSpentPaise: number;
@@ -232,7 +236,8 @@ export function classifyGuestCategory(input: {
   igClass: "converted" | "collab" | "lead" | "other";
   hasCollabRecord: boolean;
 }): GuestCrmCategory {
-  if (input.isStaff) return "staff";
+  if (input.isCaretaker) return "caretaker";
+  if (input.isManagement) return "management";
   if (input.staysCount >= 2 || (input.staysCount >= 1 && input.totalSpentPaise >= VIP_SPEND_PAISE)) {
     return "repeat_vip";
   }
@@ -321,8 +326,11 @@ function buildAutoSummary(input: {
  * tables into normalized `CategorizedGuestRecord` items ready for CRM storage.
  */
 export function buildCategorizedCrmRecords(input: ScrapeCrmInput): CategorizedGuestRecord[] {
-  const staffSet = new Set(
-    input.staffPhones.map((p) => normalisePhone(p)).filter((p): p is string => Boolean(p)),
+  const caretakerSet = new Set(
+    input.caretakerPhones.map((p) => normalisePhone(p)).filter((p): p is string => Boolean(p)),
+  );
+  const managementSet = new Set(
+    input.managementPhones.map((p) => normalisePhone(p)).filter((p): p is string => Boolean(p)),
   );
 
   const depositByBooking = new Map<string, "paid" | "refunded" | "pending">();
@@ -616,7 +624,8 @@ export function buildCategorizedCrmRecords(input: ScrapeCrmInput): CategorizedGu
 
   const out: CategorizedGuestRecord[] = [];
   for (const acc of records.values()) {
-    const isStaff = Boolean(acc.phone && staffSet.has(acc.phone));
+    const isCaretaker = Boolean(acc.phone && caretakerSet.has(acc.phone));
+    const isManagement = Boolean(acc.phone && managementSet.has(acc.phone));
     const waClass = categorizeConversation({
       texts: acc.waInboundTexts,
       hasBooking: acc.staysCount > 0,
@@ -629,7 +638,8 @@ export function buildCategorizedCrmRecords(input: ScrapeCrmInput): CategorizedGu
     });
 
     const category = classifyGuestCategory({
-      isStaff,
+      isCaretaker,
+      isManagement,
       staysCount: acc.staysCount,
       cancelledStays: acc.cancelledStays,
       totalSpentPaise: acc.totalSpentPaise,

@@ -14,13 +14,15 @@ const EMPTY_INPUT = {
   waConversations: [],
   igConversations: [],
   existingContacts: [],
-  staffPhones: [],
+  caretakerPhones: [],
+  managementPhones: [],
 };
 
 test("buildCategorizedCrmRecords merges multi-table phone records and categorizes VIP, upcoming, lead, collab, cancelled, and staff", () => {
   const results = buildCategorizedCrmRecords({
     ...EMPTY_INPUT,
-    staffPhones: ["919000011111"],
+    caretakerPhones: ["919000011111"],
+    managementPhones: [],
     bookings: [
       {
         id: "b-vip-1",
@@ -215,7 +217,7 @@ test("buildCategorizedCrmRecords merges multi-table phone records and categorize
 
   const staff = byKey.get("ph:9000011111");
   assert.ok(staff);
-  assert.equal(staff.category, "staff");
+  assert.equal(staff.category, "caretaker");
 
   const igCollab = byKey.get("ig:ig-creator-1");
   assert.ok(igCollab);
