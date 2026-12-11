@@ -713,3 +713,96 @@ export async function verifyGuestDocuments(bookingId: string, verified: boolean,
     status: verified ? "verified" : "blocked",
   }).where(eq(guestOnboarding.bookingId, bookingId));
 }
+
+/**
+ * Admin manual document upload.
+ * Owner can upload a document (PDF/JPG/PNG) on behalf of a guest.
+ * The document is marked as verified immediately (owner-uploaded = pre-verified).
+ */
+export async function adminUploadDocument(input: {
+  bookingId: string;
+  documentType: string;
+  documentNumber: string | null;
+  originalFilename: string;
+  mimeType: string;
+  fileData: Buffer;
+  uploadedBy: string;
+  guestName?: string | null;
+  guestAge?: string | null;
+  idType?: string | null;
+  side?: string | null;
+}) {
+  const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
+  if (!booking) return { ok: false as const, reason: "Booking not found" as const };
+
+  if (!booking.guestPhone) return { ok: false as const, reason: "Booking has no guest phone" as const };
+  const guest = (await db.select().from(guests).where(eq(guests.phone, booking.guestPhone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
+  if (!guest) return { ok: false as const, reason: "Guest not found" as const };
+
+  // Validate mime type
+  const allowedMimes = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
+  if (!allowedMimes.includes(input.mimeType)) {
+    return { ok: false as const, reason: "Invalid file type. Only PDF, JPG, PNG allowed." as const };
+  }
+
+  // Size check (15MB)
+  if (input.fileData.length > 15 * 1024 * 1024) {
+    return { ok: false as const, reason: "File too large. Max 15MB." as const };
+  }
+
+  const uploadedAt = new Date();
+  const sealed = sealFile(input.fileData);
+
+  const [inserted] = await db.insert(guestDocuments).values({
+    guestId: guest.id,
+    bookingId: input.bookingId,
+    documentType: input.documentType.trim(),
+    documentNumber: input.documentNumber?.trim() || null,
+    source: "admin_manual",
+    originalFilename: input.originalFilename.trim(),
+    mimeType: input.mimeType,
+    sizeBytes: input.fileData.length,
+    fileData: sealed,
+    status: "verified",
+    verifiedAt: uploadedAt,
+    verifiedBy: input.uploadedBy,
+  }).returning({ id: guestDocuments.id });
+
+  // Link to guest slot if guest info provided
+  if (input.guestName && inserted) {
+    // Find or create a slot for this guest
+    const existingSlots = await slotsForBooking(input.bookingId);
+    const existingGuest = existingSlots.find(s => s.guestName.toLowerCase() === input.guestName!.toLowerCase());
+    let slotNum: number;
+    if (existingGuest) {
+      slotNum = existingGuest.slot;
+    } else {
+      // Assign next available slot
+      const used = new Set(existingSlots.map(s => s.slot));
+      slotNum = 1;
+      while (used.has(slotNum)) slotNum++;
+    }
+
+    await db.execute(sql`
+      INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side)
+      VALUES (${inserted.id}, ${input.bookingId}, ${slotNum}, ${input.guestName}, ${input.guestAge ?? "adult"}, ${input.idType ?? "aadhaar"}, ${input.side ?? "Front"})
+      ON CONFLICT (document_id) DO UPDATE SET
+        guest_name = ${input.guestName},
+        guest_age = ${input.guestAge ?? "adult"},
+        id_type = ${input.idType ?? "aadhaar"},
+        side = ${input.side ?? "Front"}`);
+  }
+
+  // Log the activity
+  await notifyOwner({
+    event: "documents_uploaded",
+    title: `Admin uploaded document`,
+    body: `${input.uploadedBy} uploaded ${input.documentType} for ${input.guestName ?? booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).`,
+    href: `/admin/guests#stay-${input.bookingId}`,
+    dedupeKey: `admin-doc-upload:${input.bookingId}:${inserted.id}:${uploadedAt.getTime()}`,
+  }, uploadedAt).catch((err) => {
+    logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for admin document upload");
+  });
+
+  return { ok: true as const, documentId: inserted.id };
+}
