@@ -200,6 +200,15 @@ export async function listRecentMessages(limit = 100): Promise<WhatsappMessage[]
   return [...open, ...recent];
 }
 
+export async function getMessageById(id: string): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .select()
+    .from(whatsappMessages)
+    .where(eq(whatsappMessages.id, id))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function setMessageStatus(
   id: string,
   status: "pending" | "cancelled",

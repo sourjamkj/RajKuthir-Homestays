@@ -222,7 +222,7 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
   );
 }
 
-const BTN = 'rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.08em] disabled:opacity-40';
+const BTN = 'cursor-pointer rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.08em] disabled:cursor-not-allowed disabled:opacity-40';
 
 function Bubble({ m, manual, busy, onApprove, onCancel }: {
   m: OutboxMessage;
