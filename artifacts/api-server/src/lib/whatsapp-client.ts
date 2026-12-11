@@ -426,3 +426,51 @@ export async function uploadMedia(input: {
     return { ok: false, error: error instanceof Error ? error.message : "Network error." };
   }
 }
+
+const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024;
+
+/** Downloads an inbound/outbound WhatsApp Cloud API media asset by its mediaId for admin preview. */
+export async function downloadWhatsappMedia(
+  mediaId: string,
+): Promise<{ ok: true; bytes: Buffer; mimeType: string } | { ok: false; status: number; error: string }> {
+  if (!isWhatsappConfigured()) {
+    return { ok: false, status: 503, error: "WhatsApp Cloud API credentials are not configured." };
+  }
+  if (!/^[A-Za-z0-9._-]{4,256}$/.test(mediaId)) {
+    return { ok: false, status: 400, error: "Invalid WhatsApp media id." };
+  }
+
+  try {
+    const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(mediaId)}`, {
+      headers: { Authorization: `Bearer ${ACCESS_TOKEN}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const meta = (await metaRes.json().catch(() => ({}))) as {
+      url?: string;
+      mime_type?: string;
+      file_size?: number;
+      error?: { message?: string };
+    };
+    if (!metaRes.ok || !meta.url) {
+      return { ok: false, status: metaRes.status === 404 ? 404 : 502, error: meta.error?.message ?? "Media lookup failed." };
+    }
+    if (typeof meta.file_size === "number" && meta.file_size > MAX_DOWNLOAD_BYTES) {
+      return { ok: false, status: 413, error: "Media file exceeds 15 MB preview limit." };
+    }
+    const fileRes = await fetch(meta.url, {
+      headers: { Authorization: `Bearer ${ACCESS_TOKEN}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!fileRes.ok) {
+      return { ok: false, status: 502, error: `Media download failed (HTTP ${fileRes.status}).` };
+    }
+    const buf = Buffer.from(await fileRes.arrayBuffer());
+    if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
+      return { ok: false, status: 413, error: "Media file exceeds 15 MB preview limit." };
+    }
+    const mimeType = meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream";
+    return { ok: true, bytes: buf, mimeType };
+  } catch (error) {
+    return { ok: false, status: 502, error: error instanceof Error ? error.message : "Media download failed." };
+  }
+}

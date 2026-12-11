@@ -20,6 +20,7 @@ import {
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { hermesInstagramClaudeFailoverOn, hermesNemotronOn } from "./owner-settings-state";
+import { emitWaInboxEvent } from "./wa-events";
 
 const MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS ai_retry_queue (
@@ -93,6 +94,7 @@ export async function enqueueAiRetry(input: {
       delayMs,
     ],
   );
+  if (input.kind !== "ig_reply") emitWaInboxEvent("queue", input.targetKey);
 }
 
 /** Moves a failed live forward from inflight to pending so the 2-min worker retries it quickly. */
@@ -107,6 +109,7 @@ export async function demoteInflightToPending(dedupeKey: string, lastError: stri
       WHERE dedupe_key = $1 AND status IN ('inflight', 'pending')`,
     [dedupeKey, lastError.slice(0, 500)],
   );
+  emitWaInboxEvent("queue");
 }
 
 /** Marks active retries for a phone/igsid completed and kicks recovery drain when live traffic succeeds. */
@@ -119,6 +122,7 @@ export async function completeAiRetriesForTarget(targetKey: string, triggerDrain
         WHERE target_key = $1 AND status IN ('inflight', 'pending')`,
       [targetKey],
     );
+    emitWaInboxEvent("queue", targetKey);
     if (triggerDrain) void drainAiRetryQueue().catch(() => undefined);
   } catch (error) {
     logger.warn({ err: error, targetKey }, "Could not mark AI retries completed");

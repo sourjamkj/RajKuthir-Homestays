@@ -1,5 +1,6 @@
 import { isWithin24h } from "./wa-webhook-rules";
 import { getOrCreateConversation, setConversationState, storeOutbound, updateMessageStatus } from "./wa-webhook";
+import { completeAiRetriesForTarget } from "./ai-retry-queue";
 import { isWhatsappEnabled, sendText } from "./whatsapp-client";
 
 export type OwnerReplyResult =
@@ -24,6 +25,7 @@ export async function sendOwnerWhatsappReply(phone: string, text: string, via: "
   }
   // Claim the conversation before sending so the agent cannot answer while the owner takes over.
   await setConversationState(phone, "human");
+  void completeAiRetriesForTarget(phone, false);
   const result = await sendText({ to: phone, text });
   if (!result.ok) return { ok: false, status: result.retryable ? 502 : 503, error: result.error, retryable: result.retryable };
   // Persist the provider ID before reporting success; Meta status webhooks advance this row later.
