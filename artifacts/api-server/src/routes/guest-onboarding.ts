@@ -1,5 +1,7 @@
 import { Router, type IRouter } from "express";
+import { and, eq, gte } from "drizzle-orm";
 import { pool } from "@workspace/db";
+import { db, bookings, guestOnboarding } from "@workspace/db";
 import { requireAdmin } from "../lib/admin-auth";
 import {
   buildManagementDto,
@@ -22,6 +24,8 @@ import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack"
 import { ensureAlertsTable } from "../lib/caretaker-alerts";
 import { sendTemplate, uploadMedia } from "../lib/whatsapp-client";
 import { packTemplateParams } from "../lib/management-pack-rules";
+import { istMoment, addDays, istDateOf } from "../lib/review-rules";
+import { istDate, toE164 } from "../lib/caretaker-rules";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
@@ -29,7 +33,6 @@ import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_ADULT_PAISE } from "../lib/party";
-import { toE164 } from "../lib/caretaker-rules";
 
 const router: IRouter = Router();
 const MAX_TEXT = 500;
@@ -394,6 +397,84 @@ router.post("/admin/guest-stays/:bookingId/management-pack/send", requireAdmin, 
     );
     res.status(502).json({ error: message });
   }
+});
+
+/**
+ * Get the management pack send schedule/status for all upcoming bookings.
+ * Shows when each ID pack is due, its current status, and any errors.
+ */
+router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const now = new Date();
+  const today = istDate(now);
+
+  // Get all confirmed bookings with check-out >= today
+  type BookingRow = {
+    id: string;
+    reference: string | null;
+    guestName: string | null;
+    guestPhone: string | null;
+    checkIn: string;
+    checkOut: string;
+    status: string;
+    onboarding: string | null;
+  };
+
+  const rows = await db
+    .select({
+      id: bookings.id,
+      reference: bookings.reference,
+      guestName: bookings.guestName,
+      guestPhone: bookings.guestPhone,
+      checkIn: bookings.checkIn,
+      checkOut: bookings.checkOut,
+      status: bookings.status,
+      onboarding: guestOnboarding.status,
+    })
+    .from(bookings)
+    .leftJoin(guestOnboarding, eq(guestOnboarding.bookingId, bookings.id))
+    .where(and(eq(bookings.status, "confirmed"), gte(bookings.checkOut, today)));
+
+  const to = toE164(process.env["MANAGEMENT_WHATSAPP"]);
+
+  // Get all id_pack alert records for these bookings
+  const bookingIds = rows.map((r) => r.id);
+  const records = new Map(
+    bookingIds.length > 0
+      ? (await pool.query<{ booking_id: string; status: string; attempts: number; last_error: string | null; sent_at: Date | null }>(
+          `select booking_id, status, attempts, last_error, sent_at from caretaker_alerts where kind = 'id_pack' and booking_id = any($1::uuid[]) and recipient = $2`,
+          [bookingIds, toE164(process.env["MANAGEMENT_WHATSAPP"] ?? "")],
+        )).rows.map((r) => [r.booking_id, r])
+      : [],
+  );
+
+  // Calculate due time for each booking (24h before check-in at 12:00 IST)
+  const schedule = rows.map((b: BookingRow) => {
+    const record = records.get(b.id);
+    const dueAt = istMoment(addDays(b.checkIn, -1), 12);
+    const isDue = now >= dueAt;
+    const isOverdue = isDue && (!record || record.status !== "sent");
+    const isVerified = b.onboarding === "verified";
+
+    return {
+      bookingId: b.id,
+      reference: b.reference,
+      guestName: b.guestName,
+      checkIn: b.checkIn,
+      checkOut: b.checkOut,
+      onboardingStatus: b.onboarding,
+      dueAt: dueAt.toISOString(),
+      isDue,
+      isOverdue,
+      isVerified,
+      status: record?.status ?? (isVerified && isDue ? "pending" : "waiting"),
+      attempts: record?.attempts ?? 0,
+      lastError: record?.last_error ?? null,
+      sentAt: record?.sent_at ?? null,
+    };
+  });
+
+  res.json({ schedule, now: now.toISOString() });
 });
 
 router.get("/admin/guest-stays/:bookingId/management-pack.pdf", requireAdmin, async (req, res) => {
