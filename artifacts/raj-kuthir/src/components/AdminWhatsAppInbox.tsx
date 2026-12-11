@@ -110,6 +110,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   });
 
   const selected = rows.find((row) => row.phone === selectedPhone) ?? null;
+  const [busyOutboxId, setBusyOutboxId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedPhone && phones.length) setSelectedPhone(phones[0]!);
@@ -300,26 +301,72 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                       <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
                       <p className="mt-1 text-[10px] opacity-70">{time(item.at)}{item.receipt ?? (item.status ? ' · ' + item.status : '')}</p>
                       {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}
-                      {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && <button type="button" className="mt-2 rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not approve message.'); } }}>{outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}</button>}
+                      {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && (
+                        <button
+                          type="button"
+                          disabled={busyOutboxId !== null}
+                          className="mt-2 cursor-pointer rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={async () => {
+                            if (busyOutboxId !== null) return;
+                            setBusyOutboxId(item.outbox!.id);
+                            try {
+                              await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' });
+                              setNotice('Message sent.');
+                              refresh();
+                            } catch (e) {
+                              setNotice(e instanceof Error ? e.message : 'Could not approve message.');
+                            } finally {
+                              setBusyOutboxId(null);
+                            }
+                          }}
+                        >
+                          {busyOutboxId === item.outbox.id ? 'Sending…' : outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}
+                        </button>
+                      )}
                       {item.outbox && item.outbox.status === 'pending' && (
                         <div className="mt-2 flex flex-wrap gap-2">
                           {outbox.data?.mode !== 'manual' && !idHeld(item.outbox) && (
                             <button
                               type="button"
-                              className="rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground"
+                              disabled={busyOutboxId !== null}
+                              className="cursor-pointer rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
                               onClick={async () => {
+                                if (busyOutboxId !== null) return;
+                                setBusyOutboxId(item.outbox!.id);
                                 try {
                                   await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' });
+                                  setNotice('Message sent.');
                                   refresh();
                                 } catch (e) {
                                   setNotice(e instanceof Error ? e.message : 'Could not send message.');
+                                } finally {
+                                  setBusyOutboxId(null);
                                 }
                               }}
                             >
-                              Send now
+                              {busyOutboxId === item.outbox.id ? 'Sending…' : 'Send now'}
                             </button>
                           )}
-                          <button type="button" className="rounded-full border border-border px-3 py-1.5 text-[10px] font-bold" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not cancel message.'); } }}>Cancel scheduled message</button>
+                          <button
+                            type="button"
+                            disabled={busyOutboxId !== null}
+                            className="cursor-pointer rounded-full border border-border px-3 py-1.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={async () => {
+                              if (busyOutboxId !== null) return;
+                              setBusyOutboxId(item.outbox!.id);
+                              try {
+                                await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' });
+                                setNotice('Scheduled message cancelled.');
+                                refresh();
+                              } catch (e) {
+                                setNotice(e instanceof Error ? e.message : 'Could not cancel message.');
+                              } finally {
+                                setBusyOutboxId(null);
+                              }
+                            }}
+                          >
+                            Cancel scheduled message
+                          </button>
                         </div>
                       )}
                     </div>

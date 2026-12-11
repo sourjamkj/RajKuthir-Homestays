@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
 import {
+  getMessageById,
   listRecentMessages,
   markSentManually,
   setMessageStatus,
@@ -55,12 +56,24 @@ router.post("/notifications/drain", async (_req, res) => {
   res.json(result);
 });
 
-/** Releases a draft so the next drain picks it up. */
+const SEND_DEDUPE_WINDOW_MS = 5 * 60_000;
+
+/** Releases a draft or scheduled message so it sends immediately. Guards against rapid double-sends. */
 router.post("/notifications/:id/approve", async (req, res) => {
   const id = idFrom(req.params.id);
 
   if (!isUuid(id)) {
     res.status(400).json({ error: "Invalid message id." });
+    return;
+  }
+
+  const existing = await getMessageById(id);
+  if (!existing) {
+    res.status(404).json({ error: "That message no longer exists." });
+    return;
+  }
+  if (existing.sentAt && Date.now() - existing.sentAt.getTime() < SEND_DEDUPE_WINDOW_MS) {
+    res.status(409).json({ error: "This message was just sent. Wait a few minutes before sending again." });
     return;
   }
 
@@ -74,7 +87,7 @@ router.post("/notifications/:id/approve", async (req, res) => {
   // Send now rather than at the next 2-minute run (quiet hours still apply),
   // and wait for the drain so the caller's immediate refresh shows the updated status.
   if (isWhatsappConfigured()) await runNotifications().catch(() => undefined);
-  res.json(updated);
+  res.json((await getMessageById(id)) ?? updated);
 });
 
 router.post("/notifications/:id/cancel", async (req, res) => {
