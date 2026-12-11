@@ -361,10 +361,19 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   );
 
   const sync = useMutation({
-    mutationFn: () => syncInboxes(),
-    onSuccess: (res) => {
-      setNotice(`Synced all inboxes: ${res.counts.lead} leads, ${res.counts.collab} collabs, ${res.counts.converted} converted.`);
+    mutationFn: async () => {
+      const [crmRes, inboxRes] = await Promise.all([
+        adminFetch<{ totalGuests: number; syncedContacts: number; updatedWaConversations: number }>('/api/admin/crm/scrape', { method: 'POST' }),
+        syncInboxes(),
+      ]);
+      return { crmRes, inboxRes };
+    },
+    onSuccess: ({ crmRes, inboxRes }) => {
+      setNotice(
+        `CRM scraped ${crmRes.totalGuests} guests (${crmRes.updatedWaConversations} WA threads enriched) · ${inboxRes.counts.lead} leads, ${inboxRes.counts.collab} collabs, ${inboxRes.counts.converted} converted.`,
+      );
       void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['/api/contacts'] });
     },
     onError: (err) => setNotice(err instanceof Error ? err.message : 'Sync failed.'),
   });

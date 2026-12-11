@@ -19,6 +19,8 @@ import {
   Pencil,
   Phone,
   Plus,
+  RefreshCw,
+  Search,
   Send,
   Star,
   Timer,
@@ -223,6 +225,39 @@ type Contact = {
   marketingOptOut: boolean;
   note: string | null;
   tags: string | null;
+  category?: string;
+  categoryLabel?: string;
+  crmTags?: string[];
+  sources?: string[];
+  city?: string | null;
+  kycVerified?: boolean;
+  depositStatus?: string;
+  reviewRating?: number | null;
+  whatsappPhone?: string | null;
+};
+
+const CRM_CATEGORIES: Array<{ id: string; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'repeat_vip', label: 'Repeat VIP' },
+  { id: 'upcoming', label: 'Upcoming Stay' },
+  { id: 'past_guest', label: 'Past Guest' },
+  { id: 'quoted_hold', label: 'Quoted / Hold' },
+  { id: 'active_lead', label: 'Active Lead' },
+  { id: 'creator_collab', label: 'Creator / Collab' },
+  { id: 'cancelled_only', label: 'Cancelled' },
+  { id: 'general', label: 'General' },
+];
+
+const CRM_CATEGORY_STYLE: Record<string, string> = {
+  repeat_vip: 'border-[#9a762f]/40 bg-[#9a762f]/10 text-[#6e521b]',
+  upcoming: 'border-primary/40 bg-primary/10 text-primary',
+  past_guest: 'border-border bg-secondary/40 text-foreground',
+  quoted_hold: 'border-[#d8a24a]/40 bg-[#d8a24a]/15 text-[#8a6320]',
+  active_lead: 'border-[#3b6e8c]/40 bg-[#3b6e8c]/10 text-[#26516b]',
+  creator_collab: 'border-[#7a4b8c]/40 bg-[#7a4b8c]/10 text-[#5e3470]',
+  cancelled_only: 'border-[#A65E45]/40 bg-[#A65E45]/10 text-[#A65E45]',
+  staff: 'border-border bg-muted text-muted-foreground',
+  general: 'border-border bg-background text-muted-foreground',
 };
 
 const STATUS_STYLE: Record<EnquiryStatus, string> = {
@@ -388,6 +423,9 @@ export default function AdminGuests() {
   const logout = useLogout();
   const queryClient = useQueryClient();
   const signedIn = session.data?.signedIn === true;
+  const [contactFilter, setContactFilter] = useState<string>('all');
+  const [contactSearch, setContactSearch] = useState('');
+  const [scrapeStatus, setScrapeStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (session.isSuccess && !signedIn) {
@@ -1018,6 +1056,21 @@ export default function AdminGuests() {
     onSuccess: refresh,
   });
 
+  const scrapeCrm = useMutation({
+    mutationFn: () =>
+      adminFetch<{
+        totalGuests: number;
+        syncedContacts: number;
+        updatedWaConversations: number;
+      }>('/api/admin/crm/scrape', { method: 'POST' }),
+    onSuccess: (data) => {
+      setScrapeStatus(
+        `Synced ${data.totalGuests} categorized guests (${data.syncedContacts} contacts, ${data.updatedWaConversations} WhatsApp threads updated).`,
+      );
+      refresh();
+    },
+  });
+
   if (session.isLoading || (session.isSuccess && !signedIn)) {
     return (
       <div className="grid min-h-[100dvh] place-items-center bg-background">
@@ -1031,6 +1084,31 @@ export default function AdminGuests() {
   const list = contacts.data?.contacts ?? [];
   const newCount = rows.filter((row) => row.status === 'new').length;
   const reachable = list.filter((c) => !c.marketingOptOut).length;
+  const categoryCounts = new Map<string, number>();
+  for (const c of list) {
+    const cat = c.category ?? 'general';
+    categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
+  }
+  const searchNeedle = contactSearch.trim().toLowerCase();
+  const filteredContacts = list.filter((c) => {
+    if (contactFilter !== 'all' && (c.category ?? 'general') !== contactFilter) return false;
+    if (!searchNeedle) return true;
+    const hay = [
+      c.name,
+      c.phone,
+      c.email,
+      c.city,
+      c.categoryLabel,
+      c.tags,
+      ...(c.crmTags ?? []),
+      ...(c.sources ?? []),
+      c.note,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(searchNeedle);
+  });
 
   return (
     <div className="min-h-[100dvh] bg-background text-foreground">
@@ -1794,11 +1872,64 @@ export default function AdminGuests() {
         </section>
 
         <section className="mt-10 pb-6" aria-label="Guest contacts">
-          <Heading
-            icon={<Users size={15} />}
-            title={`Guest list · ${reachable} reachable`}
-            description="Built automatically from bookings and enquiries, matched on phone number. Use it for follow-ups and offers."
-          />
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <Heading
+              icon={<Users size={15} />}
+              title={`Guest CRM · ${list.length} guests · ${reachable} reachable`}
+              description="Categorized automatically across bookings, enquiries, KYC IDs, deposits, reviews, WhatsApp, and Instagram."
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setScrapeStatus(null);
+                scrapeCrm.mutate();
+              }}
+              disabled={scrapeCrm.isPending}
+              className={ACT_PRIMARY}
+              data-testid="button-scrape-crm"
+            >
+              <RefreshCw size={13} className={scrapeCrm.isPending ? 'animate-spin' : ''} />
+              {scrapeCrm.isPending ? 'Scraping DB…' : 'Scrape & Sync DB'}
+            </button>
+          </div>
+
+          {scrapeStatus && (
+            <div className="mt-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs text-primary">
+              {scrapeStatus}
+            </div>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {CRM_CATEGORIES.map((cat) => {
+              const count = cat.id === 'all' ? list.length : (categoryCounts.get(cat.id) ?? 0);
+              if (cat.id !== 'all' && count === 0) return null;
+              const active = contactFilter === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setContactFilter(cat.id)}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary hover:text-primary'
+                  }`}
+                >
+                  {cat.label} ({count})
+                </button>
+              );
+            })}
+            <div className="relative ml-auto min-w-[220px] flex-1 sm:max-w-xs">
+              <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={contactSearch}
+                onChange={(e) => setContactSearch(e.target.value)}
+                placeholder="Search guest, city, phone, tag…"
+                className="w-full rounded-full border border-border bg-card py-1.5 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+          </div>
 
           <div className="mt-3 flex items-start gap-2 rounded-xl border border-border bg-card p-4">
             <BellOff size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
@@ -1811,11 +1942,11 @@ export default function AdminGuests() {
           </div>
 
           <div className={TABLE_SCROLL}>
-            <table className="w-full min-w-[720px] border-collapse text-sm">
+            <table className="w-full min-w-[820px] border-collapse text-sm">
               <thead className={TABLE_HEAD}>
                 <tr className="border-b border-border text-left text-[10px] uppercase tracking-[.08em] text-muted-foreground">
-                  <th className="px-5 py-3 font-bold">Guest</th>
-                  <th className="px-5 py-3 font-bold">Phone</th>
+                  <th className="px-5 py-3 font-bold">Guest & Category</th>
+                  <th className="px-5 py-3 font-bold">Phone / Tags</th>
                   <th className="px-5 py-3 text-right font-bold">Stays</th>
                   <th className="px-5 py-3 text-right font-bold">Spent</th>
                   <th className="px-5 py-3 font-bold">Last seen</th>
@@ -1832,70 +1963,104 @@ export default function AdminGuests() {
                   </tr>
                 )}
 
-                {!contacts.isLoading && list.length === 0 && (
+                {!contacts.isLoading && filteredContacts.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-5 py-6 text-muted-foreground">
-                      No contacts yet. They build up as bookings and enquiries
-                      arrive.
+                      {list.length === 0
+                        ? 'No contacts yet. Click "Scrape & Sync DB" to populate from existing bookings and chats.'
+                        : 'No guests match the current filter.'}
                     </td>
                   </tr>
                 )}
 
-                {list.map((contact) => (
-                  <tr
-                    key={contact.phone}
-                    className="border-b border-border last:border-0"
-                    data-testid={`row-contact-${contact.phone}`}
-                  >
-                    <td className="px-5 py-3 font-medium text-foreground">
-                      {contact.name ?? '—'}
-                    </td>
-                    <td className="px-5 py-3 font-mono-ui text-[11px] text-muted-foreground">
-                      {contact.phone}
-                    </td>
-                    <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">
-                      {contact.stays}
-                      {contact.enquiryCount > 0 && (
-                        <span className="ml-1 text-[10px]">
-                          (+{contact.enquiryCount} enq)
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3 text-right tabular-nums text-foreground">
-                      {formatRupees(contact.totalSpentPaise)}
-                    </td>
-                    <td className="px-5 py-3 text-muted-foreground">
-                      {contact.lastStay
-                        ? format(parseISO(contact.lastStay), 'd MMM yyyy')
-                        : contact.lastEnquiry
-                          ? `enq ${format(parseISO(contact.lastEnquiry), 'd MMM')}`
-                          : '—'}
-                    </td>
-                    <td className="px-5 py-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOptOut.mutate({
-                            phone: contact.phone,
-                            optOut: !contact.marketingOptOut,
-                          })
-                        }
-                        className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-[.07em] transition-colors ${contact.marketingOptOut ? 'border-[#A65E45]/40 bg-[#A65E45]/10 text-[#A65E45]' : 'border-border text-muted-foreground hover:border-primary hover:text-primary'}`}
-                        data-testid={`button-optout-${contact.phone}`}
-                      >
-                        {contact.marketingOptOut ? 'Opted out' : 'Reachable'}
-                      </button>
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      {renderWhatsAppButton(
-                        contact,
-                        guestStays,
-                        sendCheckinWhatsApp,
-                        createOnboarding,
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {filteredContacts.map((contact) => {
+                  const cat = contact.category ?? 'general';
+                  const catLabel = contact.categoryLabel ?? 'General';
+                  const displayTags = (contact.crmTags ?? []).filter((t) => t !== catLabel).slice(0, 4);
+                  return (
+                    <tr
+                      key={contact.phone}
+                      className="border-b border-border last:border-0"
+                      data-testid={`row-contact-${contact.phone}`}
+                    >
+                      <td className="px-5 py-3 font-medium text-foreground">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{contact.name ?? '—'}</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[.06em] ${
+                              CRM_CATEGORY_STYLE[cat] ?? CRM_CATEGORY_STYLE.general
+                            }`}
+                          >
+                            {catLabel}
+                          </span>
+                        </div>
+                        {(contact.city || contact.email) && (
+                          <p className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+                            {[contact.city, contact.email].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="font-mono-ui text-[11px] text-muted-foreground">
+                          {contact.phone}
+                        </div>
+                        {displayTags.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {displayTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded bg-secondary/50 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">
+                        {contact.stays}
+                        {contact.enquiryCount > 0 && (
+                          <span className="ml-1 text-[10px]">
+                            (+{contact.enquiryCount} enq)
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums text-foreground">
+                        {formatRupees(contact.totalSpentPaise)}
+                      </td>
+                      <td className="px-5 py-3 text-muted-foreground">
+                        {contact.lastStay
+                          ? format(parseISO(contact.lastStay), 'd MMM yyyy')
+                          : contact.lastEnquiry
+                            ? `enq ${format(parseISO(contact.lastEnquiry), 'd MMM')}`
+                            : '—'}
+                      </td>
+                      <td className="px-5 py-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOptOut.mutate({
+                              phone: contact.phone,
+                              optOut: !contact.marketingOptOut,
+                            })
+                          }
+                          className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-[.07em] transition-colors ${contact.marketingOptOut ? 'border-[#A65E45]/40 bg-[#A65E45]/10 text-[#A65E45]' : 'border-border text-muted-foreground hover:border-primary hover:text-primary'}`}
+                          data-testid={`button-optout-${contact.phone}`}
+                        >
+                          {contact.marketingOptOut ? 'Opted out' : 'Reachable'}
+                        </button>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {renderWhatsAppButton(
+                          contact,
+                          guestStays,
+                          sendCheckinWhatsApp,
+                          createOnboarding,
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
