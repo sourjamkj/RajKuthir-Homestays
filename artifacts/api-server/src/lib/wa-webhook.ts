@@ -332,6 +332,7 @@ export async function setWaConversationCategory(
  */
 export type WaInboxConversation = {
   phone: string;
+  guestName: string | null;
   state: "bot" | "human";
   lastInboundAt: Date | null;
   lastMessageAt: Date | null;
@@ -359,6 +360,7 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     last_message_text: string | null;
     last_message_type: string | null;
     assigned_booking_id: string | null;
+    booking_guest_name: string | null;
     booking_reference: string | null;
     booking_status: string | null;
     booking_check_in: string | null;
@@ -367,7 +369,7 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     draft_reply: string | null;
   }>(
     `SELECT c.phone, c.state, c.last_inbound_at, c.assigned_booking_id, c.category, c.draft_reply,
-            b.reference AS booking_reference, b.status AS booking_status,
+            b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
             b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
             m.body_text AS last_message_text, m.msg_type AS last_message_type
@@ -391,6 +393,7 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
   const bookingByPhone = new Map<string, {
     phone: string;
     booking_id: string;
+    guest_name: string | null;
     reference: string | null;
     status: string;
     check_in: string;
@@ -400,12 +403,13 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     const linked = await pool.query<{
       phone: string;
       booking_id: string;
+      guest_name: string | null;
       reference: string | null;
       status: string;
       check_in: string;
       check_out: string;
     }>(
-      "SELECT e.phone, b.id AS booking_id, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.created_at DESC LIMIT 1000",
+      "SELECT e.phone, b.id AS booking_id, b.guest_name, b.reference, b.status, b.check_in::text, b.check_out::text FROM enquiries e JOIN bookings b ON b.id = e.converted_booking_id ORDER BY e.created_at DESC LIMIT 1000",
     );
     for (const item of linked.rows) {
       const phone = toWhatsappNumber(item.phone);
@@ -419,6 +423,7 @@ export async function listWaConversations(limit = 100): Promise<WaInboxConversat
     const historicalBooking = bookingByPhone.get(row.phone);
     return {
     phone: row.phone,
+    guestName: row.booking_guest_name ?? historicalBooking?.guest_name ?? null,
     state: row.state === "human" ? "human" : "bot",
     lastInboundAt: row.last_inbound_at,
     lastMessageAt: row.last_message_at,

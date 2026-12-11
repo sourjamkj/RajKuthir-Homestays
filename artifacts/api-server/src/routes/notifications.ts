@@ -41,8 +41,18 @@ router.get("/notifications", async (_req, res) => {
     configured: isWhatsappConfigured(),
     enabled: guestApiSendingOn(),
     mode: whatsappMode(),
-    messages: await listRecentMessages(100),
+    messages: await listRecentMessages(200),
   });
+});
+
+/** Immediately drains all due pending outbox messages instead of waiting for the next 2-minute poll. */
+router.post("/notifications/drain", async (_req, res) => {
+  if (!isWhatsappConfigured()) {
+    res.status(503).json({ error: "WhatsApp API is not configured." });
+    return;
+  }
+  const result = await runNotifications();
+  res.json(result);
 });
 
 /** Releases a draft so the next drain picks it up. */
@@ -54,16 +64,17 @@ router.post("/notifications/:id/approve", async (req, res) => {
     return;
   }
 
-  const updated = await setMessageStatus(id, "pending");
+  const updated = await setMessageStatus(id, "pending", true);
 
   if (!updated) {
     res.status(404).json({ error: "That message no longer exists." });
     return;
   }
 
+  // Send now rather than at the next 2-minute run (quiet hours still apply),
+  // and wait for the drain so the caller's immediate refresh shows the updated status.
+  if (isWhatsappConfigured()) await runNotifications().catch(() => undefined);
   res.json(updated);
-  // Send now rather than at the next 15-minute run (quiet hours still apply).
-  if (isWhatsappConfigured()) void runNotifications().catch(() => undefined);
 });
 
 router.post("/notifications/:id/cancel", async (req, res) => {

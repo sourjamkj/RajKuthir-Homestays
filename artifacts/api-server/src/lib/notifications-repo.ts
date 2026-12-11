@@ -203,10 +203,16 @@ export async function listRecentMessages(limit = 100): Promise<WhatsappMessage[]
 export async function setMessageStatus(
   id: string,
   status: "pending" | "cancelled",
+  sendAfterNow = false,
 ): Promise<WhatsappMessage | null> {
+  const now = new Date();
   const [updated] = await db
     .update(whatsappMessages)
-    .set({ status, updatedAt: new Date() })
+    .set({
+      status,
+      ...(sendAfterNow ? { sendAfter: now, error: null } : {}),
+      updatedAt: now,
+    })
     .where(eq(whatsappMessages.id, id))
     .returning();
 
