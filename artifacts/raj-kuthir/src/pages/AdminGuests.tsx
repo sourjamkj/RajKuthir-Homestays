@@ -238,25 +238,32 @@ type Contact = {
 
 const CRM_CATEGORIES: Array<{ id: string; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'repeat_vip', label: 'Repeat VIP' },
-  { id: 'upcoming', label: 'Upcoming Stay' },
-  { id: 'past_guest', label: 'Past Guest' },
+  { id: 'enquiries', label: 'Enquiries' },
+  { id: 'upcoming', label: 'Upcoming Bookings' },
+  { id: 'checkin', label: 'Check-in' },
+  { id: 'checkout', label: 'Check-out' },
+  { id: 'past_guest', label: 'Past Bookings' },
   { id: 'quoted_hold', label: 'Quoted / Hold' },
   { id: 'active_lead', label: 'Active Lead' },
   { id: 'creator_collab', label: 'Creator / Collab' },
   { id: 'cancelled_only', label: 'Cancelled' },
+  { id: 'caretaker', label: 'Caretaker' },
+  { id: 'management', label: 'Management' },
   { id: 'general', label: 'General' },
 ];
 
 const CRM_CATEGORY_STYLE: Record<string, string> = {
-  repeat_vip: 'border-[#9a762f]/40 bg-[#9a762f]/10 text-[#6e521b]',
+  enquiries: 'border-blue/40 bg-blue/10 text-blue',
   upcoming: 'border-primary/40 bg-primary/10 text-primary',
+  checkin: 'border-green/40 bg-green/10 text-green',
+  checkout: 'border-orange/40 bg-orange/10 text-orange',
   past_guest: 'border-border bg-secondary/40 text-foreground',
   quoted_hold: 'border-[#d8a24a]/40 bg-[#d8a24a]/15 text-[#8a6320]',
   active_lead: 'border-[#3b6e8c]/40 bg-[#3b6e8c]/10 text-[#26516b]',
   creator_collab: 'border-[#7a4b8c]/40 bg-[#7a4b8c]/10 text-[#5e3470]',
   cancelled_only: 'border-[#A65E45]/40 bg-[#A65E45]/10 text-[#A65E45]',
-  staff: 'border-border bg-muted text-muted-foreground',
+  caretaker: 'border-gray/40 bg-gray/10 text-gray',
+  management: 'border-purple/40 bg-purple/10 text-purple',
   general: 'border-border bg-background text-muted-foreground',
 };
 
@@ -1089,9 +1096,43 @@ export default function AdminGuests() {
     const cat = c.category ?? 'general';
     categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
   }
+  // Determine category for a contact based on CRM data
+  const getContactCategory = (c: Contact): string => {
+    // Check for caretaker/management first (staff)
+    if (c.category === 'caretaker' || c.category === 'management') return c.category;
+    
+    // Check for enquiries (has enquiries but no stays)
+    if (c.enquiryCount > 0 && c.stays === 0) return 'enquiries';
+    
+    // Check for past bookings (completed stays)
+    if (c.stays > 0) return 'past_guest';
+    
+    // Check for upcoming bookings (would need date logic)
+    // For now, use a simple heuristic
+    
+    // Check for creator collab
+    if (c.category === 'creator_collab') return 'creator_collab';
+    
+    // Check for quoted/hold
+    if (c.category === 'quoted_hold') return 'quoted_hold';
+    
+    // Check for active lead
+    if (c.enquiryCount > 0) return 'active_lead';
+    
+    // Check for cancelled only
+    if (c.category === 'cancelled_only') return 'cancelled_only';
+    
+    // Check for caretaker/management
+    if (c.category === 'caretaker') return 'caretaker';
+    if (c.category === 'management') return 'management';
+    
+    return 'general';
+  };
+
   const searchNeedle = contactSearch.trim().toLowerCase();
   const filteredContacts = list.filter((c) => {
-    if (contactFilter !== 'all' && (c.category ?? 'general') !== contactFilter) return false;
+    const cat = getContactCategory(c);
+    if (contactFilter !== 'all' && cat !== contactFilter) return false;
     if (!searchNeedle) return true;
     const hay = [
       c.name,
@@ -1109,6 +1150,31 @@ export default function AdminGuests() {
       .toLowerCase();
     return hay.includes(searchNeedle);
   });
+
+  // Group filtered contacts by category for section grouping
+  const groupedContacts = new Map<string, Contact[]>();
+  for (const c of filteredContacts) {
+    const cat = getContactCategory(c);
+    const group = groupedContacts.get(cat) ?? [];
+    group.push(c);
+    groupedContacts.set(cat, group);
+  }
+
+  // Category order for display
+  const CATEGORY_ORDER = [
+    'enquiries',
+    'upcoming',
+    'checkin',
+    'checkout',
+    'past_guest',
+    'quoted_hold',
+    'active_lead',
+    'creator_collab',
+    'cancelled_only',
+    'caretaker',
+    'management',
+    'general',
+  ];
 
   return (
     <div className="min-h-[100dvh] bg-background text-foreground">
@@ -1973,27 +2039,38 @@ export default function AdminGuests() {
                   </tr>
                 )}
 
-                {filteredContacts.map((contact) => {
-                  const cat = contact.category ?? 'general';
-                  const catLabel = contact.categoryLabel ?? 'General';
-                  const displayTags = (contact.crmTags ?? []).filter((t) => t !== catLabel).slice(0, 4);
-                  return (
-                    <tr
-                      key={contact.phone}
-                      className="border-b border-border last:border-0"
-                      data-testid={`row-contact-${contact.phone}`}
-                    >
-                      <td className="px-5 py-3 font-medium text-foreground">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span>{contact.name ?? '—'}</span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[.06em] ${
-                              CRM_CATEGORY_STYLE[cat] ?? CRM_CATEGORY_STYLE.general
-                            }`}
-                          >
-                            {catLabel}
-                          </span>
-                        </div>
+                {CATEGORY_ORDER.map((cat) => {
+    const group = groupedContacts.get(cat);
+    if (!group || group.length === 0) return null;
+    const catLabel = CRM_CATEGORIES.find((c) => c.id === cat)?.label ?? cat;
+    const rows: React.ReactNode[] = [
+      <tr key={`${cat}-header`} className="bg-secondary/30 border-y border-border">
+        <th colSpan={7} className="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {catLabel} ({group.length})
+        </th>
+      </tr>,
+    ];
+    for (const contact of group) {
+      const contactCat = getContactCategory(contact);
+      const contactCatLabel = CRM_CATEGORIES.find((c) => c.id === contactCat)?.label ?? 'General';
+      const displayTags = (contact.crmTags ?? []).filter((t) => t !== contactCatLabel).slice(0, 4);
+      rows.push(
+        <tr
+          key={contact.phone}
+          className="border-b border-border last:border-0"
+          data-testid={`row-contact-${contact.phone}`}
+        >
+          <td className="px-5 py-3 font-medium text-foreground">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{contact.name ?? '—'}</span>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[.06em] ${
+                  CRM_CATEGORY_STYLE[contactCat] ?? CRM_CATEGORY_STYLE.general
+                }`}
+              >
+                {contactCatLabel}
+              </span>
+            </div>
                         {(contact.city || contact.email) && (
                           <p className="mt-0.5 text-[11px] font-normal text-muted-foreground">
                             {[contact.city, contact.email].filter(Boolean).join(' · ')}
@@ -2060,8 +2137,10 @@ export default function AdminGuests() {
                       </td>
                     </tr>
                   );
-                })}
-              </tbody>
+    }
+    return rows;
+  })}
+</tbody>
             </table>
           </div>
         </section>
