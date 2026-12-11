@@ -347,8 +347,15 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       const phoneNorm = toWhatsappNumber(phone);
       if (phoneNorm) {
         const { pool } = await import("@workspace/db");
+        // Guests type "+91 …", a leading 0, spaces, or just the ten digits, and
+        // the booking keeps whichever they typed. Comparing the last ten digits
+        // is the only form that matches all of them; an equality check misses
+        // "+919876543210" against "919876543210" and drops the button.
         const { rows } = await pool.query(
-          `SELECT b.id FROM bookings b WHERE b.guest_phone = $1 AND b.status = 'confirmed' ORDER BY b.check_in DESC LIMIT 1`,
+          `SELECT b.id FROM bookings b
+             WHERE b.status = 'confirmed'
+               AND right(regexp_replace(COALESCE(b.guest_phone, ''), '\\D', '', 'g'), 10) = right($1, 10)
+             ORDER BY b.check_in DESC LIMIT 1`,
           [phoneNorm]
         );
         if (rows[0]) {
@@ -361,6 +368,18 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     } catch (e) {
       logger.warn({ err: e, phone }, "Failed to auto-generate verification token, sending without button");
     }
+  }
+
+  // The ID-request templates carry an "Upload ID" URL button; Meta refuses the
+  // send with #131008 when that parameter is absent. Say so in the console
+  // instead of passing Meta's terse error through to the owner.
+  if (isVerificationTemplate && !finalUrlButtonParam) {
+    res.status(422).json({
+      error:
+        "No confirmed booking matches this number, so the ID verification link could not be created. " +
+        "Open Guests → Send verification for this booking, or link the guest's booking to this chat first.",
+    });
+    return;
   }
 
   try {
