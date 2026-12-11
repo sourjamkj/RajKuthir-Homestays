@@ -140,24 +140,36 @@ export async function completeAiRetryByKey(dedupeKey: string, triggerDrain = tru
   }
 }
 
-/** Queues the latest inbound WhatsApp message for retry when Hermes reported an AI error handoff. */
+/** Queues all unanswered inbound WhatsApp messages for a phone when Hermes reported an AI error handoff. */
 export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_error"): Promise<void> {
   await ensureAiRetryQueueTable();
   const { rows } = await pool.query<{
     wa_id: string;
+    direction: string;
     body_text: string | null;
     payload: Record<string, unknown> | null;
     created_at: Date;
   }>(
-    `SELECT wa_id, body_text, payload, created_at
+    `SELECT wa_id, direction, body_text, payload, created_at
        FROM wa_inbound_messages
-      WHERE phone = $1 AND direction = 'inbound'
+      WHERE phone = $1
       ORDER BY created_at DESC
-      LIMIT 1`,
+      LIMIT 20`,
     [phone],
   );
-  const latest = rows[0];
+  const unanswered: typeof rows = [];
+  for (const r of rows) {
+    if (r.direction === "outbound" && isSubstantiveOutboundReply(r.body_text)) break;
+    if (r.direction === "inbound") unanswered.push(r);
+  }
+  const latest = unanswered[0];
   if (!latest) return;
+  const combinedText = unanswered
+    .slice(0, 5)
+    .reverse()
+    .map((r) => (r.body_text ?? "").trim())
+    .filter(Boolean)
+    .join("\n");
 
   // Close stale inflight markers for this phone so the single error-retry entry owns recovery.
   await pool.query(
@@ -169,13 +181,17 @@ export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_er
 
   const phoneNumberId = process.env["WHATSAPP_PHONE_NUMBER_ID"]?.trim() ?? "";
   if (!phoneNumberId) return;
+  const rawPayload =
+    unanswered.length === 1
+      ? latest.payload
+      : undefined;
   const body = buildWaReplayWebhookBody({
     phoneNumberId,
     phone,
     waId: latest.wa_id,
     timestampSec: Math.floor(latest.created_at.getTime() / 1000),
-    bodyText: latest.body_text ?? "",
-    rawPayload: latest.payload,
+    bodyText: combinedText || (latest.body_text ?? ""),
+    rawPayload,
   });
 
   await enqueueAiRetry({

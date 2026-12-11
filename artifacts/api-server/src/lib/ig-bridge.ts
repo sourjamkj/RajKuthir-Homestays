@@ -185,6 +185,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
             const sent = await sendIgText(igsid, piece);
             if (!sent.ok) {
               logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
+              await enqueueAiRetry({
+                kind: "ig_reply",
+                dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+                targetKey: igsid,
+                payload: { igsid },
+                delayMs: 60_000,
+                lastError: sent.error ?? "ig_send_failed",
+              }).catch(() => undefined);
               await notifyIgHandoff(igsid, "error");
               return;
             }
@@ -245,6 +253,14 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
         logger.warn({ who, error: sent.error }, "Instagram auto-reply send failed");
+        await enqueueAiRetry({
+          kind: "ig_reply",
+          dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
+          targetKey: igsid,
+          payload: { igsid },
+          delayMs: 60_000,
+          lastError: sent.error ?? "ig_send_failed",
+        }).catch(() => undefined);
         await notifyIgHandoff(igsid, "error");
         return;
       }
