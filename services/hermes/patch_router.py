@@ -24,7 +24,7 @@ sub(
     "        audio_file_paths: list[str] = []\n",
 )
 sub("            nonlocal message\n", "            nonlocal message, enabled_toolsets\n")
-# Pick the model for this turn; Nemotron turns get no tools and only the redacted context.
+# Pick the model for this turn; Nemotron turns keep guest tools and redact sensitive IDs.
 sub(
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n",
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n"
@@ -32,7 +32,6 @@ sub(
     "            _rk_nemo = _rk.route_turn(session_key, session_id, source.chat_id, message, history, _resolve_runtime_agent_kwargs_for_provider)\n"
     "            if _rk_nemo:\n"
     "                turn_route = _rk_nemo\n"
-    "                enabled_toolsets = []\n"
     "                combined_ephemeral = _rk.nemotron_system(combined_ephemeral)\n",
 )
 sub(

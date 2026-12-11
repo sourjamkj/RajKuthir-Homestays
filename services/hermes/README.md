@@ -4,18 +4,14 @@
 
 ## Model routing
 
-Claude is the default for every guest turn: primary and only fallback `claude-opus-5-5` (`config.yaml`). NVIDIA is never a fallback.
-
-Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is used only by the per-turn router `rk_router.py` (switch in /admin, Book & Pay settings, "What Hermes may do on its own", off by default; `HERMES_NEMOTRON_ROUTING=off` is a hard kill switch). Patched into Hermes by `patch_router.py`; logic and tests in `rk_router.py` and `test_rk_router.py`.
+When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on its own") is on and `HERMES_NEMOTRON_ROUTING` is not `off`, **NVIDIA Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is the default** for WhatsApp enquiries, FAQs, quotes, and booking holds (keeping `[clarify, raj-kuthir-guest]` enabled), with **Claude (`claude-opus-5-5`)** as the high-risk and escalation tier (`rk_router.py` patched in by `patch_router.py`, tested in `test_rk_router.py`).
 
 **Rules:**
 
-- A chat moves to Nemotron only while every turn so far was answered by Nemotron. Any doubt, risk, media, failed lookup or a converted guest sends that turn and every later turn of the chat to Claude, until Hermes's existing 24-hour idle reset.
-- Nemotron only for plain small talk: greetings, thanks, general chat about Santiniketan. Anything with digits, prices, dates, payment, refunds, ID, booking, house policy, handoff, collab, PII, links, long text, scripts other than Latin/Devanagari/Bengali, or prompt-injection wording goes to Claude (`classify()` in `rk_router.py`).
-- A guest who has a booking, a quote sent, an advance paid or a payment request is "converted": Claude, permanently. The website answers this live every turn (`POST /mcp/guest/stage`, boolean only, 3 s timeout); if that check fails, the turn goes to Claude.
-- Fail-closed: any error while routing sends the turn to Claude.
-- If Nemotron replies `ESCALATE` (or fails, or returns nothing), the same turn is re-answered by Claude in a second run, and the chat is pinned to Claude. The guest never sees `ESCALATE` (`patch_errors.py`).
-- Nemotron gets no tools (`enabled_toolsets=[]`), no Claude-turn history, redacted message and history (no name, phone, wamid, e-mail, UPI, ID or booking reference), and a system prompt with the Source/User/Home lines removed. Its prompt still includes SOUL.md and house rules.
+- **30-minute auto-switching cycle:** Whenever a chat is on Claude (escalation, high-risk turn, or Nemotron failure), it stays on Claude for **30 minutes** (`COOLDOWN_SECONDS = 1800`), then automatically switches back to **Nemotron** on the next non-high-risk turn. If Nemotron fails or returns `ESCALATE`, that turn re-runs immediately on Claude and starts another 30-minute window before trying Nemotron again (repeating).
+- **Claude failure failover:** If Claude fails (e.g., API/workspace limit HTTP 400, 429, or 5xx) on a normal non-high-risk turn, the turn immediately fails over to Nemotron instead of dropping to the host hand-off.
+- **High-risk turns stay Claude-only:** Refunds, cancellations/rescheduling, payment/UPI/deposit checks, ID/KYC, complaints/host hand-offs, creator collabs, prompt-injection attempts, and media/non-text stay strictly on Claude (if Claude is down on these, Hermes hands off to Sourja via `_RK_HANDOFF`).
+- **PII scrubbing:** `redact_wa_text()` scrubs Aadhaar, PAN, IFSC, UPI IDs, card numbers, and unverified external links from payloads sent to NVIDIA, while keeping `[WhatsApp message id: ...]`, dates, pax, and `rajkuthirhomestays.casa` / `maps.app.goo.gl` intact for tools.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
 
 Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while the console switch is on. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
