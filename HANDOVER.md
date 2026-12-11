@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** DeepSeek V4.1 Flash · **Date:** 11 Dec 2026 · **Main at:** 98e4722 (#224)
+**Last updated by:** DeepSeek V4.1 Flash · **Date:** 11 Dec 2026 · **Main at:** 606d649 (#225)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -84,7 +84,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
 19. DONE — PR #222 (`feat/separate-staff-categories`) merged & deployed on `main` 631fdc1. WhatsApp CRM now classifies caretaker and management separately instead of a single "staff" category. Added `caretaker` and `management` categories with distinct labels. `ScrapeCrmInput` accepts separate `caretakerPhones` and `managementPhones` from `staffContacts()`. `classifyGuestCategory()` returns `"caretaker"` or `"management"` based on role. Admin CRM UI now shows separate filter pills for caretaker/management. typecheck passes, 802 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 20. DONE — PR #224 (`fix/reaction-filter-safety-net`, merged, deployed on `main` c9e8a23): Added defense-in-depth filtering for WhatsApp reaction messages (emoji reactions). `parseWebhookPayload` already drops reactions; now `dispatchNewMessages` (wa-webhook.ts) and `filterWebhookForHermes` (wa-webhook-rules.ts) also explicitly filter `msg.type === "reaction"` as a safety net. Prevents Hermes from replying ambiguously to emoji reactions. typecheck passes, 802 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 21. Booking-form PR: coupon code field on the public form + deposit acknowledgement tick.
-22. DRAFT — PR #225 (`fix/wa-verification-phone-match`): ID-request sends from the console no longer fail with Meta #131008. Matches the booking on the last ten phone digits (as `handoff-repo.ts` already does) instead of exact `guest_phone` equality, and returns a clear `422` when no confirmed booking matches instead of letting Meta reject the template for a missing button parameter. Adds `wa-inbox-verification-button.test.ts`. typecheck passes, 804 api-server tests pass.
+22. DONE — PR #225 (`fix/wa-verification-phone-match`, merged, deployed on `main` 606d649): ID-request sends from the console no longer fail with Meta #131008. Matches the booking on the last ten phone digits (as `handoff-repo.ts` already does) instead of exact `guest_phone` equality, and returns a clear `422` when no confirmed booking matches instead of letting Meta reject the template for a missing button parameter. Adds `wa-inbox-verification-button.test.ts`. typecheck passes, 804 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 
 ## Gotchas
 - **Repo location (11 Dec):** the working copy is `D:\Personal Projects\Rajkuthir Homestays` (C: ran out of space). The old `C:\Users\User\.gemini\antigravity\scratch\RajKuthir-Homestays` lost its `.git` during a server restart; origin has everything (`main` `98e4722`), so a fresh clone restores it. Treat the empty C: directory as dead.
