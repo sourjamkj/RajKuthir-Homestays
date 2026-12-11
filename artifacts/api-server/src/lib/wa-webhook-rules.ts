@@ -236,6 +236,8 @@ export function filterWebhookForHermes(body: unknown, allowedIds: ReadonlySet<st
         const value = change.value ?? {};
         const messages = Array.isArray(value.messages) ? value.messages.filter((raw) => {
           const msg = raw as { id?: string; type?: string; interactive?: { type?: string } };
+          // Filter out reaction messages (emoji reactions) — they are not conversation messages
+          if (msg.type === "reaction") return false;
           return Boolean(msg.id && allowedIds.has(msg.id) && (includeFlowReplies || !(msg.type === "interactive" && msg.interactive?.type === "nfm_reply")));
         }) : [];
         return { ...change, value: { ...value, messages, statuses: [] } };

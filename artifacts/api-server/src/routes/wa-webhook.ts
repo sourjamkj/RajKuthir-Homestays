@@ -181,6 +181,11 @@ async function dispatchNewMessages(
 
   for (const msg of messages) {
     try {
+      // Skip reaction messages (emoji reactions) - they are not conversation messages
+      if (msg.type === "reaction") {
+        logger.debug({ waId: msg.waId }, "Skipping reaction message");
+        continue;
+      }
       if (staffRole(msg.phone)) continue;
       const conversation = await getOrCreateConversation(msg.phone);
       if (conversation.state === "human") {
