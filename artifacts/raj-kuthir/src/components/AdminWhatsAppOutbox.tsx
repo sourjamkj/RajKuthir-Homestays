@@ -48,8 +48,11 @@ function dayLabel(key: string): string {
 }
 
 const at = (m: OutboxMessage) => m.sentAt ?? m.sendAfter;
-// A scheduled message already past its time is being held back (ID not verified yet).
-const held = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
+// Only arrival/confirmation messages wait on ID verification (and deposit) in claimDueMessages.
+const ID_HELD_KINDS = new Set<OutboxMessage['kind']>(['booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'checkin_deposit']);
+const pastDue = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
+const idHeld = (m: OutboxMessage) => pastDue(m) && ID_HELD_KINDS.has(m.kind);
+const dueSoon = (m: OutboxMessage) => pastDue(m) && !ID_HELD_KINDS.has(m.kind);
 // shortcut: the guest's first name comes from the greeting in the preview; add guestName to /api/notifications if previews change.
 const nameOf = (ms: OutboxMessage[]) => ms.map((m) => /^(?:Hello|Hi|Good morning)\s+([^,.!\s]+)/.exec(m.preview)?.[1]).find(Boolean) ?? null;
 
@@ -67,7 +70,7 @@ function threadsOf(all: OutboxMessage[], match: (m: OutboxMessage) => boolean): 
         name: nameOf(sorted),
         messages: sorted,
         waiting: ms.filter(FILTERS[1]!.match).length,
-        next: sorted.find((m) => m.status === 'pending' && !held(m)) ?? null,
+        next: sorted.find((m) => m.status === 'pending' && !idHeld(m)) ?? null,
       };
     })
     // Needs-you first, then whoever has the soonest message going out.
@@ -174,7 +177,7 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
               </div>
               <ol className="flex-1 space-y-3 overflow-y-auto bg-background/60 p-4" aria-label={`Messages to ${thread.name ?? thread.phone}`}>
                 {shown.map((m) => {
-                  const day = held(m) ? 'held' : dayKey(at(m));
+                  const day = pastDue(m) ? 'held' : dayKey(at(m));
                   const separator = day !== lastDay;
                   lastDay = day;
                   return (
@@ -218,9 +221,11 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
   const meta = m.status === 'sent' ? 'text-primary-foreground/70' : 'text-muted-foreground';
   const status = {
     sent: <><CheckCheck size={13} aria-hidden /> {m.deliveryStatus === 'read' ? 'Read' : m.deliveryStatus === 'delivered' ? 'Delivered' : m.deliveryStatus === 'failed' ? 'Delivery failed' : 'Accepted by WhatsApp'} {clock(m.sentAt ?? m.sendAfter)}</>,
-    pending: held(m)
+    pending: idHeld(m)
       ? <><Hourglass size={12} aria-hidden /> {m.kind === 'booking_confirmed' ? 'Goes out once the ID is verified' : 'Held: waiting for the ID check'}</>
-      : <><Clock3 size={12} aria-hidden /> Scheduled {clock(m.sendAfter)}</>,
+      : dueSoon(m)
+        ? <><Clock3 size={12} aria-hidden /> Queued — sending shortly</>
+        : <><Clock3 size={12} aria-hidden /> Scheduled {clock(m.sendAfter)}</>,
     draft: <><PenLine size={12} aria-hidden /> Waiting for you</>,
     failed: <><AlertTriangle size={12} aria-hidden /> Failed</>,
     cancelled: <><Ban size={12} aria-hidden /> Cancelled</>,
