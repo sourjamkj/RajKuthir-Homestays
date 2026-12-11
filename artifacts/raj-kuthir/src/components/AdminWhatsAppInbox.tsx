@@ -132,6 +132,12 @@ type CrmContext = {
 type TemplateOption = {
   name: string;
   label: string;
+  category?: 'utility' | 'marketing';
+  attachmentKind?: 'confirmation_pdf' | 'invoice_pdf' | 'wifi_poster_pdf' | null;
+  requiresUrlToken?: 'verification' | 'deposit' | null;
+  requiresBooking?: boolean;
+  ready?: boolean;
+  notReadyReason?: string | null;
   paramLabels: string[];
   defaultParams: string[];
 };
@@ -269,7 +275,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [bookingQuery, setBookingQuery] = useState('');
   const [showBookingSearch, setShowBookingSearch] = useState(false);
 
-  // 24h-closed Template Composer state.
+  // Template & PDF Composer state (works both within and beyond 24h).
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [templateParams, setTemplateParams] = useState<string[]>([]);
 
@@ -404,7 +411,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const templateList = useQuery({
     queryKey: ['wa-crm-templates', selectedPhone],
     queryFn: () => adminFetch<{ templates: TemplateOption[] }>('/api/admin/whatsapp/templates?phone=' + encodeURIComponent(selectedPhone)),
-    enabled: enabled && Boolean(selectedPhone) && selected?.replyWindowOpen === false,
+    enabled: enabled && Boolean(selectedPhone),
     retry: false,
   });
 
@@ -430,7 +437,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     setQuotePreview(null);
   }, [crmContext.data, selectedPhone]);
 
-  // Preselect first template when 24h window is closed.
+  // Preselect first template cleanly when template list refreshes for selected guest.
   useEffect(() => {
     const list = templateList.data?.templates ?? [];
     if (!list.length) return;
@@ -455,6 +462,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     if (selectedPhone) {
       void queryClient.invalidateQueries({ queryKey: ['wa-inbox-messages', selectedPhone] });
       void queryClient.invalidateQueries({ queryKey: ['wa-crm-context', selectedPhone] });
+      void queryClient.invalidateQueries({ queryKey: ['wa-crm-templates', selectedPhone] });
     }
     void queryClient.invalidateQueries({ queryKey: OUTBOX_KEY });
   };
@@ -474,13 +482,19 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   });
 
   const sendTpl = useMutation({
-    mutationFn: (input: { templateName: string; params: string[] }) =>
+    mutationFn: (input: { templateName: string; params: string[]; bookingId?: string | null }) =>
       adminFetch<{ sent: boolean }>('/api/admin/whatsapp/send-template', {
         method: 'POST',
-        body: JSON.stringify({ phone: selectedPhone, templateName: input.templateName, params: input.params }),
+        body: JSON.stringify({
+          phone: selectedPhone,
+          templateName: input.templateName,
+          params: input.params,
+          ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+        }),
       }),
     onSuccess: () => {
       setNotice('Approved template sent.');
+      setShowTemplatesDrawer(false);
       refresh();
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : 'Template send failed.'),
@@ -921,103 +935,177 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                     })()}
                   </div>
 
-                  {selected?.replyWindowOpen ? (
-                    <form onSubmit={submit} className="border-t border-border p-3">
-                      {selected?.draftReply && (
-                        <div className="mb-2 rounded-xl border border-border bg-secondary/50 p-2.5 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold uppercase tracking-wide text-primary">AI suggested draft</span>
-                            <button type="button" onClick={() => setDraft(selected.draftReply!)} className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[10px] font-bold text-primary">
-                              Use draft
+                  {(() => {
+                    const tplOptions = templateList.data?.templates ?? [];
+                    const selectTemplate = (tpl: TemplateOption) => {
+                      setSelectedTemplate(tpl.name);
+                      setTemplateParams(tpl.defaultParams);
+                      setShowTemplatesDrawer(true);
+                    };
+                    const quickTemplates = tplOptions.slice(0, 6);
+                    const templateComposer = (
+                      <div className="border-t border-border bg-secondary/20 p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-primary">
+                            {selected?.replyWindowOpen
+                              ? 'Send approved WhatsApp template / PDF (works inside & outside 24h):'
+                              : '24-hour window closed — send an approved WhatsApp template or PDF:'}
+                          </p>
+                          {selected?.replyWindowOpen && (
+                            <button
+                              type="button"
+                              onClick={() => setShowTemplatesDrawer(false)}
+                              className="text-[11px] font-semibold text-muted-foreground hover:text-primary"
+                            >
+                              Hide
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedTemplate}
+                            onChange={(e) => {
+                              const next = tplOptions.find((t) => t.name === e.target.value);
+                              setSelectedTemplate(e.target.value);
+                              if (next) setTemplateParams(next.defaultParams);
+                            }}
+                            className="flex-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none"
+                          >
+                            {tplOptions.map((t) => (
+                              <option key={t.name} value={t.name}>
+                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — needs booking' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!selectedTemplate || sendTpl.isPending || activeTemplate?.ready === false}
+                            onClick={() =>
+                              sendTpl.mutate({
+                                templateName: selectedTemplate,
+                                params: templateParams,
+                                bookingId: crmContext.data?.booking?.id ?? selected?.assignedBookingId ?? null,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-40"
+                          >
+                            <Send size={12} />
+                            {sendTpl.isPending ? 'Sending…' : activeTemplate?.attachmentKind ? 'Generate PDF & Send' : 'Send template'}
+                          </button>
+                        </div>
+                        {activeTemplate && (
+                          <div className="mt-2 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              {activeTemplate.attachmentKind && (
+                                <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
+                                  📄 Auto-attaches {activeTemplate.attachmentKind === 'confirmation_pdf' ? 'Booking Confirmation + House Rules PDF' : activeTemplate.attachmentKind === 'invoice_pdf' ? 'Guest Invoice PDF' : 'Wi-Fi Poster + House Rules PDF'}
+                                </span>
+                              )}
+                              {activeTemplate.requiresUrlToken && (
+                                <span className="rounded-full bg-secondary px-2 py-0.5 font-semibold text-primary">
+                                  🔗 Auto-attaches {activeTemplate.requiresUrlToken === 'verification' ? 'Upload ID link' : 'Pay ₹2,500 Deposit link'}
+                                </span>
+                              )}
+                              {activeTemplate.category === 'marketing' && (
+                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800">
+                                  Marketing template
+                                </span>
+                              )}
+                            </div>
+                            {activeTemplate.ready === false && activeTemplate.notReadyReason && (
+                              <p className="text-[11px] font-medium text-[#A65E45]">{activeTemplate.notReadyReason}</p>
+                            )}
+                            <div className="grid gap-1.5 sm:grid-cols-2">
+                              {activeTemplate.paramLabels.map((lbl, idx) => (
+                                <input
+                                  key={lbl}
+                                  type="text"
+                                  value={templateParams[idx] ?? ''}
+                                  onChange={(e) =>
+                                    setTemplateParams((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                                  }
+                                  placeholder={lbl}
+                                  className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-primary"
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+
+                    if (!selected?.replyWindowOpen) return templateComposer;
+
+                    return (
+                      <>
+                        {showTemplatesDrawer && templateComposer}
+                        <form onSubmit={submit} className="border-t border-border p-3">
+                          {selected?.draftReply && (
+                            <div className="mb-2 rounded-xl border border-border bg-secondary/50 p-2.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold uppercase tracking-wide text-primary">AI suggested draft</span>
+                                <button type="button" onClick={() => setDraft(selected.draftReply!)} className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                                  Use draft
+                                </button>
+                              </div>
+                              <p className="mt-1 select-all whitespace-pre-wrap text-muted-foreground">{selected.draftReply}</p>
+                            </div>
+                          )}
+                          <div className="mb-2 flex flex-wrap gap-1">
+                            {CANNED_SNIPPETS.map((s) => (
+                              <button
+                                key={s.label}
+                                type="button"
+                                onClick={() => setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${s.text}` : s.text))}
+                                className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-secondary"
+                              >
+                                + {s.label}
+                              </button>
+                            ))}
+                            {quickTemplates.map((tpl) => (
+                              <button
+                                key={tpl.name}
+                                type="button"
+                                onClick={() => selectTemplate(tpl)}
+                                className={'rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors ' + (showTemplatesDrawer && selectedTemplate === tpl.name ? 'border-primary bg-primary text-primary-foreground' : 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/15')}
+                              >
+                                {tpl.attachmentKind ? '📄 ' : tpl.requiresUrlToken ? '🔗 ' : ''}{tpl.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => setShowTemplatesDrawer((v) => !v)}
+                              className="rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[10px] font-bold text-primary hover:bg-secondary"
+                            >
+                              {showTemplatesDrawer ? 'Close templates' : `All templates & PDFs (${tplOptions.length})`}
                             </button>
                           </div>
-                          <p className="mt-1 select-all whitespace-pre-wrap text-muted-foreground">{selected.draftReply}</p>
-                        </div>
-                      )}
-                      <div className="mb-2 flex flex-wrap gap-1">
-                        {CANNED_SNIPPETS.map((s) => (
-                          <button
-                            key={s.label}
-                            type="button"
-                            onClick={() => setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${s.text}` : s.text))}
-                            className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-secondary"
-                          >
-                            + {s.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex items-end gap-2">
-                        <textarea
-                          value={draft}
-                          onChange={(event) => setDraft(event.target.value)}
-                          onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && draft.trim() && !reply.isPending) {
-                              e.preventDefault();
-                              reply.mutate(draft.trim());
-                            }
-                          }}
-                          rows={2}
-                          maxLength={4096}
-                          placeholder="Write a WhatsApp reply… (Ctrl+Enter to send)"
-                          disabled={reply.isPending}
-                          className="min-h-[54px] flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary disabled:opacity-50"
-                        />
-                        <button type="submit" disabled={!draft.trim() || reply.isPending} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground disabled:opacity-40">
-                          <Send size={14} />
-                          {reply.isPending ? 'Sending' : 'Send'}
-                        </button>
-                      </div>
-                      <p className="mt-1 text-right text-[10px] text-muted-foreground">{draft.length}/4096</p>
-                    </form>
-                  ) : (
-                    <div className="border-t border-border bg-secondary/20 p-3">
-                      <p className="mb-2 text-xs font-semibold text-[#A65E45]">
-                        24-hour window closed — send an approved WhatsApp template:
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          value={selectedTemplate}
-                          onChange={(e) => {
-                            const next = (templateList.data?.templates ?? []).find((t) => t.name === e.target.value);
-                            setSelectedTemplate(e.target.value);
-                            if (next) setTemplateParams(next.defaultParams);
-                          }}
-                          className="flex-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none"
-                        >
-                          {(templateList.data?.templates ?? []).map((t) => (
-                            <option key={t.name} value={t.name}>
-                              {t.label} ({t.name})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={!selectedTemplate || sendTpl.isPending}
-                          onClick={() => sendTpl.mutate({ templateName: selectedTemplate, params: templateParams })}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-40"
-                        >
-                          <Send size={12} />
-                          {sendTpl.isPending ? 'Sending…' : 'Send template'}
-                        </button>
-                      </div>
-                      {activeTemplate && (
-                        <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                          {activeTemplate.paramLabels.map((lbl, idx) => (
-                            <input
-                              key={lbl}
-                              type="text"
-                              value={templateParams[idx] ?? ''}
-                              onChange={(e) =>
-                                setTemplateParams((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
-                              }
-                              placeholder={lbl}
-                              className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-primary"
+                          <div className="flex items-end gap-2">
+                            <textarea
+                              value={draft}
+                              onChange={(event) => setDraft(event.target.value)}
+                              onKeyDown={(e) => {
+                                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && draft.trim() && !reply.isPending) {
+                                  e.preventDefault();
+                                  reply.mutate(draft.trim());
+                                }
+                              }}
+                              rows={2}
+                              maxLength={4096}
+                              placeholder="Write a WhatsApp reply… (Ctrl+Enter to send)"
+                              disabled={reply.isPending}
+                              className="min-h-[54px] flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary disabled:opacity-50"
                             />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                            <button type="submit" disabled={!draft.trim() || reply.isPending} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground disabled:opacity-40">
+                              <Send size={14} />
+                              {reply.isPending ? 'Sending' : 'Send'}
+                            </button>
+                          </div>
+                          <p className="mt-1 text-right text-[10px] text-muted-foreground">{draft.length}/4096</p>
+                        </form>
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>

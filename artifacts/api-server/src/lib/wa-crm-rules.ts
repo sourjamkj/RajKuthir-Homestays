@@ -168,70 +168,231 @@ export function matchesCrmThread(thread: FilterableThread, filter: CrmFilterTab,
 export type CrmTemplateOption = {
   name: string;
   label: string;
+  category: "utility" | "marketing";
+  attachmentKind: "confirmation_pdf" | "invoice_pdf" | "wifi_poster_pdf" | null;
+  requiresUrlToken: "verification" | "deposit" | null;
+  requiresBooking: boolean;
+  ready: boolean;
+  notReadyReason: string | null;
   paramLabels: string[];
   defaultParams: string[];
-  requiresBooking?: boolean;
 };
 
 const CARETAKER_PHONE = "+91 78726 85558";
+const LEAVE_REVIEW_URL = "https://g.page/r/CR9H9DboJM75EBM/review";
 
-/** Approved templates available in the 24h-closed CRM composer, pre-filled from guest/booking context. */
+/** All approved WhatsApp-enabled templates (including PDF & dynamic link templates) for 24h open/closed CRM sends. */
 export function buildCrmTemplateOptions(ctx: {
   guestName?: string | null;
   arrive?: string | null;
   depart?: string | null;
   reference?: string | null;
+  hasBooking?: boolean;
+  confirmationReady?: boolean;
+  confirmationProblem?: string | null;
+  invoiceReady?: boolean;
+  invoiceProblem?: string | null;
+  depositPaid?: boolean;
+  refundRef?: string | null;
+  pets?: number | null;
   verificationTemplate: string;
   checkoutTemplate: string;
+  confirmationTemplate?: string;
+  invoiceTemplate?: string | null;
+  depositTemplatesOn?: boolean;
+  buttonTemplatesOn?: boolean;
+  reviewTemplatesLegacy?: boolean;
 }): CrmTemplateOption[] {
   const first = (ctx.guestName ?? "").trim().split(/\s+/)[0] || "there";
   const arrive = ctx.arrive || "";
   const depart = ctx.depart || "";
   const ref = ctx.reference || "";
-  return [
+  const hasBooking = Boolean(ctx.hasBooking ?? ctx.reference);
+  const depositOn = Boolean(ctx.depositTemplatesOn);
+  const buttonOn = Boolean(ctx.buttonTemplatesOn);
+  const confirmationName = ctx.confirmationTemplate?.trim() || "rk_booking_confirmation_pdf";
+  const checkinReminderName =
+    depositOn && !ctx.depositPaid
+      ? "rk_checkin_reminder_deposit"
+      : buttonOn
+        ? "rk_checkin_reminder_btn"
+        : "rk_checkin_reminder";
+  const checkinWelcomeName =
+    depositOn && !ctx.depositPaid ? "rk_checkin_welcome_deposit" : "rk_checkin_welcome";
+
+  const options: CrmTemplateOption[] = [
+    {
+      name: confirmationName,
+      label: "Booking confirmation + house rules PDF",
+      category: "utility",
+      attachmentKind: "confirmation_pdf",
+      requiresUrlToken: null,
+      requiresBooking: true,
+      ready: hasBooking && ctx.confirmationReady !== false,
+      notReadyReason: !hasBooking
+        ? "Link a booking first to generate the confirmation PDF."
+        : (ctx.confirmationProblem ?? null),
+      paramLabels: ["Guest first name", "Booking reference"],
+      defaultParams: [first, ref],
+    },
+    ...(ctx.invoiceTemplate?.trim()
+      ? [
+          {
+            name: ctx.invoiceTemplate.trim(),
+            label: "Guest invoice PDF",
+            category: "utility" as const,
+            attachmentKind: "invoice_pdf" as const,
+            requiresUrlToken: null,
+            requiresBooking: true,
+            ready: hasBooking && ctx.invoiceReady !== false,
+            notReadyReason: !hasBooking
+              ? "Link a booking first to issue/send the invoice PDF."
+              : (ctx.invoiceProblem ?? null),
+            paramLabels: ["Guest first name", "Invoice / booking ref"],
+            defaultParams: [first, ref],
+          },
+        ]
+      : []),
     {
       name: ctx.verificationTemplate,
-      label: "ID verification reminder",
+      label: "ID verification reminder (+ Upload ID button)",
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: "verification",
+      requiresBooking: true,
+      ready: hasBooking,
+      notReadyReason: hasBooking ? null : "Link a confirmed booking first so an Upload ID link can be created.",
       paramLabels: ["Guest first name", "Check-in date (e.g. 15 Dec 2026)"],
       defaultParams: [first, arrive],
     },
     {
-      name: "rk_checkin_reminder",
-      label: "Day-before check-in reminder",
-      paramLabels: ["Guest first name", "Check-in date", "Caretaker phone"],
-      defaultParams: [first, arrive, CARETAKER_PHONE],
-    },
-    {
-      name: "rk_checkin_deposit",
-      label: "Check-in + ₹2,500 deposit prompt",
-      paramLabels: ["Guest first name", "Caretaker phone"],
-      defaultParams: [first, CARETAKER_PHONE],
-    },
-    {
-      name: "rk_checkin_welcome",
-      label: "Check-in welcome + Wi-Fi PDF",
-      paramLabels: ["Guest first name", "Caretaker phone"],
-      defaultParams: [first, CARETAKER_PHONE],
-    },
-    {
-      name: ctx.checkoutTemplate,
-      label: "Check-out today reminder",
+      name: checkinWelcomeName,
+      label: "Check-in welcome + Wi-Fi & house rules PDF",
+      category: "utility",
+      attachmentKind: "wifi_poster_pdf",
+      requiresUrlToken: checkinWelcomeName === "rk_checkin_welcome_deposit" ? "deposit" : null,
+      requiresBooking: checkinWelcomeName === "rk_checkin_welcome_deposit",
+      ready: checkinWelcomeName !== "rk_checkin_welcome_deposit" || hasBooking,
+      notReadyReason:
+        checkinWelcomeName === "rk_checkin_welcome_deposit" && !hasBooking
+          ? "Link a booking first for the Pay deposit button."
+          : null,
       paramLabels: ["Guest first name", "Caretaker phone"],
       defaultParams: [first, CARETAKER_PHONE],
     },
     {
       name: "rk_booking_received",
       label: "Booking received summary",
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: null,
+      requiresBooking: true,
+      ready: hasBooking,
+      notReadyReason: hasBooking ? null : "Link a booking first for stay dates & ref.",
       paramLabels: ["Guest first name", "Check-in date", "Check-out date", "Booking ref"],
       defaultParams: [first, arrive, depart, ref],
     },
     {
+      name: checkinReminderName,
+      label: "Day-before arrival reminder",
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: checkinReminderName === "rk_checkin_reminder_deposit" ? "deposit" : null,
+      requiresBooking: checkinReminderName === "rk_checkin_reminder_deposit",
+      ready: checkinReminderName !== "rk_checkin_reminder_deposit" || hasBooking,
+      notReadyReason:
+        checkinReminderName === "rk_checkin_reminder_deposit" && !hasBooking
+          ? "Link a booking first for the Pay deposit button."
+          : null,
+      paramLabels: ["Guest first name", "Check-in date", "Caretaker phone"],
+      defaultParams: [first, arrive, CARETAKER_PHONE],
+    },
+    ...(depositOn
+      ? [
+          {
+            name: "rk_checkin_deposit",
+            label: "Check-in + ₹2,500 deposit payment link",
+            category: "utility" as const,
+            attachmentKind: null,
+            requiresUrlToken: "deposit" as const,
+            requiresBooking: true,
+            ready: hasBooking,
+            notReadyReason: hasBooking ? null : "Link a booking first for the Pay deposit link.",
+            paramLabels: ["Guest first name", "Caretaker phone"],
+            defaultParams: [first, CARETAKER_PHONE],
+          },
+        ]
+      : []),
+    {
+      name: ctx.checkoutTemplate,
+      label: "Check-out today reminder",
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: null,
+      requiresBooking: false,
+      ready: true,
+      notReadyReason: null,
+      paramLabels: ["Guest first name", "Caretaker phone"],
+      defaultParams: [first, CARETAKER_PHONE],
+    },
+    {
       name: "rk_deposit_refunded",
       label: "₹2,500 deposit refunded notice",
-      paramLabels: ["Guest first name"],
-      defaultParams: [first],
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: null,
+      requiresBooking: false,
+      ready: true,
+      notReadyReason: null,
+      paramLabels: ["Guest first name", "Refund / booking ref"],
+      defaultParams: [first, ctx.refundRef || ref || "-"],
     },
   ];
+
+  if (ctx.reviewTemplatesLegacy) {
+    options.push({
+      name: "rk_review_request",
+      label: "Google review request",
+      category: "marketing",
+      attachmentKind: null,
+      requiresUrlToken: null,
+      requiresBooking: false,
+      ready: true,
+      notReadyReason: null,
+      paramLabels: ["Guest first name", "Google review link"],
+      defaultParams: [first, LEAVE_REVIEW_URL],
+    });
+  } else {
+    const suffix = buttonOn ? "_btn" : "";
+    const hasPets = (ctx.pets ?? 0) > 0;
+    const reviewVariants: Array<{ base: string; label: string }> = hasPets
+      ? [
+          { base: "rk_review_pet", label: "Google review request (Pet-friendly)" },
+          { base: "rk_review_general", label: "Google review request (General)" },
+          { base: "rk_review_short", label: "Google review request (1-night)" },
+        ]
+      : [
+          { base: "rk_review_general", label: "Google review request (General)" },
+          { base: "rk_review_pet", label: "Google review request (Pet-friendly)" },
+          { base: "rk_review_short", label: "Google review request (1-night)" },
+        ];
+    for (const rv of reviewVariants) {
+      options.push({
+        name: `${rv.base}${suffix}`,
+        label: rv.label,
+        category: "marketing",
+        attachmentKind: null,
+        requiresUrlToken: null,
+        requiresBooking: false,
+        ready: true,
+        notReadyReason: null,
+        paramLabels: buttonOn ? ["Guest first name"] : ["Guest first name", "Google review link"],
+        defaultParams: buttonOn ? [first] : [first, LEAVE_REVIEW_URL],
+      });
+    }
+  }
+
+  return options;
 }
 
 export { isSubstantiveOutboundReply };

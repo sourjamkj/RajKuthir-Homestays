@@ -18,7 +18,7 @@ import {
   updateWaCrmMetadata,
 } from "../lib/wa-webhook";
 import { downloadWhatsappMedia, isWhatsappEnabled, markRead, sendTemplate, toWhatsappNumber, uploadMedia } from "../lib/whatsapp-client";
-import { checkoutTemplateName, prettyDate, renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
+import { checkoutTemplateName, confirmationTemplateName, invoiceTemplateName, prettyDate, renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
 import { buildCrmTemplateOptions } from "../lib/wa-crm-rules";
 import { subscribeWaInboxEvents } from "../lib/wa-events";
 import { priceCheck, readParty } from "./book";
@@ -28,6 +28,13 @@ import { readFile } from "node:fs/promises";
 import { findPackPdf } from "../lib/arrival-pack";
 import { withHouseRules } from "../lib/house-rules";
 import { createOrRefreshOnboarding } from "../lib/guest-onboarding-repo";
+import { bookings, db, pool } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { buildConfirmation, buildInvoice } from "../lib/invoices";
+import { confirmationProblem, invoiceProblem } from "../lib/invoice-rules";
+import { depositRefundReference, depositTokenFor } from "../lib/deposit-repo";
+import { depositTemplatesOn } from "../lib/deposit-rules";
+import { reviewTemplatesLegacy } from "../lib/review-rules";
 
 const router: IRouter = Router();
 
@@ -218,18 +225,42 @@ router.get("/admin/whatsapp/media/:waId", async (req, res) => {
   res.send(downloaded.bytes);
 });
 
-/** Lists approved WhatsApp templates with parameter defaults from the conversation's linked booking. */
+/** Lists all enabled WhatsApp templates (including PDF & dynamic link templates) with defaults from the linked booking. */
 router.get("/admin/whatsapp/templates", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const rawPhone = typeof req.query.phone === "string" ? phoneFromParam(req.query.phone) : null;
   const ctx = rawPhone ? await getWaCrmContext(rawPhone) : null;
+  let confirmationErr: string | null = null;
+  let invoiceErr: string | null = null;
+  let refundRef: string | null = null;
+  if (ctx?.booking?.id) {
+    const [bRow] = await db.select().from(bookings).where(eq(bookings.id, ctx.booking.id)).limit(1);
+    if (bRow) {
+      confirmationErr = confirmationProblem(bRow);
+      invoiceErr = invoiceProblem(bRow);
+    }
+    refundRef = await depositRefundReference(ctx.booking.id).catch(() => null);
+  }
   const templates = buildCrmTemplateOptions({
     guestName: ctx?.booking?.guestName ?? ctx?.contactName ?? ctx?.latestEnquiry?.name ?? null,
     arrive: ctx?.booking?.checkIn ? prettyDate(ctx.booking.checkIn) : null,
     depart: ctx?.booking?.checkOut ? prettyDate(ctx.booking.checkOut) : null,
     reference: ctx?.booking?.reference ?? null,
+    hasBooking: Boolean(ctx?.booking),
+    confirmationReady: Boolean(ctx?.booking) && confirmationErr === null,
+    confirmationProblem: confirmationErr,
+    invoiceReady: Boolean(ctx?.booking) && invoiceErr === null,
+    invoiceProblem: invoiceErr,
+    depositPaid: ctx?.booking?.depositStatus === "paid",
+    refundRef,
+    pets: ctx?.booking?.pets ?? ctx?.latestEnquiry?.pets ?? null,
     verificationTemplate: verificationTemplateName(),
     checkoutTemplate: checkoutTemplateName(),
+    confirmationTemplate: confirmationTemplateName(),
+    invoiceTemplate: invoiceTemplateName(),
+    depositTemplatesOn: depositTemplatesOn(process.env),
+    buttonTemplatesOn: process.env["WHATSAPP_BUTTON_TEMPLATES"]?.trim().toLowerCase() === "on",
+    reviewTemplatesLegacy: reviewTemplatesLegacy(),
   });
   res.json({ templates });
 });
@@ -312,8 +343,12 @@ router.post("/admin/whatsapp/conversations/:phone/reply", async (req, res) => {
 router.post("/admin/whatsapp/send-template", async (req, res) => {
   const phone = phoneFromParam(Array.isArray(req.body?.phone) ? null : req.body?.phone);
   const templateName = typeof req.body?.templateName === "string" ? req.body.templateName.trim() : "";
-  const params = Array.isArray(req.body?.params) ? req.body.params.map(String) : [];
+  const params: string[] = Array.isArray(req.body?.params) ? req.body.params.map(String) : [];
   const urlButtonParam = typeof req.body?.urlButtonParam === "string" ? req.body.urlButtonParam.trim() : undefined;
+  const requestedBookingId =
+    typeof req.body?.bookingId === "string" && /^[0-9a-f-]{36}$/i.test(req.body.bookingId.trim())
+      ? req.body.bookingId.trim()
+      : null;
   const headerDocument = req.body?.headerDocument && typeof req.body.headerDocument === "object"
     ? { mediaId: String(req.body.headerDocument.mediaId), filename: String(req.body.headerDocument.filename) }
     : undefined;
@@ -338,31 +373,37 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     return;
   }
 
+  const confirmationTpl = confirmationTemplateName();
+  const invoiceTpl = invoiceTemplateName();
+  const crmCtx = await getWaCrmContext(phone).catch(() => null);
+  let resolvedBookingId: string | null = requestedBookingId ?? crmCtx?.booking?.id ?? null;
+
   // Auto-generate verification token for verification templates when phone has a booking
   let finalUrlButtonParam = urlButtonParam;
   const isVerificationTemplate = finalTemplateName === verificationTemplateName() || finalTemplateName === "rk_verification_reminder";
   if (isVerificationTemplate && !finalUrlButtonParam) {
     try {
-      // Try to find a booking by phone to generate verification token
-      const phoneNorm = toWhatsappNumber(phone);
-      if (phoneNorm) {
-        const { pool } = await import("@workspace/db");
-        // Guests type "+91 …", a leading 0, spaces, or just the ten digits, and
-        // the booking keeps whichever they typed. Comparing the last ten digits
-        // is the only form that matches all of them; an equality check misses
-        // "+919876543210" against "919876543210" and drops the button.
-        const { rows } = await pool.query(
-          `SELECT b.id FROM bookings b
-             WHERE b.status = 'confirmed'
-               AND right(regexp_replace(COALESCE(b.guest_phone, ''), '\\D', '', 'g'), 10) = right($1, 10)
-             ORDER BY b.check_in DESC LIMIT 1`,
-          [phoneNorm]
-        );
-        if (rows[0]) {
-          const onboarding = await createOrRefreshOnboarding(rows[0].id);
-          if (onboarding?.token) {
-            finalUrlButtonParam = onboarding.token;
-          }
+      if (!resolvedBookingId) {
+        const phoneNorm = toWhatsappNumber(phone);
+        if (phoneNorm) {
+          // Guests type "+91 …", a leading 0, spaces, or just the ten digits, and
+          // the booking keeps whichever they typed. Comparing the last ten digits
+          // is the only form that matches all of them; an equality check misses
+          // "+919876543210" against "919876543210" and drops the button.
+          const { rows } = await pool.query<{ id: string }>(
+            `SELECT b.id FROM bookings b
+               WHERE b.status = 'confirmed'
+                 AND right(regexp_replace(COALESCE(b.guest_phone, ''), '\\D', '', 'g'), 10) = right($1, 10)
+               ORDER BY b.check_in DESC LIMIT 1`,
+            [phoneNorm],
+          );
+          resolvedBookingId = rows[0]?.id ?? null;
+        }
+      }
+      if (resolvedBookingId) {
+        const onboarding = await createOrRefreshOnboarding(resolvedBookingId);
+        if (onboarding?.token) {
+          finalUrlButtonParam = onboarding.token;
         }
       }
     } catch (e) {
@@ -382,11 +423,83 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     return;
   }
 
+  if (params.some((v) => !v.trim())) {
+    const needsAllFilled = finalTemplateName !== invoiceTpl && finalTemplateName !== confirmationTpl;
+    if (needsAllFilled) {
+      res.status(422).json({ error: "Fill in every required template field before sending (empty fields are rejected by Meta)." });
+      return;
+    }
+  }
+
+  // Deposit URL button templates require the booking's deposit token.
+  const needsDepositButton =
+    finalTemplateName === "rk_checkin_deposit" ||
+    finalTemplateName === "rk_checkin_reminder_deposit" ||
+    finalTemplateName === "rk_checkin_welcome_deposit";
+  if (needsDepositButton && !finalUrlButtonParam) {
+    if (!resolvedBookingId) {
+      res.status(422).json({ error: "Link a booking to this chat first so the security deposit payment link can be attached." });
+      return;
+    }
+    const deposit = await depositTokenFor(resolvedBookingId);
+    if (!deposit) {
+      res.status(422).json({ error: "No refundable deposit link is available for this booking yet." });
+      return;
+    }
+    finalUrlButtonParam = deposit.token;
+  }
+
   try {
     let finalHeaderDocument = headerDocument;
+    let finalParams = [...params];
+    let markInvoiceSent = false;
 
-    // Special handling for checkin_welcome: upload Wi-Fi poster + house rules PDF as document header
-    if (finalTemplateName === "rk_checkin_welcome") {
+    // Booking Confirmation + House Rules PDF (or customized WHATSAPP_CONFIRMATION_TEMPLATE)
+    if (finalTemplateName === confirmationTpl && !finalHeaderDocument) {
+      if (!resolvedBookingId) {
+        res.status(422).json({ error: "Link a booking to this chat first so the Booking Confirmation PDF can be generated." });
+        return;
+      }
+      const built = await buildConfirmation(resolvedBookingId);
+      if (!built.ok) {
+        res.status(built.status).json({ error: built.error });
+        return;
+      }
+      const media = await uploadMedia({ bytes: built.invoice.pdf, mimeType: "application/pdf", filename: built.invoice.filename });
+      if (!media.ok) {
+        res.status(502).json({ error: `Confirmation PDF upload refused: ${media.error}` });
+        return;
+      }
+      finalHeaderDocument = { mediaId: media.mediaId, filename: built.invoice.filename };
+      const fallbackFirst = built.invoice.content.billedTo.name.split(/\s+/)[0] || "there";
+      const fallbackRef = built.invoice.content.stay.reference ?? built.invoice.content.number;
+      finalParams = [finalParams[0]?.trim() || fallbackFirst, finalParams[1]?.trim() || fallbackRef];
+    }
+
+    // Guest Invoice PDF (WHATSAPP_INVOICE_TEMPLATE)
+    if (invoiceTpl && finalTemplateName === invoiceTpl && !finalHeaderDocument) {
+      if (!resolvedBookingId) {
+        res.status(422).json({ error: "Link a booking to this chat first so the Guest Invoice PDF can be issued." });
+        return;
+      }
+      const built = await buildInvoice(resolvedBookingId);
+      if (!built.ok) {
+        res.status(built.status).json({ error: built.error });
+        return;
+      }
+      const media = await uploadMedia({ bytes: built.invoice.pdf, mimeType: "application/pdf", filename: built.invoice.filename });
+      if (!media.ok) {
+        res.status(502).json({ error: `Invoice PDF upload refused: ${media.error}` });
+        return;
+      }
+      finalHeaderDocument = { mediaId: media.mediaId, filename: built.invoice.filename };
+      const fallbackFirst = built.invoice.content.billedTo.name.split(/\s+/)[0] || "there";
+      finalParams = [finalParams[0]?.trim() || fallbackFirst, built.invoice.content.number];
+      markInvoiceSent = true;
+    }
+
+    // Check-in welcome: upload Wi-Fi poster + house rules PDF as document header
+    if ((finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit") && !finalHeaderDocument) {
       const packPdf = findPackPdf();
       if (!packPdf) {
         res.status(500).json({ error: "Wi-Fi poster PDF (assets/arrival-pack.pdf) is missing." });
@@ -406,7 +519,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       to: phone,
       templateName: finalTemplateName,
       languageCode: "en",
-      params,
+      params: finalParams,
       urlButtonParam: finalUrlButtonParam,
       headerDocument: finalHeaderDocument,
     });
@@ -416,15 +529,21 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       return;
     }
 
+    if (markInvoiceSent && resolvedBookingId) {
+      await pool
+        .query("UPDATE guest_invoices SET whatsapp_sent_at = now(), whatsapp_to = $2 WHERE booking_id = $1", [resolvedBookingId, phone])
+        .catch(() => undefined);
+    }
+
     // Mirror the full guest-facing message into the inbox so the owner sees what the guest saw
-    const preview = renderTemplatePreview(finalTemplateName, params, finalHeaderDocument?.filename);
+    const preview = renderTemplatePreview(finalTemplateName, finalParams, finalHeaderDocument?.filename);
     await getOrCreateConversation(phone);
     await storeOutbound({
       waId: result.providerMessageId,
       phone,
       type: "template",
       text: preview,
-      payload: { source: "admin_template", templateName: finalTemplateName, params },
+      payload: { source: "admin_template", templateName: finalTemplateName, params: finalParams },
     });
     recordOwnerAudit(res, "whatsapp.send_template", {
       phone,
