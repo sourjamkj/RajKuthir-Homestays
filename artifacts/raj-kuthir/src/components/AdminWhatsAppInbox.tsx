@@ -5,11 +5,12 @@ import type { ConversationCategory, OutboxMessage, WhatsappMode } from '@workspa
 import { syncInboxes } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
-import { AdminWhatsAppOutbox, OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
+import { AdminWhatsAppOutbox, OUTBOX_KEY, dueSoon, idHeld } from '@/components/AdminWhatsAppOutbox';
 import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
 
 type Conversation = {
   phone: string;
+  guestName?: string | null;
   state: 'bot' | 'human';
   lastInboundAt: string | null;
   lastMessageAt: string | null;
@@ -227,7 +228,9 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                   aria-current={selectedPhone === phone ? 'true' : undefined}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-primary">{roleOf(phone) ? ROLE_LABEL[roleOf(phone)!] : phone}</span>
+                    <span className="font-semibold text-sm text-primary">
+                      {roleOf(phone) ? ROLE_LABEL[roleOf(phone)!] : row?.guestName ? `${row.guestName} · ${phone}` : phone}
+                    </span>
                     <span className="text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
                   </span>
                   <span className="mt-1 block truncate text-xs text-muted-foreground">{row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_',' ')} · ${scheduled.status}` : 'No message preview'}</span>
@@ -255,7 +258,13 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
                 <div>
-                  <p className="font-semibold text-primary">{roleOf(selectedPhone) ? ROLE_LABEL[roleOf(selectedPhone)!] + ' · ' : ''}{selectedPhone}</p>
+                  <p className="font-semibold text-primary">
+                    {roleOf(selectedPhone)
+                      ? `${ROLE_LABEL[roleOf(selectedPhone)!]} · ${selectedPhone}`
+                      : selected?.guestName
+                        ? `${selected.guestName} · ${selectedPhone}`
+                        : selectedPhone}
+                  </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {selected?.bookingReference ? `Booking ${selected.bookingReference} · ${selected.bookingStatus ?? 'linked'} · ${selected.bookingCheckIn ?? ''} → ${selected.bookingCheckOut ?? ''}` : ''}
                   </p>
@@ -287,12 +296,32 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                   if (!timeline.length && !messages.isLoading) return <p className="text-sm text-muted-foreground">No message history yet.</p>;
                   return timeline.map((item) => <div key={item.key} className={'flex ' + (item.direction === 'outbound' ? 'justify-end' : 'justify-start')}>
                     <div className={'max-w-[88%] rounded-2xl px-3 py-2 ' + (item.direction === 'outbound' ? (item.outbox?.status === 'failed' ? 'border border-destructive/40 bg-destructive/5 text-foreground' : item.outbox?.status === 'draft' ? 'border border-amber-500/40 bg-amber-50 text-foreground' : item.outbox?.status === 'pending' ? 'border border-dashed border-primary/40 bg-card text-foreground' : 'bg-primary text-primary-foreground') : 'border border-border bg-card text-foreground')}>
-                      {item.outbox && <p className="mb-1 text-[10px] font-bold uppercase tracking-wide">{item.kind?.replaceAll('_',' ')} · {item.outbox.status === 'pending' ? 'Scheduled' : item.outbox.status === 'draft' ? 'Needs approval' : item.outbox.status === 'failed' ? 'Failed' : item.outbox.deliveryStatus ?? 'Sent'}</p>}
+                      {item.outbox && <p className="mb-1 text-[10px] font-bold uppercase tracking-wide">{item.kind?.replaceAll('_',' ')} · {item.outbox.status === 'pending' ? (idHeld(item.outbox) ? (item.outbox.kind === 'booking_confirmed' ? 'Goes out once ID is verified' : 'Held: waiting for ID check') : dueSoon(item.outbox) ? 'Queued — sending shortly' : 'Scheduled') : item.outbox.status === 'draft' ? 'Needs approval' : item.outbox.status === 'failed' ? 'Failed' : item.outbox.deliveryStatus ?? 'Sent'}</p>}
                       <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
                       <p className="mt-1 text-[10px] opacity-70">{time(item.at)}{item.receipt ?? (item.status ? ' · ' + item.status : '')}</p>
                       {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}
                       {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && <button type="button" className="mt-2 rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not approve message.'); } }}>{outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}</button>}
-                      {item.outbox && item.outbox.status === 'pending' && <button type="button" className="mt-2 rounded-full border border-border px-3 py-1.5 text-[10px] font-bold" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not cancel message.'); } }}>Cancel scheduled message</button>}
+                      {item.outbox && item.outbox.status === 'pending' && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {outbox.data?.mode !== 'manual' && !idHeld(item.outbox) && (
+                            <button
+                              type="button"
+                              className="rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground"
+                              onClick={async () => {
+                                try {
+                                  await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' });
+                                  refresh();
+                                } catch (e) {
+                                  setNotice(e instanceof Error ? e.message : 'Could not send message.');
+                                }
+                              }}
+                            >
+                              Send now
+                            </button>
+                          )}
+                          <button type="button" className="rounded-full border border-border px-3 py-1.5 text-[10px] font-bold" onClick={async () => { try { await adminFetch('/api/notifications/' + item.outbox!.id + '/cancel', { method: 'POST', body: '{}' }); refresh(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not cancel message.'); } }}>Cancel scheduled message</button>
+                        </div>
+                      )}
                     </div>
                   </div>);
                 })()}

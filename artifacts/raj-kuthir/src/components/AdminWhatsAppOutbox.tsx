@@ -50,9 +50,9 @@ function dayLabel(key: string): string {
 const at = (m: OutboxMessage) => m.sentAt ?? m.sendAfter;
 // Only arrival/confirmation messages wait on ID verification (and deposit) in claimDueMessages.
 const ID_HELD_KINDS = new Set<OutboxMessage['kind']>(['booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'checkin_deposit']);
-const pastDue = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
-const idHeld = (m: OutboxMessage) => pastDue(m) && ID_HELD_KINDS.has(m.kind);
-const dueSoon = (m: OutboxMessage) => pastDue(m) && !ID_HELD_KINDS.has(m.kind);
+export const pastDue = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
+export const idHeld = (m: OutboxMessage) => pastDue(m) && ID_HELD_KINDS.has(m.kind);
+export const dueSoon = (m: OutboxMessage) => pastDue(m) && !ID_HELD_KINDS.has(m.kind);
 // shortcut: the guest's first name comes from the greeting or template preview; add guestName to /api/notifications if previews change.
 const nameOf = (ms: OutboxMessage[]) =>
   ms.map((m) => /^(?:Hello|Hi|Good morning)\s+([^,.!\s]+)/.exec(m.preview)?.[1] ?? /\bfor\s+([A-Z][A-Za-z]+)/.exec(m.preview)?.[1]).find(Boolean) ?? null;
