@@ -352,6 +352,8 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
   const headerDocument = req.body?.headerDocument && typeof req.body.headerDocument === "object"
     ? { mediaId: String(req.body.headerDocument.mediaId), filename: String(req.body.headerDocument.filename) }
     : undefined;
+  // Manual toggle: force a fresh verification token even if urlButtonParam was provided
+  const forceFreshToken = req.body?.forceFreshToken === true;
 
   if (!phone) {
     res.status(400).json({ error: "Phone number is required." });
@@ -384,9 +386,11 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     null;
 
   // Auto-generate verification token for verification templates when phone has a booking
+  // forceFreshToken forces a new token even if urlButtonParam was explicitly provided
   let finalUrlButtonParam = urlButtonParam;
   const isVerificationTemplate = finalTemplateName === verificationTemplateName() || finalTemplateName === "rk_verification_reminder";
-  if (isVerificationTemplate && !finalUrlButtonParam) {
+  const shouldGenerateToken = isVerificationTemplate && (!finalUrlButtonParam || forceFreshToken);
+  if (shouldGenerateToken) {
     try {
       if (!resolvedBookingId) {
         const phoneNorm = toWhatsappNumber(phone);
