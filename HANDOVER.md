@@ -1,6 +1,6 @@
 # HANDOVER.md — live state for whoever works on this next
 
-**Last updated by:** DeepSeek V4.1 Flash · **Date:** 12 Dec 2026 · **Main at:** dac525b (#227)
+**Last updated by:** DeepSeek V4.1 Flash · **Date:** 12 Dec 2026 · **Main at:** 64c1dc7 (#229)
 Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usage/credits run low, update it FIRST.
 
 ## What is live (on `main`, auto-deployed by Railway)
@@ -89,6 +89,7 @@ Rules: see AGENTS.md and CLAUDE.md. Update this file after every change; if usag
    - **Hotfix in PR #227 (12 Dec)**: `getWaCrmContext` now filters `assigned_booking_id` lookup by `status = 'confirmed'`; `send-template` double-checks CRM context booking status before generating verification tokens. Fixes guest Arpita's broken link — CRM context was returning a cancelled booking, token created but lookup rejected it (404). typecheck passes, 804 api-server tests pass.
    - **Hotfix in PR #227 (12 Dec)**: Added `forceFreshToken` toggle in AdminGuests UI and API (`forceFreshToken: true` forces `createOrRefreshOnboarding` to issue a brand-new link even if one was already provided). Ensures guests always receive a fresh verification link.
    Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
+24. DONE — PR #229 (`feat/send-to-new-number`, merged, deployed on `main` 64c1dc7): Added "Send to new number" drawer in AdminWhatsAppInbox. Owner can now send any approved WhatsApp template to **any phone number** (not just existing conversations) via a manual button. Includes phone input (E.164), template dropdown, param fields, send button. Works inside & outside 24h window. typecheck passes, 804 api-server tests pass. Verified `https://rajkuthirhomestays.casa/api/healthz` = `{"status":"ok"}`.
 
 ## Gotchas
 - **Repo location (11 Dec):** the working copy is `D:\Personal Projects\Rajkuthir Homestays` (C: ran out of space). The old `C:\Users\User\.gemini\antigravity\scratch\RajKuthir-Homestays` lost its `.git` during a server restart; origin has everything (`main` `98e4722`), so a fresh clone restores it. Treat the empty C: directory as dead.
