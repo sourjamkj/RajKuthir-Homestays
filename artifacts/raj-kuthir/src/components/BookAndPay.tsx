@@ -33,6 +33,8 @@ type QuoteOk = {
   advancePercent: number;
   holdMinutes: number;
   onlineBooking: boolean;
+  couponError?: string;
+  coupon?: { label: string; discountPaise: number };
 };
 
 type QuoteNo = {
@@ -78,6 +80,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
   const [guest, setGuest] = useState({ name: '', phone: '', email: '', requests: '' });
   const [quote, setQuote] = useState<QuoteOk | QuoteNo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [coupon, setCoupon] = useState('');
+  const [depositAck, setDepositAck] = useState(false);
   const [busy, setBusy] = useState<'quote' | 'start' | null>(null);
 
   const totalGuests = Number(stay.adults || 0) + Number(stay.children || 0);
@@ -121,12 +125,13 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
     setBusy('quote');
     setError(null);
     try {
-      const { ok, data } = await postJson<(QuoteOk | QuoteNo) & { error?: string }>('/api/book/quote', {
+      const { ok, data } = await postJson<(QuoteOk | QuoteNo) & { error?: string; couponError?: string; coupon?: { label: string; discountPaise: number } }>('/api/book/quote', {
         checkIn: dates.checkIn,
         checkOut: dates.checkOut,
         adults: Number(dates.adults),
         children: Number(dates.children),
         pets: Number(dates.pets),
+        coupon: coupon.trim() || undefined,
       });
       if (!ok) {
         setError(data.error ?? 'Could not price those dates.');
@@ -163,6 +168,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
           children: Number(stay.children),
           pets: Number(stay.pets),
           ...guest,
+          coupon: coupon.trim() || undefined,
+          depositAck,
         },
       );
       if (ok && data.payUrl) {
@@ -241,6 +248,10 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
             </label>
           ))}
         </div>
+        <label className="block">
+          <span className="eyebrow text-muted-foreground">Collaborator code</span>
+          <input maxLength={40} value={coupon} onChange={(e) => { setCoupon(e.target.value); setQuote(null); }} className={`${field} uppercase`} placeholder="Optional" data-testid="input-book-coupon" />
+        </label>
         {enquiryOnly && (
           <p className="rounded-xl bg-secondary/60 px-4 py-3 text-[13px] leading-5 text-primary" data-testid="text-book-by-message">
             {totalGuests > 5 ? `For ${totalGuests} guests` : 'For stays over 30 nights'} we book by message. WhatsApp opens with your dates and party already filled in.
@@ -307,6 +318,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
               <span className="text-sm font-bold text-primary">{quote.nights} night{quote.nights === 1 ? '' : 's'} · {quote.guests} guest{quote.guests === 1 ? '' : 's'}</span>
               <span className="font-journal text-3xl text-primary" data-testid="text-book-total">{formatRupees(quote.totalPaise)}</span>
             </div>
+            {quote.couponError && <p className="mt-2 text-xs text-terracotta" data-testid="text-book-coupon-error">{quote.couponError}</p>}
+            {quote.coupon && <p className="mt-2 text-xs text-primary" data-testid="text-book-coupon-applied">{quote.coupon.label} applied: {formatRupees(quote.coupon.discountPaise)} off.</p>}
             <div className="mt-2 flex justify-between text-xs text-muted-foreground tabular-nums">
               <span>{quote.advancePercent >= 100 ? 'Peak dates, paid in full now' : `Advance now (${quote.advancePercent}%)`}: <strong className="text-primary">{formatRupees(quote.advancePaise)}</strong></span>
               <span>At check-in: {formatRupees(quote.balancePaise)}</span>
@@ -353,9 +366,13 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
                   <textarea id={`${id}-requests`} rows={2} maxLength={1000} value={guest.requests} onChange={(e) => setGuest({ ...guest, requests: e.target.value })} className={`${field} resize-none`} data-testid="input-book-requests" />
                 </label>
               </div>
+          <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-[13px] leading-5 text-primary" data-testid="label-book-deposit-ack">
+            <input type="checkbox" required checked={depositAck} onChange={(e) => setDepositAck(e.target.checked)} className="mt-1" data-testid="input-book-deposit-ack" />
+            <span>I understand a refundable security deposit of ₹2,500 is compulsory for every guest and must be paid before check-in. It is returned after checkout, and Wi-Fi and arrival details are shared once it is paid.</span>
+          </label>
           <button
             type="submit"
-            disabled={busy !== null}
+            disabled={busy !== null || !depositAck}
             className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5 active:scale-95 disabled:opacity-40"
             data-testid="button-book-start"
           >

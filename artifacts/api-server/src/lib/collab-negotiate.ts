@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS collab_negotiations (
   offer_id          uuid,
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
+-- collab-repo.ts creates this table first with a narrower shape, so the CREATE above can be a no-op in production.
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_in text;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_out text;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_nights integer;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_party integer;
 `;
 
 let migrated = false;
