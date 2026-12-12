@@ -27,6 +27,7 @@ import {
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
+import { sortStack, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -805,4 +806,108 @@ export async function adminUploadDocument(input: {
   });
 
   return { ok: true as const, documentId: inserted.id };
+}
+
+/**
+ * Files a whole stack of IDs for one stay in a single call.
+ *
+ * The owner drops every photo he has for a booking; `sortStack` decides which
+ * guest and which side each one is from the filename and the guest list, and
+ * the answer is returned so the console can show exactly what landed where.
+ * Every document is marked verified, as with the single admin upload.
+ */
+export async function adminUploadStack(input: {
+  bookingId: string;
+  uploadedBy: string;
+  files: Array<{ filename: string; mimeType: string; fileData: Buffer }>;
+}) {
+  const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
+  if (!booking) return { ok: false as const, reason: "Booking not found" as const };
+  if (!booking.guestPhone) return { ok: false as const, reason: "Booking has no guest phone" as const };
+
+  const guest = (await db.select().from(guests).where(eq(guests.phone, booking.guestPhone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
+  if (!guest) return { ok: false as const, reason: "Guest not found" as const };
+
+  if (!input.files.length) return { ok: false as const, reason: "No files uploaded." as const };
+  if (input.files.length > MAX_FILES_PER_SUBMIT) {
+    return { ok: false as const, reason: `Too many files in one go. Max ${MAX_FILES_PER_SUBMIT}.` as const };
+  }
+
+  const allowedMimes = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
+  for (const file of input.files) {
+    if (!allowedMimes.includes(file.mimeType)) {
+      return { ok: false as const, reason: `${file.filename}: only PDF, JPG and PNG are accepted.` as const };
+    }
+    if (file.fileData.length > 15 * 1024 * 1024) {
+      return { ok: false as const, reason: `${file.filename} is larger than 15MB.` as const };
+    }
+  }
+
+  const existing = await slotsForBooking(input.bookingId);
+  const party: StackGuest[] = [];
+  const seen = new Set<number>();
+  for (const row of existing) {
+    if (seen.has(row.slot)) continue;
+    seen.add(row.slot);
+    party.push({ slot: row.slot, name: row.guestName, age: row.guestAge === "child" ? "child" : "adult" });
+  }
+  if (!party.length) {
+    const count = Math.min(8, Math.max(1, booking.guests ?? 1));
+    const single = booking.guestName?.trim();
+    for (let slot = 1; slot <= count; slot += 1) {
+      party.push({ slot, name: count === 1 && single ? single : `Guest ${slot}`, age: "adult" });
+    }
+  }
+
+  const assignments = sortStack(input.files, party);
+  const uploadedAt = new Date();
+  const filed: Array<{ filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
+
+  for (const [index, file] of input.files.entries()) {
+    const placed = assignments[index];
+    const [inserted] = await db.insert(guestDocuments).values({
+      guestId: guest.id,
+      bookingId: input.bookingId,
+      documentType: placed.documentType,
+      documentNumber: null,
+      source: "admin_stack",
+      originalFilename: file.filename.trim().slice(0, 200),
+      mimeType: file.mimeType,
+      sizeBytes: file.fileData.length,
+      fileData: sealFile(file.fileData),
+      status: "verified",
+      verifiedAt: uploadedAt,
+      verifiedBy: input.uploadedBy,
+    }).returning({ id: guestDocuments.id });
+
+    await db.execute(sql`
+      INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side)
+      VALUES (${inserted.id}, ${input.bookingId}, ${placed.slot}, ${placed.guestName}, ${placed.guestAge}, ${placed.idType}, ${placed.side})
+      ON CONFLICT (document_id) DO UPDATE SET
+        slot = ${placed.slot},
+        guest_name = ${placed.guestName},
+        guest_age = ${placed.guestAge},
+        id_type = ${placed.idType},
+        side = ${placed.side}`);
+
+    filed.push({
+      filename: file.filename,
+      slot: placed.slot,
+      side: placed.side,
+      guestName: placed.guestName,
+      documentType: placed.documentType,
+    });
+  }
+
+  await notifyOwner({
+    event: "documents_uploaded",
+    title: `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
+    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).`,
+    href: `/admin/guests#stay-${input.bookingId}`,
+    dedupeKey: `admin-stack-upload:${input.bookingId}:${uploadedAt.getTime()}`,
+  }, uploadedAt).catch((err) => {
+    logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for stack upload");
+  });
+
+  return { ok: true as const, uploaded: filed.length, assignments: filed };
 }
