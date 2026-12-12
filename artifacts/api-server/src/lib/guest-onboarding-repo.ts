@@ -25,7 +25,7 @@ import {
   type AllowedDocumentMime,
 } from "./document-security.ts";
 import { openFile, sealFile } from "./id-file-crypto.ts";
-import { whatsappReadyPhone } from "./phone-format.ts";
+import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
@@ -736,9 +736,9 @@ export async function adminUploadDocument(input: {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
 
-  if (!booking.guestPhone) return { ok: false as const, reason: "Booking has no guest phone" as const };
-  const guest = (await db.select().from(guests).where(eq(guests.phone, booking.guestPhone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
-  if (!guest) return { ok: false as const, reason: "Guest not found" as const };
+  if (!booking.guestPhone) return { ok: false as const, reason: "This booking has no phone number yet. Add one with Edit details, then upload." as const };
+  const guest = await guestForBooking(booking);
+  if (!guest) return { ok: false as const, reason: "This booking has no phone number yet. Add one with Edit details, then upload." as const };
 
   // Validate mime type
   const allowedMimes = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
@@ -809,6 +809,34 @@ export async function adminUploadDocument(input: {
 }
 
 /**
+ * The guest row a booking's documents hang from.
+ *
+ * `guest_documents` needs a guest, and the guest row is normally created when
+ * the guest fills the pre-arrival form themselves. A stay imported from an OTA
+ * often has a phone but no row yet, and the phone arrives in the channel's own
+ * format — so looking it up with the booking's raw string answered
+ * "Guest not found" for a guest who is right there. Look up every shape the
+ * number may have been stored in, and create the row when none matches: an
+ * admin uploading on the guest's behalf is doing exactly what the form would
+ * have done.
+ */
+async function guestForBooking(booking: typeof bookings.$inferSelect) {
+  const phones = guestLookupPhones(booking.guestPhone);
+  if (!phones.length) return null;
+
+  for (const phone of phones) {
+    const found = (await db.select().from(guests).where(eq(guests.phone, phone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
+    if (found) return found;
+  }
+
+  const [created] = await db.insert(guests).values({
+    fullName: booking.guestName?.trim() || "Guest",
+    phone: phones[0],
+  }).returning();
+  return created ?? null;
+}
+
+/**
  * Files a whole stack of IDs for one stay in a single call.
  *
  * The owner drops every photo he has for a booking; `sortStack` decides which
@@ -823,10 +851,10 @@ export async function adminUploadStack(input: {
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
-  if (!booking.guestPhone) return { ok: false as const, reason: "Booking has no guest phone" as const };
+  if (!booking.guestPhone) return { ok: false as const, reason: "This booking has no phone number yet. Add one with Edit details, then upload." as const };
 
-  const guest = (await db.select().from(guests).where(eq(guests.phone, booking.guestPhone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
-  if (!guest) return { ok: false as const, reason: "Guest not found" as const };
+  const guest = await guestForBooking(booking);
+  if (!guest) return { ok: false as const, reason: "This booking has no phone number yet. Add one with Edit details, then upload." as const };
 
   if (!input.files.length) return { ok: false as const, reason: "No files uploaded." as const };
   if (input.files.length > MAX_FILES_PER_SUBMIT) {
