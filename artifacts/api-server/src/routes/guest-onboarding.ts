@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import { pool } from "@workspace/db";
-import { db, bookings, guestOnboarding } from "@workspace/db";
+import { db, bookings, guestOnboarding, guestDocuments } from "@workspace/db";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import {
   buildManagementDto,
@@ -21,6 +21,7 @@ import {
   adminUploadDocument,
   adminUploadStack,
 } from "../lib/guest-onboarding-repo";
+import { effectiveOnboardingStatus } from "../lib/verification-state";
 import { documentDownloadHeaders } from "../lib/document-security";
 import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack";
 import { ensureAlertsTable } from "../lib/caretaker-alerts";
@@ -613,6 +614,19 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
 
   const to = toE164(process.env["MANAGEMENT_WHATSAPP"]);
 
+  // Readiness from the documents as well as the row, so a stay whose IDs the
+  // owner uploaded himself is not shown as unverified here.
+  const documentStatuses = await db
+    .select({ bookingId: guestDocuments.bookingId, status: guestDocuments.status })
+    .from(guestDocuments)
+    .where(isNull(guestDocuments.deletedAt));
+  const docsByBooking = new Map<string, Array<{ status: string }>>();
+  for (const document of documentStatuses) {
+    const list = docsByBooking.get(document.bookingId) ?? [];
+    list.push({ status: document.status });
+    docsByBooking.set(document.bookingId, list);
+  }
+
   // Get all id_pack alert records for these bookings
   const bookingIds = rows.map((r) => r.id);
   const records = new Map(
@@ -630,7 +644,8 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
     const dueAt = istMoment(addDays(b.checkIn, -1), 12);
     const isDue = now >= dueAt;
     const isOverdue = isDue && (!record || record.status !== "sent");
-    const isVerified = b.onboarding === "verified";
+    const effectiveStatus = effectiveOnboardingStatus(b.onboarding, docsByBooking.get(b.id) ?? []);
+    const isVerified = effectiveStatus === "verified";
 
     return {
       bookingId: b.id,
@@ -638,7 +653,7 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
       guestName: b.guestName,
       checkIn: b.checkIn,
       checkOut: b.checkOut,
-      onboardingStatus: b.onboarding,
+      onboardingStatus: effectiveStatus,
       dueAt: dueAt.toISOString(),
       isDue,
       isOverdue,
