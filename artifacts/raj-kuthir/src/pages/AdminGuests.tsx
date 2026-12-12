@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, parseISO } from 'date-fns';
 import {
   BellOff,
+  CreditCard,
   Download,
   ArrowDown,
   ArrowUp,
@@ -212,6 +213,7 @@ type GuestStay = {
   documents: { pending: number; submitted: number; verified: number; rejected: number };
   /** Guests named on the uploaded IDs, to set against `guests`. */
   guestsListed?: number | null;
+  depositStatus?: 'none' | 'pending' | 'paid' | 'refunded' | 'refund_pending';
 };
 
 type Contact = {
@@ -541,6 +543,20 @@ export default function AdminGuests() {
         `https://wa.me/${waNumber(stay.guestPhone)}?text=${encodeURIComponent(message)}`,
         '_blank',
         'noopener,noreferrer',
+      );
+      return result;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
+  });
+
+  const markDepositPaidViaUpi = useMutation({
+    mutationFn: async ({ bookingId, upiRef }: { bookingId: string; upiRef?: string }) => {
+      const result = await adminFetch<{ ok: boolean; reference: string }>(
+        '/api/ops/deposits/paid-via-upi',
+        {
+          method: 'POST',
+          body: JSON.stringify({ bookingId, upiRef, amountPaise: 250_000 }),
+        },
       );
       return result;
     },
@@ -1729,6 +1745,22 @@ export default function AdminGuests() {
                           <button type="button" onClick={() => setManualUploadOpen(manualUploadOpen === stay.bookingId ? null : stay.bookingId)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary" data-testid={`button-manual-upload-${stay.bookingId}`} aria-expanded={manualUploadOpen === stay.bookingId} title="Upload ID documents on behalf of the guest">
                             <Upload size={12} /> Upload ID
                           </button>
+                          {stay.depositStatus === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const upiRef = window.prompt('Enter UPI reference (optional, e.g. UPI/DR/123456789012):');
+                                if (upiRef !== null) {
+                                  markDepositPaidViaUpi.mutate({ bookingId: stay.bookingId, upiRef: upiRef || undefined });
+                                }
+                              }}
+                              className="flex items-center gap-1.5 rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-emerald hover:border-emerald"
+                              data-testid={`button-mark-deposit-upi-${stay.bookingId}`}
+                              title="Mark deposit as paid via UPI (guest paid to your QR)"
+                            >
+                              <CreditCard size={12} /> Mark UPI Paid
+                            </button>
+                          )}
                           {canAskForReview(stay) && (
                             <a
                               href={reviewRequestUrl(stay)}

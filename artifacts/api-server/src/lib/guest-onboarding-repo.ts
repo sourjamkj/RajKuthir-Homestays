@@ -1,14 +1,17 @@
 import crypto from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   bookingGuests,
   bookings,
+  bookingSecurityDeposits,
   db,
   guestDocuments,
   guestOnboarding,
   guestManagementAccess,
   guests,
   normalisePhone,
+  securityDepositPayments,
+  securityDepositRefunds,
 } from "@workspace/db";
 
 import {
@@ -536,6 +539,44 @@ export async function listAdminGuestStays() {
     // Latest booking first; the admin table re-sorts on any column.
     .orderBy(desc(bookings.createdAt));
 
+  // Deposit status per booking
+  const depositRows = await db
+    .select({
+      bookingId: bookingSecurityDeposits.bookingId,
+      token: bookingSecurityDeposits.token,
+      amountPaise: bookingSecurityDeposits.amountPaise,
+      paymentStatus: securityDepositPayments.status,
+      refundStatus: securityDepositRefunds.status,
+    })
+    .from(bookingSecurityDeposits)
+    .leftJoin(
+      securityDepositPayments,
+      and(
+        eq(securityDepositPayments.depositId, bookingSecurityDeposits.id),
+        eq(securityDepositPayments.status, "captured"),
+      ),
+    )
+    .leftJoin(
+      securityDepositRefunds,
+      and(
+        eq(securityDepositRefunds.paymentId, securityDepositPayments.id),
+        inArray(securityDepositRefunds.status, ["pending", "processed"]),
+      ),
+    );
+
+  const depositStatusByBooking = new Map<string, "none" | "pending" | "paid" | "refunded" | "refund_pending">();
+  for (const d of depositRows) {
+    let status: "none" | "pending" | "paid" | "refunded" | "refund_pending" = "none";
+    if (d.paymentStatus === "captured") {
+      if (d.refundStatus === "processed") status = "refunded";
+      else if (d.refundStatus === "pending") status = "refund_pending";
+      else status = "paid";
+    } else if (d.token) {
+      status = "pending";
+    }
+    depositStatusByBooking.set(d.bookingId, status);
+  }
+
   const documents = await db
     .select({ bookingId: guestDocuments.bookingId, status: guestDocuments.status })
     .from(guestDocuments)
@@ -561,6 +602,7 @@ export async function listAdminGuestStays() {
     onboardingStatus: effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? []),
     guestsListed: listed.get(row.bookingId) ?? null,
     documents: counts.get(row.bookingId) ?? { pending: 0, submitted: 0, verified: 0, rejected: 0 },
+    depositStatus: depositStatusByBooking.get(row.bookingId) ?? "none",
   }));
 }
 

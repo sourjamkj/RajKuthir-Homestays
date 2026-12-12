@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import QRCode from "qrcode";
+import { pool } from "@workspace/db";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
 import { depositPageOpen, existingRefund, looksLikeDepositToken, refundDue, refundRowStatus, settlingPayment } from "../lib/deposit-rules";
@@ -24,6 +25,7 @@ import {
   getRazorpayOrder,
   getRazorpayOrderPayments,
   getRazorpayPaymentRefunds,
+  getRazorpayRefund,
   razorpayConfig,
 } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
@@ -248,6 +250,124 @@ router.post("/ops/deposits/refund", async (req, res) => {
     return;
   }
   res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refunds: refunded, alreadyRefunded: adopted });
+});
+
+/**
+ * Adopt a refund that was created manually in the Razorpay dashboard.
+ * Creates the local refund record so the deposit_refunded WhatsApp message gets scheduled.
+ * Bearer RYAN_TOKEN required.
+ */
+router.post("/ops/deposits/refund/adopt", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  const razorpayRefundId = typeof req.body?.razorpayRefundId === "string" ? req.body.razorpayRefundId : "";
+  const config = razorpayConfig();
+  if (!config || !bookingId || !razorpayRefundId) {
+    res.status(400).json({ error: "bookingId and razorpayRefundId are required." });
+    return;
+  }
+  const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
+  if (!deposit) {
+    res.status(404).json({ error: "No paid deposit found for that booking." });
+    return;
+  }
+  try {
+    // Verify the refund exists on Razorpay and matches this deposit's payment
+    const refund = await getRazorpayRefund(config, razorpayRefundId);
+    if (!refund) {
+      res.status(404).json({ error: "Refund not found on Razorpay." });
+      return;
+    }
+    if (typeof refund.amount !== "number" || refund.amount !== deposit.amountPaise) {
+      res.status(409).json({ error: `Refund amount mismatch: expected ₹${deposit.amountPaise / 100}, got ₹${refund.amount / 100}.` });
+      return;
+    }
+    // Find the local claim for this booking's payment
+    const claims = await claimDepositRefunds(bookingId);
+    if (!claims.length) {
+      res.status(409).json({ error: "No refund claim found for this booking (already refunded or not paid online)." });
+      return;
+    }
+    const claim = claims[0];
+    // Verify the refund belongs to this payment by checking Razorpay's payment refunds list
+    const paymentRefunds = await getRazorpayPaymentRefunds(config, claim.rzpPaymentId);
+    const match = paymentRefunds.find((r) => r.id === razorpayRefundId);
+    if (!match) {
+      res.status(409).json({ error: "Refund does not belong to this booking's deposit payment." });
+      return;
+    }
+    // Record the refund as processed
+    await finishDepositRefund(claim.id, refund.id, "processed");
+    logger.info({ bookingId, razorpayRefundId }, "Manual deposit refund adopted from Razorpay dashboard");
+    // Schedule the deposit_refunded WhatsApp message
+    if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));
+    res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, razorpayRefundId: refund.id });
+  } catch (error) {
+    logger.error({ err: error, bookingId, razorpayRefundId }, "Failed to adopt manual deposit refund");
+    res.status(502).json({ error: "Could not adopt the refund. Check Razorpay refund ID and try again." });
+  }
+});
+
+/**
+ * Owner marks a deposit as paid via UPI (guest paid to owner's personal QR).
+ * Bearer RYAN_TOKEN required. Records the payment and releases the held welcome message.
+ */
+router.post("/ops/deposits/paid-via-upi", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  const upiRef = typeof req.body?.upiRef === "string" ? req.body.upiRef.trim() : "";
+  const amountPaise = typeof req.body?.amountPaise === "number" ? req.body.amountPaise : 250_000;
+  if (!bookingId) {
+    res.status(400).json({ error: "bookingId is required." });
+    return;
+  }
+  // Get the deposit token for this booking
+  const { rows } = await pool.query<{ token: string; paidAt: Date | null; amountPaise: number; reference: string | null }>(
+    `SELECT d.token, d.amount_paise AS "amountPaise", b.reference,
+            EXISTS (SELECT 1 FROM security_deposit_payments p WHERE p.deposit_id = d.id AND p.status = 'captured') AS "paidAt"
+       FROM booking_security_deposits d
+       JOIN bookings b ON b.id = d.booking_id
+      WHERE d.booking_id = $1`,
+    [bookingId],
+  );
+  const deposit = rows[0];
+  if (!deposit) {
+    res.status(404).json({ error: "No deposit record found for that booking." });
+    return;
+  }
+  if (deposit.paidAt) {
+    res.status(409).json({ error: "Deposit already marked paid." });
+    return;
+  }
+  if (amountPaise !== deposit.amountPaise) {
+    res.status(409).json({ error: `Amount mismatch: expected ₹${deposit.amountPaise / 100}, got ₹${amountPaise / 100}.` });
+    return;
+  }
+  try {
+    // Create a synthetic order ID for tracking (not a real Razorpay order)
+    const syntheticOrderId = `upi_manual_${Date.now()}_${bookingId.slice(0, 8)}`;
+    await recordDepositOrder(deposit.token, syntheticOrderId);
+    const marked = await markDepositPaid(deposit.token, syntheticOrderId, `upi_${Date.now()}`);
+    if (!marked) {
+      res.status(409).json({ error: "Could not mark deposit paid (concurrent update?)." });
+      return;
+    }
+    logger.info({ bookingId, upiRef, syntheticOrderId }, "Deposit marked paid via owner UPI");
+    // Schedule the checkin_welcome message (releases the held welcome)
+    if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed"));
+    res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, syntheticOrderId, upiRef });
+  } catch (error) {
+    logger.error({ err: error, bookingId, upiRef }, "Failed to mark deposit paid via UPI");
+    res.status(502).json({ error: "Could not mark deposit paid. Try again." });
+  }
 });
 
 export default router;
