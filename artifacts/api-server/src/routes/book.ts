@@ -459,6 +459,11 @@ router.post("/book/start", async (req, res) => {
     return;
   }
 
+  if (req.body?.depositAck !== true) {
+    res.status(400).json({ error: "Please confirm the ₹2,500 refundable security deposit to continue." });
+    return;
+  }
+
   const name = text(req.body?.name, 120);
   const rawPhone = text(req.body?.phone, 40);
   const phone = rawPhone ? normaliseMobile(rawPhone) : null;
