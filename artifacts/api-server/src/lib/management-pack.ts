@@ -1,6 +1,6 @@
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { bookings, db, guestOnboarding, pool } from "@workspace/db";
+import { bookings, db, guestDocuments, guestOnboarding, pool } from "@workspace/db";
 
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -9,7 +9,8 @@ import { ensureAlertsTable } from "./caretaker-alerts";
 import { logStaffSend } from "./staff-wa";
 import { istDate, toE164 } from "./caretaker-rules";
 import { bytesMatchMime } from "./document-security";
-import { getAdminDocument, listAdminDocuments } from "./guest-onboarding-repo";
+import { getAdminDocument, listAdminDocuments, stayIdsVerified } from "./guest-onboarding-repo";
+import { documentsSayVerified, effectiveOnboardingStatus } from "./verification-state";
 import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules";
 
 /**
@@ -139,7 +140,12 @@ export async function buildAdminIdPack(bookingId: string): Promise<
 
   if (!booking) return { ok: false, status: 404, error: "Booking not found." };
   if (booking.status !== "confirmed") return { ok: false, status: 409, error: "Only confirmed bookings can be sent to management." };
-  if (booking.onboarding !== "verified") return { ok: false, status: 409, error: "Guest ID verification is not complete yet." };
+  // The documents decide, not the row: an ID the owner uploaded and marked
+  // verified is verified, whether or not an onboarding row was ever created.
+  // Reading only the row answered "Guest ID verification is not complete yet"
+  // for a stay whose files he had just filed himself.
+  const verified = await stayIdsVerified(bookingId);
+  if (!verified) return { ok: false, status: 409, error: "Guest ID verification is not complete yet." };
 
   try {
     const built = await buildIdPack(bookingId, booking);
@@ -177,6 +183,22 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
       .leftJoin(guestOnboarding, eq(guestOnboarding.bookingId, bookings.id))
       .where(and(eq(bookings.status, "confirmed"), gte(bookings.checkOut, istDate(now))));
 
+    // Readiness comes from the documents as well as the row, so a stay whose
+    // IDs the owner filed himself is not held back by an onboarding row that
+    // was never created.
+    const documentStatuses = await db
+      .select({ bookingId: guestDocuments.bookingId, status: guestDocuments.status })
+      .from(guestDocuments)
+      .where(isNull(guestDocuments.deletedAt));
+    const byBooking = new Map<string, Array<{ status: string }>>();
+    for (const document of documentStatuses) {
+      const list = byBooking.get(document.bookingId) ?? [];
+      list.push({ status: document.status });
+      byBooking.set(document.bookingId, list);
+    }
+    const isVerified = (b: (typeof rows)[number]) =>
+      effectiveOnboardingStatus(b.onboarding, byBooking.get(b.id) ?? []) === "verified";
+
     const records = new Map(
       (await pool.query<{ booking_id: string; status: string; attempts: number }>(
         "select booking_id, status, attempts from caretaker_alerts where kind = $1 and recipient = $2",
@@ -187,7 +209,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
     for (const b of rows) {
       const record = records.get(b.id);
       if (record && (record.status === "sent" || record.status === "sending" || record.attempts >= MAX_ATTEMPTS)) continue;
-      if (!packDue(b, b.onboarding === "verified", now)) continue;
+      if (!packDue(b, isVerified(b), now)) continue;
 
       let error: string | null = null;
       try {

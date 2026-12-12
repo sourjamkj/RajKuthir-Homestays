@@ -31,6 +31,7 @@ import { sortStack, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
+import { effectiveOnboardingStatus, documentsSayVerified } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
 
 const TOKEN_BYTES = 32;
@@ -541,18 +542,100 @@ export async function listAdminGuestStays() {
     .where(isNull(guestDocuments.deletedAt));
 
   const counts = new Map<string, { pending: number; submitted: number; verified: number; rejected: number }>();
+  const statuses = new Map<string, Array<{ status: string }>>();
   for (const d of documents) {
     const c = counts.get(d.bookingId) ?? { pending: 0, submitted: 0, verified: 0, rejected: 0 };
     c[d.status] += 1;
     counts.set(d.bookingId, c);
+    const list = statuses.get(d.bookingId) ?? [];
+    list.push({ status: d.status });
+    statuses.set(d.bookingId, list);
   }
   // Guests named on the uploaded IDs, to set against the booked count.
   const listed = await listedGuestCounts();
   return rows.map((row) => ({
     ...row,
+    // The documents are the source of truth: an admin upload is the owner's
+    // own acceptance, so a stay whose every ID he uploaded reads as verified
+    // even though no onboarding row was ever created or touched.
+    onboardingStatus: effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? []),
     guestsListed: listed.get(row.bookingId) ?? null,
     documents: counts.get(row.bookingId) ?? { pending: 0, submitted: 0, verified: 0, rejected: 0 },
   }));
+}
+
+/**
+ * Are this stay's IDs fully verified — by the row, or by the documents?
+ *
+ * The single answer used by the management pack and by the console's readiness
+ * badge. The row alone is not enough: an admin upload creates the documents and
+ * marks them verified without ever opening an onboarding row, which is what
+ * made the pack refuse a stay the owner had just filed.
+ */
+export async function stayIdsVerified(bookingId: string): Promise<boolean> {
+  const row = (
+    await db.select({ status: guestOnboarding.status })
+      .from(guestOnboarding)
+      .where(eq(guestOnboarding.bookingId, bookingId))
+      .limit(1)
+  )[0];
+  if (row?.status === "verified") return true;
+
+  const documents = await db
+    .select({ status: guestDocuments.status })
+    .from(guestDocuments)
+    .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
+  return documentsSayVerified(documents);
+}
+
+/**
+ * After an admin upload, record what the documents already prove.
+ *
+ * The owner uploading and marking the files verified *is* the verification, so
+ * the onboarding row must agree — otherwise the console still says "not
+ * verified" and the management pack refuses with "Guest ID verification is not
+ * complete yet" for the very stay he just filed. Never un-verifies and never
+ * lifts a block: only a set of live documents that are all verified flips the
+ * row, and a rejected document leaves it exactly as it was.
+ */
+export async function markStayVerifiedFromDocuments(bookingId: string, admin: string): Promise<boolean> {
+  const rows = await db
+    .select({ status: guestDocuments.status })
+    .from(guestDocuments)
+    .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
+  if (!documentsSayVerified(rows)) return false;
+
+  const existing = (
+    await db.select({ id: guestOnboarding.id, status: guestOnboarding.status })
+      .from(guestOnboarding)
+      .where(eq(guestOnboarding.bookingId, bookingId))
+      .limit(1)
+  )[0];
+
+  const now = new Date();
+  if (existing) {
+    if (existing.status === "verified") return true;
+    await db
+      .update(guestOnboarding)
+      .set({ status: "verified", completedAt: now })
+      .where(eq(guestOnboarding.id, existing.id));
+  } else {
+    const booking = (await db.select({ checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
+    if (!booking) return false;
+    // A row is needed for everything downstream (readiness, the reminder
+    // schedule); the token is never sent, so its hash is of a value nobody
+    // can use.
+    await db.insert(guestOnboarding).values({
+      bookingId,
+      tokenHash: hashToken(makeGuestOnboardingToken()),
+      expiresAt: linkExpiry(booking.checkOut),
+      verificationDeadline: deadlineForIssue(booking.checkIn, booking.checkOut),
+      status: "verified",
+      completedAt: now,
+    });
+  }
+  logger.info({ bookingId, admin }, "All IDs verified by admin; stay marked verified");
+  return true;
 }
 
 /**
@@ -794,6 +877,12 @@ export async function adminUploadDocument(input: {
         side = ${input.side ?? "Front"}`);
   }
 
+  // The owner uploading and marking the file verified is the verification:
+  // record it on the stay so the console and the management pack agree.
+  await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
+    logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after an admin upload");
+  });
+
   // Log the activity
   await notifyOwner({
     event: "documents_uploaded",
@@ -930,6 +1019,12 @@ export async function adminUploadStack(input: {
 
   const fromEmail = input.uploadedBy.startsWith("email:");
   const emailFrom = fromEmail ? input.uploadedBy.slice("email:".length) : null;
+
+  // Same reasoning as the single upload: every file here is verified, so the
+  // stay is verified as soon as the last guest's ID is in.
+  await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
+    logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
+  });
 
   await notifyOwner({
     event: "documents_uploaded",
