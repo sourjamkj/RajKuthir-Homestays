@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { bookingRefOf, fileDocument, kindOf, otaSourceOf, periodOf } from "./ota-documents-rules.ts";
+import { bookingRefOf, fileDocument, isOtaPdf, kindOf, otaSourceOf, periodOf } from "./ota-documents-rules.ts";
 
 test("OTA senders are recognised; anyone else is not", () => {
   assert.equal(otaSourceOf("no-reply@go-mmt.com"), "makeMyTrip");
@@ -41,4 +41,12 @@ test("filing: statements carry a month, bookings carry a reference", () => {
     source: "makeMyTrip", kind: "voucher", externalRef: "NH70154505593914", period: null,
   });
   assert.equal(fileDocument({ from: "friend@gmail.com", subject: "Booking 1234567890" }), null);
+});
+
+test("only PDFs reach the OTA document store, never a guest's ID photo", () => {
+  assert.equal(isOtaPdf({ filename: "voucher.pdf", contentType: "application/pdf" }), true);
+  assert.equal(isOtaPdf({ filename: "VOUCHER.PDF", contentType: "" }), true);
+  assert.equal(isOtaPdf({ filename: "aadhaar-front.jpg", contentType: "image/jpeg" }), false);
+  assert.equal(isOtaPdf({ filename: "IMG_2231.JPG", contentType: "" }), false);
+  assert.equal(isOtaPdf({ filename: "passport.png", contentType: "image/png" }), false);
 });

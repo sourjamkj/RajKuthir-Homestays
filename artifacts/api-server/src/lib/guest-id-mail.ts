@@ -1,0 +1,203 @@
+import { createHash } from "node:crypto";
+import { pool } from "@workspace/db";
+
+import { adminUploadStack } from "./guest-onboarding-repo";
+import { notifyOwner } from "./owner-alerts";
+import { logger } from "./logger";
+import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
+import type { MailMessage } from "./mail-sync";
+import {
+  bookingForMail,
+  looksLikeIdAttachment,
+  looksLikeIdMail,
+  type BookingCandidate,
+} from "./guest-id-mail-rules";
+
+/**
+ * Guest IDs that arrive by email are filed as they are read.
+ *
+ * The owner's guests send their Aadhaar or passport to the same mailbox the
+ * site already parses for OTA mail, one email per booking. Each message is
+ * matched to a stay (sender address, then our RK-… reference, then the
+ * channel's number), its PDF/JPG/PNG attachments are sorted into guests by the
+ * same rules as the console's stack upload, and filed verified.
+ *
+ * Everything is deduplicated by the file's SHA-256 in `guest_document_mail`,
+ * so re-reading a mailbox — which the sync does after every parser fix — never
+ * files the same photo twice. Never throws: a mailbox problem must not stop
+ * the booking import.
+ */
+
+const SQL = `
+CREATE TABLE IF NOT EXISTS guest_document_mail (
+  document_id   uuid PRIMARY KEY REFERENCES guest_documents(id) ON DELETE CASCADE,
+  sha256        text NOT NULL,
+  email_subject text,
+  from_address  text,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS guest_document_mail_sha_uniq ON guest_document_mail (sha256);
+`;
+
+let ready: Promise<boolean> | null = null;
+
+export function ensureGuestDocumentMail(): Promise<boolean> {
+  if (!ready) {
+    ready = pool.query(SQL).then(
+      () => true,
+      (error: unknown) => {
+        logger.error({ err: error }, "Could not create guest_document_mail");
+        ready = null;
+        return false;
+      },
+    );
+  }
+  return ready;
+}
+
+type CandidateRow = {
+  bookingId: string;
+  reference: string | null;
+  externalRef: string | null;
+  guestEmail: string | null;
+};
+
+/**
+ * Confirmed stays that could still be waiting for IDs, newest first so a
+ * returning guest's latest booking wins the sender match.
+ *
+ * The guest row is joined on the last ten digits of the number, not on the
+ * string: `guests.phone` is written as ten digits by the pre-arrival form while
+ * a channel booking carries `+91 98765 43210` or `919876543210`. Matching the
+ * raw strings is what made an admin upload answer "Guest not found".
+ */
+async function candidates(): Promise<BookingCandidate[]> {
+  const { rows } = await pool.query<CandidateRow>(
+    `SELECT b.id AS "bookingId", b.reference, b.external_ref AS "externalRef", g.email AS "guestEmail"
+       FROM bookings b
+       LEFT JOIN guests g
+         ON right(regexp_replace(g.phone, '[^0-9]', '', 'g'), 10)
+          = right(regexp_replace(b.guest_phone, '[^0-9]', '', 'g'), 10)
+      WHERE b.status = 'confirmed' AND b.check_out >= (current_date - 30)
+      ORDER BY b.check_in DESC`,
+  );
+  const out = new Map<string, CandidateRow>();
+  for (const row of rows) {
+    const seen = out.get(row.bookingId);
+    if (!seen) out.set(row.bookingId, row);
+    else if (!seen.guestEmail && row.guestEmail) seen.guestEmail = row.guestEmail;
+  }
+  return [...out.values()];
+}
+
+async function alreadyFiled(sha: string): Promise<boolean> {
+  const { rowCount } = await pool.query("SELECT 1 FROM guest_document_mail WHERE sha256 = $1 LIMIT 1", [sha]);
+  return (rowCount ?? 0) > 0;
+}
+
+async function rememberFile(input: {
+  documentId: string;
+  sha: string;
+  subject: string;
+  from: string;
+}): Promise<void> {
+  await pool.query(
+    `INSERT INTO guest_document_mail (document_id, sha256, email_subject, from_address)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+    [input.documentId, input.sha, input.subject.slice(0, 300), input.from.slice(0, 300)],
+  );
+}
+
+export type IdMailResult = { filed: number; matched: number; unmatched: number; failed: number };
+
+/**
+ * Files the ID attachments in this batch. Returns what happened so the sync
+ * log can say "2 emails, 6 files" rather than staying silent.
+ */
+export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMailResult> {
+  const result: IdMailResult = { filed: 0, matched: 0, unmatched: 0, failed: 0 };
+  try {
+    if (!messages.some((message) => message.attachments?.length)) return result;
+    if (!(await ensureGuestDocumentMail())) return result;
+
+    const list = await candidates();
+    if (!list.length) return result;
+
+    for (const message of messages) {
+      const attachments = (message.attachments ?? []).filter((file) =>
+        looksLikeIdAttachment({ filename: file.filename, contentType: file.contentType, size: file.content.length }),
+      );
+      if (!attachments.length) continue;
+
+      const names = attachments.map((file) => file.filename);
+      if (!looksLikeIdMail(message.subject, names)) continue;
+
+      const match = bookingForMail(
+        { from: message.from, subject: message.subject, body: message.body, filenames: names },
+        list,
+      );
+      if (!match) {
+        result.unmatched += 1;
+        logger.info({ subject: message.subject, files: names.length }, "ID-like email matched no booking, left alone");
+        continue;
+      }
+
+      const fresh: Array<{ file: (typeof attachments)[number]; sha: string }> = [];
+      const seenHere = new Set<string>();
+      for (const file of attachments) {
+        const sha = createHash("sha256").update(file.content).digest("hex");
+        if (seenHere.has(sha)) continue;
+        seenHere.add(sha);
+        if (await alreadyFiled(sha)) continue;
+        fresh.push({ file, sha });
+      }
+      if (!fresh.length) continue;
+
+      const batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
+      const upload = await adminUploadStack({
+        bookingId: match.bookingId,
+        uploadedBy: `email:${message.from || "unknown"}`.slice(0, 100),
+        files: batch.map(({ file }) => ({
+          filename: file.filename,
+          mimeType: file.contentType || "application/octet-stream",
+          fileData: file.content,
+        })),
+      });
+
+      if (!upload.ok) {
+        result.failed += 1;
+        logger.warn({ bookingId: match.bookingId, reason: upload.reason }, "ID email could not be filed");
+        await notifyOwner({
+          event: "documents_uploaded",
+          title: "ID email could not be filed",
+          body: `${message.subject || "An email"} carried IDs, matched a stay, but was not filed: ${upload.reason}. Upload it from the console for that stay.`,
+          href: `/admin/guests#stay-${match.bookingId}`,
+          dedupeKey: `id-mail-failed:${match.bookingId}:${new Date().toISOString().slice(0, 10)}`,
+        }).catch(() => undefined);
+        continue;
+      }
+
+      result.matched += 1;
+      result.filed += upload.uploaded;
+
+      for (const [index, placed] of upload.assignments.entries()) {
+        const sha = batch[index]?.sha;
+        if (!sha) continue;
+        await rememberFile({
+          documentId: placed.documentId,
+          sha,
+          subject: message.subject,
+          from: message.from,
+        });
+      }
+
+      logger.info(
+        { bookingId: match.bookingId, via: match.via, files: upload.uploaded },
+        "Guest IDs filed from email",
+      );
+    }
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : error }, "Filing guest IDs from email failed");
+  }
+  return result;
+}

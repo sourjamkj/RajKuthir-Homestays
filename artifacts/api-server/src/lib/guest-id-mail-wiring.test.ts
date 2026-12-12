@@ -1,0 +1,36 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+
+const runner = read("mail-runner.ts");
+const imap = read("mail-imap.ts");
+const ota = read("ota-documents.ts");
+
+/**
+ * Guest IDs arrive at the mailbox the site already parses, so the filing has to
+ * hang off the same read. These are wiring checks: the rules themselves are
+ * tested in guest-id-mail-rules.test.ts.
+ */
+test("the mailbox read files guest IDs as well as OTA documents", () => {
+  assert.match(runner, /await saveOtaDocuments\(read\.messages\)/);
+  assert.match(
+    runner,
+    /await fileGuestIdEmails\(read\.messages\)/,
+    "IDs are filed from the same batch that was just read",
+  );
+  assert.ok(
+    runner.indexOf("fileGuestIdEmails(read.messages)") > runner.indexOf("saveOtaDocuments(read.messages)"),
+    "OTA documents first: an ID photo must never be filed as a voucher",
+  );
+});
+
+test("the mail reader keeps ID photos, not only PDFs", () => {
+  assert.match(imap, /image\\\/jpe\?g\|image\\\/png/i, "JPG and PNG are kept as attachments");
+  assert.match(imap, /MAX_ATTACHMENT_BYTES = 15 \* 1024 \* 1024/, "a phone photo is a few megabytes");
+});
+
+test("the OTA store still takes PDFs only", () => {
+  assert.match(ota, /if \(!isOtaPdf\(file\)\) continue;/, "a guest's ID photo never lands in the OTA store");
+});

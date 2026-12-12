@@ -37,8 +37,27 @@ const CONNECT_TIMEOUT_MS = 20_000;
  * Handing a parser the raw source instead would feed it base64 and it would
  * politely find no booking in it.
  */
-/** Largest PDF kept from an email; OTA vouchers are ~100 KB. */
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+/**
+ * Largest attachment kept from an email. OTA vouchers are ~100 KB; a phone
+ * photo of an Aadhaar is a few megabytes, so 15 MB covers both without
+ * letting a misconfigured mailbox hold up a sync.
+ */
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+
+/** ID documents arrive as photos as often as PDFs. */
+const KEPT_TYPES = /^(application\/pdf|image\/jpe?g|image\/png)$/i;
+const KEPT_EXTENSIONS = /\.(pdf|jpe?g|png)$/i;
+
+function imageByName(filename: string | undefined): boolean {
+  return /\.(jpe?g|png)$/i.test(filename ?? "");
+}
+
+function attachmentName(filename: string | undefined, contentType: string | undefined): string {
+  if (filename) return filename;
+  if (/pdf/i.test(contentType ?? "")) return "document.pdf";
+  if (/png/i.test(contentType ?? "")) return "photo.png";
+  return "photo.jpg";
+}
 
 async function readableBody(
   source: Buffer | string | undefined,
@@ -47,13 +66,19 @@ async function readableBody(
 
   try {
     const parsed = await simpleParser(source);
-    // PDFs only: the vouchers, cancellations and statements the OTAs send.
+    // PDFs, JPGs and PNGs: OTA vouchers and statements, and the guest IDs the
+    // owner receives at the same address. Anything else (calendars, vCards,
+    // tracking pixels) is dropped here and never stored.
     const attachments = (parsed.attachments ?? [])
-      .filter((file) => /pdf$/i.test(file.contentType ?? "") || /\.pdf$/i.test(file.filename ?? ""))
-      .filter((file) => file.content && file.content.length <= MAX_PDF_BYTES)
+      // A part with a Content-ID is embedded in the HTML body (a logo, a room
+      // photo in a signature), not something the guest attached. Filing one
+      // would put a decoration in the ID vault.
+      .filter((file) => !file.cid)
+      .filter((file) => KEPT_TYPES.test(file.contentType ?? "") || KEPT_EXTENSIONS.test(file.filename ?? ""))
+      .filter((file) => file.content && file.content.length <= MAX_ATTACHMENT_BYTES)
       .map((file) => ({
-        filename: file.filename || "document.pdf",
-        contentType: "application/pdf",
+        filename: attachmentName(file.filename, file.contentType),
+        contentType: file.contentType || (imageByName(file.filename) ? "image/jpeg" : "application/pdf"),
         content: file.content,
       }));
     return { body: bodyText({ text: parsed.text, html: parsed.html }), attachments };
