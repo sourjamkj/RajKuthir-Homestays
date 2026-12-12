@@ -19,6 +19,7 @@ import {
   submitGuestOnboarding,
   verifyGuestDocuments,
   adminUploadDocument,
+  adminUploadStack,
 } from "../lib/guest-onboarding-repo";
 import { documentDownloadHeaders } from "../lib/document-security";
 import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack";
@@ -400,6 +401,88 @@ router.post("/admin/guest-stays/:bookingId/documents/upload", requireAdmin, asyn
   req.pipe(bb);
 });
 
+/**
+ * Upload a whole stack of IDs for one stay at once.
+ *
+ * The owner drops everything he has for a booking — two photos per guest, or a
+ * single two-sided e-Aadhaar — and the server sorts each file into a guest and
+ * a side, then answers with what landed where so the console can show it.
+ * Every file is stored verified, exactly like the single admin upload.
+ */
+router.post("/admin/guest-stays/:bookingId/documents/stack", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  if (!bookingId) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+
+  const busboy = (await import("busboy")).default;
+  const bb = busboy({
+    headers: req.headers,
+    limits: { fileSize: 15 * 1024 * 1024, files: MAX_FILES_PER_SUBMIT },
+  });
+
+  const files: Array<{ filename: string; mimeType: string; fileData: Buffer }> = [];
+  let tooMany = false;
+
+  bb.on("file", (_field, file, info) => {
+    const chunks: Buffer[] = [];
+    file.on("data", (chunk) => chunks.push(chunk));
+    file.on("limit", () => {
+      tooMany = true;
+      file.resume();
+    });
+    file.on("end", () => {
+      files.push({
+        filename: info.filename ?? "upload",
+        mimeType: info.mimeType ?? "application/octet-stream",
+        fileData: Buffer.concat(chunks),
+      });
+    });
+  });
+
+  bb.on("error", (err) => {
+    logger.warn({ err, bookingId }, "Stack upload parse error");
+    res.status(400).json({ error: "Upload parse error." });
+  });
+
+  bb.on("filesLimit", () => {
+    tooMany = true;
+  });
+
+  bb.on("finish", async () => {
+    try {
+      if (tooMany) {
+        res.status(400).json({ error: "One of the files is larger than 15MB." });
+        return;
+      }
+      if (!files.length) {
+        res.status(400).json({ error: "No files uploaded." });
+        return;
+      }
+
+      const session = sessionOf(res);
+      const result = await adminUploadStack({
+        bookingId,
+        files,
+        uploadedBy: session.via === "app" ? `app:${session.deviceId}` : "web",
+      });
+
+      if (!result.ok) {
+        res.status(result.uploaded === 0 ? 400 : 500).json({ error: result.reason });
+        return;
+      }
+
+      res.json({ ok: true, uploaded: result.uploaded, assignments: result.assignments });
+    } catch (err) {
+      logger.error({ err, bookingId }, "Admin stack upload failed");
+      res.status(500).json({ error: "Upload failed." });
+    }
+  });
+
+  req.pipe(bb);
+});
 /**
  * Download the complete, verified ID pack for the owner to attach to the
  * management WhatsApp handoff. The builder fails closed if any live file is
