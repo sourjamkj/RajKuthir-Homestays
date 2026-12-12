@@ -9,6 +9,14 @@
 export type OtaSource = "makeMyTrip" | "bookingCom" | "airbnb";
 export type OtaDocumentKind = "voucher" | "cancellation" | "statement" | "other";
 
+/**
+ * Only PDFs belong in the OTA document store: the mail reader now hands back
+ * ID photos too, and an inline image is not a voucher or a statement.
+ */
+export function isOtaPdf(file: { filename: string; contentType: string }): boolean {
+  return /pdf/i.test(file.contentType) || /\.pdf$/i.test(file.filename);
+}
+
 const SENDERS: Array<{ pattern: RegExp; source: OtaSource }> = [
   { pattern: /@([a-z0-9-]+\.)*(go-mmt\.com|goibibo\.com|makemytrip\.com|zen2-makemytrip\.com)$/i, source: "makeMyTrip" },
   { pattern: /@([a-z0-9-]+\.)*booking\.com$/i, source: "bookingCom" },

@@ -889,7 +889,7 @@ export async function adminUploadStack(input: {
 
   const assignments = sortStack(input.files, party);
   const uploadedAt = new Date();
-  const filed: Array<{ filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
+  const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
   for (const [index, file] of input.files.entries()) {
     const placed = assignments[index];
@@ -919,6 +919,7 @@ export async function adminUploadStack(input: {
         side = ${placed.side}`);
 
     filed.push({
+      documentId: inserted.id,
       filename: file.filename,
       slot: placed.slot,
       side: placed.side,
@@ -927,10 +928,17 @@ export async function adminUploadStack(input: {
     });
   }
 
+  const fromEmail = input.uploadedBy.startsWith("email:");
+  const emailFrom = fromEmail ? input.uploadedBy.slice("email:".length) : null;
+
   await notifyOwner({
     event: "documents_uploaded",
-    title: `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
-    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).`,
+    title: fromEmail
+      ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
+      : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
+    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
+      emailFrom ? ` From ${emailFrom}, marked verified.` : ""
+    }`,
     href: `/admin/guests#stay-${input.bookingId}`,
     dedupeKey: `admin-stack-upload:${input.bookingId}:${uploadedAt.getTime()}`,
   }, uploadedAt).catch((err) => {
