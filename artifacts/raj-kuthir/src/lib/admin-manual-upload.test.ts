@@ -5,11 +5,10 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../pages/AdminGuests.tsx", import.meta.url), "utf8");
 
 /**
- * The manual upload shipped inside the "documents" panel, which only opens
- * from a "View N files" button that is hidden when the stay has zero files.
- * A stay awaiting its first ID therefore had no way to reach the upload form —
- * exactly the guest the owner needs it for. These assertions keep the control
- * in the always-rendered action cell, with the form in its own row.
+ * The manual upload first shipped inside the "documents" panel, which only
+ * opens from a "View N files" button that is hidden when the stay has zero
+ * files — the exact stay an admin upload is for. These assertions keep the
+ * control in the always-rendered action cell.
  */
 test("manual upload is reachable from the row, not hidden behind the documents panel", () => {
   const actionButton = source.indexOf("button-manual-upload-${stay.bookingId}");
@@ -24,15 +23,23 @@ test("manual upload is reachable from the row, not hidden behind the documents p
   assert.ok(documentsPanel < uploadRow, "the upload form is its own row after the documents row");
 });
 
-test("the upload form sends the file and marks it verified through the admin endpoint", () => {
+test("a whole stack is sent in one request and every file is listed back", () => {
   const form = source.slice(
     source.indexOf("row-manual-upload-${stay.bookingId}"),
     source.lastIndexOf("</Fragment>"),
   );
 
-  assert.match(form, /fd\.append\('file', form\.file\)/);
-  assert.match(form, /fd\.append\('documentType', form\.documentType\)/);
-  assert.match(form, /manualUpload\.mutate\(\{ bookingId: stay\.bookingId, formData: fd \}\)/);
-  assert.match(form, /Upload and mark verified/);
+  // Several files in one go, not one file at a time.
+  assert.match(form, /type="file"\s*\n\s*multiple/);
+  assert.match(form, /Array\.from\(e\.target\.files \?\? \[\]\)/);
+  assert.match(form, /and auto-sort/);
+
+  // One request carries the whole stack to the stack endpoint.
+  assert.match(source, /\/documents\/stack/);
+  assert.match(source, /for \(const file of files\) formData\.append\('file', file, file\.name\)/);
+
+  // The answer names the guest and side each file landed on.
+  assert.match(form, /manualUpload\.data\.assignments\.map/);
+  assert.match(form, /file\.documentType/);
   assert.doesNotMatch(form, /upi|razorpay|payment/i, "no payment details are collected here");
 });
