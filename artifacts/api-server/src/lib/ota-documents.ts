@@ -3,7 +3,7 @@ import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
 import type { MailMessage, SyncableAccount } from "./mail-sync";
-import { fileDocument, type OtaDocumentKind } from "./ota-documents-rules";
+import { fileDocument, isOtaPdf, type OtaDocumentKind } from "./ota-documents-rules";
 
 /**
  * PDFs from OTA emails, kept in Postgres (as guest documents are) so the
@@ -66,6 +66,7 @@ export async function saveOtaDocuments(messages: MailMessage[]): Promise<number>
       const filed = fileDocument({ from: message.from, subject: message.subject });
       if (!filed) continue;
       for (const file of message.attachments) {
+        if (!isOtaPdf(file)) continue;
         const sha = createHash("sha256").update(file.content).digest("hex");
         const { rowCount } = await pool.query(
           `INSERT INTO ota_documents (sha256, source, kind, external_ref, period, filename, mime, size_bytes, bytes, email_subject)

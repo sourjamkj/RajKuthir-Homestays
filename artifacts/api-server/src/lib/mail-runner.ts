@@ -14,6 +14,7 @@ import {
 } from "./mail-sync";
 import { parseMessage, type ParsedVoucher } from "./mail-parsers/index";
 import { backfillOtaDocuments, saveOtaDocuments } from "./ota-documents";
+import { fileGuestIdEmails } from "./guest-id-mail";
 import { appSettings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
@@ -69,6 +70,9 @@ async function readMailbox(
   // OTA PDFs (vouchers, statements) are filed as the mail is read. Never
   // throws, so a storage problem cannot hold up the booking import.
   await saveOtaDocuments(read.messages);
+  // Guest IDs sent to the same mailbox are filed against their stay, sorted
+  // into guests, verified, and deduplicated by file hash. Also never throws.
+  await fileGuestIdEmails(read.messages);
   return read;
 }
 
