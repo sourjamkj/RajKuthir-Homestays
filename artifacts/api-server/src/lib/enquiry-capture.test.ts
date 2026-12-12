@@ -38,7 +38,7 @@ test("booking · no form on the site posts an enquiry any more", () => {
 test("booking · the homepage form's only submit holds the dates and pays", () => {
   const form = APP_CODE.slice(APP_CODE.indexOf("<form ref={formRef}"), APP_CODE.indexOf("</form>", APP_CODE.indexOf("<form ref={formRef}")));
   assert.ok(form.length > 0, "the booking form is gone");
-  assert.match(form, /onSubmit=\{\(event\) => \{ event\.preventDefault\(\); if \(canPayOnline\) void startBooking\(\); \}\}/);
+  assert.match(form, /onSubmit=\{\(event\) => \{ event\.preventDefault\(\); if \(canPayOnline && depositAck\) void startBooking\(\); \}\}/);
   assert.equal((form.match(/type="submit"/g) ?? []).length, 1, "there is more than one way to submit the form");
   assert.match(form, /data-testid="button-book-pay"/);
 });
