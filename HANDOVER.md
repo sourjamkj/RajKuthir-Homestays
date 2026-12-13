@@ -125,7 +125,7 @@ Opus planned, Sonnet verified in code. One PR at a time off `main`; everything t
 Escalation: Hermes, then `/mcp/guest/handoff`, then Ryan on Telegram, then Sourja. Push and email are the fallback when Telegram is down. No logic is duplicated: Hermes decides and calls tools; Ryan only executes and relays through the same API routes.
 
 ### Status (update after each PR)
-S1 lease: MERGED (#251, deployed, server healthy 09:22 UTC). S2 retries and circuit breaker: draft PR #253 (switch `WHATSAPP_AUTO_RETRY`, unset = old behaviour). S3 to S6, B0 to B4: not started.
+S1 lease: MERGED (#251, deployed, server healthy 09:22 UTC). S2 retries and circuit breaker: MERGED (#253); `WHATSAPP_AUTO_RETRY=on` set on api-server 13 Dec 19:41 UTC on his "Both". S3 to S6, B0 to B4: not started.
 
 ### Instagram to WhatsApp handoff (his meaning of "transfer to WhatsApp", 13 Dec)
 Instagram handles the enquiry and the booking discussion with the same brain. Once a guest is ready to book, everything confidential or secured moves to WhatsApp: confirmation, payment and deposit, ID upload, phone and personal details, house rules, Wi-Fi pack, check-in, refund and review. Instagram never carries a pay link or these details, and every scheduled message runs on WhatsApp only. Design (inside B3, built after the WhatsApp PRs): link the Instagram chat to the WhatsApp guest, carry the enquiry summary to the WhatsApp agent (+91 84201 13934), the guest taps into WhatsApp (no raw links), then the normal WhatsApp flow takes over.
@@ -366,3 +366,7 @@ You are taking over engineering work on the public repo sourjamkj/RajKuthir-Home
 - What: Ryan's refund list and Confirm card get "Already refunded outside Razorpay" (`rk:mx`), then Confirm (`rk:mgo`). It calls `POST /api/ops/deposits/refund/manual`, which records the refund row as method `manual` (columns `method`, `manual_ref`, `notify_guest` on `security_deposit_refunds`, idempotent ALTERs in `DEPOSITS_MIGRATION_SQL`). No Razorpay call, no guest message; the deposit leaves `/refunds` and the 3-hourly reminders.
 - Guest notice is a separate tap: "Send refund notice to guest" (`rk:ntf:<bookingId>`, `POST .../refund/manual/notice`, once only) sets `notify_guest`, then the normal `deposit_refunded` / `rk_deposit_refunded` path runs (`refundNoticeRef` in `deposit-rules.ts`: manual rows queue nothing until allowed). Template needs no reference; falls back to the booking reference.
 - Not done: an optional typed PhonePe reference (buttons only; the route accepts `reference` for later). Palash's deposit is NOT marked: only Sourja taps it after the deploy.
+
+## 13 Dec 2026: Missed-message alert (Claude, Opus 5.5; branch claude/ai-retry-missed-alert)
+- A substantive Hermes reply closes every open AI retry for that phone (by design: the chat moved on). A WhatsApp forward Hermes refused or could not be reached for was closed silently too, so Hermes never saw it and nobody was told. Now the owner gets one Telegram alert per phone per hour ("Guest message the assistant never saw"). Timeouts (Hermes may have it), AI error turns (already alerted by the error handoff) and owner replies do not alert. Rule `missedByHermes` in `ai-retry-rules.ts`, text `missedMessageAlert` in `owner-alert-rules.ts`.
+

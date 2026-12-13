@@ -12,6 +12,7 @@ import {
   buildWaReplayWebhookBody,
   INFLIGHT_TIMEOUT_MS,
   isSubstantiveOutboundReply,
+  missedByHermes,
   nextRetryDelayMs,
   replayDelayMs,
   retryDropReason,
@@ -19,6 +20,7 @@ import {
   type AiRetryStatus,
 } from "./ai-retry-rules";
 import { logger } from "./logger";
+import { missedMessageAlert } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
 import { hermesInstagramClaudeFailoverOn, hermesNemotronOn } from "./owner-settings-state";
 import { emitWaInboxEvent } from "./wa-events";
@@ -58,6 +60,7 @@ type QueueRow = {
   payload: Record<string, unknown>;
   status: AiRetryStatus;
   attempts: number;
+  last_error: string | null;
   created_at: Date;
 };
 
@@ -114,15 +117,21 @@ export async function demoteInflightToPending(dedupeKey: string, lastError: stri
 }
 
 /** Marks active retries for a phone/igsid completed and kicks recovery drain when live traffic succeeds. */
-export async function completeAiRetriesForTarget(targetKey: string, triggerDrain = true): Promise<void> {
+export async function completeAiRetriesForTarget(targetKey: string, triggerDrain = true, alertMissed = true): Promise<void> {
   try {
     await ensureAiRetryQueueTable();
-    await pool.query(
-      `UPDATE ai_retry_queue
-          SET status = 'completed', updated_at = now()
-        WHERE target_key = $1 AND status IN ('inflight', 'pending')`,
+    const { rows } = await pool.query<{ kind: string; status: string; last_error: string | null }>(
+      `WITH prev AS (
+         SELECT id, kind, status, last_error FROM ai_retry_queue
+          WHERE target_key = $1 AND status IN ('inflight', 'pending') FOR UPDATE)
+       UPDATE ai_retry_queue q SET status = 'completed', updated_at = now()
+         FROM prev WHERE q.id = prev.id
+       RETURNING prev.kind, prev.status, prev.last_error`,
       [targetKey],
     );
+    if (alertMissed && rows.some((r) => missedByHermes({ kind: r.kind, status: r.status, lastError: r.last_error }))) {
+      alertMissedMessage(targetKey);
+    }
     emitWaInboxEvent("queue", targetKey);
     if (triggerDrain) void drainAiRetryQueue().catch(() => undefined);
   } catch (error) {
@@ -292,7 +301,15 @@ async function deferQueueItem(row: QueueRow, errorText: string): Promise<void> {
   );
 }
 
+function alertMissedMessage(phone: string): void {
+  void notifyOwner({ event: "guest_wants_host", ...missedMessageAlert({ phone, now: new Date() }), href: "/admin/whatsapp" }).catch(() => undefined);
+}
+
 function giveUpAlert(row: QueueRow, drop: string): void {
+  if (drop === "already_replied" && missedByHermes({ kind: row.kind, status: row.status, lastError: row.last_error })) {
+    alertMissedMessage(row.target_key);
+    return;
+  }
   if (drop !== "too_many_attempts") return;
   void notifyOwner({
     event: "guest_wants_host",
@@ -447,7 +464,7 @@ export async function drainAiRetryQueue(): Promise<DrainSummary> {
   try {
     await ensureAiRetryQueueTable();
     const { rows } = await pool.query<QueueRow>(
-      `SELECT id, kind, dedupe_key, target_key, payload, status, attempts, created_at
+      `SELECT id, kind, dedupe_key, target_key, payload, status, attempts, last_error, created_at
          FROM ai_retry_queue
         WHERE status IN ('pending', 'inflight')
           AND next_retry_at <= now()
