@@ -4,13 +4,13 @@
 
 ## Model routing
 
-When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on its own") is on and `HERMES_NEMOTRON_ROUTING` is not `off`, **NVIDIA Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is the default** for WhatsApp enquiries, FAQs, quotes, and booking holds (keeping `[clarify, raj-kuthir-guest]` enabled), with **Claude (`claude-opus-5-5`)** as the high-risk and escalation tier (`rk_router.py` patched in by `patch_router.py`, tested in `test_rk_router.py`).
+When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on its own") is on and `HERMES_NEMOTRON_ROUTING` is not `off`, **NVIDIA Nemotron (`nvidia/nemotron-3-ultra-550b-a55b`) is the default** for WhatsApp enquiry small talk and FAQs only (keeping `[clarify, raj-kuthir-guest]` enabled); **Claude (Sonnet 5.5, Opus as advisor)** takes everything else: quotes, dates, numbers, prices, holds, payment, ID, media, collabs, complaints (`rk_router.py` patched in by `patch_router.py`, tested in `test_rk_router.py`).
 
 **Rules:**
 
 - **30-minute global Nemotron health cooldown:** If Nemotron fails (provider error, empty output, or `nvidia` runtime unavailable), Claude immediately answers that turn as failover and Nemotron enters a **30-minute global cooldown** (`_nemotron_down_until`, 1800s). After 30 minutes, a single resume check tries Nemotron; if it still fails, Claude continues for another 30 minutes and checks again (repeating until Nemotron succeeds).
-- **Per-chat 30-minute escalation cooldown:** If Nemotron answers `ESCALATE` or a chat enters a Claude turn, that chat stays on Claude for **30 minutes** (`_claude_until`), then auto-switches back to Nemotron.
-- **Claude failure failover:** If Claude fails on a normal query/small-talk turn while Nemotron is healthy, it fails over immediately to Nemotron instead of dropping to the host hand-off.
+- **Per-chat 30-minute escalation cooldown:** If Nemotron answers `ESCALATE` or a chat enters a Claude turn, that chat stays on Claude for **24 hours** (`_claude_until`, `CHAT_PIN_SECONDS`), then may return to Nemotron.
+- **Claude failure failover:** If Claude fails on a small-talk turn in a chat that has not moved to Claude while Nemotron is healthy, it fails over to Nemotron. A chat pinned to Claude, and every quote or booking turn, gets the host hand-off instead.
 - **Secured details stay Claude-only:** Refunds, cancellations/rescheduling, payment/UPI/deposit checks, ID/KYC, PII (emails/UPI/external links), complaints/host hand-offs, creator collabs, prompt-injection attempts, and media/non-text stay strictly on Claude (if Claude is down on these, Hermes hands off to Sourja via `_RK_HANDOFF`).
 - **PII scrubbing:** `redact_wa_text()` scrubs Aadhaar, PAN, IFSC, UPI IDs, card numbers, and unverified external links from payloads sent to NVIDIA, while keeping `[WhatsApp message id: ...]`, dates, pax, and `rajkuthirhomestays.casa` / `maps.app.goo.gl` intact for tools.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
