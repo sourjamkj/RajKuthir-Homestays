@@ -5,7 +5,7 @@ import { logger } from "./logger";
 import { outboxButtons } from "./outbox-rules";
 import { flushPendingOwnerTelegramAlerts, notifyOwner } from "./owner-alerts";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
-import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow } from "./owner-alert-rules";
+import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow, phoneNeededAlert, phoneNeededSlot } from "./owner-alert-rules";
 
 /**
  * Alerts for things that are not one request's doing: OTA bookings and
@@ -126,6 +126,22 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
       const text = checkinTomorrowAlert({ guestName: b.guest_name, source: b.source, checkIn: b.check_in, checkOut: b.check_out, guests: b.guests });
       await notifyOwner({ event: "checkin_tomorrow", ...text, href: `/admin/guests#stay-${b.id}`, dedupeKey: `checkin:${b.id}:${b.check_in}` }, now);
     }
+  }
+
+  // 5. MakeMyTrip shows the guest's number 24 hours before check-in: until it is on the stay, the ID
+  // request cannot go out. Urgent, and again every 2 hours (a new dedupe key per slot) until it is.
+  const mmt = await pool.query<{ id: string; guest_name: string | null; reference: string | null; external_ref: string | null; check_in: string; check_out: string }>(
+    `SELECT b.id, b.guest_name, b.reference, b.external_ref, b.check_in::text, b.check_out::text FROM bookings b
+      WHERE b.status = 'confirmed' AND b.source = 'makeMyTrip' AND coalesce(b.guest_phone, '') = ''
+        AND b.check_in BETWEEN ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date AND ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1
+        AND NOT EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified')`,
+    [now],
+  );
+  for (const b of mmt.rows) {
+    const slot = phoneNeededSlot(b.check_in, now);
+    if (slot === null) continue;
+    const text = phoneNeededAlert({ guestName: b.guest_name, reference: b.reference, externalRef: b.external_ref, checkIn: b.check_in, checkOut: b.check_out, repeat: slot });
+    await notifyOwner({ event: "guest_phone_needed", ...text, urgent: true, href: `/admin/guests#stay-${b.id}`, dedupeKey: `phone-needed:${b.id}:${slot}` }, now);
   }
 
   await writeCursor(now);

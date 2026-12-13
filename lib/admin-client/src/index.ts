@@ -108,6 +108,7 @@ export const OWNER_EVENTS = [
   'ops_incident',
   'guest_wants_host',
   'instagram_dm',
+  'guest_phone_needed',
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
@@ -155,6 +156,7 @@ export type SettingsView = {
     offers: Resolved<boolean>;
     autoConvert: Resolved<boolean>;
     collab: Resolved<boolean>;
+    collabOffer: Resolved<boolean>;
     collabCeilings: Resolved<CollabCeilings>;
     nemotron: Resolved<boolean>;
     nvidiaKey: 'set' | 'missing' | 'unknown';
@@ -190,6 +192,7 @@ export type SettingsPatch = Partial<{
   hermesOffers: boolean | null;
   hermesAutoConvert: boolean | null;
   hermesCollab: boolean | null;
+  hermesCollabOffer: boolean | null;
   collabCeilings: Partial<CollabCeilings> | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;

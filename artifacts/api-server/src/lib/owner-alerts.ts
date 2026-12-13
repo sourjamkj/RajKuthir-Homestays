@@ -131,6 +131,8 @@ export type OwnerAlertInput = {
   /** Console path the alert opens, e.g. /admin/guests#payments. */
   href?: string;
   dedupeKey?: string;
+  /** Push with sound even in quiet hours (only for what cannot wait until morning). */
+  urgent?: boolean;
   /** Telegram inline buttons, stored so a retried delivery keeps them (callback data at most 64 bytes). */
   buttons?: Array<Array<[label: string, data: string]>>;
   /** The email that has always gone for this event (with its attachment). Sent if email is on for it. */
@@ -167,7 +169,7 @@ export async function notifyOwner(input: OwnerAlertInput, now = new Date()): Pro
       const result = await pushToPhones(
         await activePushTokens(now),
         { title: input.title, body: input.body, data: { alertId: id ?? "", event: input.event, href: input.href ?? "/admin" } },
-        quietHoursNow(now),
+        input.urgent ? false : quietHoursNow(now),
       );
       pushed = result.sent;
       await forgetPushTokens(result.dead);
