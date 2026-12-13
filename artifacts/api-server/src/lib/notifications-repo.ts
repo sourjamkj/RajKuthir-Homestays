@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   db,
+  pool,
   bookings,
   guestContacts,
   whatsappMessages,
@@ -82,6 +83,9 @@ export async function claimDueMessages(
           lte(whatsappMessages.sendAfter, now),
           // A held lease means another drain is on it; an expired one is released below.
           or(isNull(whatsappMessages.claimedUntil), lte(whatsappMessages.claimedUntil, now)),
+          // While Meta rejects a template (or the whole account), its messages wait instead of failing one by one.
+          sql`not exists (select 1 from outbox_circuit c where c.open_until > ${now}
+            and (c.scope = 'global' or c.scope = 'kind:' || ${whatsappMessages.kind}::text))`,
           // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
           sql`${whatsappMessages.toPhone} <> ''`,
           sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
@@ -204,9 +208,11 @@ export async function markFailed(
   attempts: number,
   maxAttempts: number,
   claimToken?: string | null,
+  /** Wait before the retry; default is the exponential backoff. */
+  delayMs?: number,
 ): Promise<void> {
   const giveUp = !retryable || attempts + 1 >= maxAttempts;
-  const backoffMs = Math.min(2 ** attempts, 32) * 60_000;
+  const backoffMs = delayMs ?? Math.min(2 ** attempts, 32) * 60_000;
 
   await db
     .update(whatsappMessages)
@@ -318,4 +324,24 @@ export async function markSentManually(id: string, via: "web" | "app"): Promise<
     .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending", "failed"])))
     .returning();
   return updated ?? null;
+}
+
+/** Opens (or extends) a circuit. True only when it was closed before, so the owner is alerted once. */
+export async function openCircuit(scope: string, holdMs: number, reason: string, now = new Date()): Promise<boolean> {
+  const { rows } = await pool.query<{ was_open: boolean }>(
+    `WITH prev AS (SELECT open_until > $3 AS was_open FROM outbox_circuit WHERE scope = $1)
+     INSERT INTO outbox_circuit (scope, open_until, reason, updated_at) VALUES ($1, $3::timestamptz + $2 * interval '1 millisecond', $4, $3)
+     ON CONFLICT (scope) DO UPDATE SET open_until = EXCLUDED.open_until, reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at
+     RETURNING coalesce((SELECT was_open FROM prev), false) AS was_open`,
+    [scope, holdMs, now, reason.slice(0, 300)],
+  );
+  return !rows[0]?.was_open;
+}
+
+/** A review ask that no longer makes sense is cancelled, not "failed": no false failure alert. */
+export async function cancelWithReason(id: string, reason: string, claimToken?: string | null): Promise<void> {
+  await db
+    .update(whatsappMessages)
+    .set({ status: "cancelled", error: reason.slice(0, 500), updatedAt: new Date(), ...noLease })
+    .where(heldBy(id, claimToken));
 }

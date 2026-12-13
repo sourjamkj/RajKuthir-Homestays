@@ -97,4 +97,36 @@ if (!url) {
     await queue("", "verification_reminder");
     assert.equal((await repo.claimDueMessages(5)).length, 0);
   });
+
+  test("an open circuit holds its messages, alerts once, and lets go when it ends", async () => {
+    await reset();
+    await pool.query("DELETE FROM outbox_circuit");
+    const welcome = await queue("919999900002", "checkin_welcome");
+    const checkout = await queue("919999900003", "checkout_today");
+    assert.equal(await repo.openCircuit("kind:checkout_today", 60_000, "template paused"), true);
+    assert.equal(await repo.openCircuit("kind:checkout_today", 60_000, "template paused"), false); // already open: no second alert
+    const got = (await repo.claimDueMessages(5)).map((m) => m.id);
+    assert.deepEqual(got, [welcome]);
+    await pool.query("UPDATE outbox_circuit SET open_until = now() - interval '1 second'");
+    assert.deepEqual((await repo.claimDueMessages(5)).map((m) => m.id), [checkout]);
+    assert.equal(await repo.openCircuit("global", 60_000, "token expired"), true);
+    await pool.query("UPDATE whatsapp_messages SET claimed_until = null");
+    assert.equal((await repo.claimDueMessages(5)).length, 0);
+  });
+
+  test("a retry waits out its delay, and a cancelled review leaves no failure behind", async () => {
+    await reset();
+    await pool.query("DELETE FROM outbox_circuit");
+    const id = await queue();
+    const [m] = await repo.claimDueMessages(5);
+    await repo.markFailed(id, "Will retry: HTTP 503", true, 0, 6, m!.claimToken, 120_000);
+    const r = await pool.query("SELECT status, attempts, send_after > now() + interval '90 seconds' AS later FROM whatsapp_messages WHERE id = $1", [id]);
+    assert.deepEqual(r.rows[0], { status: "pending", attempts: 1, later: true });
+    assert.equal((await repo.claimDueMessages(5)).length, 0);
+
+    const review = await queue("919999900004", "review_request");
+    const [rv] = await repo.claimDueMessages(5);
+    await repo.cancelWithReason(review, "Not sent: guest opted out", rv!.claimToken);
+    assert.equal((await row(review)).status, "cancelled");
+  });
 }
