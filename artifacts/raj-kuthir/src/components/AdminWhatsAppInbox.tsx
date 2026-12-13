@@ -24,7 +24,21 @@ import { adminFetch } from '@/lib/admin-api';
 import { AdminWhatsAppOutbox, OUTBOX_KEY, dueSoon, idHeld } from '@/components/AdminWhatsAppOutbox';
 import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
 
-type CrmTab = 'all' | 'needs_reply' | 'ai_queued' | 'human' | 'lead' | 'collab' | 'converted' | 'window_closed';
+type CrmTab =
+  | 'all'
+  | 'needs_reply'
+  | 'unread'
+  | 'ai_queued'
+  | 'human'
+  | 'upcoming'
+  | 'in_house'
+  | 'past_guest'
+  | 'lead'
+  | 'collab'
+  | 'converted'
+  | 'window_closed';
+
+type StayStage = 'upcoming' | 'in_house' | 'past';
 
 type Conversation = {
   phone: string;
@@ -52,6 +66,13 @@ type Conversation = {
   bookingCheckOut: string | null;
   category?: ConversationCategory | null;
   draftReply?: string | null;
+  /** The guest's stay this chat is about (in house, next arrival, or latest past stay). */
+  stayStage?: StayStage | null;
+  stayReference?: string | null;
+  stayCheckIn?: string | null;
+  stayCheckOut?: string | null;
+  /** The guest holds a booking that is not cancelled. */
+  hasBooking?: boolean;
 };
 
 type WaMediaInfo = {
@@ -231,14 +252,30 @@ function preview(row: Conversation): string {
   return 'No message preview';
 }
 
+/** A day like "20 Dec" for a YYYY-MM-DD stay date. */
+function stayDay(value: string | null | undefined): string {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
+}
+
+/** A lead whose guest already holds a live booking is a booking, not a lead. Mirrors wa-crm-rules.ts. */
+function isBooked(row: Conversation): boolean {
+  return row.category === 'converted' || Boolean(row.hasBooking);
+}
+
+// Mirrors matchesCrmThread in api-server/src/lib/wa-crm-rules.ts, which carries the tests.
 function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string): boolean {
   if (!row) return tab === 'all' && !query.trim();
   if (tab === 'needs_reply' && !row.needsReply) return false;
+  if (tab === 'unread' && !row.unread) return false;
   if (tab === 'ai_queued' && !row.aiQueued) return false;
   if (tab === 'human' && row.state !== 'human') return false;
-  if (tab === 'lead' && row.category !== 'lead') return false;
+  if (tab === 'upcoming' && row.stayStage !== 'upcoming') return false;
+  if (tab === 'in_house' && row.stayStage !== 'in_house') return false;
+  if (tab === 'past_guest' && row.stayStage !== 'past') return false;
+  if (tab === 'lead' && (row.category !== 'lead' || isBooked(row))) return false;
   if (tab === 'collab' && row.category !== 'collab') return false;
-  if (tab === 'converted' && row.category !== 'converted' && !row.bookingReference) return false;
+  if (tab === 'converted' && !isBooked(row)) return false;
   if (tab === 'window_closed' && (row.replyWindowOpen || Boolean(row.staffRole))) return false;
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -247,6 +284,7 @@ function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string
     row.guestName ?? '',
     row.contactName ?? '',
     row.bookingReference ?? '',
+    row.stayReference ?? '',
     row.lastMessageText ?? '',
     ...(row.tags ?? []),
   ]
@@ -353,25 +391,47 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   );
 
   const counts = useMemo(() => {
-    const c = { all: allPhones.length, needs_reply: 0, ai_queued: 0, human: 0, lead: 0, collab: 0, converted: 0, window_closed: 0 };
+    const c: Record<CrmTab, number> = {
+      all: allPhones.length,
+      needs_reply: 0,
+      unread: 0,
+      ai_queued: 0,
+      human: 0,
+      upcoming: 0,
+      in_house: 0,
+      past_guest: 0,
+      lead: 0,
+      collab: 0,
+      converted: 0,
+      window_closed: 0,
+    };
     for (const phone of allPhones) {
       const r = rows.find((x) => x.phone === phone);
       if (!r) continue;
       if (r.needsReply) c.needs_reply += 1;
+      if (r.unread) c.unread += 1;
       if (r.aiQueued) c.ai_queued += 1;
       if (r.state === 'human') c.human += 1;
-      if (r.category === 'lead') c.lead += 1;
+      if (r.stayStage === 'upcoming') c.upcoming += 1;
+      if (r.stayStage === 'in_house') c.in_house += 1;
+      if (r.stayStage === 'past') c.past_guest += 1;
+      if (r.category === 'lead' && !isBooked(r)) c.lead += 1;
       if (r.category === 'collab') c.collab += 1;
-      if (r.category === 'converted' || r.bookingReference) c.converted += 1;
+      if (isBooked(r)) c.converted += 1;
       if (!r.replyWindowOpen && !r.staffRole) c.window_closed += 1;
     }
     return c;
   }, [allPhones, rows]);
 
-  const phones = useMemo(
-    () => allPhones.filter((phone) => matchesFilter(rows.find((x) => x.phone === phone), filter, search)),
-    [allPhones, rows, filter, search],
-  );
+  const phones = useMemo(() => {
+    const matched = allPhones.filter((phone) => matchesFilter(rows.find((x) => x.phone === phone), filter, search));
+    // Stay views read best in arrival order: soonest check-in first.
+    if (filter === 'upcoming' || filter === 'in_house') {
+      const checkInOf = (phone: string) => rows.find((x) => x.phone === phone)?.stayCheckIn ?? '9999-12-31';
+      return [...matched].sort((a, b) => checkInOf(a).localeCompare(checkInOf(b)));
+    }
+    return matched;
+  }, [allPhones, rows, filter, search]);
 
   const sync = useMutation({
     mutationFn: async () => {
@@ -649,9 +709,13 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                   {([
                     ['all', `All ${counts.all}`],
                     ['needs_reply', `Needs reply ${counts.needs_reply}`],
+                    ['unread', `Unread ${counts.unread}`],
+                    ['upcoming', `Upcoming bookings ${counts.upcoming}`],
+                    ['in_house', `In house ${counts.in_house}`],
+                    ['past_guest', `Past guests ${counts.past_guest}`],
                     ['ai_queued', `AI queued ${counts.ai_queued}`],
                     ['human', `Human ${counts.human}`],
-                    ['lead', `Lead ${counts.lead}`],
+                    ['lead', `Open leads ${counts.lead}`],
                     ['collab', `Collab ${counts.collab}`],
                     ['converted', `Booked ${counts.converted}`],
                     ['window_closed', `24h closed ${counts.window_closed}`],
@@ -715,8 +779,20 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                           {row?.aiQueued && (
                             <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700">AI queued</span>
                           )}
-                          {row?.category && (
+                          {row && isBooked(row) ? (
+                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">Booking</span>
+                          ) : row?.category ? (
                             <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-primary">{row.category}</span>
+                          ) : null}
+                          {row?.stayStage === 'upcoming' && (
+                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                              Arrives {stayDay(row.stayCheckIn)}
+                            </span>
+                          )}
+                          {row?.stayStage === 'in_house' && (
+                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                              In house · leaves {stayDay(row.stayCheckOut)}
+                            </span>
                           )}
                           {(row?.tags ?? []).slice(0, 2).map((t) => (
                             <span key={t} className="inline-flex items-center rounded-full border border-border px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">

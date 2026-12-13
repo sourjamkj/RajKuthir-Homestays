@@ -31,9 +31,14 @@ import {
   extractWaLocation,
   extractWaMedia,
   normalizeCrmTags,
+  phoneKey,
+  pickStay,
+  type StayCandidate,
+  type StayStage,
   type WaLocationInfo,
   type WaMediaInfo,
 } from "./wa-crm-rules";
+import { istToday } from "./caretaker-messages-rules";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -431,6 +436,13 @@ export type WaInboxConversation = {
   bookingCheckOut: string | null;
   category: string | null;
   draftReply: string | null;
+  /** The guest's stay this chat is about: in house, next arrival, or latest past stay. */
+  stayStage: StayStage | null;
+  stayReference: string | null;
+  stayCheckIn: string | null;
+  stayCheckOut: string | null;
+  /** True when the guest holds a booking that is not cancelled. */
+  hasBooking: boolean;
 };
 
 export async function listWaConversations(limit = 200): Promise<WaInboxConversation[]> {
@@ -450,6 +462,7 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     last_message_type: string | null;
     last_sub_outbound_at: Date | null;
     assigned_booking_id: string | null;
+    booking_id: string | null;
     booking_guest_name: string | null;
     booking_reference: string | null;
     booking_status: string | null;
@@ -460,7 +473,7 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
   }>(
     `SELECT c.phone, c.state, c.last_inbound_at, c.last_read_at, c.contact_name, c.tags, c.host_notes,
             c.assigned_booking_id, c.category, c.draft_reply,
-            b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
+            b.id AS booking_id, b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
             b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
             m.body_text AS last_message_text, m.msg_type AS last_message_type,
@@ -503,6 +516,15 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     // Table may not exist yet during initial boot.
   }
 
+  // Every booking that may belong to each chat, keyed by the phone's last ten digits.
+  const stayCandidatesByKey = new Map<string, StayCandidate[]>();
+  const addStayCandidate = (key: string | null, candidate: StayCandidate) => {
+    if (!key) return;
+    const list = stayCandidatesByKey.get(key);
+    if (list) list.push(candidate);
+    else stayCandidatesByKey.set(key, [candidate]);
+  };
+
   // Backfill the display projection for conversations that pre-date booking assignment.
   const bookingByPhone = new Map<string, {
     phone: string;
@@ -528,20 +550,76 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     for (const item of linked.rows) {
       const phone = toWhatsappNumber(item.phone);
       if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
+      addStayCandidate(phoneKey(item.phone), {
+        bookingId: item.booking_id,
+        reference: item.reference,
+        status: item.status,
+        checkIn: item.check_in,
+        checkOut: item.check_out,
+      });
     }
   } catch (error) {
     logger.warn({ err: error }, "WhatsApp inbox historical booking backfill failed; showing conversations without historical booking labels");
   }
 
+  // Every live booking whose guest phone matches a chat (last ten digits), so a
+  // guest who booked on the site or through an OTA shows under their stay even
+  // when nobody linked the chat by hand and no enquiry was converted.
+  try {
+    const byPhone = await pool.query<{
+      id: string;
+      reference: string | null;
+      status: string;
+      check_in: string;
+      check_out: string;
+      guest_phone: string | null;
+    }>(
+      `SELECT id, reference, status::text AS status, check_in::text AS check_in, check_out::text AS check_out, guest_phone
+         FROM bookings
+        WHERE status <> 'cancelled' AND COALESCE(guest_phone, '') <> ''
+        ORDER BY check_in DESC
+        LIMIT 5000`,
+    );
+    for (const b of byPhone.rows) {
+      addStayCandidate(phoneKey(b.guest_phone), {
+        bookingId: b.id,
+        reference: b.reference,
+        status: b.status,
+        checkIn: b.check_in,
+        checkOut: b.check_out,
+      });
+    }
+  } catch (error) {
+    logger.warn({ err: error }, "WhatsApp inbox stay lookup by phone failed; stay filters use linked bookings only");
+  }
+
   const now = new Date();
+  const todayIst = istToday(now);
   return rows.map((row) => {
     const historicalBooking = bookingByPhone.get(row.phone);
+    const role = staffRole(row.phone);
+    // Staff numbers are often typed on walk-in bookings; they are never the guest.
+    const candidates: StayCandidate[] = role
+      ? []
+      : [
+          ...(row.booking_id && row.booking_status && row.booking_check_in && row.booking_check_out
+            ? [{
+                bookingId: row.booking_id,
+                reference: row.booking_reference,
+                status: row.booking_status,
+                checkIn: row.booking_check_in,
+                checkOut: row.booking_check_out,
+              }]
+            : []),
+          ...(stayCandidatesByKey.get(phoneKey(row.phone) ?? "") ?? []),
+        ];
+    const picked = pickStay(candidates, todayIst);
     const flags = computeThreadFlags({
       lastInboundAt: row.last_inbound_at,
       lastReadAt: row.last_read_at,
       lastMessageDirection: row.last_message_direction,
       lastSubstantiveOutboundAt: row.last_sub_outbound_at,
-      staffRole: staffRole(row.phone),
+      staffRole: role,
       now,
     });
     return {
@@ -569,6 +647,11 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
       bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
       category: row.category,
       draftReply: row.draft_reply,
+      stayStage: picked?.stage ?? null,
+      stayReference: picked?.stay.reference ?? null,
+      stayCheckIn: picked?.stay.checkIn ?? null,
+      stayCheckOut: picked?.stay.checkOut ?? null,
+      hasBooking: picked !== null,
     };
   });
 }
