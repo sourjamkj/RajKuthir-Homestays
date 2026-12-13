@@ -417,6 +417,28 @@ export async function applyCouponToHold(input: {
   });
 }
 
+/**
+ * Takes a code back off a hold that is still waiting for payment, with its old price: used when a
+ * free-stay code was added on the pay page but the stay could not be confirmed, so the guest keeps
+ * their hold at the price they had rather than being left with a ₹0 hold.
+ */
+export async function undoCouponOnHold(input: { paymentRequestId: string; totalPaise: number; advancePaise: number; reason: string }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [request] = await tx
+      .update(paymentRequests)
+      .set({ totalPaise: input.totalPaise, advancePaise: input.advancePaise, updatedAt: new Date() })
+      .where(and(eq(paymentRequests.id, input.paymentRequestId), eq(paymentRequests.status, "awaiting_payment")))
+      .returning({ id: paymentRequests.id, enquiryId: paymentRequests.enquiryId });
+    if (!request) return;
+    await tx
+      .update(enquiries)
+      .set({ quotedTotalPaise: input.totalPaise, quotedAdvancePaise: input.advancePaise })
+      .where(eq(enquiries.id, request.enquiryId));
+    await tx.execute(sql`DELETE FROM coupon_redemptions WHERE payment_request_id = ${request.id}`);
+    await tx.insert(paymentEvents).values({ paymentRequestId: request.id, kind: "coupon_undone", detail: input.reason });
+  });
+}
+
 export async function findById(id: string): Promise<RequestWithEnquiry | null> {
   const [row] = await db
     .select({ request: paymentRequests, enquiry: enquiries })
