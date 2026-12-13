@@ -45,6 +45,7 @@ import {
   listForAdmin,
   logPaymentEvent,
   markExpiryNotified,
+  applyCouponToHold,
   offerStartStore,
   pgStartStore,
   readTakenRanges,
@@ -56,6 +57,8 @@ import { bookingSummaryMessages, confirmedMessage, expiredMessage, ownerUtrAlert
 import { ownerEmail, sendEmail } from "../lib/book-pay-notify";
 import { confirmPaymentRequest, waLink } from "../lib/book-pay-confirm";
 import { quoteWithCoupon } from "../lib/coupon-checkout";
+import { redemptionFor } from "../lib/coupons-repo";
+import { db } from "@workspace/db";
 import { buildBookingSummary, buildConfirmation, sendConfirmation } from "../lib/invoices";
 import { CashfreeError, cashfreeConfig } from "../lib/cashfree-client";
 import { checkoutMethod, looksLikeOrderId, orderIdFromWebhook, verifyWebhook } from "../lib/cashfree-rules";
@@ -94,6 +97,7 @@ const startLimiter = createLimiter(20, HOUR);
 const payLimiter = createLimiter(60, HOUR);
 const utrLimiter = createLimiter(10, HOUR);
 const cancelLimiter = createLimiter(10, HOUR);
+const couponLimiter = createLimiter(20, HOUR);
 
 function ipOf(req: Request): string {
   return req.ip ?? "unknown";
@@ -254,6 +258,17 @@ export async function priceCheck(party: Party, step: OfferStep = 0) {
 }
 
 /**
+ * A code a guest typed on WhatsApp, against the stay at list price (Hermes's offer never
+ * stacks with a code). Only codes the owner ticked "Also usable on WhatsApp" pass.
+ */
+export async function hermesCouponQuote(party: Party, raw: unknown, now = new Date()) {
+  const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
+  const listed = priceParty(plan, party, settings);
+  if (!listed.ok) return { ok: false as const, error: listed.reason };
+  return quoteWithCoupon({ raw, quote: listed, peaks: plan.peaks, today: todayInIndia(now), channel: "hermes" });
+}
+
+/**
  * Start the same Book & Pay hold for the WhatsApp guest agent. Money, nights
  * and availability are recalculated by this server; a changed quote is never
  * silently charged. Verified online payment uses the existing auto-confirm
@@ -279,6 +294,8 @@ export async function startGuestBookingHold(input: {
     advancePaise: number;
     /** The agent's offer step the guest accepted (0 = list price). */
     offerStep?: OfferStep;
+    /** A guest's code the quote was priced with (WhatsApp only; never with an offer step). */
+    coupon?: string;
   };
   channel?: "whatsapp" | "instagram";
 }): Promise<
@@ -321,7 +338,19 @@ export async function startGuestBookingHold(input: {
     // The accepted offer is re-priced here from the step alone; the agent never supplies the discount.
     const step = input.acceptedQuote.offerStep ?? 0;
     const offered = agentOffer(plan, listed, settings, step);
-    const quote = { ...listed, roomPaise: offered.roomPaise, totalPaise: offered.totalPaise, advancePaise: offered.advancePaise, balancePaise: offered.balancePaise };
+    let quote = { ...listed, roomPaise: offered.roomPaise, totalPaise: offered.totalPaise, advancePaise: offered.advancePaise, balancePaise: offered.balancePaise };
+    // A guest's code: priced again here from the code alone, like the offer step.
+    let use: { id: string; listTotalPaise: number } | undefined;
+    let codeNote: string | null = null;
+    if (input.acceptedQuote.coupon) {
+      if (input.channel === "instagram") return { ok: false, reason: "invalid", message: "Codes can be used on WhatsApp or our website, not on Instagram." };
+      if (step) return { ok: false, reason: "invalid", message: "A code can't be combined with the direct-booking offer. Quote the code price or the offer, not both." };
+      const coded = await quoteWithCoupon({ raw: input.acceptedQuote.coupon, quote: listed, peaks: plan.peaks, today: todayInIndia(), channel: "hermes" });
+      if (!coded.ok) return { ok: false, reason: "invalid", message: coded.error };
+      quote = coded.quote;
+      use = coded.use;
+      codeNote = `${channelLabel} code ${coded.coupon.code} (${coded.coupon.label})`;
+    }
     const currentAcceptedShape = {
       checkIn: read.party.checkIn,
       checkOut: read.party.checkOut,
@@ -360,14 +389,17 @@ export async function startGuestBookingHold(input: {
         phone,
         email,
         // The owner sees the agent's offer on the enquiry.
-        requests: offered.percent > 0
-          ? [requests, `${channelLabel} offer: ${offered.percent}% off (₹${offered.savedPaise / 100} saved)`].filter(Boolean).join(" · ")
-          : requests,
+        requests: [
+          requests,
+          offered.percent > 0 && !use ? `${channelLabel} offer: ${offered.percent}% off (₹${offered.savedPaise / 100} saved)` : null,
+          codeNote,
+        ].filter(Boolean).join(" · ") || null,
       },
       quote,
       settings,
       now,
       todayInIndia(now),
+      use,
     );
     if (!result.ok) {
       return {
@@ -785,6 +817,8 @@ router.post("/book/pay", async (req, res) => {
     const now = new Date();
     const live = holdBlocks(request, now);
     const expired = request.status === "awaiting_payment" && !live;
+    // Before the coupon tables exist (first boot) there is simply no code.
+    const coded = await redemptionFor(db, request.id).catch(() => null);
     const upi = upiDetails();
     // The manual QR is a fallback: hidden unless the owner switches it on, or online payment is down.
     const payable =
@@ -818,6 +852,9 @@ router.post("/book/pay", async (req, res) => {
       totalPaise: request.totalPaise,
       advancePaise: request.advancePaise,
       balancePaise: request.totalPaise - request.advancePaise,
+      // The code this stay was priced with, and whether the guest can still add one here.
+      coupon: coded ? { label: coded.label, discountPaise: Math.max(0, coded.listTotalPaise - request.totalPaise) } : null,
+      couponOpen: request.status === "awaiting_payment" && live && !request.utr && !coded,
       securityDepositPaise: SECURITY_DEPOSIT_PAISE,
       advancePercent: request.advancePercent,
       holdExpiresAt: request.holdExpiresAt.toISOString(),
@@ -847,6 +884,71 @@ router.post("/book/pay", async (req, res) => {
     }
     logger.error({ err: error }, "Book & Pay page lookup failed");
     res.status(500).json({ error: "Could not load this payment just now. Please refresh." });
+  }
+});
+
+/**
+ * A code typed on the pay page, for dates already held. The stay is priced again on the
+ * server from the held dates and party with the code applied; nothing about money is read
+ * from the browser. Codes never stack: the code is refused unless it lowers what the guest
+ * already has (a WhatsApp or owner offer can be lower). Bearer token in the body.
+ */
+router.post("/book/pay/coupon", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (couponLimiter(ipOf(req))) {
+    res.status(429).json({ error: "Too many tries. Please wait a little, or WhatsApp us." });
+    return;
+  }
+  const token = req.body?.token;
+  if (!looksLikePayToken(token)) {
+    res.status(404).json({ error: "This payment link is not valid." });
+    return;
+  }
+  try {
+    const found = await findByToken(token);
+    if (!found) {
+      res.status(404).json({ error: "This payment link is not valid." });
+      return;
+    }
+    const { request, enquiry } = found;
+    const read = readParty({ checkIn: enquiry.checkIn, checkOut: enquiry.checkOut, adults: enquiry.adults, children: enquiry.children, pets: enquiry.pets });
+    if (!read.ok || request.status !== "awaiting_payment" || !holdBlocks(request, new Date())) {
+      res.status(410).json({ error: "This booking is no longer waiting for payment. Please refresh the page." });
+      return;
+    }
+    const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
+    const listed = priceParty(plan, read.party, settings);
+    if (!listed.ok) {
+      res.status(422).json({ error: "That code can't be applied to this stay." });
+      return;
+    }
+    const now = new Date();
+    const coupon = await quoteWithCoupon({ raw: req.body?.coupon, quote: listed, peaks: plan.peaks, today: todayInIndia(now), channel: "web" });
+    if (!coupon.ok) {
+      res.status(422).json({ error: coupon.error });
+      return;
+    }
+    const applied = await applyCouponToHold({
+      paymentRequestId: request.id,
+      coupon: { id: coupon.coupon.id, code: coupon.coupon.code, label: coupon.coupon.label, listTotalPaise: coupon.use.listTotalPaise },
+      totalPaise: coupon.quote.totalPaise,
+      advancePaise: coupon.quote.advancePaise,
+      now,
+    });
+    if (!applied.ok) {
+      res.status(422).json({ error: applied.error });
+      return;
+    }
+    logger.info({ paymentRequestId: request.id, couponId: coupon.coupon.id }, "Coupon code added on the pay page");
+
+    res.json({ ok: true, label: coupon.coupon.label, discountPaise: coupon.discountPaise });
+  } catch (error) {
+    if (isNotMigrated(error)) {
+      notReady(res);
+      return;
+    }
+    logger.error({ err: error }, "Pay page coupon failed");
+    res.status(500).json({ error: "Could not apply the code just now. Please try again." });
   }
 });
 

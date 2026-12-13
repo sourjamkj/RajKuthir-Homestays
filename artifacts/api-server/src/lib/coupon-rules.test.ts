@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyCoupon, couponInputProblem, couponProblem, newCode, normaliseCode, parseNewCoupon, type Coupon, type CouponContext } from "./coupon-rules.ts";
+import { applyCoupon, couponInputProblem, couponProblem, holdCouponProblem, newCode, normaliseCode, parseNewCoupon, type Coupon, type CouponContext } from "./coupon-rules.ts";
 import type { Quote } from "./enquiry-quote.ts";
 
 const coupon = (over: Partial<Coupon> = {}): Coupon => ({
@@ -92,4 +92,22 @@ test("a create-code request is parsed and refused with a reason", () => {
   assert.equal(parseNewCoupon({ label: "Collab", kind: "free", stayFrom: "2026-12-20", stayTo: "2026-12-20" }).ok, false);
   const rate = parseNewCoupon({ label: "Collab", kind: "nightly", value: 250000 });
   assert.ok(rate.ok && rate.value.value === 250000);
+});
+
+test("WhatsApp takes only codes switched on for it, and never a free stay", () => {
+  assert.match(couponProblem(coupon(), ctx({ channel: "hermes" }))!, /website/);
+  assert.equal(couponProblem(coupon({ hermesAllowed: true }), ctx({ channel: "hermes" })), null);
+  assert.match(couponProblem(coupon({ hermesAllowed: true, kind: "free" }), ctx({ channel: "hermes" }))!, /website/);
+});
+
+test("a code on the pay page only lowers a live, unpaid, uncoded hold", () => {
+  const ok = { awaitingPayment: true, utrSubmitted: false, alreadyCoded: false, currentTotalPaise: 290_000, newTotalPaise: 261_000 };
+  assert.equal(holdCouponProblem(ok), null);
+  assert.match(holdCouponProblem({ ...ok, awaitingPayment: false })!, /no longer waiting/);
+  assert.match(holdCouponProblem({ ...ok, utrSubmitted: true })!, /already being checked/);
+  assert.match(holdCouponProblem({ ...ok, alreadyCoded: true })!, /already applied/);
+  assert.match(holdCouponProblem({ ...ok, newTotalPaise: 0 })!, /complimentary/);
+  // An offer the guest already has at a lower price wins; codes never stack.
+  assert.match(holdCouponProblem({ ...ok, newTotalPaise: 290_000 })!, /as good as/);
+  assert.match(holdCouponProblem({ ...ok, currentTotalPaise: 250_000 })!, /as good as/);
 });

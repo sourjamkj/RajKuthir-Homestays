@@ -7,7 +7,6 @@ import { newCode, type Coupon, type CouponKind, type NewCouponInput } from "./co
 /**
  * Storage for collaborator coupon codes: two tables of their own, created at
  * boot (additive, idempotent), so payment_requests and every query on it are untouched.
- * Nothing calls this yet: the checkout wiring is a later change.
  */
 export const COUPONS_MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS coupons (
@@ -134,4 +133,17 @@ export async function listCoupons(): Promise<CouponListing[]> {
         WHERE r.coupon_id = coupons.id), '{}') AS refs
     FROM coupons ORDER BY created_at DESC`);
   return (result.rows as (Row & { used: number; refs: string[] })[]).map((r) => ({ ...toCoupon(r), used: r.used, references: r.refs }));
+}
+
+/** The code a hold was priced with, if any. */
+export async function redemptionFor(
+  executor: Executor,
+  paymentRequestId: string,
+): Promise<{ code: string; label: string; listTotalPaise: number } | null> {
+  const result = await executor.execute(sql`
+    SELECT c.code, c.label, r.list_total_paise
+    FROM coupon_redemptions r JOIN coupons c ON c.id = r.coupon_id
+    WHERE r.payment_request_id = ${paymentRequestId}`);
+  const row = (result.rows as { code: string; label: string; list_total_paise: number }[])[0];
+  return row ? { code: row.code, label: row.label, listTotalPaise: row.list_total_paise } : null;
 }

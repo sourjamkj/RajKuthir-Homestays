@@ -25,7 +25,8 @@ import {
 } from "./book-pay-rules";
 import type { HoldRecord, StartStore } from "./book-pay-start";
 import type { OwnHold } from "./booking-dedupe-rules";
-import { findCouponById, recordRedemption, usesLeft } from "./coupons-repo";
+import { findCouponById, recordRedemption, redemptionFor, usesLeft } from "./coupons-repo";
+import { holdCouponProblem } from "./coupon-rules";
 import { logger } from "./logger";
 
 /**
@@ -358,6 +359,62 @@ export async function findByToken(token: string): Promise<RequestWithEnquiry | n
     .where(eq(paymentRequests.tokenHash, hashPayToken(token)))
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * A code added on the pay page to a hold the guest already has: the new total and advance
+ * replace the old ones and the use is recorded, under the same lock every /book/start takes,
+ * so two guests cannot both take a code's last use. Every condition is checked again inside it.
+ */
+export async function applyCouponToHold(input: {
+  paymentRequestId: string;
+  coupon: { id: string; code: string; label: string; listTotalPaise: number };
+  totalPaise: number;
+  advancePaise: number;
+  now?: Date;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${START_LOCK_KEY})`);
+    const [row] = await tx
+      .select({ request: paymentRequests, enquiry: enquiries })
+      .from(paymentRequests)
+      .innerJoin(enquiries, eq(enquiries.id, paymentRequests.enquiryId))
+      .where(eq(paymentRequests.id, input.paymentRequestId))
+      .limit(1);
+    if (!row) return { ok: false as const, error: "This payment link is not valid." };
+    const { request, enquiry } = row;
+    const problem = holdCouponProblem({
+      awaitingPayment: request.status === "awaiting_payment" && request.holdExpiresAt > now,
+      utrSubmitted: Boolean(request.utr),
+      alreadyCoded: (await redemptionFor(tx, request.id)) !== null,
+      currentTotalPaise: request.totalPaise,
+      newTotalPaise: input.totalPaise,
+    });
+    if (problem) return { ok: false as const, error: problem };
+    const coupon = await findCouponById(tx, input.coupon.id);
+    if (!coupon || (await usesLeft(tx, coupon)) <= 0) return { ok: false as const, error: "This code has already been used." };
+
+    await tx
+      .update(paymentRequests)
+      .set({ totalPaise: input.totalPaise, advancePaise: input.advancePaise, updatedAt: now })
+      .where(eq(paymentRequests.id, request.id));
+    await tx
+      .update(enquiries)
+      .set({
+        quotedTotalPaise: input.totalPaise,
+        quotedAdvancePaise: input.advancePaise,
+        requests: [enquiry.requests, `Code ${input.coupon.code} (${input.coupon.label}) added on the pay page`].filter(Boolean).join(" · ").slice(0, 2000),
+      })
+      .where(eq(enquiries.id, enquiry.id));
+    await recordRedemption(tx, { paymentRequestId: request.id, couponId: coupon.id, listTotalPaise: input.coupon.listTotalPaise });
+    await tx.insert(paymentEvents).values({
+      paymentRequestId: request.id,
+      kind: "coupon",
+      detail: `Code ${input.coupon.code} (${input.coupon.label}): total ₹${request.totalPaise / 100} → ₹${input.totalPaise / 100}, advance ₹${input.advancePaise / 100}`,
+    });
+    return { ok: true as const };
+  });
 }
 
 export async function findById(id: string): Promise<RequestWithEnquiry | null> {
