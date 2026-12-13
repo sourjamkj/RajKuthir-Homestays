@@ -39,7 +39,7 @@ import {
 import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
-import { autoSendKinds } from "./owner-settings-state";
+import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { ensureReviewTables } from "./reviews-migrate";
 
@@ -397,7 +397,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   const depositsOn = depositTemplatesOn(process.env);
   if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
+  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn, waTakeoverHoldOn());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the

@@ -2,6 +2,8 @@ import { pool } from "@workspace/db";
 
 import { recentLogs } from "./log-tail";
 import { holdReason } from "./ops-diagnose-rules";
+import { TAKEOVER_HELD_SQL } from "./notifications-repo";
+import { waTakeoverHoldOn } from "./owner-settings-state";
 import { sanitize } from "./ops-rules";
 import { jobBeats, openIncidents, opsStatus } from "./ops-watch";
 import { isWhatsappConfigured } from "./whatsapp-client";
@@ -13,14 +15,15 @@ import { guestApiSendingOn } from "./whatsapp-mode";
  * columns only: no phone numbers, message text, template variables, names, booking ids,
  * guest IDs or payment details.
  */
-const OUTBOX_SQL = `SELECT m.id, m.kind::text AS kind, m.status::text AS status, m.attempts,
+const outboxSql = (takeoverHold: boolean) => `SELECT m.id, m.kind::text AS kind, m.status::text AS status, m.attempts,
     m.send_after, m.last_attempt_at, m.claimed_until, m.paused_at IS NOT NULL AS paused,
     m.owner_edited_at IS NOT NULL AS owner_edited, m.delivery_status, m.error,
     m.to_phone <> '' AS has_phone,
     EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = m.booking_id) AS booking_paused,
     EXISTS (SELECT 1 FROM outbox_circuit c WHERE c.open_until > now()
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text)) AS circuit_open,
-    (SELECT o.status::text FROM guest_onboarding o WHERE o.booking_id = m.booking_id LIMIT 1) AS onboarding
+    (SELECT o.status::text FROM guest_onboarding o WHERE o.booking_id = m.booking_id LIMIT 1) AS onboarding,
+    ${takeoverHold ? `(${TAKEOVER_HELD_SQL})` : "false"} AS takeover_held
   FROM whatsapp_messages m
   WHERE (m.status = 'pending' AND m.send_after < now())
      OR (m.status = 'failed' AND m.updated_at > now() - interval '48 hours')
@@ -41,7 +44,7 @@ async function readOnly(): Promise<{ outbox: Row[]; counts: Row[]; circuits: Row
   try {
     await client.query("BEGIN READ ONLY");
     await client.query("SET LOCAL statement_timeout = '5s'");
-    const outbox = (await client.query(OUTBOX_SQL)).rows;
+    const outbox = (await client.query(outboxSql(waTakeoverHoldOn()))).rows;
     const counts = (await client.query(COUNTS_SQL)).rows;
     const circuits = (await client.query(CIRCUITS_SQL)).rows;
     await client.query("COMMIT");
@@ -79,6 +82,7 @@ export async function diagnose(now = new Date()) {
               hasPhone: Boolean(r["has_phone"]),
               bookingPaused: Boolean(r["booking_paused"]),
               circuitOpen: Boolean(r["circuit_open"]),
+              takeoverHeld: Boolean(r["takeover_held"]),
               onboarding: (r["onboarding"] as string | null) ?? null,
             };
             const { error: _raw, ...safe } = row;

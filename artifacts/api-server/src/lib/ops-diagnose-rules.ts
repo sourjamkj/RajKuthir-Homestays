@@ -20,6 +20,8 @@ export type OutboxRow = {
   hasPhone: boolean;
   bookingPaused: boolean;
   circuitOpen: boolean;
+  /** Held while the owner writes to this guest himself (switch waTakeoverHold on). */
+  takeoverHeld: boolean;
   /** guest_onboarding.status for the stay, or null when there is no ID check. */
   onboarding: string | null;
 };
@@ -34,6 +36,7 @@ export function holdReason(r: OutboxRow, now: Date): string {
   if (r.paused) return "Paused by the owner.";
   if (r.bookingPaused) return "The owner paused all messages for this stay.";
   if (!r.hasPhone) return "No phone number on the booking yet; it goes once one is added.";
+  if (r.takeoverHeld) return "Held: the owner is writing to this guest; it goes 3 hours after the owner's last message, or at once on Send now.";
   if (r.circuitOpen) return "Held: Meta refused this template or the account recently, so its kind is on hold (outbox_circuit).";
   if (ARRIVAL_KINDS.has(r.kind) && r.onboarding !== null && r.onboarding !== "verified") return `Waits for the guests' ID check (now ${r.onboarding}).`;
   if (r.kind === "booking_confirmed" && r.onboarding !== "verified") return "The confirmation PDF waits for a verified ID check.";

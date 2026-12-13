@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { HOLD_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   db,
@@ -67,8 +68,9 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
  * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
  * message waiting for a verified ID) does not raise a P1.
  */
-export const OVERDUE_OUTBOX_SQL = `SELECT count(*)::text AS n FROM whatsapp_messages m
-  WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'
+export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
+  WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'${takeoverHold ? `
+    AND NOT (${TAKEOVER_HELD_SQL})` : ""}
     AND m.to_phone <> ''
     AND m.paused_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = m.booking_id)
@@ -78,6 +80,15 @@ export const OVERDUE_OUTBOX_SQL = `SELECT count(*)::text AS n FROM whatsapp_mess
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
     AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))`;
+
+/**
+ * Waiting while the owner writes to this guest himself (switch waTakeoverHold): the chat is his and his
+ * last message is under HOLD_HOURS old. Send now (owner_edited_at) in that time overrides it.
+ * Uses the row alias m and now().
+ */
+export const TAKEOVER_HELD_SQL = `EXISTS (SELECT 1 FROM wa_conversations c WHERE c.phone = m.to_phone AND c.state = 'human'
+      AND ${lastOwnerMessageSql("c.phone")} > now() - interval '${HOLD_HOURS} hours')
+    AND (m.owner_edited_at IS NULL OR m.owner_edited_at < now() - interval '${HOLD_HOURS} hours')`;
 
 /**
  * Messages that are ready to go out right now, oldest first. The arrival
@@ -90,6 +101,8 @@ export async function claimDueMessages(
   now = new Date(),
   /** Deposit templates on: the Wi-Fi/house-rules welcome also waits for a captured deposit. */
   depositGate = false,
+  /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
+  takeoverHold = false,
 ): Promise<WhatsappMessage[]> {
   // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
   // replica or an overlapping deploy takes different rows) and stamp them with a lease.
@@ -117,6 +130,9 @@ export async function claimDueMessages(
             ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
                 select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
                 where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
+            : undefined,
+          takeoverHold
+            ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
             : undefined,
           // The confirmation PDF goes only after a verified ID check, never before one exists.
           sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (

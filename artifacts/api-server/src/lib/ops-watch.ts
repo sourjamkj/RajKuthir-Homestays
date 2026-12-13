@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
-import { OVERDUE_OUTBOX_SQL } from "./notifications-repo";
+import { overdueOutboxSql } from "./notifications-repo";
+import { waTakeoverHoldOn } from "./owner-settings-state";
 
 import { auditCalendar } from "./calendar-repo";
 
@@ -83,7 +84,7 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
   const istHour = new Date(now.getTime() + 330 * 60_000).getUTCHours();
   if (dbOk && guestApiSendingOn() && istHour >= 9 && istHour < 23) {
     try {
-      const { rows } = await pool.query<{ n: string }>(OVERDUE_OUTBOX_SQL);
+      const { rows } = await pool.query<{ n: string }>(overdueOutboxSql(waTakeoverHoldOn()));
       results.push(outboxCheck(Number(rows[0]?.n ?? 0)));
     } catch (error) {
       logger.warn({ err: error }, "Ops watch could not read the outbox");
