@@ -5,6 +5,7 @@ import { withHouseRules } from "./house-rules";
 import { sendConfirmationOnWhatsapp } from "./invoices";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
 import { nextRepeat } from "./notifications-repeat";
+import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
 import { readFile } from "node:fs/promises";
 import {
   sendTemplate,
@@ -21,8 +22,10 @@ import {
   claimDueMessages,
   failUnknownOutcomes,
   hasOptedOutOfMarketing,
+  cancelWithReason,
   markAttempt,
   markFailed,
+  openCircuit,
   markSent,
   queueMessage,
   requeueMessage,
@@ -415,7 +418,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     if (message.kind === "review_request") {
       const check = await reviewStillSendable(message, now);
       if (!check.ok) {
-        await markFailed(message.id, `Not sent: ${check.reason}`, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
+        await cancelWithReason(message.id, `Not sent: ${check.reason}`, message.claimToken);
         continue;
       }
     }
@@ -514,9 +517,28 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         "WhatsApp message sent",
       );
     } else {
-      // No automatic retries: the owner is alerted (owner-alerts-watch) and retries after fixing.
-      const unsure = "unknownOutcome" in outcome && outcome.unknownOutcome;
-      await markFailed(message.id, unsure ? `Outcome unknown: ${outcome.error}. Check the chat, then Retry or Mark sent.` : outcome.error, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
+      // Final failures alert the owner (owner-alerts-watch). With WHATSAPP_AUTO_RETRY=on, transient
+      // failures retry with backoff and a rejected template or account holds its messages for a while.
+      const action = autoRetryOn() ? classifyFailure(outcome, message.attempts) : null;
+      if (action?.kind === "retry") {
+        await markFailed(message.id, `Will retry: ${action.why}`, true, message.attempts, MAX_AUTO_ATTEMPTS, message.claimToken, action.delayMs);
+      } else if (action?.kind === "circuit") {
+        const scope = action.scope === "global" ? "global" : `kind:${message.kind}`;
+        if (await openCircuit(scope, action.holdMs, action.why, now)) {
+          await notifyOwner({
+            event: "message_failed",
+            title: action.scope === "global" ? "WhatsApp sending paused" : `WhatsApp ${message.kind} messages paused`,
+            body: `${action.why}. Messages wait and resume by themselves in ${action.holdMs / 60_000} min; they are not lost.`,
+            href: "/admin/whatsapp",
+            dedupeKey: `outbox-circuit:${scope}:${Math.floor(now.getTime() / action.holdMs)}`,
+          }, now);
+        }
+        await markFailed(message.id, `Will retry: ${action.why}`, true, message.attempts, MAX_AUTO_ATTEMPTS, message.claimToken, action.holdMs);
+      } else {
+        const text = action ? action.why : "unknownOutcome" in outcome && outcome.unknownOutcome
+          ? `Outcome unknown: ${outcome.error}. Check the chat, then Retry or Mark sent.` : outcome.error;
+        await markFailed(message.id, text, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
+      }
       result.failed += 1;
     }
   }
