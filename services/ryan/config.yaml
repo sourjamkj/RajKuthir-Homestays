@@ -20,6 +20,10 @@ platform_toolsets:
   telegram: [terminal, file, delegation, todo, clarify]
   cron: [terminal, file, delegation, todo]
 
+# Cron output goes to Telegram as is: Hermes' header/footer wrapper hid the button line.
+cron:
+  wrap_response: false
+
 agent:
   disabled_toolsets:
     - browser

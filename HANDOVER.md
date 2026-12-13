@@ -122,7 +122,20 @@ Opus planned, Sonnet verified in code. One PR at a time off `main`; everything t
 Escalation: Hermes, then `/mcp/guest/handoff`, then Ryan on Telegram, then Sourja. Push and email are the fallback when Telegram is down. No logic is duplicated: Hermes decides and calls tools; Ryan only executes and relays through the same API routes.
 
 ### Status (update after each PR)
-S1 to S6, B0 to B4: not started (13 Dec, 09:50 UTC).
+S1 lease: MERGED (#251, deployed, server healthy 09:22 UTC). S2 retries and circuit breaker: draft PR #253 (switch `WHATSAPP_AUTO_RETRY`, unset = old behaviour). S3 to S6, B0 to B4: not started.
+
+### Instagram to WhatsApp handoff (his meaning of "transfer to WhatsApp", 13 Dec)
+Instagram handles the enquiry and the booking discussion with the same brain. Once a guest is ready to book, everything confidential or secured moves to WhatsApp: confirmation, payment and deposit, ID upload, phone and personal details, house rules, Wi-Fi pack, check-in, refund and review. Instagram never carries a pay link or these details, and every scheduled message runs on WhatsApp only. Design (inside B3, built after the WhatsApp PRs): link the Instagram chat to the WhatsApp guest, carry the enquiry summary to the WhatsApp agent (+91 84201 13934), the guest taps into WhatsApp (no raw links), then the normal WhatsApp flow takes over.
+
+## Code conventions (his order, 13 Dec 2026: "maintain code consistency, STRICT ORDER")
+Every model follows these, in every PR, for WhatsApp and Instagram alike.
+1. **Layers:** pure decisions in `lib/*-rules.ts` with `*-rules.test.ts` beside them; database in `*-repo.ts`; routes thin; schedulers in `*-cron.ts`. Tests use `node:test` and import with the `.ts` extension. SQL behaviour is tested in `lib/*.dbtest.ts` (`pnpm run test:db`, needs `TEST_DATABASE_URL`; CI runs a Postgres service).
+2. **Switches:** every new behaviour ships OFF. Owner-facing powers are console switches in `owner-settings-rules.ts` (and the `AdminHermesPowers` card); infrastructure behaviour is an env var named `WHATSAPP_*` / `HERMES_*` / `INSTAGRAM_*` read through one named accessor, never `process.env` scattered in logic.
+3. **Errors:** senders return result objects (`{ ok, error, retryable, unknownOutcome, code }`), never throw inside cron; cron wraps and logs with `logger`; no guest text in logs (hash the id). A send whose outcome is unknown is never resent automatically.
+4. **Idempotency keys:** inbound `wa:<wamid>` / `ig:<mid>`; outbound `wm:<rowId>:<attempt>`; AI retry keeps `aiRetryDedupeKey`. Duplicate input must produce one reply.
+5. **Migrations:** additive, idempotent (`IF NOT EXISTS`), mirrored byte-for-byte in the `.sql` file and the `*_MIGRATION_SQL` constant, plus the Drizzle schema.
+6. **One brain, no copies:** policy and wording live only in `services/hermes/brain/*` (core, whatsapp, instagram) and in shared TypeScript rule files. Channel code is a thin adapter: WhatsApp = templates and buttons, no raw links; Instagram = plain site name, no pay link, no confidential data. A policy sentence found in a channel file is a bug.
+7. **Order and PR shape:** S1 to S6, then B0 to B4, one PR at a time off `main`, each with Why / What / Checks / what he must do. Update this file in the PR.
 
 ## Decisions taken and why
 - **Deposit is compulsory for everyone, no exceptions** (a guest dodged it, another claimed he was never told). Website tick + timestamp, WhatsApp delivered/read status kept.
@@ -341,3 +354,6 @@ S1 to S6, B0 to B4: not started (13 Dec, 09:50 UTC).
 ```
 You are taking over engineering work on the public repo sourjamkj/RajKuthir-Homestays (Raj Kuthir Homestays, owner Sourja) from Claude, who has run out of usage. Before anything else, read HANDOVER.md, then AGENTS.md, then CLAUDE.md at the repo root. Continue exactly from "Next steps" in HANDOVER.md under the same rules and the same decisions already taken; do not re-run audits or re-ask what those files answer. Hard rules: never merge, deploy or message guests without Sourja's explicit go-ahead ("merge #N"); one draft PR at a time off main; the ₹2,500 deposit is compulsory for every entrant; no raw links in guest WhatsApp (buttons only); never reveal collab terms; every collab is finalised only after his Approve tap on Telegram; every approval request to him is an inline button; enquiry replies include rajkuthirhomestays.casa and WhatsApp +91 84201 13934. Never put secrets, keys, personal phone numbers or guest data in any file, PR or chat. Run `pnpm run typecheck` and `cd artifacts/api-server && pnpm test` before each PR. After EVERY change or decision, update HANDOVER.md (what changed and why, PRs, what is live, what awaits his approval, next steps, "Last updated by / date") so Claude can resume. If your own usage is nearly out, update HANDOVER.md first. Start by replying with a 5-line summary of the current state and the next step you will take.
 ```
+
+## 13 Dec 2026: Ryan cron buttons (Claude, Sonnet 5.5)
+- Cause: Hermes cron wraps output in a 'Cronjob Response' header and a 'To stop or manage this job' footer, so the `@@rk-buttons` line was no longer last and was shown as text. Fix (PR claude/ryan-cron-buttons): `cron.wrap_response: false` in services/ryan/config.yaml, and `_rk_split_buttons` now finds the line anywhere and never leaves it in the text. Affects rk-refunds, rk-refund-reminder, knowledge nudge. Effective after the Ryan service redeploys.

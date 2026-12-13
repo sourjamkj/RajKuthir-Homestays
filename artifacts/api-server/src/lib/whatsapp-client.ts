@@ -68,7 +68,8 @@ export function toWhatsappNumber(raw: string | null | undefined): string | null 
 
 export type SendResult =
   | { ok: true; providerMessageId: string }
-  | { ok: false; error: string; retryable: boolean };
+  /** `unknownOutcome`: Meta may have accepted it (timeout, or no id returned), so a resend could duplicate. */
+  | { ok: false; error: string; retryable: boolean; unknownOutcome?: boolean };
 
 /**
  * Sends one pre-approved template.
@@ -376,16 +377,17 @@ export async function sendTemplate(input: {
 
     const providerMessageId = body.messages?.[0]?.id;
     if (!providerMessageId) {
-      return { ok: false, error: "Provider returned no message id.", retryable: true };
+      return { ok: false, error: "Provider returned no message id.", retryable: true, unknownOutcome: true };
     }
 
     return { ok: true, providerMessageId };
   } catch (error) {
-    // Network failure or the 15s abort — worth another go.
+    // Network failure or the 15s abort. The request may have reached Meta, so the outcome is unknown.
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Network error.",
       retryable: true,
+      unknownOutcome: true,
     };
   } finally {
     clearTimeout(timeout);

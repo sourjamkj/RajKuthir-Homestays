@@ -8,7 +8,8 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\"",
+    "test:db": "esbuild src/lib/*.dbtest.ts --bundle --platform=node --format=esm --outdir=.dbtest --out-extension:.js=.mjs --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --external:pino --external:pino-http --external:pino-pretty --log-level=warning && node --test .dbtest/*.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

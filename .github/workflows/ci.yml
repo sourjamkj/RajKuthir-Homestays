@@ -20,6 +20,14 @@ jobs:
     name: Typecheck and tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres: # for the database tests (*.dbtest.ts), e.g. the outbox lease
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
@@ -32,3 +40,7 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm test
         working-directory: artifacts/api-server
+      - run: pnpm run test:db
+        working-directory: artifacts/api-server
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
