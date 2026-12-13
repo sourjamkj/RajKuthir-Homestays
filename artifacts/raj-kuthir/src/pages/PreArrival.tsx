@@ -245,7 +245,7 @@ export default function PreArrival() {
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${cards.length ? (100 * doneCount) / cards.length : 0}%` }} /></div>
         </div>
 
-        {accepted.map((g) => <div key={`ok-${g.slot}`} className="flex items-center justify-between gap-3 rounded-2xl border border-olive/50 bg-olive/10 px-5 py-4 text-sm" data-testid={`card-accepted-${g.slot}`}><span><span className="font-mono-ui text-xs text-muted-foreground">GUEST {g.slot}</span> <span className="ml-2 font-medium text-primary">{g.name}</span> <span className="text-muted-foreground">· {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="flex items-center gap-1 font-semibold text-olive-ink"><CheckCircleIcon /> Accepted</span></div>)}
+        {accepted.map((g) => <div key={`ok-${g.slot}`} className="flex items-center justify-between gap-3 rounded-2xl border border-olive/50 bg-olive/10 px-5 py-4 text-sm" data-testid={`card-accepted-${g.slot}`}><span><span className="font-mono-ui text-xs text-muted-foreground">GUEST {g.slot}</span> <span className="ml-2 font-medium text-primary">{g.name}</span> <span className="text-muted-foreground">· {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="flex items-center gap-1 font-semibold text-olive-ink"><CheckCircleIcon /> Received</span></div>)}
 
         {cards.map((card, index) => {
           const { complete, dupes } = status[index]!;

@@ -155,9 +155,9 @@ export async function scheduleForBooking(
   let queued = (await queueOwnerAlert(booking, now)) ? 1 : 0;
   const to = toWhatsappNumber(booking.guestPhone);
 
-  // A verified guest never gets an ID reminder; the next steps follow on their own.
+  // A guest who has uploaded (waiting on management) or been verified never gets an ID reminder.
   const verified = (
-    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status = 'verified'", [booking.id])
+    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status IN ('verified', 'submitted')", [booking.id])
   ).rowCount;
 
   // AUTO-CREATE ONBOARDING + VERIFICATION REMINDER for ALL confirmed bookings
@@ -275,13 +275,13 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
          OR (m.kind IN ('booking_confirmed', 'checkin_welcome') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
-  // ID reminders that no longer have a job: the ID is verified, or check-in day has come.
+  // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day has come.
   await pool.query(
-    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID verified or check-in reached', updated_at = now()
+    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID uploaded or check-in reached', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending', 'failed')
        AND (b.check_in <= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified'))`,
+         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status IN ('verified', 'submitted')))`,
     [now],
   );
 }
@@ -296,7 +296,7 @@ async function issueIdLinkIfUnverified(bookingId: string): Promise<string | null
     "SELECT status FROM guest_onboarding WHERE booking_id = $1",
     [bookingId],
   );
-  if (rows[0]?.status === "verified") return null;
+  if (rows[0]?.status === "verified" || rows[0]?.status === "submitted") return null;
   return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
 }
 

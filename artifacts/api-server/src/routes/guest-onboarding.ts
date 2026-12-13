@@ -204,7 +204,7 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
   }
-  res.json({ saved: true, status: "verified" });
+  res.json({ saved: true, status: "submitted" });
 });
 
 router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, async (req, res) => {
