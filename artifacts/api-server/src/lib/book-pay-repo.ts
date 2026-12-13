@@ -27,6 +27,7 @@ import type { HoldRecord, StartStore } from "./book-pay-start";
 import type { OwnHold } from "./booking-dedupe-rules";
 import { findCouponById, recordRedemption, redemptionFor, usesLeft } from "./coupons-repo";
 import { holdCouponProblem } from "./coupon-rules";
+import { holdExpiryOf } from "./enquiry-hold";
 import { logger } from "./logger";
 
 /**
@@ -156,6 +157,8 @@ export const pgStartStore: StartStore<Tx> = {
         quotedTotalPaise: record.totalPaise,
         quotedAdvancePaise: record.advancePaise,
         quoteSentAt: record.quoteSentAt,
+        // The enquiry's own hold, as before: HOLD_HOURS from the quote (the pay page's deadline is on the request).
+        holdExpiresAt: holdExpiryOf(record.quoteSentAt),
       })
       .returning({ id: enquiries.id });
 
@@ -273,6 +276,7 @@ export function offerStartStore(enquiryId: string): StartStore<Tx> {
           quotedTotalPaise: record.totalPaise,
           quotedAdvancePaise: record.advancePaise,
           quoteSentAt: record.quoteSentAt,
+          holdExpiresAt: holdExpiryOf(record.quoteSentAt),
         })
         .where(eq(enquiries.id, enquiryId));
 
@@ -414,6 +418,28 @@ export async function applyCouponToHold(input: {
       detail: `Code ${input.coupon.code} (${input.coupon.label}): total ₹${request.totalPaise / 100} → ₹${input.totalPaise / 100}, advance ₹${input.advancePaise / 100}`,
     });
     return { ok: true as const };
+  });
+}
+
+/**
+ * Takes a code back off a hold that is still waiting for payment, with its old price: used when a
+ * free-stay code was added on the pay page but the stay could not be confirmed, so the guest keeps
+ * their hold at the price they had rather than being left with a ₹0 hold.
+ */
+export async function undoCouponOnHold(input: { paymentRequestId: string; totalPaise: number; advancePaise: number; reason: string }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [request] = await tx
+      .update(paymentRequests)
+      .set({ totalPaise: input.totalPaise, advancePaise: input.advancePaise, updatedAt: new Date() })
+      .where(and(eq(paymentRequests.id, input.paymentRequestId), eq(paymentRequests.status, "awaiting_payment")))
+      .returning({ id: paymentRequests.id, enquiryId: paymentRequests.enquiryId });
+    if (!request) return;
+    await tx
+      .update(enquiries)
+      .set({ quotedTotalPaise: input.totalPaise, quotedAdvancePaise: input.advancePaise })
+      .where(eq(enquiries.id, request.enquiryId));
+    await tx.execute(sql`DELETE FROM coupon_redemptions WHERE payment_request_id = ${request.id}`);
+    await tx.insert(paymentEvents).values({ paymentRequestId: request.id, kind: "coupon_undone", detail: input.reason });
   });
 }
 

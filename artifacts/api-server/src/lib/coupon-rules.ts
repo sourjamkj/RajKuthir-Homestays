@@ -114,8 +114,6 @@ export function holdCouponProblem(h: {
   if (!h.awaitingPayment) return "This booking is no longer waiting for payment.";
   if (h.utrSubmitted) return "A payment is already being checked for this booking, so a code can't be added now. Please WhatsApp us.";
   if (h.alreadyCoded) return "A code is already applied to this booking.";
-  // A complimentary stay confirms with nothing to pay, which only the booking form does.
-  if (h.newTotalPaise === 0) return "This code is for a complimentary stay. Please book it from the booking form on our home page.";
   // Codes never stack with an offer the guest already has; they only ever lower the price.
   if (h.newTotalPaise >= h.currentTotalPaise) return "Your booking already has a price as good as this code.";
   return null;

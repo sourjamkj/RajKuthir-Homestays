@@ -26,6 +26,7 @@ import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
 import { ensureCouponTables } from "./lib/coupons-repo";
 import { ensureCollabTables } from "./lib/collab-repo";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
+import { ensureEnquiryHoldColumn } from "./lib/enquiries-repo";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
 import { ensureComplianceTables } from "./lib/compliance-repo";
@@ -49,6 +50,9 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+// Every enquiry query reads hold_expires_at, so the column exists before the first request.
+await ensureEnquiryHoldColumn().catch((error) => logger.error({ err: error }, "Could not add enquiries.hold_expires_at"));
 
 app.listen(port, (err) => {
   if (err) {

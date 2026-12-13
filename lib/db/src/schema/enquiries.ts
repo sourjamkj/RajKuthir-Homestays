@@ -60,12 +60,14 @@ export const enquiries = pgTable(
     quotedTotalPaise: integer("quoted_total_paise"),
     quotedAdvancePaise: integer("quoted_advance_paise"),
     quoteSentAt: timestamp("quote_sent_at", { withTimezone: true }),
+    /** When this quote stops holding the dates, fixed as it is sent. Null on quotes from before 14 Dec 2026 (they keep 24 hours). */
+    holdExpiresAt: timestamp("hold_expires_at", { withTimezone: true }),
 
     /**
      * When the advance actually arrived. Null means it has not.
      *
      * This is the only thing that stops a quoted enquiry's dates being
-     * released 24 hours after the quote went out. The hold itself is not
+     * released when the hold ends (hold_expires_at). The hold itself is not
      * stored — it is derived from these two timestamps, so it cannot be left
      * behind by a job that failed to run. See lib/enquiry-hold.ts.
      */

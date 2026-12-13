@@ -143,3 +143,12 @@ export function extraGuestPerNightPaise(booked: number, listed: number, rates: E
 export function documentLabel(slot: number, idType: IdTypeKey, side: string, name: string): string {
   return `Guest ${slot} · ${ID_TYPES[idType].label} · ${side} – ${name.trim()}`.slice(0, 80);
 }
+
+/**
+ * DigiLocker help on the upload page: how to download an ID from DigiLocker
+ * and upload the PDF here. Off until the owner sets DIGILOCKER_UPLOAD_HELP=on.
+ */
+// shortcut: guests download from DigiLocker and upload; a direct "Fetch from DigiLocker" needs approved partner credentials first.
+export function digilockerHelpOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["DIGILOCKER_UPLOAD_HELP"]?.trim().toLowerCase() === "on";
+}

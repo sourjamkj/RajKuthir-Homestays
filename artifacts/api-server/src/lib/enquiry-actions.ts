@@ -146,7 +146,7 @@ export async function sendEnquiryQuote(
 /**
  * The owner explicitly confirms that a manually prepared WhatsApp quote was
  * sent. Opening wa.me is not evidence of sending; this is the only manual
- * path that starts the 24-hour quote hold.
+ * path that starts the 2-hour quote hold.
  */
 export async function confirmManualEnquiryQuote(id: string) {
   const enquiry = await getEnquiry(id);
@@ -160,7 +160,7 @@ export async function confirmManualEnquiryQuote(id: string) {
   if (!pending.rows[0]) return refuse(409, "No prepared WhatsApp quote is awaiting confirmation.");
   const quote = (await loadPricer())(enquiry, await termsOf(id));
   if (!quote.ok) return refuse(422, quote.reason);
-  // A resend is another communication attempt, not a fresh 24-hour hold.
+  // A resend is another communication attempt, not a fresh 2-hour hold.
   const updated = enquiry.quoteSentAt
     ? enquiry
     : await markQuoteSent(

@@ -1076,7 +1076,7 @@ export default function AdminGuests() {
    * The manual path has to assume the owner pressed send in WhatsApp, because
    * nothing here can see that. This is the escape hatch that makes the
    * assumption safe — without it an abandoned send would hold the dates
-   * against nobody for 24 hours.
+   * against nobody until the hold ends.
    */
   const withdrawQuote = useMutation({
     mutationFn: (id: string) =>

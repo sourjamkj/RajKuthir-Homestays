@@ -46,6 +46,7 @@ import {
   logPaymentEvent,
   markExpiryNotified,
   applyCouponToHold,
+  undoCouponOnHold,
   offerStartStore,
   pgStartStore,
   readTakenRanges,
@@ -940,6 +941,21 @@ router.post("/book/pay/coupon", async (req, res) => {
       return;
     }
     logger.info({ paymentRequestId: request.id, couponId: coupon.coupon.id }, "Coupon code added on the pay page");
+
+    // A free stay has nothing to pay: it is confirmed now, exactly as a free code on the booking form is
+    // (same confirmation, ID request and deposit messages). If that fails, the hold goes back to its old price.
+    if (coupon.quote.totalPaise === 0) {
+      const fresh = await findById(request.id);
+      const done = fresh ? await confirmPaymentRequest(fresh, { eventDetail: "complimentary stay (collaborator code)" }).catch(() => null) : null;
+      if (!done?.ok) {
+        await undoCouponOnHold({ paymentRequestId: request.id, totalPaise: request.totalPaise, advancePaise: request.advancePaise, reason: "Free-stay code taken back: the stay could not be confirmed" });
+        logger.error({ paymentRequestId: request.id, status: done?.status }, "Free code on the pay page: could not confirm the stay");
+        res.status(done ? done.status : 500).json({ error: "We could not confirm the complimentary stay just now. Your dates are still held. Please try again or WhatsApp us." });
+        return;
+      }
+      res.json({ ok: true, label: coupon.coupon.label, discountPaise: coupon.discountPaise, confirmed: true });
+      return;
+    }
 
     res.json({ ok: true, label: coupon.coupon.label, discountPaise: coupon.discountPaise });
   } catch (error) {

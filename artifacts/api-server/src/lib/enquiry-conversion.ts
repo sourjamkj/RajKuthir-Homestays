@@ -1,8 +1,8 @@
 /**
  * Turning a won enquiry into a booking.
  *
- * This is the step that was missing. An enquiry could be quoted, held for 24
- * hours and marked paid, and then nothing happened — the owner re-typed the
+ * This is the step that was missing. An enquiry could be quoted, held for a
+ * while and marked paid, and then nothing happened — the owner re-typed the
  * whole thing into the ledger by hand. Until a bookings row existed there was
  * no RK- reference, so no arrival pack at /welcome and no guest verification
  * either, because both key off that row.

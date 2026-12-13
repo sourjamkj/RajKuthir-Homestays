@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { AlertIcon, CheckCircleIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
+import { AlertIcon, CameraIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
+import IdCamera from '@/components/IdCamera';
+import { DIGILOCKER_STEPS, DIGILOCKER_URL } from '@/lib/id-camera';
 import { ID_TYPES, PDF_BOTH_SIDES, UPLOAD_INSTRUCTIONS, extraGuestPerNightPaise, requiredSides, type ExtraGuestRates, type IdTypeKey } from '@/lib/id-upload';
 import { MAX_TOTAL_BYTES, blobToBase64, checkIdPhoto, sizeText, type PhotoCheck } from '@/lib/id-photo-check';
 
@@ -27,6 +29,8 @@ type Lookup = {
   status: string;
   /** Set when the owner turned down the last upload; the reason is shown here. */
   rejection?: { reason: string | null } | null;
+  /** Owner's switch: show how to download an ID from DigiLocker and upload it here. */
+  digilockerHelp?: boolean;
   party?: {
     booked: number;
     maxCards: number;
@@ -91,7 +95,9 @@ export default function PreArrival() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<false | 'submitted' | 'verified'>(false);
+  // Bumped after Claude turns an ID down, to reload the page with the reasons.
+  const [reload, setReload] = useState(0);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -101,6 +107,7 @@ export default function PreArrival() {
   const [country, setCountry] = useState('India');
   const foreignGuest = !/^\s*(india|indian|bharat|in)\s*$/i.test(country) && country.trim() !== '';
   const [cards, setCards] = useState<Card[]>([]);
+  const [camera, setCamera] = useState<{ slot: number; side: string; label: string } | null>(null);
 
   useEffect(() => {
     document.title = 'Pre-arrival verification | Raj Kuthir Homestays';
@@ -140,7 +147,7 @@ export default function PreArrival() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'This link is unavailable.'));
     return () => meta.remove();
-  }, [token]);
+  }, [token, reload]);
 
   const update = (slot: number, change: (card: Card) => Card) => setCards((all) => all.map((c) => (c.slot === slot ? change(c) : c)));
 
@@ -193,7 +200,9 @@ export default function PreArrival() {
       const response = await fetch('/api/guest/onboarding/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, fullName: name, phone, email, address, country, guests }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body?.error ?? 'Could not save your verification.');
-      setSaved(true);
+      // IDs Claude turned down come back as cards with the reason; the rest stay done.
+      if (Array.isArray(body?.rejected) && body.rejected.length) { setLookup(null); setReload((n) => n + 1); window.scrollTo(0, 0); }
+      else setSaved(body?.status === 'verified' ? 'verified' : 'submitted');
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your verification.'); }
     finally { setSaving(false); }
   };
@@ -219,7 +228,7 @@ export default function PreArrival() {
 
       <div className="mt-7 rounded-2xl border border-border bg-card p-5 text-sm"><p className="font-medium text-primary">{lookup.booking.guestName ?? 'Guest'}</p><p className="mt-1 text-muted-foreground">{lookup.booking.checkIn} → {lookup.booking.checkOut} · {booked} guest{booked === 1 ? '' : 's'}{lookup.booking.pets ? ` · ${lookup.booking.pets} pet${lookup.booking.pets === 1 ? '' : 's'}` : ''}</p></div>
 
-      {deadlinePassed && !saved ? <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-7"><AlertIcon size="md" className="text-terracotta" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification deadline passed.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">The mandatory 48-hour verification window has closed. Please contact the property team; they will review your booking and advise you on the next step.</p></div> : saved ? <div className="mt-7 rounded-2xl border border-olive/40 bg-olive/10 p-7"><CheckCircleIcon size="md" className="text-olive-ink" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification submitted.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">Thank you. Your documents have been submitted for review. Please keep your phone available in case the property team needs clarification.</p></div> : <form onSubmit={submit} className="mt-7 space-y-6">
+      {deadlinePassed && !saved ? <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-7"><AlertIcon size="md" className="text-terracotta" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification deadline passed.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">The mandatory 48-hour verification window has closed. Please contact the property team; they will review your booking and advise you on the next step.</p></div> : saved ? <div className="mt-7 rounded-2xl border border-olive/40 bg-olive/10 p-7"><CheckCircleIcon size="md" className="text-olive-ink" /><h2 className="mt-4 font-journal text-3xl text-primary">{saved === 'verified' ? 'IDs verified.' : 'Verification submitted.'}</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">{saved === 'verified' ? 'Thank you. Every ID is verified, and your confirmation and arrival details follow on WhatsApp.' : 'Thank you. Your documents have been submitted for review. Please keep your phone available in case the property team needs clarification.'}</p></div> : <form onSubmit={submit} className="mt-7 space-y-6">
         {lookup.rejection && <div className="rounded-2xl border border-terracotta/40 bg-terracotta/10 p-5" role="alert" data-testid="text-prearrival-rejected"><p className="font-bold text-primary">{fixing ? 'Some IDs need to be uploaded again' : 'Your earlier upload was not accepted'}</p>{!fixing && <p className="mt-1 text-sm leading-6 text-terracotta">Reason: {lookup.rejection.reason || 'The documents could not be verified.'}</p>}<p className="mt-2 text-sm leading-6 text-muted-foreground">{fixing ? 'Only the guests below need a new upload. The others are already accepted.' : 'Please upload again, following the checklist below.'}</p></div>}
 
         {needContact && <>
@@ -231,14 +240,16 @@ export default function PreArrival() {
           {foreignGuest && <p className="rounded-xl border border-border bg-card p-4 text-sm leading-6 text-muted-foreground" data-testid="text-prearrival-foreign">For guests who are not Indian nationals, please upload the photo page of your passport and your Indian visa. We file the Form C with the Foreigners Regional Registration Office within 24 hours of arrival, as the law requires.</p>}
         </>}
 
-        <details className="rounded-2xl border border-border bg-card p-5" open><summary className="cursor-pointer text-sm font-semibold text-primary">How to upload</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-muted-foreground" data-testid="list-prearrival-instructions">{UPLOAD_INSTRUCTIONS.map((line) => <li key={line}>{line}</li>)}</ul></details>
+        <details className="rounded-2xl border border-border bg-card p-5" open><summary className="cursor-pointer text-sm font-semibold text-primary">How to upload</summary><p className="mt-2 text-sm leading-6 text-muted-foreground">Tap <strong>Use camera</strong> to photograph each ID right here, or <strong>Choose file</strong> to pick a photo or PDF already on your phone.</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-muted-foreground" data-testid="list-prearrival-instructions">{UPLOAD_INSTRUCTIONS.map((line) => <li key={line}>{line}</li>)}</ul></details>
+
+        {lookup.digilockerHelp && <details className="rounded-2xl border border-border bg-card p-5" data-testid="panel-prearrival-digilocker"><summary className="cursor-pointer text-sm font-semibold text-primary">Your ID is in DigiLocker?</summary><ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-muted-foreground">{DIGILOCKER_STEPS.map((line) => <li key={line}>{line}</li>)}</ol><a href={DIGILOCKER_URL} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-primary underline">Open DigiLocker <ExternalIcon /></a></details>}
 
         <div className="rounded-2xl border border-border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-semibold text-primary">{doneCount} of {cards.length} guest{cards.length === 1 ? '' : 's'} ready</span><span className="text-muted-foreground">Booked for {booked} · {listed} listed</span></div>
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${cards.length ? (100 * doneCount) / cards.length : 0}%` }} /></div>
         </div>
 
-        {accepted.map((g) => <div key={`ok-${g.slot}`} className="flex items-center justify-between gap-3 rounded-2xl border border-olive/50 bg-olive/10 px-5 py-4 text-sm" data-testid={`card-accepted-${g.slot}`}><span><span className="font-mono-ui text-xs text-muted-foreground">GUEST {g.slot}</span> <span className="ml-2 font-medium text-primary">{g.name}</span> <span className="text-muted-foreground">· {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="flex items-center gap-1 font-semibold text-olive-ink"><CheckCircleIcon /> Accepted</span></div>)}
+        {accepted.map((g) => <div key={`ok-${g.slot}`} className="flex items-center justify-between gap-3 rounded-2xl border border-olive/50 bg-olive/10 px-5 py-4 text-sm" data-testid={`card-accepted-${g.slot}`}><span><span className="font-mono-ui text-xs text-muted-foreground">GUEST {g.slot}</span> <span className="ml-2 font-medium text-primary">{g.name}</span> <span className="text-muted-foreground">· {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="flex items-center gap-1 font-semibold text-olive-ink"><CheckCircleIcon /> Received</span></div>)}
 
         {cards.map((card, index) => {
           const { complete, dupes } = status[index]!;
@@ -263,12 +274,14 @@ export default function PreArrival() {
                 const bad = file && 'ok' in file && (!file.ok || dupes[side]);
                 const preview = file && 'previewUrl' in file ? file.previewUrl : null;
                 const inputId = `id-${card.slot}-${side.replace(/\W/g, '')}`;
+                const sideLabel = side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? 'Front (or one PDF with both sides)' : side;
+                const openCamera = () => setCamera({ slot: card.slot, side, label: `${side} of ${card.name.trim() || `Guest ${card.slot}`}'s ${ID_TYPES[card.idType].label}` });
                 return <div key={side} className={`min-w-0 space-y-2 rounded-xl border p-3 ${ok ? 'border-olive/60' : bad ? 'border-terracotta/60' : 'border-dashed border-border'}`}>
-                  <div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold text-primary">{side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? 'Front (or one PDF with both sides)' : side}</span>{file && !checking && <label htmlFor={inputId} className="cursor-pointer text-xs font-semibold text-muted-foreground underline">Retake</label>}</div>
+                  <div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold text-primary">{sideLabel}</span>{file && !checking && <span className="flex gap-3"><button type="button" onClick={openCamera} className="text-xs font-semibold text-muted-foreground underline">Retake</button><label htmlFor={inputId} className="cursor-pointer text-xs font-semibold text-muted-foreground underline">Choose file</label></span>}</div>
                   {preview && <img src={preview} alt={`${side} of ${card.name || `guest ${card.slot}`}'s ID`} className="aspect-[1.6] w-full max-w-full rounded-lg object-cover"/>}
                   {checking ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><SpinnerIcon className="animate-spin"/> Checking the photo…</p>
                     : file && 'ok' in file ? <p className={`text-xs leading-5 ${ok ? 'text-olive-ink' : 'text-terracotta'}`} role={bad ? 'alert' : undefined}>{dupes[side] ?? (file.ok ? (file.mimeType === 'application/pdf' && side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? `${file.note} · covers front and back` : file.warn ?? file.note) : file.message)}</p>
-                    : <label htmlFor={inputId} className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-border px-3 py-4 text-[13px] font-medium text-primary hover:border-primary"><UploadIcon /> Take or choose photo</label>}
+                    : <div className="grid grid-cols-2 gap-2"><button type="button" onClick={openCamera} className="flex items-center justify-center gap-2 rounded-lg border border-primary bg-primary/5 px-3 py-4 text-[13px] font-semibold text-primary" data-testid={`button-camera-${card.slot}-${side.replace(/\W/g, '')}`}><CameraIcon /> Use camera</button><label htmlFor={inputId} className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-border px-3 py-4 text-[13px] font-medium text-primary hover:border-primary"><UploadIcon /> Choose file</label></div>}
                   <input id={inputId} type="file" accept={DOCUMENT_ACCEPT} className="hidden" onChange={(e) => { void addFile(card.slot, side, e.target.files?.[0]); e.target.value = ''; }} data-testid={`input-file-${card.slot}-${side.replace(/\W/g, '')}`}/>
                 </div>;
               })}
@@ -281,11 +294,12 @@ export default function PreArrival() {
         {tooBig && <p className="text-sm text-terracotta" role="alert">These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</p>}
         {error && <p className="text-sm text-terracotta" role="alert">{error}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <button disabled={saving || !ready} className="flex items-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} Submit verification</button>
+          <button disabled={saving || !ready} className="flex items-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
           {!ready && !tooBig && <span className="text-sm text-muted-foreground">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</span>}
         </div>
       </form>}
     </div>
+    {camera && <IdCamera label={camera.label} onClose={() => setCamera(null)} onCapture={(file) => { const { slot, side } = camera; setCamera(null); void addFile(slot, side, file); }} />}
   </Shell>;
 }
 

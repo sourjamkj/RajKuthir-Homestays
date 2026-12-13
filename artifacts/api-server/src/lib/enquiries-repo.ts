@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { loadCrmMetadataByPhone } from "./guest-crm-sync";
 import type { GuestCrmCategory } from "./guest-crm-rules";
+import { holdExpiryOf } from "./enquiry-hold";
 
 export type EnquiryStatus = Enquiry["status"];
 
@@ -123,6 +124,7 @@ export async function markQuoteSent(
       quotedTotalPaise: amounts.totalPaise,
       quotedAdvancePaise: amounts.advancePaise,
       quoteSentAt: sentAt,
+      holdExpiresAt: holdExpiryOf(sentAt),
     })
     .where(eq(enquiries.id, id))
     .returning();
@@ -135,7 +137,7 @@ export async function markQuoteSent(
  *
  * Reversible on purpose: this is a human confirming a screenshot, and humans
  * click the wrong row. Clearing it puts the enquiry back under the same
- * 24-hour clock it was on before, measured from when the quote was sent —
+ * clock it was on before, the deadline set when the quote was sent —
  * not restarted, because the guest's deadline has not moved.
  */
 export async function setAdvancePaid(
@@ -193,7 +195,7 @@ export async function linkEnquiryToBooking(
  * send. Recording it optimistically is the right trade — one click instead of
  * two, for something done dozens of times — but only if the mistake is
  * reversible, because an unsent quote otherwise holds the dates against nobody
- * for 24 hours.
+ * until the hold ends.
  *
  * Clears the amounts along with the timestamp: a quote nobody sent is not a
  * promise anybody made.
@@ -205,11 +207,17 @@ export async function clearQuoteSent(id: string): Promise<Enquiry | null> {
       quotedTotalPaise: null,
       quotedAdvancePaise: null,
       quoteSentAt: null,
+      holdExpiresAt: null,
     })
     .where(eq(enquiries.id, id))
     .returning();
 
   return updated ?? null;
+}
+
+/** Additive: the stored quote deadline. Awaited at boot, before the server takes requests. */
+export async function ensureEnquiryHoldColumn(): Promise<void> {
+  await pool.query("ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS hold_expires_at timestamptz");
 }
 
 export async function deleteEnquiry(id: string): Promise<boolean> {
