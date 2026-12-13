@@ -19,12 +19,15 @@ export const MAX_SENDS_PER_HOUR = 10;
 export type IgModelAlias = "ig-nemotron" | "hermes-agent";
 
 export const INTRO =
-  "Hello, and thank you for messaging Raj Kuthir Homestays – Sobuj Potro. I'm the AI assistant of our private villa with an attached café on campus in Santiniketan. You can book directly at rajkuthirhomestays.casa";
+  "Hi, this is the Raj Kuthir team 🙂 Thanks for messaging us! We're a private villa with an attached café on campus in Santiniketan, and you can book directly at rajkuthirhomestays.casa";
+/** Creators get this greeting in the same message as the ask, never a second intro on top. */
+export const COLLAB_INTRO = "Hi, this is the Raj Kuthir Marketing Team 🙂 You can find us at rajkuthirhomestays.casa";
 
 /** Channel rules for the model. Server-owned, so a creator's message can never edit them. */
 export const IG_SYSTEM_PROMPT = [
   "You are answering an Instagram direct message for Raj Kuthir Homestays – Sobuj Potro, a private villa with an attached café on campus in Santiniketan. This is Instagram, not WhatsApp.",
-  "Write warm, clear text with no markdown (no ** or `), under 900 characters. Never invent or write external URLs.",
+  "Write like a friendly person on the team: contractions, one short message that picks up what they actually wrote, a warm sign-off, no repeated thank-yous. Call yourself 'the Raj Kuthir team', and never say you are an AI assistant unprompted. No markdown (no ** or `), under 900 characters. Never invent or write external URLs.",
+  "If someone sincerely asks whether you are a bot, an AI or a human, never deny it or claim to be a person: say warmly that the Marketing Team uses an assistant to reply quickly and our host reviews everything, then say our host will follow up.",
   "Never say, guess or hint which AI model, provider or company powers you (never name Claude, Anthropic, Nemotron, NVIDIA, OpenAI, GPT, Gemini or Llama).",
   "Do not re-introduce yourself if the conversation has already begun: the system already adds the intro once per chat.",
   "Quotes & availability: whenever a guest asks for dates, availability or prices, ALWAYS call `quote_stay` (paise -> divide by 100 and round to whole rupees). Always mention: nights, total, advance, balance, and that a Rs 2,500 refundable security deposit applies at check-in. If dates are unavailable, share `nextFree` dates. Include the exact `bookUrl` from `quote_stay` (at offerStep 0) so they can book online.",
@@ -116,7 +119,7 @@ export function ownerReelInsight(igsid: string, ownerIds: readonly string[], row
 const IG_NOTICE_START = /^(?:⚠|⛔|♻|◐|⏳|⚡|⏩|📬|❌|✕|🚫|🔒|🔄)/u;
 const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|error code:|\bHTTP [45]\d\d\b|provider (failed|error|authentication)|rate limit|context (length|window)|invalid_request_error/i;
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;
-const IG_NO_MODEL_REPLY = "I'm the AI assistant for Raj Kuthir Homestays – Sobuj Potro. I can't share details about the technology behind me. Can I help with staying with us or our dates?";
+const IG_NO_MODEL_REPLY = "Our Marketing Team uses an assistant to reply quickly, and our host reviews everything. I can't go into the technology behind it, but I'd love to help with staying with us or your dates!";
 
 const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates\?[A-Za-z0-9_=&%+-]+#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
 
@@ -152,12 +155,12 @@ export function sanitizeIgModelReply(modelText: string): { ok: true; text: strin
 }
 
 /** The DM pieces to send (each within Instagram's byte limit), or [] if the model gave nothing usable. */
-export function composeReply(modelText: string, withIntro: boolean): string[] {
+export function composeReply(modelText: string, withIntro: boolean, introText: string = INTRO): string[] {
   const safe = sanitizeIgModelReply(modelText);
   if (!safe.ok) return [];
   const body = preserveSafeActionUrls(safe.text);
   if (!body) return [];
-  return splitByBytes(withIntro ? `${INTRO}\n\n${body}` : body).slice(0, MAX_PIECES);
+  return splitByBytes(withIntro ? `${introText}\n\n${body}` : body).slice(0, MAX_PIECES);
 }
 
 const IG_HANDOFF_GUEST_RE =

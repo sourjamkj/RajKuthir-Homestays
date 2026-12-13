@@ -93,7 +93,7 @@ _rk_last_handoff: dict = {{}}
 # The guest must never be told which AI model or company is behind the assistant (SOUL.md rule),
 # whichever model wrote the reply. A reply that names one is replaced by this fixed line.
 _RK_MODEL_NAME = re.compile(r"\\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\\d|gemini|llama)\\b", re.IGNORECASE)
-_RK_NO_MODEL = "I'm the AI assistant for Raj Kuthir Homestays – Sobuj Potro. I can't share details about the technology behind me. Can I help with dates, prices or the villa?"
+_RK_NO_MODEL = "Our Marketing Team uses an assistant to reply quickly, and our host reviews everything. I can't go into the technology behind it, but I'd love to help with dates, prices or the villa!"
 
 
 # The SOUL.md hand-off line ("I'll pass this to our host, Sourja, who will reply shortly").
