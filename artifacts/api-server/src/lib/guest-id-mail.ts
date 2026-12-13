@@ -157,6 +157,7 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       const upload = await adminUploadStack({
         bookingId: match.bookingId,
         uploadedBy: `email:${message.from || "unknown"}`.slice(0, 100),
+        checkRules: true,
         files: batch.map(({ file }) => ({
           filename: file.filename,
           mimeType: file.contentType || "application/octet-stream",
@@ -192,8 +193,8 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       }
 
       logger.info(
-        { bookingId: match.bookingId, via: match.via, files: upload.uploaded },
-        "Guest IDs filed from email",
+        { bookingId: match.bookingId, via: match.via, files: upload.uploaded, heldForReview: upload.held },
+        upload.held ? "Guest IDs from email held for review" : "Guest IDs filed from email",
       );
     }
   } catch (error) {

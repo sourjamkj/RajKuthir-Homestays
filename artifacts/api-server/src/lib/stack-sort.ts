@@ -1,4 +1,4 @@
-import { ID_TYPES, PDF_BOTH_SIDES, type GuestAge, type IdTypeKey, documentLabel } from "./guest-id-rules.ts";
+import { ID_TYPES, PDF_BOTH_SIDES, type GuestAge, type GuestSlotInput, type IdTypeKey, documentLabel, partyProblem } from "./guest-id-rules.ts";
 
 /**
  * Sorting a stack of ID files into the guests of one stay.
@@ -142,4 +142,29 @@ export function sortStack(files: StackFile[], guests: StackGuest[]): StackAssign
       documentType: documentLabel(target.slot, idType, side, target.name),
     };
   });
+}
+
+/**
+ * The pre-arrival page's own rule (partyProblem) applied to a sorted stack:
+ * one complete ID per booked guest, children included, of a type accepted for
+ * that age, with every side it needs. Null when the stack passes. It checks
+ * the sorting, not what is on the photos: types come from the file names.
+ */
+export function stackProblem(assignments: StackAssignment[], booked: number, keptSlots: number[]): string | null {
+  const bySlot = new Map<number, GuestSlotInput>();
+  for (const placed of assignments) {
+    const slot = bySlot.get(placed.slot) ?? {
+      slot: placed.slot,
+      name: placed.guestName,
+      age: placed.guestAge,
+      idType: placed.idType,
+      foreign: false,
+      files: [],
+    };
+    if (slot.idType !== placed.idType) return `Guest ${placed.slot} has files of two different ID types.`;
+    slot.files.push({ side: placed.side });
+    bySlot.set(placed.slot, slot);
+  }
+  const slots = [...bySlot.values()];
+  return partyProblem({ booked, keptSlots: keptSlots.filter((kept) => !bySlot.has(kept)), slots });
 }

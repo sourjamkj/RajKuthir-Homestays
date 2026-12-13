@@ -30,7 +30,7 @@ import {
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
-import { sortStack, type StackGuest } from "./stack-sort.ts";
+import { sortStack, stackProblem, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -979,6 +979,8 @@ export async function adminUploadStack(input: {
   bookingId: string;
   uploadedBy: string;
   files: Array<{ filename: string; mimeType: string; fileData: Buffer }>;
+  /** Hold the files for review unless they pass the pre-arrival page's ID rule (emailed IDs). */
+  checkRules?: boolean;
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
@@ -1019,6 +1021,10 @@ export async function adminUploadStack(input: {
   }
 
   const assignments = sortStack(input.files, party);
+  // Nobody has looked at emailed IDs, so they are verified only when they meet the same rule as a guest's own upload.
+  const held = input.checkRules
+    ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
+    : null;
   const uploadedAt = new Date();
   const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
@@ -1034,9 +1040,9 @@ export async function adminUploadStack(input: {
       mimeType: file.mimeType,
       sizeBytes: file.fileData.length,
       fileData: sealFile(file.fileData),
-      status: "verified",
-      verifiedAt: uploadedAt,
-      verifiedBy: input.uploadedBy,
+      status: held ? "submitted" : "verified",
+      verifiedAt: held ? null : uploadedAt,
+      verifiedBy: held ? null : input.uploadedBy,
     }).returning({ id: guestDocuments.id });
 
     await db.execute(sql`
@@ -1064,17 +1070,21 @@ export async function adminUploadStack(input: {
 
   // Same reasoning as the single upload: every file here is verified, so the
   // stay is verified as soon as the last guest's ID is in.
-  await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
-    logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
-  });
+  if (!held) {
+    await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
+    });
+  }
 
   await notifyOwner({
     event: "documents_uploaded",
-    title: fromEmail
+    title: held
+      ? `IDs from email held for review — ${filed.length} file${filed.length === 1 ? "" : "s"}`
+      : fromEmail
       ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
     body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
-      emailFrom ? ` From ${emailFrom}, marked verified.` : ""
+      held ? ` Not verified: ${held} Check them and verify the stay from the console.` : emailFrom ? ` From ${emailFrom}, passed the ID rules, marked verified.` : ""
     }`,
     href: `/admin/guests#stay-${input.bookingId}`,
     dedupeKey: `admin-stack-upload:${input.bookingId}:${uploadedAt.getTime()}`,
@@ -1082,5 +1092,5 @@ export async function adminUploadStack(input: {
     logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for stack upload");
   });
 
-  return { ok: true as const, uploaded: filed.length, assignments: filed };
+  return { ok: true as const, uploaded: filed.length, assignments: filed, held };
 }
