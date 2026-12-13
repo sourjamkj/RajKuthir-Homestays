@@ -47,7 +47,7 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
     key: 'takeover',
     field: 'waTakeoverHold',
     label: 'Hold scheduled messages while you have a guest\'s chat',
-    note: 'Off by default (unticked). On: while you are writing to a guest on WhatsApp, their scheduled messages (ID reminder, check-in reminder, welcome) wait, but only until 3 hours after your last message, then go out by themselves. Send now on a message overrides the hold. The chat also goes back to Hermes when the guest writes 24 hours or more after your last message, so a chat you forget to resume never stays silent.',
+    note: 'Off by default (unticked). On: while you are writing to a guest on WhatsApp, their scheduled messages (ID reminder, check-in reminder, welcome) wait, but only until 1 hour after your last message, then go out by themselves. Send now on a message overrides the hold. The chat also goes back to Hermes when the guest writes 24 hours or more after your last message, so a chat you forget to resume never stays silent.',
   },
   {
     key: 'nemotron',

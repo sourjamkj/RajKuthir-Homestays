@@ -217,7 +217,7 @@ if (!url) {
     await pool.query("UPDATE whatsapp_messages SET paused_at = now() WHERE id = $1", [rows[0]!.id]);
     assert.equal(await overdue(), 0);
   });
-  test("takeover hold: waits while the owner writes, goes 3 hours after his last message", async () => {
+  test("takeover hold: waits while the owner writes, goes 1 hour after his last message", async () => {
     await reset();
     // Minimal shapes of the inbox tables (wa-webhook.ts owns the real ones).
     await pool.query("CREATE TABLE IF NOT EXISTS wa_conversations (phone text PRIMARY KEY, state text NOT NULL DEFAULT 'bot')");
@@ -245,7 +245,7 @@ if (!url) {
     await pool.query("UPDATE whatsapp_messages SET owner_edited_at = null WHERE id = $1", [id]);
 
     await pool.query("DELETE FROM wa_inbound_messages");
-    await ownerWrote("4 hours");
-    assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "released 3 hours after his last message");
+    await ownerWrote("2 hours");
+    assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "released 1 hour after his last message");
   });
 }

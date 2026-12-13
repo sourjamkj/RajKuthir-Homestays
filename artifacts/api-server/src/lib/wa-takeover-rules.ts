@@ -6,7 +6,7 @@
  *    (the same rule Instagram has, #256).
  * The owner's messages are console replies (Telegram relays included) and console template sends.
  */
-export const HOLD_HOURS = 3;
+export const HOLD_HOURS = 1;
 export const RETURN_HOURS = 24;
 
 /** SQL for the owner's last message to the phone held in `phoneSql` (a column or parameter). Null when he never wrote. */
