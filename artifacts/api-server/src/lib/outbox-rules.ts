@@ -16,6 +16,17 @@ export type FailureAction =
   | { kind: "circuit"; scope: "kind" | "global"; holdMs: number; why: string };
 
 export const MAX_AUTO_ATTEMPTS = 6;
+
+/**
+ * Telegram buttons on a failed-send alert. Callback data `wm:<r|c|m>:<uuid>` is 40 bytes (limit 64).
+ * A message Meta accepted but failed to deliver can only be retried; one that never left can also be
+ * cancelled or marked as sent by hand.
+ */
+export function outboxButtons(id: string, deliveryFailed: boolean): Array<Array<[label: string, data: string]>> {
+  return deliveryFailed
+    ? [[["Retry", `wm:r:${id}`]]]
+    : [[["Retry", `wm:r:${id}`], ["Cancel", `wm:c:${id}`]], [["I sent it myself", `wm:m:${id}`]]];
+}
 const MINUTE = 60_000;
 
 /** 1, 2, 4, 8, 16, 32 minutes. */
