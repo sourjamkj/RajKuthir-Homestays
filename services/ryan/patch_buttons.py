@@ -10,16 +10,18 @@ import pathlib
 
 RK_HELPERS = '''
 def _rk_split_buttons(text):
-    """Split a trailing '@@rk-buttons <json>' line off the text. Returns (text, rows or None)."""
+    """Take the '@@rk-buttons <json>' line out of the text (it may sit before a footer). Returns (text, rows or None)."""
     import json
-    head, sep, tail = text.rstrip().rpartition("@@rk-buttons ")
-    if not sep or (head and not head.endswith("\\n")):
-        return text, None
-    try:
-        rows = [[(str(b[0])[:60], str(b[1])[:64]) for b in row] for row in json.loads(tail)]
-    except (ValueError, TypeError, IndexError):
-        return text, None
-    return head.rstrip(), rows or None
+    lines = text.rstrip().split("\\n")
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].startswith("@@rk-buttons "):
+            rest = "\\n".join(lines[:i] + lines[i + 1:]).strip()
+            try:
+                rows = [[(str(b[0])[:60], str(b[1])[:64]) for b in row] for row in json.loads(lines[i][13:])]
+            except (ValueError, TypeError, IndexError):
+                return rest, None
+            return rest, rows or None
+    return text, None
 
 
 '''
