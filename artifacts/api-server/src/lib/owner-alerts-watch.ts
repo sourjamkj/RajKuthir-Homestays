@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 
 import { listActivity } from "./activity-repo";
 import { logger } from "./logger";
+import { outboxButtons } from "./outbox-rules";
 import { flushPendingOwnerTelegramAlerts, notifyOwner } from "./owner-alerts";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow } from "./owner-alert-rules";
@@ -68,6 +69,28 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
         href: "/admin/whatsapp",
         // Per attempt: a retry that fails again alerts again.
         dedupeKey: `failed:${m.id}:${m.attempts}`,
+        buttons: outboxButtons(m.id, false),
+      },
+      now,
+    );
+  }
+
+  // Meta accepted these but could not deliver them; the 'sent' status alone would hide that.
+  const undelivered = await pool
+    .query<{ id: string; kind: string; to_phone: string; error: string | null }>(
+      `SELECT id, kind::text, to_phone, error FROM whatsapp_messages WHERE status = 'sent' AND delivery_status = 'failed' AND updated_at > $1 ORDER BY updated_at LIMIT 20`,
+      [cursor],
+    )
+    .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; error: string | null }> }));
+  for (const m of undelivered.rows) {
+    await notifyOwner(
+      {
+        event: "message_failed",
+        title: "WhatsApp message not delivered",
+        body: `${m.kind.replace(/_/g, " ")} to +${m.to_phone} was accepted by Meta but not delivered${m.error ? `: ${m.error.slice(0, 120)}` : ""}`,
+        href: "/admin/whatsapp",
+        dedupeKey: `undelivered:${m.id}`,
+        buttons: outboxButtons(m.id, true),
       },
       now,
     );
