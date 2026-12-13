@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 
-import { adminUploadStack } from "./guest-onboarding-repo";
+import { adminUploadStack, stayIdsVerified } from "./guest-onboarding-repo";
+import { hashesOnStay } from "./document-hashes";
 import { notifyOwner } from "./owner-alerts";
 import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
@@ -10,6 +11,7 @@ import { readIdFiles } from "./id-reader";
 import type { MailMessage, SyncableAccount } from "./mail-sync";
 import {
   bookingForMail,
+  idMailKey,
   looksLikeIdAttachment,
   looksLikeIdMail,
   type BookingCandidate,
@@ -39,6 +41,12 @@ CREATE TABLE IF NOT EXISTS guest_document_mail (
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS guest_document_mail_sha_uniq ON guest_document_mail (sha256);
+CREATE TABLE IF NOT EXISTS guest_id_mail_done (
+  mail_key   text PRIMARY KEY,
+  outcome    text NOT NULL,
+  booking_id uuid,
+  done_at    timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 let ready: Promise<boolean> | null = null;
@@ -110,6 +118,18 @@ async function rememberFile(input: {
   );
 }
 
+async function mailDone(key: string): Promise<boolean> {
+  const { rowCount } = await pool.query("SELECT 1 FROM guest_id_mail_done WHERE mail_key = $1", [key]);
+  return (rowCount ?? 0) > 0;
+}
+
+async function markMailDone(key: string, outcome: string, bookingId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO guest_id_mail_done (mail_key, outcome, booking_id) VALUES ($1, $2, $3) ON CONFLICT (mail_key) DO NOTHING`,
+    [key, outcome, bookingId],
+  );
+}
+
 export type IdMailResult = { filed: number; matched: number; unmatched: number; failed: number };
 
 /**
@@ -134,6 +154,10 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       const names = attachments.map((file) => file.filename);
       if (!looksLikeIdMail(message.subject, names)) continue;
 
+      const shas = attachments.map((file) => createHash("sha256").update(file.content).digest("hex"));
+      const key = idMailKey(message, shas);
+      if (await mailDone(key)) continue;
+
       const match = bookingForMail(
         { from: message.from, subject: message.subject, body: message.body, filenames: names },
         list,
@@ -144,16 +168,28 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
         continue;
       }
 
+      // A stay whose IDs are complete takes no more: a second copy, even the same ID re-photographed, is a duplicate.
+      if (await stayIdsVerified(match.bookingId)) {
+        logger.info({ bookingId: match.bookingId, files: names.length }, "ID email for a stay whose IDs are complete, left alone");
+        await markMailDone(key, "stay_complete", match.bookingId);
+        continue;
+      }
+
+      // One list for both routes: files already on the stay, from this mailbox or the guest's link, are skipped.
+      const onStay = await hashesOnStay(match.bookingId);
       const fresh: Array<{ file: (typeof attachments)[number]; sha: string }> = [];
       const seenHere = new Set<string>();
-      for (const file of attachments) {
-        const sha = createHash("sha256").update(file.content).digest("hex");
+      for (const [i, file] of attachments.entries()) {
+        const sha = shas[i]!;
         if (seenHere.has(sha)) continue;
         seenHere.add(sha);
-        if (await alreadyFiled(sha)) continue;
+        if (onStay.has(sha) || (await alreadyFiled(sha))) continue;
         fresh.push({ file, sha });
       }
-      if (!fresh.length) continue;
+      if (!fresh.length) {
+        await markMailDone(key, "already_on_stay", match.bookingId);
+        continue;
+      }
 
       const batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
       const files = batch.map(({ file }) => ({
@@ -199,6 +235,7 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
           from: message.from,
         });
       }
+      await markMailDone(key, upload.held ? "held_for_review" : "filed", match.bookingId);
 
       logger.info(
         { bookingId: match.bookingId, via: match.via, files: upload.uploaded, readFromPhotos: upload.readFromPhotos, heldForReview: upload.held },

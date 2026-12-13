@@ -146,6 +146,7 @@ export async function readMailbox(
         const { body, attachments } = await readableBody(message.source);
         messages.push({
           uid: message.uid,
+          messageId: message.envelope?.messageId ?? undefined,
           from: addressOf(message.envelope?.from),
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,
@@ -221,6 +222,7 @@ async function readSearch(
         const { body, attachments } = await readableBody(message.source);
         messages.push({
           uid: message.uid,
+          messageId: message.envelope?.messageId ?? undefined,
           from: addressOf(message.envelope?.from),
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,

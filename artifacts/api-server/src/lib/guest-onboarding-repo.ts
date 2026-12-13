@@ -36,6 +36,7 @@ import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { effectiveOnboardingStatus, documentsSayVerified } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
+import { ensureDocumentHashes, hashesOnStay, rememberHash } from "./document-hashes.ts";
 
 const TOKEN_BYTES = 32;
 
@@ -364,12 +365,22 @@ export async function submitGuestOnboarding(input: {
 
   // The same file twice (front used as back, or one ID for two guests).
   const seenFiles = new Map<string, string>();
+  const digests: string[] = [];
   for (const { doc, bytes } of checked) {
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     const first = seenFiles.get(digest);
     if (first) return { ok: false as const, reason: `The same file was uploaded twice (${first} and ${doc.documentType}).` as string };
     seenFiles.set(digest, doc.documentType);
+    digests.push(digest);
   }
+
+  // A file already on this stay, whether it came by email or an earlier upload, is not taken twice.
+  const onStay = await hashesOnStay(found.booking.id);
+  const repeat = checked.findIndex((_, index) => onStay.has(digests[index]!));
+  if (repeat >= 0) {
+    return { ok: false as const, reason: `${checked[repeat]!.doc.documentType} is already on this booking. Please add a different photo for it.` as string };
+  }
+  const hashesReady = await ensureDocumentHashes();
 
   const result = await db.transaction(async (tx) => {
     const existing = (await tx.select().from(guests).where(eq(guests.phone, phone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
@@ -488,6 +499,11 @@ export async function submitGuestOnboarding(input: {
         await tx.execute(sql`
           INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side)
           VALUES (${inserted.id}, ${found.booking.id}, ${slot.slot}, ${slot.name}, ${slot.age}, ${slot.idType}, ${slot.side})`);
+      }
+      if (hashesReady && inserted) {
+        await tx.execute(sql`
+          INSERT INTO guest_document_hashes (document_id, booking_id, sha256)
+          VALUES (${inserted.id}, ${found.booking.id}, ${digests[index]!}) ON CONFLICT DO NOTHING`);
       }
     }
 
@@ -1057,6 +1073,10 @@ export async function adminUploadStack(input: {
         guest_age = ${placed.guestAge},
         id_type = ${placed.idType},
         side = ${placed.side}`);
+
+    await rememberHash(inserted.id, input.bookingId, crypto.createHash("sha256").update(file.fileData).digest("hex")).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not record an ID file's fingerprint");
+    });
 
     filed.push({
       documentId: inserted.id,
