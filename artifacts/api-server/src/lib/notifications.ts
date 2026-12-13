@@ -19,7 +19,9 @@ import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
   claimDueMessages,
+  failUnknownOutcomes,
   hasOptedOutOfMarketing,
+  markAttempt,
   markFailed,
   markSent,
   queueMessage,
@@ -364,7 +366,7 @@ export async function scheduleUpcoming(now = new Date()): Promise<number> {
 export type DrainResult = { attempted: number; sent: number; failed: number };
 
 /** Sends whatever is due. One message at a time — the volume never justifies more. */
-export async function drainOutbox(now = new Date()): Promise<DrainResult> {
+export async function drainOutbox(now = new Date(), send: typeof sendTemplate = sendTemplate): Promise<DrainResult> {
   const result: DrainResult = { attempted: 0, sent: 0, failed: 0 };
 
   // Retire legacy owner_new_booking WhatsApp rows even in manual mode. Owner
@@ -399,6 +401,10 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
+  // A send that was in flight when the server stopped is never repeated on its own.
+  const unknown = await failUnknownOutcomes(now);
+  if (unknown) logger.warn({ unknown }, "WhatsApp sends with unknown outcome need a human check");
+
   const depositsOn = depositTemplatesOn(process.env);
   if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
   const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
@@ -409,7 +415,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
     if (message.kind === "review_request") {
       const check = await reviewStillSendable(message, now);
       if (!check.ok) {
-        await markFailed(message.id, `Not sent: ${check.reason}`, false, message.attempts, MAX_ATTEMPTS);
+        await markFailed(message.id, `Not sent: ${check.reason}`, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
         continue;
       }
     }
@@ -454,6 +460,8 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }
 
+    // From here the outcome is unknown until recorded; if the lease was lost, someone else owns this row.
+    if (!(await markAttempt(message.id, message.claimToken))) continue;
     result.attempted += 1;
 
     const outcome =
@@ -461,7 +469,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
-          : await sendTemplate({
+          : await send({
         to: message.toPhone,
         templateName:
           message.kind === "review_request"
@@ -477,7 +485,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       });
 
     if (outcome.ok) {
-      await markSent(message.id, outcome.providerMessageId);
+      await markSent(message.id, outcome.providerMessageId, message.claimToken);
       // Mirror the outbound send into the admin inbox (wa_inbound_messages +
       // wa_conversations) so the owner sees it as a conversation, and link it
       // to its booking so the inbox shows stay context. Never lets a DB hiccup
@@ -507,7 +515,8 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       );
     } else {
       // No automatic retries: the owner is alerted (owner-alerts-watch) and retries after fixing.
-      await markFailed(message.id, outcome.error, false, message.attempts, MAX_ATTEMPTS);
+      const unsure = "unknownOutcome" in outcome && outcome.unknownOutcome;
+      await markFailed(message.id, unsure ? `Outcome unknown: ${outcome.error}. Check the chat, then Retry or Mark sent.` : outcome.error, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
       result.failed += 1;
     }
   }
