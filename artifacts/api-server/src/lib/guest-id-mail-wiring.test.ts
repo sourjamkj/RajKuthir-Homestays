@@ -29,6 +29,8 @@ test("the mailbox read files guest IDs as well as OTA documents", () => {
 test("the mail reader keeps ID photos, not only PDFs", () => {
   assert.match(imap, /image\\\/jpe\?g\|image\\\/png/i, "JPG and PNG are kept as attachments");
   assert.match(imap, /MAX_ATTACHMENT_BYTES = 15 \* 1024 \* 1024/, "a phone photo is a few megabytes");
+  assert.match(imap, /\.filter\(isSentAsAttachment\)/, "Gmail attachments carry a Content-ID and must not be dropped for it");
+  assert.doesNotMatch(imap, /\.filter\(\(file\) => !file\.cid\)/);
 });
 
 test("the OTA store still takes PDFs only", () => {

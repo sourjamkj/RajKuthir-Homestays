@@ -2,7 +2,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 
 import { logger } from "./logger";
-import { bodyText } from "./mail-body";
+import { bodyText, isSentAsAttachment } from "./mail-body";
 import type { MailAttachment, MailboxRead, MailMessage, SyncableAccount } from "./mail-sync";
 
 /**
@@ -70,10 +70,9 @@ async function readableBody(
     // owner receives at the same address. Anything else (calendars, vCards,
     // tracking pixels) is dropped here and never stored.
     const attachments = (parsed.attachments ?? [])
-      // A part with a Content-ID is embedded in the HTML body (a logo, a room
-      // photo in a signature), not something the guest attached. Filing one
-      // would put a decoration in the ID vault.
-      .filter((file) => !file.cid)
+      // Pictures drawn inside the body (a logo, a signature photo) are dropped;
+      // files sent as attachments are kept even with a Content-ID, as Gmail sends them.
+      .filter(isSentAsAttachment)
       .filter((file) => KEPT_TYPES.test(file.contentType ?? "") || KEPT_EXTENSIONS.test(file.filename ?? ""))
       .filter((file) => file.content && file.content.length <= MAX_ATTACHMENT_BYTES)
       .map((file) => ({
@@ -160,6 +159,7 @@ export async function readMailbox(
           account: account.label,
           folder: account.folder,
           fetched: messages.length,
+          attachments: messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0),
           sinceUid,
         },
         "Mailbox read",

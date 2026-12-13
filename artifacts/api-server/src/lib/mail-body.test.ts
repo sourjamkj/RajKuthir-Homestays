@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bodyText, htmlToText } from "./mail-body.ts";
+import { bodyText, htmlToText, isSentAsAttachment } from "./mail-body.ts";
 import { parseGoMmtVoucher } from "./mail-parsers/gomt.ts";
 
 /**
@@ -94,4 +94,17 @@ test("body · an HTML voucher still parses into a complete booking", () => {
   assert.equal(parsed.checkIn, "2026-10-02");
   assert.equal(parsed.checkOut, "2026-10-04");
   assert.equal(parsed.guests, 3);
+});
+
+test("a Gmail attachment is kept even though it carries a Content-ID", () => {
+  // Gmail (web and Android) sends every attached photo with Content-ID <f_…>;
+  // dropping those is how a guest's emailed IDs never reached the filing step.
+  assert.equal(isSentAsAttachment({ cid: "f_mj3abc0", contentDisposition: "attachment" }), true);
+  assert.equal(isSentAsAttachment({ contentDisposition: "attachment" }), true);
+  assert.equal(isSentAsAttachment({}), true);
+});
+
+test("a picture drawn inside the body is still left out", () => {
+  assert.equal(isSentAsAttachment({ cid: "logo@sig", contentDisposition: "inline" }), false);
+  assert.equal(isSentAsAttachment({ cid: "logo@sig" }), false);
 });
