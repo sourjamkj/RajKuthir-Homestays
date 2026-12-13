@@ -30,12 +30,13 @@ import {
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
-import { sortStack, type StackGuest } from "./stack-sort.ts";
+import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { effectiveOnboardingStatus, documentsSayVerified } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
+import { ensureDocumentHashes, hashesOnStay, rememberHash } from "./document-hashes.ts";
 
 const TOKEN_BYTES = 32;
 
@@ -381,12 +382,22 @@ export async function submitGuestOnboarding(input: {
 
   // The same file twice (front used as back, or one ID for two guests).
   const seenFiles = new Map<string, string>();
+  const digests: string[] = [];
   for (const { doc, bytes } of checked) {
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     const first = seenFiles.get(digest);
     if (first) return { ok: false as const, reason: `The same file was uploaded twice (${first} and ${doc.documentType}).` as string };
     seenFiles.set(digest, doc.documentType);
+    digests.push(digest);
   }
+
+  // A file already on this stay, whether it came by email or an earlier upload, is not taken twice.
+  const onStay = await hashesOnStay(found.booking.id);
+  const repeat = checked.findIndex((_, index) => onStay.has(digests[index]!));
+  if (repeat >= 0) {
+    return { ok: false as const, reason: `${checked[repeat]!.doc.documentType} is already on this booking. Please add a different photo for it.` as string };
+  }
+  const hashesReady = await ensureDocumentHashes();
 
   const result = await db.transaction(async (tx) => {
     const existing = (await tx.select().from(guests).where(eq(guests.phone, phone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
@@ -505,6 +516,11 @@ export async function submitGuestOnboarding(input: {
         await tx.execute(sql`
           INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side)
           VALUES (${inserted.id}, ${found.booking.id}, ${slot.slot}, ${slot.name}, ${slot.age}, ${slot.idType}, ${slot.side})`);
+      }
+      if (hashesReady && inserted) {
+        await tx.execute(sql`
+          INSERT INTO guest_document_hashes (document_id, booking_id, sha256)
+          VALUES (${inserted.id}, ${found.booking.id}, ${digests[index]!}) ON CONFLICT DO NOTHING`);
       }
     }
 
@@ -996,6 +1012,10 @@ export async function adminUploadStack(input: {
   bookingId: string;
   uploadedBy: string;
   files: Array<{ filename: string; mimeType: string; fileData: Buffer }>;
+  /** Hold the files for review unless they pass the pre-arrival page's ID rule (emailed IDs). */
+  checkRules?: boolean;
+  /** Sorts the files from what is on them (emailed IDs); null falls back to the file names. */
+  sortWith?: (party: StackGuest[], leadName: string | null) => Promise<StackAssignment[] | null>;
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
@@ -1035,7 +1055,12 @@ export async function adminUploadStack(input: {
     }
   }
 
-  const assignments = sortStack(input.files, party);
+  const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
+  const assignments = read ?? sortStack(input.files, party);
+  // Nobody has looked at emailed IDs, so they are verified only when they meet the same rule as a guest's own upload.
+  const held = input.checkRules
+    ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
+    : null;
   const uploadedAt = new Date();
   const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
@@ -1051,9 +1076,9 @@ export async function adminUploadStack(input: {
       mimeType: file.mimeType,
       sizeBytes: file.fileData.length,
       fileData: sealFile(file.fileData),
-      status: "verified",
-      verifiedAt: uploadedAt,
-      verifiedBy: input.uploadedBy,
+      status: held ? "submitted" : "verified",
+      verifiedAt: held ? null : uploadedAt,
+      verifiedBy: held ? null : input.uploadedBy,
     }).returning({ id: guestDocuments.id });
 
     await db.execute(sql`
@@ -1065,6 +1090,10 @@ export async function adminUploadStack(input: {
         guest_age = ${placed.guestAge},
         id_type = ${placed.idType},
         side = ${placed.side}`);
+
+    await rememberHash(inserted.id, input.bookingId, crypto.createHash("sha256").update(file.fileData).digest("hex")).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not record an ID file's fingerprint");
+    });
 
     filed.push({
       documentId: inserted.id,
@@ -1081,17 +1110,21 @@ export async function adminUploadStack(input: {
 
   // Same reasoning as the single upload: every file here is verified, so the
   // stay is verified as soon as the last guest's ID is in.
-  await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
-    logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
-  });
+  if (!held) {
+    await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
+    });
+  }
 
   await notifyOwner({
     event: "documents_uploaded",
-    title: fromEmail
+    title: held
+      ? `IDs from email held for review — ${filed.length} file${filed.length === 1 ? "" : "s"}`
+      : fromEmail
       ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
-    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
-      emailFrom ? ` From ${emailFrom}, marked verified.` : ""
+    body: `${read ? "Read from the photos and sorted" : "Sorted"} into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
+      held ? ` Not verified: ${held} Check them and verify the stay from the console.` : emailFrom ? ` From ${emailFrom}, passed the ID rules, marked verified.` : ""
     }`,
     href: `/admin/guests#stay-${input.bookingId}`,
     dedupeKey: `admin-stack-upload:${input.bookingId}:${uploadedAt.getTime()}`,
@@ -1099,5 +1132,5 @@ export async function adminUploadStack(input: {
     logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for stack upload");
   });
 
-  return { ok: true as const, uploaded: filed.length, assignments: filed };
+  return { ok: true as const, uploaded: filed.length, assignments: filed, held, readFromPhotos: Boolean(read) };
 }

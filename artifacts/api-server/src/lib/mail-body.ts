@@ -76,3 +76,13 @@ export function bodyText(message: {
   const html = typeof message.html === "string" ? message.html.trim() : "";
   return html ? htmlToText(html) : "";
 }
+
+/**
+ * Whether a parsed part is a file the sender attached, not a picture drawn
+ * inside the body. Gmail gives real attachments a Content-ID too, so the
+ * Content-ID alone cannot decide it: an explicit "attachment" disposition wins.
+ */
+export function isSentAsAttachment(file: { cid?: string; contentDisposition?: string }): boolean {
+  if (file.contentDisposition?.toLowerCase() === "attachment") return true;
+  return !file.cid;
+}

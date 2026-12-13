@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   bookingForMail,
+  idMailKey,
   looksLikeIdAttachment,
   looksLikeIdMail,
   MAX_ID_BYTES,
@@ -84,4 +85,14 @@ test("a missing content type still counts when the name is an image", () => {
 test("references normalise to letters and digits", () => {
   assert.equal(normaliseRef("rk-17sep-7k4mq"), "RK17SEP7K4MQ");
   assert.equal(normaliseRef(" RK 17 SEP 7K4MQ "), "RK17SEP7K4MQ");
+});
+
+test("an ID email is marked done by its Message-ID, so it is never read again", () => {
+  const mail = { messageId: "<CAF1x@mail.gmail.com>", from: "a@gmail.com", subject: "Booking ID : RK-17DEC-ABCDE", date: "2026-12-13T03:59:54Z" };
+  assert.equal(idMailKey(mail, ["b", "a"]), "mid:<CAF1x@mail.gmail.com>");
+  // Without one, the same mail always gives the same key, whatever order the files come in.
+  const bare = { ...mail, messageId: undefined };
+  assert.equal(idMailKey(bare, ["a", "b"]), idMailKey(bare, ["b", "a"]));
+  assert.notEqual(idMailKey(bare, ["a", "b"]), idMailKey(bare, ["a", "c"]));
+  assert.match(idMailKey(bare, ["a"]), /^hash:[0-9a-f]{64}$/);
 });

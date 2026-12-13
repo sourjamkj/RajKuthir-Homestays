@@ -14,7 +14,7 @@ import {
 } from "./mail-sync";
 import { parseMessage, type ParsedVoucher } from "./mail-parsers/index";
 import { backfillOtaDocuments, saveOtaDocuments } from "./ota-documents";
-import { fileGuestIdEmails } from "./guest-id-mail";
+import { backfillGuestIdEmails, fileGuestIdEmails } from "./guest-id-mail";
 import { appSettings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
@@ -328,4 +328,22 @@ export function scheduleOtaDocumentBackfill(): void {
       }
     })();
   }, 120_000).unref?.();
+}
+
+/**
+ * Files the guest ID emails the sync passed over while Gmail attachments were
+ * being dropped, once, three minutes after boot (after the other backfills).
+ */
+export function scheduleGuestIdBackfill(): void {
+  setTimeout(() => {
+    void (async () => {
+      try {
+        if (encryptionProblem()) return;
+        const { readSince } = await import("./mail-imap");
+        await backfillGuestIdEmails(await listForSync(), readSince);
+      } catch (error) {
+        logger.error({ err: error }, "Guest ID email backfill failed");
+      }
+    })();
+  }, 180_000).unref?.();
 }

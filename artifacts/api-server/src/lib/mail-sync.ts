@@ -13,6 +13,8 @@ import { parseMessage, type ParsedVoucher } from "./mail-parsers/index.ts";
 export type MailMessage = {
   /** IMAP UID. Monotonic within a folder, for a given UIDVALIDITY. */
   uid: number;
+  /** The Message-ID header, when the mail has one. */
+  messageId?: string;
   from: string;
   subject: string;
   /** When the email was sent (ISO), from the envelope; dates without a year are read against it. */
