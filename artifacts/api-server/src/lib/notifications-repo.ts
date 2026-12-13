@@ -40,7 +40,11 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
         templateName: input.templateName,
         templateParams: input.templateParams,
         preview: input.preview,
-        sendAfter: input.sendAfter,
+        // The ID reminder is due "as soon as possible" (now + 1 min). Refreshing that on
+        // every 2-minute sweep kept it a minute away for ever, so it never sent. Keep the earlier time.
+        sendAfter: input.kind === "verification_reminder"
+          ? sql`least(${whatsappMessages.sendAfter}, excluded.send_after)`
+          : input.sendAfter,
         updatedAt: new Date(),
       },
       setWhere: and(

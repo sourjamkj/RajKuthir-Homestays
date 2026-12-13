@@ -303,7 +303,7 @@ function renderWhatsAppButton(
   guestStays: { data?: { stays: GuestStay[] }; isError?: boolean } | undefined,
   openCheckinWhatsApp: (stay: GuestStay) => void,
   createOnboarding: { mutate: (vars: { stay: GuestStay; forceFresh?: boolean }) => void; isPending: boolean },
-  forceFreshToken: boolean,
+  freshFor: Record<string, boolean>,
 ): React.ReactNode {
   const matchingStays = (guestStays?.data?.stays ?? []).filter(
     (stay) => stay.guestPhone?.replace(/\D/g, '') === contact.phone.replace(/\D/g, ''),
@@ -312,7 +312,7 @@ function renderWhatsAppButton(
   const stayReady = Boolean(stay && stay.onboardingStatus === 'verified' && stay.documents.rejected === 0);
 
   if (stay) {
-    const onClick = stayReady ? () => openCheckinWhatsApp(stay) : () => createOnboarding.mutate({ stay, forceFresh: forceFreshToken });
+    const onClick = stayReady ? () => openCheckinWhatsApp(stay) : () => createOnboarding.mutate({ stay, forceFresh: freshFor[stay.bookingId] === true });
     return (
       <button
         type="button"
@@ -492,7 +492,8 @@ export default function AdminGuests() {
   const invoices = useInvoiceStatuses((guestStays.data?.stays ?? []).map((stay) => stay.bookingId));
 
   // State for the force fresh token toggle
-  const [forceFreshToken, setForceFreshToken] = useState(false);
+  // Per stay: one shared boolean ticked the box on every row.
+  const [freshFor, setFreshFor] = useState<Record<string, boolean>>({});
 
   const createOnboarding = useMutation({
     mutationFn: async ({ stay, forceFresh }: { stay: GuestStay; forceFresh?: boolean }) => {
@@ -526,7 +527,9 @@ export default function AdminGuests() {
               // Omit templateName to let the server resolve the active verification template.
               params: [guestName, arrive],
               urlButtonParam: token,
-              forceFreshToken: forceFresh ?? forceFreshToken,
+              forceFreshToken: forceFresh === true,
+              // The server picks the stay by phone otherwise, which can be another stay of the same guest.
+              bookingId: stay.bookingId,
             }),
           },
         );
@@ -1720,10 +1723,10 @@ export default function AdminGuests() {
                           ) : (
                             <div className="flex items-center gap-2">
                               <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer" title="Generate a brand-new verification link instead of reusing the current one">
-                                <input type="checkbox" checked={forceFreshToken} onChange={(e) => setForceFreshToken(e.target.checked)} className="h-3 w-3 rounded border-border text-primary focus:ring-primary" />
+                                <input type="checkbox" checked={freshFor[stay.bookingId] === true} onChange={(e) => setFreshFor((prev) => ({ ...prev, [stay.bookingId]: e.target.checked }))} data-testid={`checkbox-fresh-link-${stay.bookingId}`} className="h-3 w-3 rounded border-border text-primary focus:ring-primary" />
                                 Fresh link
                               </label>
-                              <button type="button" onClick={() => createOnboarding.mutate({ stay, forceFresh: forceFreshToken })} disabled={createOnboarding.isPending || !stay.guestPhone} title="Sends the document verification link" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
+                              <button type="button" onClick={() => createOnboarding.mutate({ stay, forceFresh: freshFor[stay.bookingId] === true })} disabled={createOnboarding.isPending || !stay.guestPhone} title="Sends the document verification link" className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-whatsapp-guest-${stay.bookingId}`}>
                                 {createOnboarding.isPending ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />} Verification WhatsApp
                               </button>
                             </div>
@@ -2287,7 +2290,7 @@ export default function AdminGuests() {
                           guestStays,
                           sendCheckinWhatsApp,
                           createOnboarding,
-                          forceFreshToken,
+                          freshFor,
                         )}
                       </td>
                     </tr>

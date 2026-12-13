@@ -179,4 +179,25 @@ if (!url) {
     await repo.setBookingPaused(bookingId, false);
     assert.equal((await repo.claimDueMessages(5)).length, 1);
   });
+  test("the 2-minute sweep never pushes a queued ID reminder out of reach", async () => {
+    await reset();
+    const bookingId = (await pool.query<{ id: string }>("SELECT gen_random_uuid() AS id")).rows[0]!.id;
+    const msg = (sendAfter: Date, kind: "verification_reminder" | "checkout_today" = "verification_reminder") => ({
+      bookingId, kind, toPhone: "919999900009", templateName: "t", templateParams: [], preview: "p", sendAfter, status: "pending" as const,
+    });
+    const first = new Date(Date.now() - 60_000);
+    await repo.queueMessage(msg(first));
+    // What every sweep does: "now + 1 minute" again.
+    await repo.queueMessage(msg(new Date(Date.now() + 60_000)));
+    const row = (await pool.query("SELECT send_after FROM whatsapp_messages WHERE booking_id = $1 AND kind = 'verification_reminder'", [bookingId])).rows[0];
+    assert.equal(new Date(row.send_after).getTime(), first.getTime());
+    assert.equal((await repo.claimDueMessages(5)).length, 1, "due, so the drain picks it up");
+
+    // Other kinds still follow a changed time (e.g. new dates).
+    const later = new Date(Date.now() + 3_600_000);
+    await repo.queueMessage(msg(new Date(Date.now() - 60_000), "checkout_today"));
+    await repo.queueMessage(msg(later, "checkout_today"));
+    const other = (await pool.query("SELECT send_after FROM whatsapp_messages WHERE booking_id = $1 AND kind = 'checkout_today'", [bookingId])).rows[0];
+    assert.equal(new Date(other.send_after).getTime(), later.getTime());
+  });
 }
