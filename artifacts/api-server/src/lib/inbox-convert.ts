@@ -30,7 +30,7 @@ import {
   leadFollowUpReply,
   type ConversationCategory,
 } from "./inbox-categorize-rules";
-import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
+import { analyzeConversationMedia } from "./ig-multimodal";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { hermesAutoConvertOn } from "./owner-settings-state";
