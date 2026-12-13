@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   aiRetryDedupeKey,
+  allowAiForward,
   buildWaReplayWebhookBody,
   HERMES_ERROR_HANDOFF_TEXT,
   isSubstantiveOutboundReply,
+  INFLIGHT_TIMEOUT_MS,
+  MAX_ATTEMPTS,
   MAX_RETRY_AGE_MS,
   nextRetryDelayMs,
+  replayDelayMs,
   retryDropReason,
 } from "./ai-retry-rules.ts";
 
@@ -92,5 +96,25 @@ describe("buildWaReplayWebhookBody & dedupe", () => {
     const msg = (value["messages"] as Array<Record<string, unknown>>)[0]!;
     assert.equal(msg["id"], "wamid.abc");
     assert.equal(msg["from"], "919876543210");
+  });
+});
+
+describe("retry caps", () => {
+  it("drops an item after MAX_ATTEMPTS and spaces replays out", () => {
+    const base = { conversationState: null, hasSubstantiveReplyAfter: false, lastInboundAt: null, createdAt: new Date() };
+    assert.equal(retryDropReason({ ...base, attempts: MAX_ATTEMPTS }), "too_many_attempts");
+    assert.equal(retryDropReason({ ...base, attempts: MAX_ATTEMPTS - 1 }), null);
+    assert.equal(replayDelayMs(1), INFLIGHT_TIMEOUT_MS);
+    assert.equal(replayDelayMs(6), 30 * 60_000);
+  });
+});
+
+describe("allowAiForward", () => {
+  it("allows 30 messages an hour per phone, then stops until the hour passes", () => {
+    const t = 1_000_000;
+    for (let i = 0; i < 30; i++) assert.equal(allowAiForward("p1", t + i), true);
+    assert.equal(allowAiForward("p1", t + 100), false);
+    assert.equal(allowAiForward("p2", t + 100), true);
+    assert.equal(allowAiForward("p1", t + 61 * 60_000), true);
   });
 });

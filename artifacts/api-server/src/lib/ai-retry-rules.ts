@@ -8,6 +8,8 @@ export type AiRetryStatus = "inflight" | "pending" | "completed" | "dropped";
 
 export const MAX_RETRY_AGE_MS = 24 * 60 * 60 * 1000;
 export const INFLIGHT_TIMEOUT_MS = 3 * 60 * 1000;
+/** Each replay is a full model turn; stop after this many so a turn that never completes cannot loop for 24 h. */
+export const MAX_ATTEMPTS = 8;
 
 const BACKOFF_STEPS_MS = [
   30_000,
@@ -44,13 +46,20 @@ export type DropCheckInput = {
   hasSubstantiveReplyAfter: boolean;
   lastInboundAt: Date | null;
   createdAt: Date;
+  attempts?: number;
   now?: Date;
 };
 
+/** Wait before a replayed item is checked again: never shorter than the in-flight window, grows with attempts. */
+export function replayDelayMs(attempts: number): number {
+  return Math.max(INFLIGHT_TIMEOUT_MS, nextRetryDelayMs(attempts));
+}
+
 /** Returns a drop reason when a queued AI activity must NOT be replayed, else null. */
-export function retryDropReason(input: DropCheckInput): "human_owned" | "already_replied" | "window_expired" | null {
+export function retryDropReason(input: DropCheckInput): "human_owned" | "already_replied" | "window_expired" | "too_many_attempts" | null {
   if (input.conversationState === "human") return "human_owned";
   if (input.hasSubstantiveReplyAfter) return "already_replied";
+  if ((input.attempts ?? 0) >= MAX_ATTEMPTS) return "too_many_attempts";
   const nowMs = (input.now ?? new Date()).getTime();
   if (nowMs - input.createdAt.getTime() >= MAX_RETRY_AGE_MS) return "window_expired";
   if (input.lastInboundAt && nowMs - input.lastInboundAt.getTime() >= MAX_RETRY_AGE_MS) return "window_expired";
@@ -98,4 +107,19 @@ export function buildWaReplayWebhookBody(input: {
       },
     ],
   };
+}
+
+const FORWARD_LIMIT = 30;
+const FORWARD_WINDOW_MS = 60 * 60_000;
+const forwardLog = new Map<string, number[]>();
+
+/** Per-phone cap on messages sent to the AI (a bot or loop can't run up the bill); false = hand to the owner. */
+export function allowAiForward(phone: string, now = Date.now()): boolean {
+  const recent = (forwardLog.get(phone) ?? []).filter((t) => now - t < FORWARD_WINDOW_MS);
+  if (recent.length >= FORWARD_LIMIT) {
+    forwardLog.set(phone, recent);
+    return false;
+  }
+  forwardLog.set(phone, [...recent, now]);
+  return true;
 }

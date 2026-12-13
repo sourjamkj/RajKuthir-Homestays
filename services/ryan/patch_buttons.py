@@ -1,7 +1,7 @@
 """Build-time patch: owner approvals on Telegram arrive as tap buttons.
 1. Any text ending in a line `@@rk-buttons [[["label","data"],...],...]` is sent with
    those inline buttons (callback data `rk:<action>:<id>`, at most 64 bytes).
-2. Taps on `rk:` / `kn:` / `cl:` buttons run `deposit.py` / `knowledge.py` / `collab.py --tap <action> <id>` and show its output,
+2. Taps on `rk:` / `kn:` / `cl:` / `wm:` buttons run `deposit.py` / `knowledge.py` / `collab.py` / `outbox.py --tap <action> <id>` and show its output,
    with new buttons if it prints some. Only the owner (TELEGRAM_HOME_CHANNEL) in a
    private chat is accepted. Nothing here approves anything by itself.
 Fails the build if the code it patches has moved."""
@@ -52,6 +52,7 @@ RK_METHODS = '''    def _rk_markup(self, rows):
             "rk": ("deposit", ("ask", "go", "no", "mx", "mgo", "ntf")),
             "kn": ("knowledge", ("a", "r", "y", "n")),
             "cl": ("collab", ("a", "r")),
+            "wm": ("outbox", ("r", "c", "m")),
         }[parts[0]]
         if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")
