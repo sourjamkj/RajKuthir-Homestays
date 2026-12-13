@@ -77,8 +77,9 @@ export function initialCollabEntry(igsid: string, channel: "instagram" | "whatsa
 
 /** First reply to a collab outreach: thanks + ask for handle + Insights only. NEVER reveals terms. */
 export function collabAskHandle(channel: "instagram" | "whatsapp"): string {
-  const where = channel === "instagram" ? "on Instagram" : "on WhatsApp";
-  return `Thank you for reaching out to Raj Kuthir Homestays – Sobuj Potro. We're a private villa with an attached café on campus in Santiniketan. Could you please share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days? Our host will review and get back to you.`;
+  // Instagram gets its greeting from COLLAB_INTRO in the same message; WhatsApp has none, so it is added here.
+  const hi = channel === "whatsapp" ? "Hi, this is the Raj Kuthir Marketing Team 🙂 " : "";
+  return `${hi}Thanks so much for reaching out! We're a private villa with an attached café on campus in Santiniketan. Could you share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days? Our host will review it and get back to you. Looking forward to hearing from you!`;
 }
 
 /** Reply when we have the handle but still need Insights. */
