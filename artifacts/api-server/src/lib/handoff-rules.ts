@@ -18,7 +18,9 @@ export function codeFromAlertText(text: string | null | undefined): string | nul
   return all.length ? all[all.length - 1]![1]! : null;
 }
 
-const COLLAB_RE = /\b(collab(oration)?s?|barter|influencer|content creator|creator|paid partnership|brand deal|reels?|promot(e|ion)|followers|sponsor(ed|ship)?|media kit)\b|@[a-z0-9._]{3,30}|instagram\.com\//i;
+// Words a creator uses about their own work. Plain guest words ("any promotion?", "can we shoot reels?",
+// an email address like name@gmail.com) are left out on purpose, so a guest never lands in the creator flow.
+const COLLAB_RE = /\b(collab(oration)?s?|barter|influencer\w*|content creator|creator|paid partnership|brand deal|sponsor(ed|ship)?|media kit|promote (you|your)|(my|our) (reels?|followers|audience|page)|reels? (collab|for (you|your))|\d+(\.\d+)?\s*k?\s*followers)\b|(?<![\w.])@[a-z0-9._]{3,30}(?![a-z0-9._]*\.(com|in|net|org|co)\b)|instagram\.com\//i;
 
 /** Creator or influencer outreach, as opposed to a guest question. Words only: it picks the alert's wording, nothing is committed. */
 export function looksLikeCollab(texts: string[]): boolean {

@@ -79,6 +79,12 @@ export function addDaysIso(isoDate: string, days: number): string {
   return new Date(base + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** True once an offer's use-by date (YYYY-MM-DD, IST) is before today, so it must not be approved any more. */
+export function collabOfferExpired(expiresOn: string | null | undefined, todayIso: string): boolean {
+  if (!expiresOn || !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) return false;
+  return expiresOn < todayIso;
+}
+
 export function datesOverlapPeaks(stayFrom: string | null, stayTo: string | null, peaks: readonly PeakRange[]): boolean {
   if (!stayFrom || !stayTo) return false;
   for (const night of nightsOf(stayFrom, stayTo)) {
