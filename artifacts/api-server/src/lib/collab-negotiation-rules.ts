@@ -1,18 +1,30 @@
 /**
  * Pure rules for autonomous Instagram collab negotiation.
  *
- * Hermes negotiates with creators like a human:
+ * The creator side only ever collects two things, then hands over to the host:
  *   asking_handle   → ask for Instagram handle
  *   asking_insights → ask for Insights screenshot
- *   negotiating     → back-and-forth on dates/rates using quote_stay tool
- *   proposed        → submitted to owner for Approve tap on Telegram
- *   approved        → owner approved, offer sent
- *   handed_off      → handed to owner manually
+ *   (handle + Insights known) → proposal goes to the owner's Approve card; the creator hears
+ *                     only that our host will review and get back to them
+ *   awaiting_owner_approval / proposed / approved / handed_off → nothing more from the state machine
  *
- * No terms are ever finalized without owner's Approve tap.
+ * The creator is never asked for dates, budgets or discounts and never shown a price: terms are
+ * the host's to offer, and only after the owner's Approve tap. `negotiating_dates` / `negotiating_rate` are
+ * legacy states kept for old rows; a chat found in one goes straight to the owner.
  * No DB, network, or logger — fully testable.
  */
 import type { IgEvent } from "./ig-rules";
+import type { CollabCeilings } from "./owner-settings-rules.ts";
+import type { PeakRange } from "./collab-rules.ts";
+import {
+  assessCreator,
+  classifyCreatorReply,
+  cmoDecide,
+  deliverablesNote,
+  formatHostingOffer,
+  openingOffer,
+  type CreatorTier,
+} from "./collab-cmo-rules.ts";
 import {
   extractCreatorHandle,
   looksLikeInsights,
@@ -24,6 +36,7 @@ export type CollabState =
   | "asking_insights"
   | "negotiating_dates"
   | "negotiating_rate"
+  | "offered"
   | "awaiting_owner_approval"
   | "proposed"
   | "approved"
@@ -48,7 +61,32 @@ export type CollabEntry = {
   proposedValue: number | null;
   offerId: string | null;
   rationale: string | null;
+  /** CMO assessment and counter bookkeeping (offer mode). */
+  creatorTier?: CreatorTier | null;
+  negotiationRounds?: number;
+  cashAsks?: number;
   updatedAt: string;
+};
+
+/** Offer mode: Hermes makes the hosting offer itself and handles counters (owner's design, 13 Dec). */
+export type CollabStepOptions = {
+  offerMode: boolean;
+  ceilings: CollabCeilings;
+  peaks: readonly PeakRange[];
+  todayIso: string;
+  /** Public profile numbers, when the lookup worked. */
+  publicStats?: { followers: number | null; avgEngagement: number | null } | null;
+};
+
+export type CollabStepResult = {
+  next: CollabEntry;
+  reply: string | null;
+  /** Send the (agreed) proposal to the owner's Approve card. */
+  submitProposal: boolean;
+  /** Tell the owner the chat needs them. */
+  handToHost?: boolean;
+  /** One line for the owner's card. */
+  cmoNote?: string;
 };
 
 /** Initial state for a new collab conversation. */
@@ -71,6 +109,9 @@ export function initialCollabEntry(igsid: string, channel: "instagram" | "whatsa
     proposedValue: null,
     offerId: null,
     rationale: null,
+    creatorTier: null,
+    negotiationRounds: 0,
+    cashAsks: 0,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -88,49 +129,38 @@ export function collabAskInsights(handle: string): string {
   return `Thanks${handlePart}. Could you also share a screenshot of your Instagram Insights for the last 30 days? Our host will review and get back to you.`;
 }
 
-/** Reply when we have handle + insights, starting date negotiation. */
-export function collabAskDates(handle: string): string {
-  return `Thanks, ${handle}. I've shared your details with our host. To check availability and propose the best rates for your collaboration, could you let me know:
-1. What dates are you looking at? (check-in and check-out)
-2. How many people will be staying?`;
-
-}
-
-/** Reply when we have dates but need to check availability. */
-export function collabCheckingDates(handle: string): string {
-  return `Thanks, ${handle}. Let me check availability for those dates and get back to you with the best options.`;
-}
-
-/** Reply when we have dates+party, negotiating rate/discount. */
-export function collabNegotiatingRate(handle: string, checkIn: string, checkOut: string, nights: number): string {
-  return `Thanks, ${handle}. I've checked availability for ${checkIn} to ${checkOut} (${nights} night${nights > 1 ? "s" : ""}). Our host can offer you a collaboration rate. What's your budget range per night, or would you prefer a percentage discount?`;
-}
-
 /** Reply when proposal is with the owner awaiting Approve tap. */
 export function collabAwaitingOwner(handle: string): string {
-  return `Thanks, ${handle}. I've shared your collaboration details with our host, Sourja, who will review and get back to you shortly.`;
+  return `Thanks${handle ? `, ${handle}` : ""}. I've shared your collaboration details with our host, Sourja, who will review and get back to you shortly.`;
 }
 
 /** Reply when we need to hand off to the owner (complex request). */
 export function collabHandOff(handle: string): string {
-  return `Thanks, ${handle}. Our host Sourja will review your request personally and get back to you.`;
+  return `Thanks${handle ? `, ${handle}` : ""}. Our host Sourja will review your request personally and get back to you.`;
 }
 
-/** Determine the next state and reply based on the current state and inbound events. */
+/**
+ * Determine the next state and reply. Once the handle and Insights are known the step asks for the
+ * proposal to go to the owner (`submitProposal`); the caller sends the creator the host-will-review
+ * line. With `options.offerMode` on, Hermes instead makes the hosting offer itself (collab-cmo-rules)
+ * and reads the creator's answer; only an accepted deal goes to the owner's Approve card.
+ */
 export function collabNegotiateStep(
   entry: CollabEntry,
   events: IgEvent[],
   mediaAnalysis: IgMediaAnalysisType | null,
-  quoteResult: { available: boolean; checkIn: string; checkOut: string; nights: number; totalPaise: number; advancePaise: number; nextFree?: string[] } | null,
-): { next: CollabEntry; reply: string | null; submitProposal: boolean } {
+  options?: CollabStepOptions | null,
+): CollabStepResult {
   const { state } = entry;
+  if (state === "offered" && options?.offerMode) return answerOfferReply(entry, events, options);
+  if (state === "awaiting_owner_approval" || state === "proposed" || state === "approved" || state === "handed_off") {
+    return { next: entry, reply: null, submitProposal: false };
+  }
+
   const latestInbound = [...events].filter((e) => e.direction === "in").pop();
   const latestText = latestInbound?.text ?? "";
-
-  // Extract handle from any text
   const handleFromText = extractCreatorHandle(latestText);
 
-  // Update media-derived fields if we have new analysis
   let followers = entry.followers;
   let avgViews = entry.avgViews;
   let insightsSummary = entry.insightsSummary;
@@ -148,146 +178,119 @@ export function collabNegotiateStep(
   } else if (handleFromText) {
     creatorHandle = handleFromText;
   }
-
-  // Build insights summary from text if no media analysis
   if (!insightsSummary && latestText && looksLikeInsights(latestText)) {
     insightsSummary = latestText.slice(0, 600);
   }
 
-  switch (state) {
-    case "asking_handle":
-      if (creatorHandle && (insightsSummary || mentionsStay || mediaAnalysis)) {
-        return {
-          next: {
-            ...entry,
-            state: "negotiating_dates",
-            creatorHandle,
-            followers,
-            avgViews,
-            insightsSummary: insightsSummary ?? "",
-            contentTheme,
-            mentionsStay,
-            updatedAt: new Date().toISOString(),
-          },
-          reply: collabAskDates(creatorHandle),
-          submitProposal: false,
-        };
-      }
-      if (creatorHandle) {
-        return {
-          next: { ...entry, state: "asking_insights", creatorHandle, updatedAt: new Date().toISOString() },
-          reply: collabAskInsights(creatorHandle),
-          submitProposal: false,
-        };
-      }
-      if (insightsSummary || mentionsStay || mediaAnalysis) {
-        return {
-          next: {
-            ...entry,
-            followers,
-            avgViews,
-            insightsSummary: insightsSummary ?? entry.insightsSummary,
-            contentTheme,
-            mentionsStay,
-            updatedAt: new Date().toISOString(),
-          },
-          reply: collabAskHandle(entry.channel),
-          submitProposal: false,
-        };
-      }
-      return { next: entry, reply: collabAskHandle(entry.channel), submitProposal: false };
+  const merged: CollabEntry = {
+    ...entry,
+    creatorHandle,
+    followers,
+    avgViews,
+    insightsSummary,
+    contentTheme,
+    mentionsStay,
+    updatedAt: new Date().toISOString(),
+  };
+  const hasInsights = Boolean(insightsSummary) || mentionsStay || mediaAnalysis !== null;
 
-    case "asking_insights":
-      if (creatorHandle && (insightsSummary || mentionsStay || mediaAnalysis)) {
-        return {
-          next: {
-            ...entry,
-            state: "negotiating_dates",
-            creatorHandle,
-            followers,
-            avgViews,
-            insightsSummary: insightsSummary ?? "",
-            contentTheme,
-            mentionsStay,
-            updatedAt: new Date().toISOString(),
-          },
-          reply: collabAskDates(creatorHandle ?? ""),
-          submitProposal: false,
-        };
-      }
-      if (insightsSummary || mentionsStay || mediaAnalysis) {
-        return {
-          next: {
-            ...entry,
-            state: "asking_handle",
-            followers,
-            avgViews,
-            insightsSummary: insightsSummary ?? entry.insightsSummary,
-            contentTheme,
-            mentionsStay,
-            updatedAt: new Date().toISOString(),
-          },
-          reply: "Thanks for sharing your Insights! Could you also share your Instagram @handle so our host can review?",
-          submitProposal: false,
-        };
-      }
-      return { next: entry, reply: collabAskInsights(creatorHandle ?? ""), submitProposal: false };
+  // Legacy rows parked mid-negotiation, and any chat with both pieces, are ready.
+  if (state === "negotiating_dates" || state === "negotiating_rate" || state === "offered" || (creatorHandle && hasInsights)) {
+    const ready: CollabEntry = { ...merged, insightsSummary: insightsSummary ?? "" };
+    if (options?.offerMode && ready.creatorHandle) return makeOpeningOffer(ready, options);
+    return { next: ready, reply: null, submitProposal: true };
+  }
 
-    case "negotiating_dates": {
-      // Try to parse dates from the guest's message
-      const dateMatch = latestText.match(/(\d{1,2})\s*(?:to|to|–|-)\s*(\d{1,2})\s*(Dec|Dec|December|Jan|January|Feb|February|Mar|March|Apr|April|May|Jun|June|Jul|July|Aug|August|Sep|September|Oct|October|Nov|November|Dec|December)?/i);
-      const hasDates = dateMatch !== null || /(check.?in|check.?out|dec|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{1,2}\s*(to|–|-)\s*\d{1,2})/i.test(latestText);
+  if (hasInsights) {
+    return {
+      next: { ...merged, state: "asking_handle" },
+      reply: "Thanks for sharing your Insights! Could you also share your Instagram @handle so our host can review?",
+      submitProposal: false,
+    };
+  }
+  if (creatorHandle) {
+    return { next: { ...merged, state: "asking_insights" }, reply: collabAskInsights(creatorHandle), submitProposal: false };
+  }
+  if (state === "asking_insights") {
+    return { next: merged, reply: collabAskInsights(""), submitProposal: false };
+  }
+  return { next: { ...merged, state: "asking_handle" }, reply: collabAskHandle(entry.channel), submitProposal: false };
+}
 
-      if (hasDates) {
-        // We have dates - check availability via quote_stay (handled by caller)
-        // Return state to indicate we need to call quote_stay
-        return {
-          next: {
-            ...entry,
-            state: "negotiating_rate",
-            updatedAt: new Date().toISOString(),
-          },
-          reply: collabCheckingDates(creatorHandle ?? ""),
-          submitProposal: false,
-        };
-      }
-      return { next: entry, reply: collabAskDates(creatorHandle ?? ""), submitProposal: false };
-    }
+function makeOpeningOffer(entry: CollabEntry, options: CollabStepOptions): CollabStepResult {
+  const assessment = assessCreator({
+    followers: entry.followers,
+    avgViews: entry.avgViews,
+    contentTheme: entry.contentTheme,
+    mentionsStay: entry.mentionsStay,
+    publicFollowers: options.publicStats?.followers ?? null,
+    publicAvgEngagement: options.publicStats?.avgEngagement ?? null,
+  });
+  const offer = openingOffer(assessment.tier, options.ceilings);
+  const note = `CMO: ${assessment.tier} creator (score ${assessment.score}; ${assessment.reasons.join(", ") || "no numbers"})`;
+  if (!offer || assessment.statsMismatch) {
+    return {
+      next: { ...entry, state: "handed_off", creatorTier: assessment.tier, rationale: note },
+      reply: collabHandOff(entry.creatorHandle ?? ""),
+      submitProposal: false,
+      handToHost: true,
+      cmoNote: assessment.statsMismatch ? `${note}. Insights and public profile disagree: check before offering.` : `${note}. Below the auto-offer bar.`,
+    };
+  }
+  return {
+    next: {
+      ...entry,
+      state: "offered",
+      creatorTier: assessment.tier,
+      proposedKind: "free",
+      proposedValue: 0,
+      proposedNights: offer.nights,
+      proposedParty: offer.guests,
+      negotiationRounds: 0,
+      cashAsks: 0,
+      rationale: note,
+      updatedAt: new Date().toISOString(),
+    },
+    reply: formatHostingOffer(entry.creatorHandle ?? "", offer),
+    submitProposal: false,
+    cmoNote: `${note}. Offered ${offer.nights} complimentary nights.`,
+  };
+}
 
-    case "negotiating_rate": {
-      // We have quote results - propose rates
-      if (quoteResult && quoteResult.available) {
-        const totalRupees = Math.round(quoteResult.totalPaise / 100);
-        const advanceRupees = Math.round(quoteResult.advancePaise / 100);
-        return {
-          next: {
-            ...entry,
-            state: "proposed",
-            proposedCheckIn: quoteResult.checkIn,
-            proposedCheckOut: quoteResult.checkOut,
-            proposedNights: quoteResult.nights,
-            updatedAt: new Date().toISOString(),
-          },
-          reply: `Great! For ${quoteResult.nights} night${quoteResult.nights > 1 ? "s" : ""} from ${quoteResult.checkIn} to ${quoteResult.checkOut}:
-
-💰 Total: ₹${totalRupees}
-💳 Advance: ₹${advanceRupees}
-🔒 Refundable security deposit: ₹2,500
-
-Shall I go ahead and hold these dates for you? Our host will confirm shortly.`,
-          submitProposal: true,
-        };
-      }
-      return { next: entry, reply: collabCheckingDates(creatorHandle ?? ""), submitProposal: false };
-    }
-
-    case "proposed":
-    case "approved":
-    case "handed_off":
-      return { next: entry, reply: null, submitProposal: false };
-
+function answerOfferReply(entry: CollabEntry, events: IgEvent[], options: CollabStepOptions): CollabStepResult {
+  const latest = [...events].filter((e) => e.direction === "in").pop();
+  const reply = classifyCreatorReply(latest?.text ?? "", options.peaks, options.todayIso);
+  const decision = cmoDecide(
+    {
+      handle: entry.creatorHandle ?? "",
+      tier: entry.creatorTier ?? "standard",
+      offer: { nights: entry.proposedNights ?? options.ceilings.minNights, guests: entry.proposedParty ?? options.ceilings.maxGuests },
+      rounds: entry.negotiationRounds ?? 0,
+      cashAsks: entry.cashAsks ?? 0,
+    },
+    reply,
+    options.ceilings,
+  );
+  const next: CollabEntry = {
+    ...entry,
+    proposedNights: decision.offer.nights,
+    proposedParty: decision.offer.guests,
+    negotiationRounds: decision.rounds,
+    cashAsks: decision.cashAsks,
+    proposedCheckIn: reply.kind === "dates" && reply.to ? reply.from : entry.proposedCheckIn,
+    proposedCheckOut: reply.kind === "dates" && reply.to ? reply.to : entry.proposedCheckOut,
+    rationale: [entry.rationale, decision.note].filter(Boolean).join(". "),
+    updatedAt: new Date().toISOString(),
+  };
+  switch (decision.outcome) {
+    case "accepted":
+      return { next, reply: decision.reply, submitProposal: true, cmoNote: decision.note };
+    case "declined":
+      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note };
+    case "to_host":
+      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, handToHost: true, cmoNote: decision.note };
     default:
-      return { next: entry, reply: null, submitProposal: false };
+      return { next: { ...next, state: "offered" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note };
   }
 }
 
@@ -333,10 +336,12 @@ export function buildProposalInput(
     preferredCheckIn: entry.proposedCheckIn,
     preferredCheckOut: entry.proposedCheckOut,
     minNights,
-    maxNights: null,
+    maxNights: entry.proposedKind === "free" ? entry.proposedNights : null,
     maxGuests,
     allowPets: true,
-    deliverablesNote: null,
-    rationale: `Creator outreach via ${entry.channel}. ${entry.contentTheme ?? ""} ${entry.mentionsStay ? "Mentions stay/villa content." : ""}`.trim(),
+    deliverablesNote: entry.proposedKind === "free" ? deliverablesNote() : null,
+    rationale:
+      entry.rationale?.trim() ||
+      `Creator outreach via ${entry.channel}. ${entry.contentTheme ?? ""} ${entry.mentionsStay ? "Mentions stay/villa content." : ""}`.trim(),
   };
 }

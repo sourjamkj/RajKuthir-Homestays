@@ -1,0 +1,204 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  assessCreator,
+  classifyCreatorReply,
+  cmoDecide,
+  extractStayDates,
+  formatHostingOffer,
+  openingOffer,
+  parsePublicStats,
+  touchesPeak,
+  MAX_ROUNDS,
+  type CmoState,
+} from "./collab-cmo-rules.ts";
+import { DEFAULT_COLLAB_CEILINGS, type CollabCeilings } from "./owner-settings-rules.ts";
+import { collabNegotiateStep, initialCollabEntry, type CollabStepOptions } from "./collab-negotiation-rules.ts";
+import type { IgEvent } from "./ig-rules.ts";
+
+const PEAKS = [
+  { startDate: "2026-12-22", endDate: "2027-01-01", name: "Poush Mela + New Year" },
+  { startDate: "2027-03-19", endDate: "2027-03-22", name: "Basanta Utsav" },
+];
+const TODAY = "2026-12-13";
+const CEIL3: CollabCeilings = { ...DEFAULT_COLLAB_CEILINGS, maxFreeNights: 3, minNights: 2 };
+
+const ev = (text: string): IgEvent => ({ mid: "m", igsid: "1", direction: "in", msgType: "text", text, timestampMs: 1 });
+const state = (over: Partial<CmoState> = {}): CmoState => ({
+  handle: "@trailsofbengal",
+  tier: "standard",
+  offer: { nights: 2, guests: 4 },
+  rounds: 0,
+  cashAsks: 0,
+  ...over,
+});
+
+describe("assessCreator", () => {
+  it("rates a big travel creator strong and a tiny account too small", () => {
+    assert.equal(assessCreator({ followers: 80_000, avgViews: 30_000, contentTheme: "travel", mentionsStay: true }).tier, "strong");
+    assert.equal(assessCreator({ followers: 15_000, avgViews: 6_000, contentTheme: "food", mentionsStay: false }).tier, "standard");
+    assert.equal(assessCreator({ followers: 900, avgViews: 120, contentTheme: null, mentionsStay: false }).tier, "too_small");
+    assert.equal(assessCreator({ followers: null, avgViews: null, contentTheme: null, mentionsStay: false }).tier, "too_small");
+  });
+
+  it("flags Insights that disagree with the public profile", () => {
+    const a = assessCreator({ followers: 60_000, avgViews: 20_000, contentTheme: "travel", mentionsStay: false, publicFollowers: 8_000 });
+    assert.equal(a.statsMismatch, true);
+  });
+});
+
+describe("openingOffer", () => {
+  it("gives strong creators the ceiling and others one night less, never below the minimum stay", () => {
+    assert.deepEqual(openingOffer("strong", CEIL3), { nights: 3, guests: 4 });
+    assert.deepEqual(openingOffer("standard", CEIL3), { nights: 2, guests: 4 });
+    assert.deepEqual(openingOffer("small", DEFAULT_COLLAB_CEILINGS), { nights: 2, guests: 4 });
+    assert.equal(openingOffer("too_small", CEIL3), null);
+    assert.equal(openingOffer("strong", { ...CEIL3, maxFreeNights: 1 }), null);
+  });
+});
+
+describe("formatHostingOffer", () => {
+  const msg = formatHostingOffer("@trailsofbengal", { nights: 2, guests: 4 });
+  it("lists our needs as bullets and states the deposit, weeknights and cafe", () => {
+    assert.ok(msg.includes("• 1 Reel"));
+    assert.ok(msg.includes("₹2,500 security deposit"));
+    assert.ok(/weeknights/i.test(msg));
+    assert.ok(msg.includes("Cafe Soi"));
+    assert.ok(!/https?:\/\//.test(msg));
+  });
+  it("never offers cash or promises meals", () => {
+    assert.ok(!/\b(fee|payment|paid stay|meals included|free food)\b/i.test(msg));
+  });
+});
+
+describe("extractStayDates / touchesPeak", () => {
+  it("reads ranges and single dates and rolls past months to next year", () => {
+    assert.deepEqual(extractStayDates("can we do 12 to 14 Jan?", TODAY), { from: "2027-01-12", to: "2027-01-14" });
+    assert.deepEqual(extractStayDates("24th Dec works", TODAY), { from: "2026-12-24", to: null });
+    assert.deepEqual(extractStayDates("30 Dec - 2 Jan", TODAY), { from: "2026-12-30", to: "2027-01-02" });
+    assert.equal(extractStayDates("next month sometime", TODAY), null);
+  });
+  it("spots peak overlap", () => {
+    assert.equal(touchesPeak("2026-12-30", "2027-01-02", PEAKS), true);
+    assert.equal(touchesPeak("2027-01-12", "2027-01-14", PEAKS), false);
+  });
+});
+
+describe("classifyCreatorReply", () => {
+  const c = (t: string) => classifyCreatorReply(t, PEAKS, TODAY).kind;
+  it("reads the common answers", () => {
+    assert.equal(c("Yes, sounds good!"), "accept");
+    assert.equal(c("Not interested, thanks"), "decline");
+    assert.equal(c("My charges are 15k per reel"), "cash");
+    assert.equal(c("We'd need paid collab only"), "cash");
+    assert.equal(c("Could we do 3 nights instead?"), "more_nights");
+    assert.equal(c("Will meals be included?"), "food");
+    assert.equal(c("Can we come for Poush Mela?"), "peak_dates");
+    assert.equal(c("How about 30 Dec to 1 Jan"), "peak_dates");
+    assert.equal(c("12 to 14 Jan"), "dates");
+    assert.equal(c("hmm let me think about my schedule"), "other");
+    assert.equal(c("Yes but can we do 3 nights?"), "more_nights");
+    assert.equal(c("Yes, 2 nights works for me"), "accept");
+  });
+});
+
+describe("cmoDecide", () => {
+  it("accepts and keeps the offer", () => {
+    const d = cmoDecide(state(), { kind: "accept" }, CEIL3);
+    assert.equal(d.outcome, "accepted");
+    assert.ok(d.reply?.includes("Sourja will confirm"));
+  });
+
+  it("answers a first fee ask with the low-budget and later-phase lines, then hands a second to the host", () => {
+    const first = cmoDecide(state(), { kind: "cash" }, CEIL3);
+    assert.equal(first.outcome, "held");
+    assert.ok(first.reply?.includes("hosting only, not paid fees"));
+    assert.ok(first.reply?.includes("later phase"));
+    assert.ok(!/\bwill (pay|book you|hire)\b|guarantee/i.test(first.reply ?? ""));
+    const second = cmoDecide(state({ cashAsks: 1, rounds: 1 }), { kind: "cash" }, CEIL3);
+    assert.equal(second.outcome, "to_host");
+  });
+
+  it("concedes one night up to the ceiling for an earning creator, then holds", () => {
+    const d = cmoDecide(state(), { kind: "more_nights", nights: 4 }, CEIL3);
+    assert.equal(d.outcome, "countered");
+    assert.equal(d.offer.nights, 3);
+    const again = cmoDecide(state({ offer: { nights: 3, guests: 4 }, rounds: 1 }), { kind: "more_nights", nights: 4 }, CEIL3);
+    assert.equal(again.outcome, "to_host");
+  });
+
+  it("holds for a small creator instead of conceding", () => {
+    const d = cmoDecide(state({ tier: "small" }), { kind: "more_nights", nights: 3 }, CEIL3);
+    assert.equal(d.outcome, "held");
+    assert.equal(d.offer.nights, 2);
+  });
+
+  it("steers peak-date asks to weeknights and meal asks to the cafe", () => {
+    const peak = cmoDecide(state(), { kind: "peak_dates" }, CEIL3);
+    assert.equal(peak.outcome, "held");
+    assert.ok(/weeknight/i.test(peak.reply ?? ""));
+    const food = cmoDecide(state(), { kind: "food" }, CEIL3);
+    assert.ok(food.reply?.includes("Cafe Soi"));
+  });
+
+  it("hands to the host after the round limit or an unclear reply", () => {
+    assert.equal(cmoDecide(state({ rounds: MAX_ROUNDS }), { kind: "food" }, CEIL3).outcome, "to_host");
+    assert.equal(cmoDecide(state(), { kind: "other" }, CEIL3).outcome, "to_host");
+  });
+
+  it("closes a decline warmly", () => {
+    const d = cmoDecide(state(), { kind: "decline" }, CEIL3);
+    assert.equal(d.outcome, "declined");
+  });
+});
+
+describe("parsePublicStats", () => {
+  it("reads followers and average engagement", () => {
+    const s = parsePublicStats({
+      business_discovery: { followers_count: 42_000, media: { data: [{ like_count: 900, comments_count: 100 }, { like_count: 1900, comments_count: 100 }] } },
+    });
+    assert.deepEqual(s, { followers: 42_000, avgEngagement: 1500 });
+    assert.equal(parsePublicStats({ error: { message: "x" } }), null);
+  });
+});
+
+describe("collabNegotiateStep in offer mode", () => {
+  const opts: CollabStepOptions = { offerMode: true, ceilings: CEIL3, peaks: PEAKS, todayIso: TODAY, publicStats: null };
+  const media = { summary: "48K followers, 15K avg views, travel reels", handle: "@trailsofbengal", followers: 48_000, avgViews: 15_000, contentTheme: "travel", mentionsStay: true };
+
+  it("makes the opening offer once handle and Insights are in", () => {
+    const res = collabNegotiateStep(initialCollabEntry("1", "instagram"), [ev("here are my insights")], media, opts);
+    assert.equal(res.next.state, "offered");
+    assert.equal(res.next.proposedKind, "free");
+    assert.ok((res.next.proposedNights ?? 0) >= CEIL3.minNights);
+    assert.ok(res.reply?.includes("hosting collaboration"));
+    assert.equal(res.submitProposal, false);
+  });
+
+  it("sends an accepted offer to the owner and keeps a peak ask in negotiation", () => {
+    const offered = collabNegotiateStep(initialCollabEntry("1", "instagram"), [ev("insights")], media, opts).next;
+    const yes = collabNegotiateStep(offered, [ev("Yes, works for me")], null, opts);
+    assert.equal(yes.submitProposal, true);
+    const peak = collabNegotiateStep(offered, [ev("Can we come 24 Dec to 26 Dec?")], null, opts);
+    assert.equal(peak.next.state, "offered");
+    assert.equal(peak.submitProposal, false);
+    assert.equal(peak.next.proposedCheckIn, null);
+  });
+
+  it("hands a too-small account to the host without an offer", () => {
+    const res = collabNegotiateStep(
+      initialCollabEntry("1", "instagram"),
+      [ev("insights")],
+      { ...media, followers: 600, avgViews: 80, contentTheme: "text_only", mentionsStay: false },
+      opts,
+    );
+    assert.equal(res.next.state, "handed_off");
+    assert.equal(res.handToHost, true);
+  });
+
+  it("keeps the old owner-first flow when offer mode is off", () => {
+    const res = collabNegotiateStep(initialCollabEntry("1", "instagram"), [ev("insights")], media, { ...opts, offerMode: false });
+    assert.equal(res.submitProposal, true);
+    assert.equal(res.reply, null);
+  });
+});

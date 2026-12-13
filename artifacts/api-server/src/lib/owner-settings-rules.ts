@@ -76,6 +76,8 @@ export type StoredOwnerSettings = {
   hermesAutoConvert?: boolean | null;
   /** Allow Hermes to propose creator collab deals for owner Telegram approval. Default OFF. */
   hermesCollab?: boolean | null;
+  /** Hermes makes the hosting offer to creators itself and handles counters (needs hermesCollab). Default OFF. */
+  hermesCollabOffer?: boolean | null;
   /** Hard ceilings for Hermes-proposed creator collaborations (never shown to guests). */
   collabCeilings?: Partial<CollabCeilings> | null;
   /** Nemotron for enquiry small talk. Default OFF: the only switch that starts off. */
@@ -204,6 +206,10 @@ export const resolveHermesAutoConvert = (stored: StoredOwnerSettings): Resolved<
 /** Creator collab negotiation proposals are OFF unless the owner switched them on (starts unticked). */
 export const resolveHermesCollab = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.hermesCollab === "boolean" ? { value: stored.hermesCollab, source: "console" } : { value: false, source: "default" };
+
+/** Hermes making the creator hosting offer itself is OFF unless the owner switched it on (starts unticked). */
+export const resolveHermesCollabOffer = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesCollabOffer === "boolean" ? { value: stored.hermesCollabOffer, source: "console" } : { value: false, source: "default" };
 
 export type CollabCeilings = {
   maxPercent: number;
@@ -414,6 +420,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
   if (typeof data.hermesAutoConvert === "boolean") out.hermesAutoConvert = data.hermesAutoConvert;
   if (typeof data.hermesCollab === "boolean") out.hermesCollab = data.hermesCollab;
+  if (typeof data.hermesCollabOffer === "boolean") out.hermesCollabOffer = data.hermesCollabOffer;
   const ceilings = sanitizeCollabCeilings(data.collabCeilings);
   if (ceilings) out.collabCeilings = ceilings;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
@@ -433,7 +440,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -450,7 +457,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -513,7 +520,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     else if (typeof v === "boolean") next.hermesInstagramClaudeFailover = v;
     else return { ok: false, status: 400, error: "Instagram Claude failover must be on or off." };
   }
-  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesNemotron"] as const) {
+  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
     const v = input[key];
     if (v === null) next[key] = null;
@@ -647,6 +654,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
       offers: resolveHermesPower(stored, "hermesOffers"),
       autoConvert: resolveHermesAutoConvert(stored),
       collab: resolveHermesCollab(stored),
+      collabOffer: resolveHermesCollabOffer(stored),
       collabCeilings: resolveCollabCeilings(stored),
       nemotron: resolveHermesNemotron(stored),
       nvidiaKey,
