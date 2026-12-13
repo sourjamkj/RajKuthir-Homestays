@@ -689,3 +689,16 @@ test("console · an automatic verification is labelled as one", () => {
     "an unopened document is presented as though someone had checked it",
   );
 });
+
+test("MakeMyTrip stays: the ID deadline is check-in time, since their number arrives 24 hours before", () => {
+  // Noon IST on check-in day.
+  assert.equal(verificationDeadline("2026-12-24", "makeMyTrip").toISOString(), "2026-12-24T06:30:00.000Z");
+  // Every other channel keeps 48 hours before check-in.
+  assert.equal(verificationDeadline("2026-12-24", "bookingCom").toISOString(), "2026-12-22T06:30:00.000Z");
+  assert.equal(verificationDeadline("2026-12-24").toISOString(), "2026-12-22T06:30:00.000Z");
+  // Number revealed the day before: a link issued then is still inside the deadline.
+  const dayBefore = new Date("2026-12-23T07:00:00.000Z");
+  assert.equal(deadlineForIssue("2026-12-24", "2026-12-26", dayBefore, "makeMyTrip").toISOString(), "2026-12-24T06:30:00.000Z");
+  // The same moment on another channel is past the standard deadline, so it gets the grace window.
+  assert.equal(deadlineForIssue("2026-12-24", "2026-12-26", dayBefore, "bookingCom").toISOString(), "2026-12-23T19:00:00.000Z");
+});

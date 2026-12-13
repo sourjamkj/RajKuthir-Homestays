@@ -62,6 +62,24 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
 }
 
 /**
+ * Guest messages due 15+ minutes ago that the drain would send but has not: the ops
+ * watch's "stuck outbox" count. Same holds as claimDueMessages, so a message that is
+ * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
+ * message waiting for a verified ID) does not raise a P1.
+ */
+export const OVERDUE_OUTBOX_SQL = `SELECT count(*)::text AS n FROM whatsapp_messages m
+  WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'
+    AND m.to_phone <> ''
+    AND m.paused_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = m.booking_id)
+    AND NOT EXISTS (SELECT 1 FROM outbox_circuit c WHERE c.open_until > now()
+      AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
+    AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') AND EXISTS (
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
+    AND (m.kind <> 'booking_confirmed' OR EXISTS (
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))`;
+
+/**
  * Messages that are ready to go out right now, oldest first. The arrival
  * reminder and check-in welcome wait while the stay has an ID check that is
  * not yet verified, and the confirmation PDF until there is a verified one;
