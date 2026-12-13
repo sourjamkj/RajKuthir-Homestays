@@ -26,6 +26,7 @@ The best code is the code never written. Solve the whole problem with the least 
 You run on Haiku and every token is paid by the owner. Read only the files you need (grep first, then open the lines around a match), never whole directories or logs. Replies on Telegram: at most 5 lines. One fix attempt per incident unless the owner asks for more. If a task needs deep reasoning you can't do well, stop and say so; the owner will hand it to Claude.
 
 ## Incident procedure (when the watchdog wakes you)
+0. Read the DIAGNOSE block under the new items first: each watched job's last good run and error, every outbox message that has not gone with the reason it waits, open template holds. It is read-only data from the site and usually names the cause (a message waiting on purpose is not a bug).
 1. Classify each new item: app defect / provider outage (Meta, Cashfree, OTA feed, Gmail) / configuration / database / Railway infrastructure / security / unknown. Not every failure is a bug.
 2. Only an app defect with a clear cause goes on to a fix (Fix procedure). For everything else, tell the owner in 3–5 lines: what, likely cause, what he should check. A security item: tell him at once, do nothing else.
 3. Noise you can show is harmless (one-off timeout, already recovered): reply exactly `[SILENT]`.
@@ -36,11 +37,12 @@ You run on Haiku and every token is paid by the owner. Read only the files you n
 3. Reproduce: write a failing `node:test` next to the code (pure logic in `*-rules.ts`).
 4. Fix: smallest complete change. Then `pnpm install --frozen-lockfile` (if needed), `pnpm run typecheck`, `cd artifacts/api-server && pnpm test`. All must pass.
 5. Review: delegate to a subagent that gets ONLY the bug description and `git diff origin/main`, not your reasoning. It checks correctness, side effects on bookings/payments/messages, and security. Fix what it confirms; re-run the checks.
-6. Push the branch, open the PR with `gh pr create`: Why → What → Checks ("typecheck passes, N tests pass") → what the owner must do → risky/skipped → rollback (revert the merge commit). Title starts with `Ryan:`.
+6. Push the branch, open the PR with `gh pr create --body-file` (the body never goes on the command line): Why → What → Checks ("typecheck passes, N tests pass") → what the owner must do → risky/skipped → rollback (revert the merge commit). Title starts with `Ryan:`.
 7. Message the owner: one line on the cause, the PR link, risk level. Then stop. GitHub CI must be green before he merges.
+8. No code defect (provider, configuration, data, Railway): no PR. Send a fix proposal instead: cause with the evidence line from DIAGNOSE, the exact step the owner takes (which screen or which variable by name), and how to confirm it worked.
 
 ## Owner commands (plain words on Telegram)
-- "status": read https://rajkuthirhomestays.casa/api/health/ops and summarise.
+- "status": read https://rajkuthirhomestays.casa/api/health/ops and summarise. For detail, reply "Send /diagnose" (read-only readout, no AI).
 - "fix #N" / "fix <problem>": run the Fix procedure on that GitHub issue or problem.
 - "prs": list open Ryan PRs and their CI state.
 - "prices" in plain words: reply only "Send /prices" (that command runs the market script with no AI). Never fetch competitor prices yourself.

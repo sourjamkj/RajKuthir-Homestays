@@ -171,6 +171,12 @@ export function openIncidents() {
     .map(([id, s]) => ({ id, label: labels[id] ?? id, severity: s.severity, since: s.openedAt, summary: lastResults.find((r) => r.id === id)?.summary ?? "" }));
 }
 
+/** Each watched job's last run, for Ryan's diagnose readout. lastError is raw: the caller sanitises it. */
+export function jobBeats() {
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  return [...beats].map(([id, b]) => ({ id, label: JOBS[id].label, everyMin: JOBS[id].everyMs / 60_000, startedAt: iso(b.startedAt), lastOk: iso(b.lastOk), failsInRow: b.failsInRow, lastError: b.lastError }));
+}
+
 let started = false;
 let running = false;
 

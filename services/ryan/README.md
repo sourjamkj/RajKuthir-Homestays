@@ -8,10 +8,13 @@
 every 5 min  watchdog.py (no AI)  ──GET /api/ops/digest (Bearer RYAN_TOKEN)──▶ api-server
                 │ nothing new → {"wakeAgent": false}: Hermes skips the AI, costs nothing
                 ▼ new incident / new error shape / site down (max 6 wake-ups a day)
+                  + GET /api/ops/diagnose (same token, read-only): job runs, outbox messages
+                    that have not gone and why each waits, template holds → added to the wake-up
              Ryan (Claude): classify → app defect? → bugfix team in /data/repo:
                 branch → failing test → minimal fix → typecheck + tests → reviewer subagent
                 → gh pr create → Telegram message to the owner with the PR link
 owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approve; deploys)
+             /diagnose → the same read-only readout on demand (no AI)
              /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
              reply to a "Guest wants to talk to you" alert (Ref #CODE) → your text goes to the guest on WhatsApp, no AI (patch_handoff.py, handoff_reply.py); reply "resume" hands the guest back to Hermes
              /refunds → deposits due back, one Refund button each, then Confirm (no AI); /refundok = typed fallback; 12:13 IST daily list
@@ -19,14 +22,17 @@ owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approv
 
 The digest (`/api/ops/digest`) holds open incidents and the last warnings/errors, already sanitised by the site (no secrets, emails, phone numbers); 404 without the token.
 
+The diagnose readout (`/api/ops/diagnose`, same token) adds what a cause needs: each watched job's last good run and last error, WhatsApp switches (configured / guest sending on), open template holds, message counts by status and kind (7 days), and up to 25 outbox messages that are overdue, failed in the last 48 h or held as drafts, each with the reason it waits (same holds as the drain). It runs in a `READ ONLY` database transaction with a 5 s timeout. It never returns phone numbers, message text, template variables, names, booking ids, guest IDs or payment details.
+
 ## What it can and cannot do
 
 | Can | Cannot (and why) |
 |---|---|
-| Read the digest and public health | Railway: no Railway token → cannot deploy or change variables |
+| Read the digest, the diagnose readout and public health | Railway: no Railway token → cannot deploy, change variables or read Railway's own logs (Railway has no read-only token; a workspace token could also deploy) |
 | Clone the repo, run typecheck/tests, push `ryan/*` branches, open PRs | Push to `main` (deny rules + branch protection). Merge on its own: `patch_merge.py` makes `gh pr merge` wait for the owner's **Approve** tap on Telegram, and scheduled runs refuse it. Ryan merges only when you say "merge #N" to it and CI is green |
 | Message the owner on Telegram | Talk to anyone else: `TELEGRAM_ALLOWED_USERS` is the owner only |
-| | Database, payments, guest IDs: never given any access |
+| | Database, payments, guest IDs: never given any access. Outbox state comes only through the read-only readout above |
+| | Use the site token itself: the AI is denied any command with `RYAN_TOKEN` or `Bearer`; only the scripts (watchdog, buttons, quick commands) send it |
 | | Change its tools: `config.yaml` is write-protected by Hermes and re-copied on every boot. Its watchdog job and script are also recreated on every boot (it *could* edit them on the volume until the next restart). |
 
 Deny rules (`approvals.deny`) are glob matches on commands, so they're a second line only. The real locks are no Railway token, a GitHub token limited to this repo, and branch protection.
