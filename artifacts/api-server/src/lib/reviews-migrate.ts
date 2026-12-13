@@ -81,6 +81,13 @@ ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS claim_token uuid;
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS claimed_until timestamptz;
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
 
+CREATE TABLE IF NOT EXISTS outbox_circuit (
+  scope       text PRIMARY KEY,
+  open_until  timestamptz NOT NULL,
+  reason      text,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
   ON whatsapp_messages (enquiry_id);
 

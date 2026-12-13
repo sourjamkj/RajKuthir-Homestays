@@ -69,7 +69,7 @@ export function toWhatsappNumber(raw: string | null | undefined): string | null 
 export type SendResult =
   | { ok: true; providerMessageId: string }
   /** `unknownOutcome`: Meta may have accepted it (timeout, or no id returned), so a resend could duplicate. */
-  | { ok: false; error: string; retryable: boolean; unknownOutcome?: boolean };
+  | { ok: false; error: string; retryable: boolean; unknownOutcome?: boolean; code?: number };
 
 /**
  * Sends one pre-approved template.
@@ -372,7 +372,7 @@ export async function sendTemplate(input: {
         { status: response.status, code: body.error?.code, message },
         "WhatsApp send rejected",
       );
-      return { ok: false, error: message, retryable };
+      return { ok: false, error: message, retryable, code: body.error?.code };
     }
 
     const providerMessageId = body.messages?.[0]?.id;
