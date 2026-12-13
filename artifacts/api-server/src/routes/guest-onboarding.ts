@@ -33,7 +33,7 @@ import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
-import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
+import { digilockerHelpOn, maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_ADULT_PAISE } from "../lib/party";
 
@@ -117,6 +117,8 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
     // Why the last upload was turned down, so the guest sees it on the page
     // they re-upload from. Null once they upload again.
     rejection: await currentRejection(found.booking.id),
+    // Show the "download from DigiLocker, then upload" help (owner's switch).
+    digilockerHelp: digilockerHelpOn(),
     // One card per guest: who is already accepted, who must re-upload, the
     // most cards allowed, and what an extra guest costs per night.
     party: {

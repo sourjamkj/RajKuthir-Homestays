@@ -79,3 +79,10 @@ test("one PDF can cover both sides of an Aadhaar", async () => {
   assert.match(partyProblem({ booked: 1, keptSlots: [], slots: [card(1, { files: [{ side: PDF_BOTH_SIDES }, { side: "Back" }] })] })!, /Only one back/);
   assert.match(partyProblem({ booked: 1, keptSlots: [], slots: [card(1, { idType: "passport", files: [{ side: PDF_BOTH_SIDES }] })] })!, /photo page|not part/);
 });
+
+test("DigiLocker help stays off unless the owner switches it on", async () => {
+  const { digilockerHelpOn } = await import("./guest-id-rules.ts");
+  assert.equal(digilockerHelpOn({}), false);
+  assert.equal(digilockerHelpOn({ DIGILOCKER_UPLOAD_HELP: "true" }), false);
+  assert.equal(digilockerHelpOn({ DIGILOCKER_UPLOAD_HELP: " ON " }), true);
+});
