@@ -118,6 +118,23 @@ export async function createOrRefreshOnboarding(bookingId: string) {
 }
 
 /**
+ * Makes sure a booking has an onboarding row, without touching one that
+ * exists. For the notifications sweep (every 2 minutes): calling
+ * createOrRefreshOnboarding there replaced the link token on every run, so
+ * every link a guest had been sent stopped working within minutes, and the
+ * deadline kept moving. Only an explicit "issue a link" may rotate the token.
+ */
+export async function ensureOnboarding(booking: { id: string; checkIn: string; checkOut: string }): Promise<void> {
+  await db.insert(guestOnboarding).values({
+    bookingId: booking.id,
+    // Never sent: the first real link comes from createOrRefreshOnboarding.
+    tokenHash: hashToken(makeGuestOnboardingToken()),
+    expiresAt: linkExpiry(booking.checkOut),
+    verificationDeadline: deadlineForIssue(booking.checkIn, booking.checkOut),
+  }).onConflictDoNothing({ target: guestOnboarding.bookingId });
+}
+
+/**
  * Everything management is allowed to be told about a stay.
  *
  * This type is the whitelist. It exists because the alternative — passing the

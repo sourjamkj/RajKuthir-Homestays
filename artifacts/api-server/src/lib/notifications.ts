@@ -36,7 +36,7 @@ import {
   setAssignedBooking,
   storeOutbound,
 } from "./wa-webhook";
-import { createOrRefreshOnboarding } from "./guest-onboarding-repo";
+import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { autoSendKinds } from "./owner-settings-state";
@@ -162,16 +162,8 @@ export async function scheduleForBooking(
 
   // AUTO-CREATE ONBOARDING + VERIFICATION REMINDER for ALL confirmed bookings
   // (fixes leakage where owner had to manually click "Send verification link")
-  if (!verified) {
-    const onboarding = await pool.query<{ status: string }>(
-      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
-      [booking.id]
-    );
-    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
-      // Create/refresh onboarding row so verification_reminder can be queued
-      await createOrRefreshOnboarding(booking.id);
-    }
-  }
+  // Create only: refreshing here rotated the link token on every sweep, so links guests had been sent stopped working.
+  if (!verified) await ensureOnboarding(booking);
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
@@ -224,13 +216,7 @@ export async function scheduleForBooking(
   // (they're not in bookingsNeedingMessages because status != 'confirmed')
   if (to && booking.status === "pending") {
     // Create onboarding for pending bookings too so they get reminders
-    const onboarding = await pool.query<{ status: string }>(
-      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
-      [booking.id]
-    );
-    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
-      await createOrRefreshOnboarding(booking.id);
-    }
+    if (!verified) await ensureOnboarding(booking);
     // Queue verification_reminder for pending booking
     const at = scheduleFor("verification_reminder", booking, now);
     if (at) {
