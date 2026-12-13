@@ -19,6 +19,7 @@ import {
   deadlineForIssue,
   linkExpiry,
   readinessOf,
+  verificationDeadline,
   type Readiness,
 } from "./guest-verification-rules.ts";
 import {
@@ -85,7 +86,7 @@ export async function createOrRefreshOnboarding(bookingId: string) {
   // deadlineForIssue, not verificationDeadline: re-sending a link after
   // rejecting a document must not hand the guest a deadline that has already
   // gone. See RESEND_GRACE_HOURS.
-  const verification = deadlineForIssue(booking.checkIn, booking.checkOut);
+  const verification = deadlineForIssue(booking.checkIn, booking.checkOut, undefined, booking.source);
   const expires = linkExpiry(booking.checkOut);
 
   const existing = (await db.select().from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1))[0];
@@ -124,14 +125,20 @@ export async function createOrRefreshOnboarding(bookingId: string) {
  * every link a guest had been sent stopped working within minutes, and the
  * deadline kept moving. Only an explicit "issue a link" may rotate the token.
  */
-export async function ensureOnboarding(booking: { id: string; checkIn: string; checkOut: string }): Promise<void> {
+export async function ensureOnboarding(booking: { id: string; checkIn: string; checkOut: string; source: string }): Promise<void> {
   await db.insert(guestOnboarding).values({
     bookingId: booking.id,
     // Never sent: the first real link comes from createOrRefreshOnboarding.
     tokenHash: hashToken(makeGuestOnboardingToken()),
     expiresAt: linkExpiry(booking.checkOut),
-    verificationDeadline: deadlineForIssue(booking.checkIn, booking.checkOut),
-  }).onConflictDoNothing({ target: guestOnboarding.bookingId });
+    verificationDeadline: deadlineForIssue(booking.checkIn, booking.checkOut, undefined, booking.source),
+  }).onConflictDoUpdate({
+    target: guestOnboarding.bookingId,
+    // The token is never touched. A pending row's deadline only moves later, to the booking's
+    // fixed standard one (a MakeMyTrip stay stamped under the 48-hour rule moves to check-in time).
+    set: { verificationDeadline: sql`greatest(${guestOnboarding.verificationDeadline}, ${verificationDeadline(booking.checkIn, booking.source).toISOString()}::timestamptz)` },
+    setWhere: eq(guestOnboarding.status, "pending"),
+  });
 }
 
 /**
