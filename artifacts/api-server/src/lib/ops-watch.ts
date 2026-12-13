@@ -85,7 +85,7 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
       // Same holds as claimDueMessages: arrival messages and the confirmation PDF wait for a verified ID.
       const { rows } = await pool.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM whatsapp_messages m
-         WHERE m.status = 'pending' AND m.send_after < now() - interval '45 minutes'
+         WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'
            AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome') AND EXISTS (
              SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
            AND (m.kind <> 'booking_confirmed' OR EXISTS (

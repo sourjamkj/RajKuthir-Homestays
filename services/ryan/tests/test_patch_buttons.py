@@ -38,6 +38,18 @@ class Buttons(unittest.TestCase):
         self.assertEqual(run.await_args.args[-3:], ("--tap", "ask", "ab12"))
         self.assertEqual(q.edit_message_text.await_args.kwargs["text"], "Sure?")
 
+    def test_outbox_retry_tap_runs_outbox_script(self):
+        q = NS(from_user=NS(id=111), answer=mock.AsyncMock(), edit_message_text=mock.AsyncMock())
+        ad = object.__new__(a.TelegramAdapter)
+        ad._is_callback_user_authorized = lambda *x, **k: True
+        proc = mock.Mock(communicate=mock.AsyncMock(return_value=(b"Retry started. Status now: sent.", b"")))
+        mid = "11111111-2222-3333-4444-555555555555"
+        with mock.patch.dict(os.environ, {"TELEGRAM_HOME_CHANNEL": "111"}), \
+             mock.patch("asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)) as run:
+            asyncio.run(ad._rk_callback(q, f"wm:r:{mid}", 111, "private", None, "x"))
+        self.assertIn("/data/hermes/scripts/outbox.py", run.await_args.args)
+        self.assertEqual(run.await_args.args[-3:], ("--tap", "r", mid))
+
     def test_collab_approve_tap_runs_collab_script(self):
         q = NS(from_user=NS(id=111), answer=mock.AsyncMock(), edit_message_text=mock.AsyncMock())
         ad = object.__new__(a.TelegramAdapter)

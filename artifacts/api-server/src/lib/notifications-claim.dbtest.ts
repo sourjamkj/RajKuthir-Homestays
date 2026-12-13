@@ -129,4 +129,23 @@ if (!url) {
     await repo.cancelWithReason(review, "Not sent: guest opted out", rv!.claimToken);
     assert.equal((await row(review)).status, "cancelled");
   });
+
+  test("retry works on a failed or undelivered message only, and cancel never touches a sent one", async () => {
+    await reset();
+    const failed = await queue();
+    await pool.query("UPDATE whatsapp_messages SET status = 'failed', error = 'x' WHERE id = $1", [failed]);
+    assert.equal((await repo.retryMessage(failed))?.status, "pending");
+    assert.equal(await repo.retryMessage(failed), null); // already pending: a second tap does nothing
+
+    const sent = await queue();
+    await pool.query("UPDATE whatsapp_messages SET status = 'sent', provider_message_id = 'w' WHERE id = $1", [sent]);
+    assert.equal(await repo.retryMessage(sent), null); // delivered as far as we know: never resent
+    assert.equal(await repo.setMessageStatus(sent, "cancelled"), null);
+    assert.equal((await row(sent)).status, "sent");
+
+    await pool.query("UPDATE whatsapp_messages SET delivery_status = 'failed' WHERE id = $1", [sent]);
+    const again = await repo.retryMessage(sent);
+    assert.equal(again?.status, "pending");
+    assert.equal(again?.providerMessageId, null);
+  });
 }

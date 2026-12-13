@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules.ts";
+import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS, outboxButtons } from "./outbox-rules.ts";
 
 const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
 
@@ -55,4 +55,13 @@ test("auto retry is off unless WHATSAPP_AUTO_RETRY=on", () => {
   assert.equal(autoRetryOn({}), false);
   assert.equal(autoRetryOn({ WHATSAPP_AUTO_RETRY: "on" }), true);
   assert.equal(autoRetryOn({ WHATSAPP_AUTO_RETRY: "true" }), false);
+});
+
+test("alert buttons fit Telegram's 64-byte limit and offer only safe actions", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  for (const flag of [false, true]) {
+    for (const [, data] of outboxButtons(id, flag).flat()) assert.ok(Buffer.byteLength(data) <= 64, data);
+  }
+  assert.deepEqual(outboxButtons(id, true).flat().map(([, d]) => d), [`wm:r:${id}`]); // delivered-failed: retry only
+  assert.equal(outboxButtons(id, false).flat().length, 3);
 });

@@ -305,7 +305,8 @@ export async function setMessageStatus(
       ...(sendAfterNow ? { sendAfter: now, error: null } : {}),
       updatedAt: now,
     })
-    .where(eq(whatsappMessages.id, id))
+    // Cancel only what has not gone out; a sent message stays sent.
+    .where(status === "cancelled" ? and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending", "failed"])) : eq(whatsappMessages.id, id))
     .returning();
 
   return updated ?? null;
@@ -317,7 +318,24 @@ export async function setMessageStatus(
  * same whichever way a message went. Only a message that has not gone yet
  * (draft, pending or failed) can be marked; anything else returns null.
  */
-export async function markSentManually(id: string, via: "web" | "app"): Promise<WhatsappMessage | null> {
+/**
+ * Retry from a failed alert: a failed message, or one Meta accepted but reported undelivered
+ * (so a resend cannot duplicate a delivered one). Null when it is neither.
+ */
+export async function retryMessage(id: string): Promise<WhatsappMessage | null> {
+  const now = new Date();
+  const [updated] = await db
+    .update(whatsappMessages)
+    .set({ status: "pending", sendAfter: now, error: null, deliveryStatus: null, providerMessageId: null, sentAt: null, ...noLease, updatedAt: now })
+    .where(and(
+      eq(whatsappMessages.id, id),
+      or(eq(whatsappMessages.status, "failed"), and(eq(whatsappMessages.status, "sent"), eq(whatsappMessages.deliveryStatus, "failed"))),
+    ))
+    .returning();
+  return updated ?? null;
+}
+
+export async function markSentManually(id: string, via: "web" | "app" | "telegram"): Promise<WhatsappMessage | null> {
   const [updated] = await db
     .update(whatsappMessages)
     .set({ status: "sent", providerMessageId: `manual:${via}`, sentAt: new Date(), error: null, updatedAt: new Date() })
