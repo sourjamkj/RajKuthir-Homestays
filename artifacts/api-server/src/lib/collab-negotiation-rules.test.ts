@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   collabAskHandle,
   collabAskInsights,
+  collabAwaitingOwner,
+  collabHandOff,
   collabNegotiateStep,
   initialCollabEntry,
 } from "./collab-negotiation-rules.ts";
@@ -42,7 +44,7 @@ describe("collab-negotiation-rules", () => {
     assert.ok(res.reply?.includes("Insights"));
   });
 
-  it("asks for dates when handle and insights are both present", () => {
+  it("sends the creator to the owner once handle and insights are both present (no dates asked)", () => {
     const entry = initialCollabEntry("12345", "instagram");
     entry.state = "asking_insights";
     entry.creatorHandle = "@creator_one";
@@ -55,12 +57,13 @@ describe("collab-negotiation-rules", () => {
       contentTheme: "travel",
       mentionsStay: true,
     });
-    assert.equal(res.next.state, "negotiating_dates");
-    assert.equal(res.submitProposal, false);
-    assert.ok(res.reply?.includes("dates"));
+    assert.equal(res.submitProposal, true);
+    assert.equal(res.reply, null);
+    assert.equal(res.next.creatorHandle, "@creator_one");
+    assert.equal(res.next.followers, 45000);
   });
 
-  it("asks for dates when asking_handle but only insights provided", () => {
+  it("submits to the owner when the media analysis brings the handle with the insights", () => {
     const entry = initialCollabEntry("12345", "instagram");
     entry.state = "asking_handle";
     entry.insightsSummary = "45K followers";
@@ -72,8 +75,8 @@ describe("collab-negotiation-rules", () => {
       contentTheme: "travel",
       mentionsStay: true,
     });
-    assert.equal(res.next.state, "negotiating_dates");
-    assert.ok(res.reply?.includes("dates"));
+    assert.equal(res.submitProposal, true);
+    assert.equal(res.reply, null);
   });
 
   it("asks for handle when already asking_insights but only gets insights", () => {
@@ -105,5 +108,49 @@ describe("collab-negotiation-rules", () => {
     const msg = collabAskInsights("@creator_one");
     assert.ok(msg.includes("@creator_one"));
     assert.ok(msg.includes("Insights"));
+  });
+
+  it("sends legacy mid-negotiation chats straight to the owner", () => {
+    for (const state of ["negotiating_dates", "negotiating_rate"] as const) {
+      const entry = initialCollabEntry("12345", "instagram");
+      entry.state = state;
+      entry.creatorHandle = "@creator_one";
+      entry.insightsSummary = "45K followers";
+      const res = collabNegotiateStep(entry, [baseEvent("12 to 14 Jan, 2 people")], null);
+      assert.equal(res.submitProposal, true, state);
+      assert.equal(res.reply, null, state);
+    }
+  });
+
+  it("asks for insights when only the handle arrives in text", () => {
+    const entry = initialCollabEntry("12345", "instagram");
+    const res = collabNegotiateStep(entry, [baseEvent("my handle is @travel_with_rk")], null);
+    assert.equal(res.submitProposal, false);
+    assert.equal(res.next.state, "asking_insights");
+    assert.ok(res.reply?.includes("Insights"));
+  });
+
+  it("never asks a creator about dates, budgets, discounts or prices", () => {
+    const leaks = /\b(dates?|budget|discount|rates?|price|per night|percentage|hold)\b|₹|total|advance/i;
+    const replies = [
+      collabAskHandle("instagram"),
+      collabAskHandle("whatsapp"),
+      collabAskInsights("@creator_one"),
+      collabAwaitingOwner("@creator_one"),
+      collabHandOff("@creator_one"),
+    ];
+    const entry = initialCollabEntry("12345", "instagram");
+    for (const state of ["asking_handle", "asking_insights", "negotiating_dates", "negotiating_rate"] as const) {
+      for (const text of ["Hi, collab?", "@creator_one", "45K followers 12K avg views", "15 Dec to 17 Dec"]) {
+        const r = collabNegotiateStep({ ...entry, state }, [baseEvent(text)], null).reply;
+        if (r) replies.push(r);
+      }
+    }
+    for (const r of replies) assert.ok(!leaks.test(r), r);
+  });
+
+  it("owner hand-over lines read cleanly without a handle", () => {
+    assert.ok(collabAwaitingOwner("").startsWith("Thanks. "));
+    assert.ok(collabHandOff("").startsWith("Thanks. "));
   });
 });

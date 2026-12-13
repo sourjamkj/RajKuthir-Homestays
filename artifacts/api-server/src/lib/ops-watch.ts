@@ -1,4 +1,5 @@
 import { pool } from "@workspace/db";
+import { OVERDUE_OUTBOX_SQL } from "./notifications-repo";
 
 import { auditCalendar } from "./calendar-repo";
 
@@ -82,15 +83,7 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
   const istHour = new Date(now.getTime() + 330 * 60_000).getUTCHours();
   if (dbOk && guestApiSendingOn() && istHour >= 9 && istHour < 23) {
     try {
-      // Same holds as claimDueMessages: arrival messages and the confirmation PDF wait for a verified ID.
-      const { rows } = await pool.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM whatsapp_messages m
-         WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'
-           AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome') AND EXISTS (
-             SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-           AND (m.kind <> 'booking_confirmed' OR EXISTS (
-             SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))`,
-      );
+      const { rows } = await pool.query<{ n: string }>(OVERDUE_OUTBOX_SQL);
       results.push(outboxCheck(Number(rows[0]?.n ?? 0)));
     } catch (error) {
       logger.warn({ err: error }, "Ops watch could not read the outbox");

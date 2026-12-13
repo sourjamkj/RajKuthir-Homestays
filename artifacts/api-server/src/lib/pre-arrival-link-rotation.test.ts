@@ -26,8 +26,11 @@ test("the notifications sweep never issues a new pre-arrival link", () => {
   assert.match(schedule, /ensureOnboarding\(booking\)/);
 });
 
-test("ensureOnboarding only inserts, so an existing link and deadline stay as they are", () => {
+test("ensureOnboarding never replaces an existing link, and only moves a pending deadline later", () => {
   const ensure = body(repo, "export async function ensureOnboarding(");
-  assert.match(ensure, /\.onConflictDoNothing\(\{ target: guestOnboarding\.bookingId \}\)/);
+  const onConflict = ensure.slice(ensure.indexOf(".onConflictDoUpdate("));
+  assert.doesNotMatch(onConflict, /tokenHash|expiresAt|lastSentAt/);
+  assert.match(onConflict, /set: \{ verificationDeadline: sql`greatest\(/);
+  assert.match(onConflict, /setWhere: eq\(guestOnboarding\.status, "pending"\)/);
   assert.doesNotMatch(ensure, /\.update\(/);
 });

@@ -200,4 +200,21 @@ if (!url) {
     const other = (await pool.query("SELECT send_after FROM whatsapp_messages WHERE booking_id = $1 AND kind = 'checkout_today'", [bookingId])).rows[0];
     assert.equal(new Date(other.send_after).getTime(), later.getTime());
   });
+  test("the stuck-outbox alert counts only messages the drain would send", async () => {
+    await reset();
+    await pool.query("DELETE FROM booking_message_pauses");
+    const overdue = async () => Number((await pool.query<{ n: string }>(repo.OVERDUE_OUTBOX_SQL)).rows[0]!.n);
+    const due = (to: string, kind = "checkout_today") => pool.query<{ id: string }>(
+      `INSERT INTO whatsapp_messages (booking_id, kind, status, to_phone, template_name, template_params, preview, send_after)
+       VALUES (gen_random_uuid(), $1, 'pending', $2, 't', '[]', 'p', now() - interval '20 minutes') RETURNING id`,
+      [kind, to],
+    );
+    // An ID reminder queued before the guest's number is known waits on purpose.
+    await due("", "verification_reminder");
+    assert.equal(await overdue(), 0);
+    const { rows } = await due("919999900010");
+    assert.equal(await overdue(), 1);
+    await pool.query("UPDATE whatsapp_messages SET paused_at = now() WHERE id = $1", [rows[0]!.id]);
+    assert.equal(await overdue(), 0);
+  });
 }

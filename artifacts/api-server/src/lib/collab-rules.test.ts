@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  collabOfferExpired,
   GUEST_SAFE_COLLAB_ACK,
   formatApprovedCollabOffer,
   formatCollabTelegramCard,
@@ -116,4 +117,11 @@ test("formatApprovedCollabOffer states ₹2,500 deposit, code, and keeps WhatsAp
   assert.match(igOffer, /rajkuthirhomestays\.casa/);
   assert.match(igOffer, /\+91 84201 13934/);
   assert.match(igOffer, /2,500/);
+});
+
+test("an offer past its use-by date counts as expired", () => {
+  assert.equal(collabOfferExpired("2026-12-10", "2026-12-14"), true);
+  assert.equal(collabOfferExpired("2026-12-14", "2026-12-14"), false);
+  assert.equal(collabOfferExpired("2026-12-20", "2026-12-14"), false);
+  assert.equal(collabOfferExpired(null, "2026-12-14"), false);
 });

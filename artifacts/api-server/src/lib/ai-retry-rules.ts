@@ -55,6 +55,17 @@ export function replayDelayMs(attempts: number): number {
   return Math.max(INFLIGHT_TIMEOUT_MS, nextRetryDelayMs(attempts));
 }
 
+/**
+ * A WhatsApp forward Hermes refused or could not be reached for, closed because Hermes has since
+ * answered a newer message: Hermes never saw it, so the owner must. A timeout is left out (Hermes
+ * may have it), and so is an AI error turn (Hermes already sent the owner a handoff alert for it).
+ */
+export function missedByHermes(row: { kind: string; status: string; lastError: string | null }): boolean {
+  if (row.kind !== "wa_forward" && row.kind !== "wa_flow_forward") return false;
+  if (row.status !== "pending" || !row.lastError) return false;
+  return !/timeout|timed out|aborted/i.test(row.lastError);
+}
+
 /** Returns a drop reason when a queued AI activity must NOT be replayed, else null. */
 export function retryDropReason(input: DropCheckInput): "human_owned" | "already_replied" | "window_expired" | "too_many_attempts" | null {
   if (input.conversationState === "human") return "human_owned";

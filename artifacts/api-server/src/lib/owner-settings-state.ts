@@ -7,6 +7,7 @@ import {
   resolveHermesNemotron,
   resolveHermesAutoConvert,
   resolveHermesCollab,
+  resolveHermesCollabOffer,
   resolveCollabCeilings,
   resolveInstagram,
   resolveHermesInstagram,
@@ -58,6 +59,7 @@ export const manualUpiEnabled = (): boolean => resolveManualUpi(current).value;
 export const hermesMay = (power: "hold" | "offers"): boolean => resolveHermesPower(current, power === "hold" ? "hermesHold" : "hermesOffers").value;
 export const hermesAutoConvertOn = (): boolean => resolveHermesAutoConvert(current).value;
 export const hermesCollabOn = (): boolean => resolveHermesCollab(current).value;
+export const hermesCollabOfferOn = (): boolean => resolveHermesCollabOffer(current).value;
 export const collabCeilings = (): CollabCeilings => resolveCollabCeilings(current).value;
 export const hermesNemotronOn = (): boolean => resolveHermesNemotron(current).value;
 export const instagramOn = (): boolean => resolveInstagram(current).value;
