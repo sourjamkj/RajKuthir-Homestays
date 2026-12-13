@@ -102,3 +102,33 @@ export function handoffAlert(input: { phone: string; reason: "handoff" | "error"
     dedupeKey: `handoff:${input.phone}:${input.now.toISOString().slice(0, 13)}`,
   };
 }
+
+/** How often the "get the MakeMyTrip number" alert repeats until the number is on the stay. */
+export const PHONE_NEEDED_EVERY_HOURS = 2;
+
+/**
+ * Which repeat of the "get the guest's number" alert is due for a MakeMyTrip stay, or null when
+ * none is: MakeMyTrip shows the number 24 hours before check-in (12:00 IST), so the alert starts
+ * then and repeats every PHONE_NEEDED_EVERY_HOURS until check-in time. The caller only asks for
+ * confirmed MakeMyTrip stays with no number and no verified ID.
+ */
+export function phoneNeededSlot(checkIn: string, now: Date): number | null {
+  const checkInAt = new Date(`${checkIn}T12:00:00+05:30`).getTime();
+  const from = checkInAt - 24 * 3600_000;
+  if (now.getTime() < from || now.getTime() >= checkInAt) return null;
+  return Math.floor((now.getTime() - from) / (PHONE_NEEDED_EVERY_HOURS * 3600_000));
+}
+
+/** First name and dates only; the booking IDs so the owner can find it on MakeMyTrip and answer Ryan. */
+export function phoneNeededAlert(x: { guestName: string | null; reference: string | null; externalRef: string | null; checkIn: string; checkOut: string; repeat: number }) {
+  const who = x.guestName?.trim().split(/\s+/)[0] || "A guest";
+  const id = x.externalRef || x.reference || "<booking ID>";
+  return {
+    title: `${x.repeat > 0 ? "Still needed" : "Urgent"}: ${who}'s number from MakeMyTrip`,
+    body:
+      `${who}'s stay (${stayText(x.checkIn, x.checkOut)}) checks in at 12:00 PM on ${shortDay(x.checkIn)} and has no phone number, so the ID request cannot go out.` +
+      ` MakeMyTrip booking ${x.externalRef ?? "?"}${x.reference ? ` (${x.reference})` : ""}.` +
+      ` Copy the number from MakeMyTrip and send Ryan: /phone ${id} <mobile>`,
+  };
+}
+
