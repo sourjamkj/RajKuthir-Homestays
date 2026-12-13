@@ -5,7 +5,7 @@ import { adminUploadStack } from "./guest-onboarding-repo";
 import { notifyOwner } from "./owner-alerts";
 import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
-import type { MailMessage } from "./mail-sync";
+import type { MailMessage, SyncableAccount } from "./mail-sync";
 import {
   bookingForMail,
   looksLikeIdAttachment,
@@ -200,4 +200,50 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
     logger.warn({ err: error instanceof Error ? error.message : error }, "Filing guest IDs from email failed");
   }
   return result;
+}
+
+/** The day ID filing went live; Gmail attachments were dropped from then until the fix. */
+const ID_BACKFILL_SINCE = new Date("2026-12-12T00:00:00Z");
+const ID_BACKFILL_KEY = "mail.backfill.guestIds.v1";
+
+/**
+ * One-off: files the ID emails the sync already passed over, once.
+ *
+ * The normal sync only reads above its high-water mark, so an ID email it read
+ * while attachments were being dropped is never looked at again. This re-reads
+ * the folder from ID_BACKFILL_SINCE through the same filing. Safe to repeat:
+ * every file is deduplicated by its SHA-256. Remembered only when every mailbox
+ * was read, so a failed attempt retries on the next start.
+ */
+export async function backfillGuestIdEmails(
+  accounts: SyncableAccount[],
+  readSince: (account: SyncableAccount, since: Date, limit: number) => Promise<MailMessage[]>,
+): Promise<IdMailResult | null> {
+  if (!accounts.length) return null;
+  const { rows } = await pool.query<{ value: string }>("SELECT value FROM app_settings WHERE key = $1", [ID_BACKFILL_KEY]);
+  if (rows[0]) return null;
+
+  const total: IdMailResult = { filed: 0, matched: 0, unmatched: 0, failed: 0 };
+  for (const account of accounts) {
+    let messages: MailMessage[];
+    try {
+      messages = await readSince(account, ID_BACKFILL_SINCE, 300);
+    } catch (error) {
+      logger.warn({ err: error instanceof Error ? error.message : error }, "Guest ID email backfill read failed");
+      return null; // try again on the next start
+    }
+    const result = await fileGuestIdEmails(messages);
+    total.filed += result.filed;
+    total.matched += result.matched;
+    total.unmatched += result.unmatched;
+    total.failed += result.failed;
+  }
+
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [ID_BACKFILL_KEY, JSON.stringify({ at: new Date().toISOString(), ...total })],
+  );
+  logger.info(total, "Guest ID email backfill finished");
+  return total;
 }

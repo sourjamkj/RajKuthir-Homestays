@@ -6,7 +6,7 @@ import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
-import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
+import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
@@ -97,6 +97,10 @@ app.listen(port, (err) => {
   // One-off: file the PDFs (vouchers, statements) from OTA emails already in
   // the mailbox. New ones are filed by the mail sync as they arrive.
   scheduleOtaDocumentBackfill();
+
+  // One-off: file guest ID emails the sync read while it was dropping Gmail
+  // attachments. Deduplicated by file hash; skips itself once done.
+  scheduleGuestIdBackfill();
 
   // Releases unpaid Book & Pay holds and tells the guest. The dates free
   // themselves without it (holds are derived); this tidies and notifies.

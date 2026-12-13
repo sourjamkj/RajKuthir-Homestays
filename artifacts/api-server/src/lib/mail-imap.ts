@@ -186,6 +186,20 @@ export async function readBySender(
   senderDomain: string,
   limit = 1000,
 ): Promise<MailMessage[]> {
+  return readSearch(account, { from: senderDomain }, limit, { senderDomain });
+}
+
+/** Every message in the folder that arrived on or after `since`, oldest first, newest `limit` kept. */
+export async function readSince(account: SyncableAccount, since: Date, limit = 300): Promise<MailMessage[]> {
+  return readSearch(account, { since }, limit, { since: since.toISOString() });
+}
+
+async function readSearch(
+  account: SyncableAccount,
+  query: { from?: string; since?: Date },
+  limit: number,
+  label: Record<string, string>,
+): Promise<MailMessage[]> {
   const client = imapClient(account);
 
   await client.connect();
@@ -193,7 +207,7 @@ export async function readBySender(
   try {
     const lock = await client.getMailboxLock(account.folder);
     try {
-      const found = await client.search({ from: senderDomain }, { uid: true });
+      const found = await client.search(query, { uid: true });
       const uids = (Array.isArray(found) ? found : []).sort((a, b) => a - b).slice(-limit);
       if (uids.length === 0) return [];
 
@@ -215,7 +229,7 @@ export async function readBySender(
         });
       }
 
-      logger.info({ account: account.label, senderDomain, fetched: messages.length }, "Mailbox backfill read");
+      logger.info({ account: account.label, ...label, fetched: messages.length }, "Mailbox backfill read");
       return messages.sort((a, b) => a.uid - b.uid);
     } finally {
       lock.release();

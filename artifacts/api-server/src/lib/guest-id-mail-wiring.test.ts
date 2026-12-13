@@ -7,6 +7,8 @@ const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url
 const runner = read("mail-runner.ts");
 const imap = read("mail-imap.ts");
 const ota = read("ota-documents.ts");
+const idMail = read("guest-id-mail.ts");
+const index = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
 
 /**
  * Guest IDs arrive at the mailbox the site already parses, so the filing has to
@@ -35,4 +37,11 @@ test("the mail reader keeps ID photos, not only PDFs", () => {
 
 test("the OTA store still takes PDFs only", () => {
   assert.match(ota, /if \(!isOtaPdf\(file\)\) continue;/, "a guest's ID photo never lands in the OTA store");
+});
+
+test("ID emails the sync already passed over are re-read once, through the same filing", () => {
+  assert.match(index, /scheduleGuestIdBackfill\(\);/, "the look-back runs at startup");
+  assert.match(runner, /backfillGuestIdEmails\(await listForSync\(\), readSince\)/);
+  assert.match(idMail, /const result = await fileGuestIdEmails\(messages\);/, "same filing, so the SHA-256 dedupe applies");
+  assert.match(idMail, /mail\.backfill\.guestIds\.v1/, "remembered once done, so it runs once");
 });
