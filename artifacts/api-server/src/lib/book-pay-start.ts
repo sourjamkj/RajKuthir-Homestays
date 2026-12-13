@@ -6,6 +6,7 @@ import {
   holdExpiry,
   newPayToken,
   nextFreeWindows,
+  type BookPaySettings,
 } from "./book-pay-rules.ts";
 import type { QuoteResult } from "./enquiry-quote.ts";
 import { planStart, type OwnHold } from "./booking-dedupe-rules.ts";
@@ -85,6 +86,7 @@ export async function startHold<Tx>(
   store: StartStore<Tx>,
   input: StartInput,
   quote: QuoteResult,
+  settings: BookPaySettings,
   now: Date,
   today: string,
   coupon?: CouponUse,
@@ -145,7 +147,7 @@ export async function startHold<Tx>(
       advancePaise: quote.advancePaise,
       advancePercent: quote.advancePercent,
       quoteSentAt: now,
-      holdExpiresAt: holdExpiry(now),
+      holdExpiresAt: holdExpiry(now, settings),
     };
 
     const created = await store.createHold(tx, record);

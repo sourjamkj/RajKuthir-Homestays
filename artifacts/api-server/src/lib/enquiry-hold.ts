@@ -19,7 +19,7 @@
  * is a test rather than a wait.
  */
 
-/** Hours the guest has to send the advance before the dates go back on sale. Every date hold uses it (owner, 14 Dec 2026). */
+/** Hours the guest has to send the advance before the dates go back on sale. Was 24; 2 since 14 Dec 2026 (owner). */
 export const HOLD_HOURS = 2;
 
 /** Quotes sent before the deadline was stored on the enquiry were promised a day; they keep it. */

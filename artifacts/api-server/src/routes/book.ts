@@ -30,7 +30,6 @@ import {
   secondsLeft,
   settingsProblem,
   upiIntentUrl,
-  HOLD_MINUTES,
   type BookPaySettings,
 } from "../lib/book-pay-rules";
 import { startHold, type StartInput } from "../lib/book-pay-start";
@@ -248,7 +247,7 @@ export async function priceCheck(party: Party, step: OfferStep = 0) {
     balancePaise: quote.balancePaise,
     advancePercent: quote.advancePercent,
     peak: quote.peak,
-    holdMinutes: HOLD_MINUTES,
+    holdMinutes: settings.holdMinutes,
     onlineBooking: upiDetails() !== null || onlinePaymentMode() !== null,
     // The WhatsApp agent's offer: what the guest pays at this step. canOffer: a higher step would cost less.
     agentOffer: (() => {
@@ -398,6 +397,7 @@ export async function startGuestBookingHold(input: {
         ].filter(Boolean).join(" · ") || null,
       },
       quote,
+      settings,
       now,
       todayInIndia(now),
       use,
@@ -538,7 +538,7 @@ router.post("/book/start", async (req, res) => {
       use = coupon.use;
       input.requests = [input.requests, `Collaborator code ${coupon.coupon.code} (${coupon.coupon.label})`].filter(Boolean).join(" · ");
     }
-    const result = await startHold(pgStartStore, input, quote, now, todayInIndia(now), use);
+    const result = await startHold(pgStartStore, input, quote, settings, now, todayInIndia(now), use);
 
     if (!result.ok) {
       res.status(result.status).json(
@@ -724,7 +724,7 @@ router.post("/book/offer/start", async (req, res) => {
     };
 
     const settings = await getBookPaySettings();
-    const result = await startHold(offerStartStore(enquiry.id), input, quote, now, todayInIndia(now));
+    const result = await startHold(offerStartStore(enquiry.id), input, quote, settings, now, todayInIndia(now));
     if (!result.ok) {
       res.status(result.status).json(result.status === 409 ? { error: result.error, nextFree: result.nextFree } : { error: result.error });
       return;
@@ -1397,6 +1397,7 @@ router.get("/admin/book-pay", requireAdmin, async (_req, res) => {
 router.put("/admin/book-pay/settings", requireAdmin, async (req, res) => {
   const settings: BookPaySettings = {
     advancePercent: Number(req.body?.advancePercent),
+    holdMinutes: Number(req.body?.holdMinutes),
     cardFeePercent: req.body?.cardFeePercent === undefined ? 0 : Number(req.body?.cardFeePercent),
     // A client that doesn't send the offer cap (e.g. the owner app) keeps the saved one.
     agentOfferMaxPercent:

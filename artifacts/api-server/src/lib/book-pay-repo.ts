@@ -27,6 +27,7 @@ import type { HoldRecord, StartStore } from "./book-pay-start";
 import type { OwnHold } from "./booking-dedupe-rules";
 import { findCouponById, recordRedemption, redemptionFor, usesLeft } from "./coupons-repo";
 import { holdCouponProblem } from "./coupon-rules";
+import { holdExpiryOf } from "./enquiry-hold";
 import { logger } from "./logger";
 
 /**
@@ -156,7 +157,8 @@ export const pgStartStore: StartStore<Tx> = {
         quotedTotalPaise: record.totalPaise,
         quotedAdvancePaise: record.advancePaise,
         quoteSentAt: record.quoteSentAt,
-        holdExpiresAt: record.holdExpiresAt,
+        // The enquiry's own hold, as before: HOLD_HOURS from the quote (the pay page's deadline is on the request).
+        holdExpiresAt: holdExpiryOf(record.quoteSentAt),
       })
       .returning({ id: enquiries.id });
 
@@ -274,7 +276,7 @@ export function offerStartStore(enquiryId: string): StartStore<Tx> {
           quotedTotalPaise: record.totalPaise,
           quotedAdvancePaise: record.advancePaise,
           quoteSentAt: record.quoteSentAt,
-          holdExpiresAt: record.holdExpiresAt,
+          holdExpiresAt: holdExpiryOf(record.quoteSentAt),
         })
         .where(eq(enquiries.id, enquiryId));
 

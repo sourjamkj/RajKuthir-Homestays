@@ -104,8 +104,8 @@ test("overlapping holds can't both succeed — the second is refused inside the 
   const b = party("2026-11-06", "2026-11-08", { name: "Other Guest" });
 
   const [first, second] = await Promise.all([
-    startHold(store, a, priceOf(a), NOW, "2026-10-18"),
-    startHold(store, b, priceOf(b), NOW, "2026-10-18"),
+    startHold(store, a, priceOf(a), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18"),
+    startHold(store, b, priceOf(b), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18"),
   ]);
 
   assert.equal(first.ok, true);
@@ -125,8 +125,8 @@ test("back-to-back holds both succeed (check-out day is free)", async () => {
   const a = party("2026-11-05", "2026-11-07");
   const b = party("2026-11-07", "2026-11-09");
   const results = await Promise.all([
-    startHold(store, a, priceOf(a), NOW, "2026-10-18"),
-    startHold(store, b, priceOf(b), NOW, "2026-10-18"),
+    startHold(store, a, priceOf(a), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18"),
+    startHold(store, b, priceOf(b), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18"),
   ]);
   assert.deepEqual(results.map((r) => r.ok), [true, true]);
 });
@@ -157,13 +157,9 @@ test("an expired hold frees its dates; a submitted one waits for the owner", asy
   // once the first hold has run out, with no job having run.
   const { store } = memoryStore();
   const a = party("2026-12-01", "2026-12-03");
-  const first = await startHold(store, a, priceOf(a), NOW, "2026-10-18");
-  // Every hold lasts 2 hours (owner, 14 Dec 2026).
-  assert.ok(first.ok && first.holdExpiresAt.getTime() === NOW.getTime() + 120 * MIN);
-  const other = party("2026-12-01", "2026-12-03", { name: "Other Guest", phone: "9123456780" });
-  const tooSoon = await startHold(store, other, priceOf(other), new Date(NOW.getTime() + 119 * MIN), "2026-10-18");
-  assert.equal(tooSoon.ok, false);
-  const again = await startHold(store, other, priceOf(other), new Date(NOW.getTime() + 120 * MIN), "2026-10-18");
+  await startHold(store, a, priceOf(a), { advancePercent: 50, holdMinutes: 30 }, NOW, "2026-10-18");
+  const later = new Date(NOW.getTime() + 31 * MIN);
+  const again = await startHold(store, a, priceOf(a), DEFAULT_BOOK_PAY_SETTINGS, later, "2026-10-18");
   assert.equal(again.ok, true);
 });
 
@@ -192,7 +188,7 @@ test("the amount on /pay is the quote's advance, to the paisa, in the UPI link t
   assert.equal(quote.ok, true);
   if (!quote.ok) return;
 
-  const started = await startHold(store, input, quote, NOW, "2026-10-18");
+  const started = await startHold(store, input, quote, DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18");
   assert.equal(started.ok, true);
   if (!started.ok) return;
 
@@ -237,7 +233,7 @@ test("iCal export includes live holds and drops expired ones", () => {
 test("server prices it: a short peak stay is refused before any hold", async () => {
   const { store, holds } = memoryStore();
   const input = party("2026-12-31", "2027-01-01");
-  const result = await startHold(store, input, priceOf(input), NOW, "2026-10-18");
+  const result = await startHold(store, input, priceOf(input), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18");
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.error, /2-night minimum/);
   assert.equal(holds.length, 0);
@@ -249,12 +245,13 @@ test("advance percentage is a setting, default 50, never above the total", () =>
   assert.equal(advanceOf(640_100, 50), 320_100); // rounded up to a whole rupee
   assert.equal(advanceOf(640_000, 100), 640_000);
 
-  assert.equal(settingsProblem({ advancePercent: 50 }), null);
+  assert.equal(settingsProblem({ advancePercent: 50, holdMinutes: 30 }), null);
+  // The payment-page hold is ten minutes by default, and ten is allowed.
+  assert.equal(DEFAULT_BOOK_PAY_SETTINGS.holdMinutes, 10);
   assert.equal(settingsProblem(DEFAULT_BOOK_PAY_SETTINGS), null);
-  assert.match(settingsProblem({ advancePercent: 5 }) ?? "", /advance/);
-  assert.deepEqual(parseSettings('{"advancePercent":40}'), { advancePercent: 40, cardFeePercent: 0, agentOfferMaxPercent: 0 });
-  // A hold length saved before it was fixed at 2 hours is dropped, not kept.
-  assert.deepEqual(parseSettings('{"advancePercent":40,"holdMinutes":30}'), { advancePercent: 40, cardFeePercent: 0, agentOfferMaxPercent: 0 });
+  assert.match(settingsProblem({ advancePercent: 5, holdMinutes: 30 }) ?? "", /advance/);
+  assert.match(settingsProblem({ advancePercent: 50, holdMinutes: 2 }) ?? "", /hold/);
+  assert.deepEqual(parseSettings('{"advancePercent":40}'), { advancePercent: 40, holdMinutes: 10, cardFeePercent: 0, agentOfferMaxPercent: 0 });
   // The WhatsApp offer cap: whole percent, 0–20.
   assert.equal(settingsProblem({ ...DEFAULT_BOOK_PAY_SETTINGS, agentOfferMaxPercent: 10 }), null);
   assert.match(settingsProblem({ ...DEFAULT_BOOK_PAY_SETTINGS, agentOfferMaxPercent: 25 }) ?? "", /offer/);
@@ -341,7 +338,7 @@ test("the boot-time migration is exactly src/db/book-and-pay.sql", () => {
 });
 
 test("settings: the card convenience fee is 0–5% with at most two decimals, and old settings mean no fee", () => {
-  const base = { advancePercent: 50 };
+  const base = { advancePercent: 50, holdMinutes: 30 };
   assert.equal(settingsProblem({ ...base, cardFeePercent: 0 }), null);
   assert.equal(settingsProblem({ ...base, cardFeePercent: 2.3 }), null);
   assert.equal(settingsProblem({ ...base, cardFeePercent: 1.95 }), null);
@@ -411,8 +408,8 @@ test("the last use of a code goes to one of two racing guests; a changed price n
   const a = party("2026-11-05", "2026-11-07", { phone: "9000000001" });
   const b = party("2026-11-10", "2026-11-12", { phone: "9000000002" });
   const [first, second] = await Promise.all([
-    startHold(withCode, a, priceOf(a), NOW, "2026-10-18", use),
-    startHold(withCode, b, priceOf(b), NOW, "2026-10-18", use),
+    startHold(withCode, a, priceOf(a), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18", use),
+    startHold(withCode, b, priceOf(b), DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-18", use),
   ]);
   assert.equal(first.ok, true);
   assert.ok(!second.ok && second.status === 422 && /already been used/.test(second.error));
