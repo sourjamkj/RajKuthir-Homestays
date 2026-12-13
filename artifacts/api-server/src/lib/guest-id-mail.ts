@@ -5,6 +5,8 @@ import { adminUploadStack } from "./guest-onboarding-repo";
 import { notifyOwner } from "./owner-alerts";
 import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
+import { assignmentsFromRead } from "./id-read-rules";
+import { readIdFiles } from "./id-reader";
 import type { MailMessage, SyncableAccount } from "./mail-sync";
 import {
   bookingForMail,
@@ -154,15 +156,21 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       if (!fresh.length) continue;
 
       const batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
+      const files = batch.map(({ file }) => ({
+        filename: file.filename,
+        mimeType: file.contentType || "application/octet-stream",
+        fileData: file.content,
+      }));
       const upload = await adminUploadStack({
         bookingId: match.bookingId,
         uploadedBy: `email:${message.from || "unknown"}`.slice(0, 100),
         checkRules: true,
-        files: batch.map(({ file }) => ({
-          filename: file.filename,
-          mimeType: file.contentType || "application/octet-stream",
-          fileData: file.content,
-        })),
+        // File names like 1000042771.jpg say nothing, so the photos themselves are read for name, type and side.
+        sortWith: async (party, leadName) => {
+          const reads = await readIdFiles(files);
+          return reads ? assignmentsFromRead(reads, files, party, leadName) : null;
+        },
+        files,
       });
 
       if (!upload.ok) {
@@ -193,7 +201,7 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       }
 
       logger.info(
-        { bookingId: match.bookingId, via: match.via, files: upload.uploaded, heldForReview: upload.held },
+        { bookingId: match.bookingId, via: match.via, files: upload.uploaded, readFromPhotos: upload.readFromPhotos, heldForReview: upload.held },
         upload.held ? "Guest IDs from email held for review" : "Guest IDs filed from email",
       );
     }

@@ -33,6 +33,8 @@ export const ID_TYPES: Record<IdTypeKey, { label: string; sides: string[]; adult
 };
 
 export const VISA_SIDE = "Indian visa";
+/** A passport's other pages (address, family names) sent by email: filed with it, never required. */
+export const PASSPORT_EXTRA_PAGE = "Address page";
 /**
  * One PDF holding both sides of a two-sided ID: the e-Aadhaar download, a
  * scanned licence. Guests send exactly that, and asking them to split it

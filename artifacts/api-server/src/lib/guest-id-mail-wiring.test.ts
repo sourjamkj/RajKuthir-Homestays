@@ -45,3 +45,11 @@ test("ID emails the sync already passed over are re-read once, through the same 
   assert.match(idMail, /const result = await fileGuestIdEmails\(messages\);/, "same filing, so the SHA-256 dedupe applies");
   assert.match(idMail, /mail\.backfill\.guestIds\.v1/, "remembered once done, so it runs once");
 });
+
+test("emailed IDs are read from the photos, then checked by the same rule before they are verified", () => {
+  assert.match(idMail, /sortWith: async \(party, leadName\) =>/);
+  assert.match(idMail, /assignmentsFromRead\(reads, files, party, leadName\)/);
+  assert.match(idMail, /checkRules: true/);
+  const reader = read("id-reader.ts");
+  assert.doesNotMatch(reader, /logger\.\w+\([^)]*reads/, "nothing read off an ID is logged");
+});

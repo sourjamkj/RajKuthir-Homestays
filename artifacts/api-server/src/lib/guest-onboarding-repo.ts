@@ -30,7 +30,7 @@ import {
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
-import { sortStack, stackProblem, type StackGuest } from "./stack-sort.ts";
+import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -981,6 +981,8 @@ export async function adminUploadStack(input: {
   files: Array<{ filename: string; mimeType: string; fileData: Buffer }>;
   /** Hold the files for review unless they pass the pre-arrival page's ID rule (emailed IDs). */
   checkRules?: boolean;
+  /** Sorts the files from what is on them (emailed IDs); null falls back to the file names. */
+  sortWith?: (party: StackGuest[], leadName: string | null) => Promise<StackAssignment[] | null>;
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
@@ -1020,7 +1022,8 @@ export async function adminUploadStack(input: {
     }
   }
 
-  const assignments = sortStack(input.files, party);
+  const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
+  const assignments = read ?? sortStack(input.files, party);
   // Nobody has looked at emailed IDs, so they are verified only when they meet the same rule as a guest's own upload.
   const held = input.checkRules
     ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
@@ -1083,7 +1086,7 @@ export async function adminUploadStack(input: {
       : fromEmail
       ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
-    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
+    body: `${read ? "Read from the photos and sorted" : "Sorted"} into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
       held ? ` Not verified: ${held} Check them and verify the stay from the console.` : emailFrom ? ` From ${emailFrom}, passed the ID rules, marked verified.` : ""
     }`,
     href: `/admin/guests#stay-${input.bookingId}`,
@@ -1092,5 +1095,5 @@ export async function adminUploadStack(input: {
     logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for stack upload");
   });
 
-  return { ok: true as const, uploaded: filed.length, assignments: filed, held };
+  return { ok: true as const, uploaded: filed.length, assignments: filed, held, readFromPhotos: Boolean(read) };
 }
