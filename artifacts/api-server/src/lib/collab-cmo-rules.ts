@@ -144,18 +144,16 @@ const nightAdj = (n: number) => `${n}-night`;
 /** The offer message: our needs, the stay, and the soft weeknight / off-peak steer. */
 export function formatHostingOffer(handle: string, offer: HostingOffer): string {
   return [
-    `Thanks${handle ? `, ${handle}` : ""}! We've gone through your Insights, and we'd love to host you.`,
+    `Thanks${handle ? `, ${handle}` : ""}! We've gone through your Insights and we'd love to host you.`,
     "",
-    `Here's what we can offer as a hosting collaboration: a complimentary ${nightAdj(offer.nights)} stay at our private 2-bedroom villa for up to ${offer.guests} guests, pets welcome.`,
+    `Our offer: a complimentary ${nightAdj(offer.nights)} weeknight stay (Sunday to Thursday, when the villa and garden are calmest for shooting) at our private 2-bedroom villa, up to ${offer.guests} guests, pets welcome. This season our creator budget covers hosting, not paid fees.`,
     "",
-    "In return, we'd love:",
+    "In return:",
     ...DEFAULT_DELIVERABLES.map((d) => `• ${d}`),
     "",
-    "Weeknights, Sunday to Thursday, are when the villa and garden are at their calmest and best for shooting, so we'd plan the stay then, away from the festival rush.",
-    CAFE_LINE,
-    DEPOSIT_LINE,
+    `Meals are at Cafe Soi on campus (10 am to 9 pm). A refundable ₹2,500 security deposit applies at check-in, as for every guest.`,
     "",
-    "Does this work for you? If you'd like to suggest something different, just tell us.",
+    "Reply yes and our host will confirm your dates, or tell us what you'd change.",
   ].join("\n");
 }
 
@@ -389,4 +387,96 @@ export function parsePublicStats(payload: unknown): { followers: number | null; 
 export function graphUsername(handle: string): string | null {
   const u = handle.trim().replace(/^@/, "");
   return /^[A-Za-z0-9._]{1,30}$/.test(u) ? u : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Learning from negotiations (owner, 13 Dec: "keep learning from the  */
+/* negotiations and update our negotiation styles"). Outcomes are      */
+/* logged without message text; the summary proposes style changes for */
+/* the owner to approve. Nothing here changes the style by itself.     */
+/* ------------------------------------------------------------------ */
+
+export type NegotiationLogRow = {
+  tier: CreatorTier | null;
+  /** "opening" for the first offer, else the creator's reply kind. */
+  event: CreatorReply["kind"] | "opening";
+  outcome: CmoDecision["outcome"] | "offered";
+  offeredNights: number | null;
+  rounds: number;
+};
+
+export type NegotiationSummary = {
+  offers: number;
+  accepted: number;
+  declined: number;
+  toHost: number;
+  acceptRate: number | null;
+  avgRoundsToAccept: number | null;
+  byTier: Record<string, { offers: number; accepted: number }>;
+  counters: Record<string, number>;
+  /** Plain-language proposals for the owner; empty when there is too little data. */
+  suggestions: string[];
+};
+
+const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
+
+export function summarizeNegotiations(rows: readonly NegotiationLogRow[]): NegotiationSummary {
+  const offers = rows.filter((r) => r.event === "opening").length;
+  const accepted = rows.filter((r) => r.outcome === "accepted");
+  const declined = rows.filter((r) => r.outcome === "declined").length;
+  const toHost = rows.filter((r) => r.outcome === "to_host").length;
+  const byTier: Record<string, { offers: number; accepted: number }> = {};
+  for (const r of rows) {
+    const t = r.tier ?? "unknown";
+    byTier[t] ??= { offers: 0, accepted: 0 };
+    if (r.event === "opening") byTier[t].offers += 1;
+    if (r.outcome === "accepted") byTier[t].accepted += 1;
+  }
+  const counters: Record<string, number> = {};
+  for (const r of rows) {
+    if (r.event === "opening" || r.event === "accept" || r.event === "dates") continue;
+    counters[r.event] = (counters[r.event] ?? 0) + 1;
+  }
+  const counterTotal = Object.values(counters).reduce((a, b) => a + b, 0);
+  const concededThenAccepted = accepted.filter((r) => r.rounds > 0).length;
+
+  const suggestions: string[] = [];
+  if (offers >= 5) {
+    if (pct(counters["cash"] ?? 0, counterTotal) >= 40 && counterTotal >= 5) {
+      suggestions.push(
+        `${pct(counters["cash"] ?? 0, counterTotal)}% of counters ask for a fee. Say the hosting-only budget in the opening offer, so fewer chats need a second round.`,
+      );
+    }
+    if (accepted.length >= 3 && pct(concededThenAccepted, accepted.length) >= 60) {
+      suggestions.push(
+        `${pct(concededThenAccepted, accepted.length)}% of accepted deals came after a counter. Opening standard creators at the full free-night limit could close deals in one message.`,
+      );
+    }
+    if (pct(toHost, offers) >= 30) {
+      suggestions.push(`${pct(toHost, offers)}% of offers end up with you. Allowing one more round, or clearer replies, would save your time.`);
+    }
+    if (pct(counters["peak_dates"] ?? 0, counterTotal) >= 25 && counterTotal >= 4) {
+      suggestions.push("Many creators ask for peak dates. Naming two or three open weeknight windows in the offer would avoid that round.");
+    }
+    const small = byTier["small"];
+    if (small && small.offers >= 4 && pct(small.accepted, small.offers) < 20) {
+      suggestions.push("Small creators rarely accept. Raising the bar for an automatic offer would cut wasted chats.");
+    }
+    for (const [tier, t] of Object.entries(byTier)) {
+      if (tier !== "small" && t.offers >= 4 && pct(t.accepted, t.offers) >= 80) {
+        suggestions.push(`${tier} creators accept ${pct(t.accepted, t.offers)}% of offers. We could ask them for a little more.`);
+      }
+    }
+  }
+  return {
+    offers,
+    accepted: accepted.length,
+    declined,
+    toHost,
+    acceptRate: offers ? pct(accepted.length, offers) : null,
+    avgRoundsToAccept: accepted.length ? Math.round((accepted.reduce((a, r) => a + r.rounds, 0) / accepted.length) * 10) / 10 : null,
+    byTier,
+    counters,
+    suggestions,
+  };
 }

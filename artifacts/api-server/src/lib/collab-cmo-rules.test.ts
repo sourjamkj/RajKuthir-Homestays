@@ -9,6 +9,7 @@ import {
   formatHostingOffer,
   openingOffer,
   parsePublicStats,
+  summarizeNegotiations,
   touchesPeak,
   MAX_ROUNDS,
   type CmoState,
@@ -62,10 +63,11 @@ describe("formatHostingOffer", () => {
   const msg = formatHostingOffer("@trailsofbengal", { nights: 2, guests: 4 });
   it("lists our needs as bullets and states the deposit, weeknights and cafe", () => {
     assert.ok(msg.includes("• 1 Reel"));
+    assert.ok(msg.includes("hosting, not paid fees"));
     assert.ok(msg.includes("• 1 carousel post"));
     assert.ok(msg.includes("Story highlight"));
     assert.ok(msg.includes("₹2,500 security deposit"));
-    assert.ok(/weeknights/i.test(msg));
+    assert.ok(/weeknight/i.test(msg));
     assert.ok(msg.includes("Cafe Soi"));
     assert.ok(!/https?:\/\//.test(msg));
   });
@@ -182,7 +184,7 @@ describe("collabNegotiateStep in offer mode", () => {
     assert.equal(res.next.state, "offered");
     assert.equal(res.next.proposedKind, "free");
     assert.ok((res.next.proposedNights ?? 0) >= CEIL3.minNights);
-    assert.ok(res.reply?.includes("hosting collaboration"));
+    assert.ok(res.reply?.includes("Our offer"));
     assert.equal(res.submitProposal, false);
   });
 
@@ -211,5 +213,31 @@ describe("collabNegotiateStep in offer mode", () => {
     const res = collabNegotiateStep(initialCollabEntry("1", "instagram"), [ev("insights")], media, { ...opts, offerMode: false });
     assert.equal(res.submitProposal, true);
     assert.equal(res.reply, null);
+  });
+});
+
+describe("summarizeNegotiations", () => {
+  const open = (tier: "strong" | "standard" | "small") => ({ tier, event: "opening" as const, outcome: "offered" as const, offeredNights: 2, rounds: 0 });
+  it("stays quiet with too little data", () => {
+    assert.deepEqual(summarizeNegotiations([open("standard")]).suggestions, []);
+  });
+  it("proposes naming the budget up front when fee asks dominate", () => {
+    const rows = [
+      ...Array.from({ length: 6 }, () => open("standard")),
+      ...Array.from({ length: 4 }, () => ({ tier: "standard" as const, event: "cash" as const, outcome: "held" as const, offeredNights: 2, rounds: 1 })),
+      { tier: "standard" as const, event: "food" as const, outcome: "held" as const, offeredNights: 2, rounds: 1 },
+      { tier: "standard" as const, event: "accept" as const, outcome: "accepted" as const, offeredNights: 2, rounds: 1 },
+    ];
+    const s = summarizeNegotiations(rows);
+    assert.equal(s.offers, 6);
+    assert.equal(s.accepted, 1);
+    assert.ok(s.suggestions.some((x) => x.includes("fee")));
+  });
+  it("suggests asking strong creators for more when they nearly always accept", () => {
+    const rows = [
+      ...Array.from({ length: 5 }, () => open("strong")),
+      ...Array.from({ length: 5 }, () => ({ tier: "strong" as const, event: "accept" as const, outcome: "accepted" as const, offeredNights: 3, rounds: 0 })),
+    ];
+    assert.ok(summarizeNegotiations(rows).suggestions.some((x) => x.includes("ask them for a little more")));
   });
 });

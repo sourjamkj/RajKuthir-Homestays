@@ -13,6 +13,7 @@
  *
  * Never throws — failures fall back to handing the conversation to the owner.
  */
+import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import {
@@ -31,6 +32,7 @@ import { addDaysIso } from "./collab-rules";
 import { sendOwnerTelegramMessage } from "./telegram-owner";
 import { type IgEvent } from "./ig-rules";
 import { type IgMediaAnalysis } from "./ig-multimodal-rules";
+import { summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
 
 const NEGOTIATION_SQL = `
 CREATE TABLE IF NOT EXISTS collab_negotiations (
@@ -56,6 +58,17 @@ ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS rationale text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS creator_tier text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS negotiation_rounds integer NOT NULL DEFAULT 0;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS cash_asks integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS collab_negotiation_log (
+  id             serial PRIMARY KEY,
+  igsid_hash     text NOT NULL,
+  tier           text,
+  event          text NOT NULL,
+  outcome        text NOT NULL,
+  offered_nights integer,
+  rounds         integer NOT NULL DEFAULT 0,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS collab_negotiation_log_created_idx ON collab_negotiation_log (created_at DESC);
 -- collab-repo.ts creates this table first with a narrower shape, so the CREATE above can be a no-op in production.
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_in text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_out text;
@@ -191,6 +204,7 @@ export async function runCollabNegotiationStep(
   const step = collabNegotiateStep(entry, events, mediaAnalysis, { offerMode, ceilings, peaks, todayIso, publicStats });
   const { next, reply, submitProposal } = step;
   const cmoNote = step.cmoNote ?? null;
+  if (step.learning) await logNegotiation(igsid, step.learning).catch(() => undefined);
 
   if (submitProposal) {
     const proposalInput = buildProposalInput(next, ceilings);
@@ -236,6 +250,35 @@ export async function runCollabNegotiationStep(
 
   await saveCollabEntry(next);
   return { reply, submitted: false, handToHost: Boolean(step.handToHost), cmoNote };
+}
+
+/** One outcome row for learning. No message text and no raw sender id. */
+async function logNegotiation(igsid: string, row: NegotiationLogRow): Promise<void> {
+  await ensureTables();
+  await pool.query(
+    `INSERT INTO collab_negotiation_log (igsid_hash, tier, event, outcome, offered_nights, rounds) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [createHash("sha256").update(igsid).digest("hex").slice(0, 16), row.tier, row.event, row.outcome, row.offeredNights, row.rounds],
+  );
+}
+
+/** What the negotiations taught us over the last `days`: counts and proposed style changes. */
+export async function negotiationLearning(days = 90): Promise<NegotiationSummary & { days: number }> {
+  await ensureTables();
+  const { rows } = await pool.query<{ tier: string | null; event: string; outcome: string; offered_nights: number | null; rounds: number }>(
+    `SELECT tier, event, outcome, offered_nights, rounds FROM collab_negotiation_log
+      WHERE created_at > now() - make_interval(days => $1::int) ORDER BY created_at`,
+    [days],
+  );
+  const summary = summarizeNegotiations(
+    rows.map((r) => ({
+      tier: r.tier as NegotiationLogRow["tier"],
+      event: r.event as NegotiationLogRow["event"],
+      outcome: r.outcome as NegotiationLogRow["outcome"],
+      offeredNights: r.offered_nights,
+      rounds: r.rounds,
+    })),
+  );
+  return { ...summary, days };
 }
 
 /** Mark a collab entry as approved (owner tapped Approve on Telegram). */

@@ -25,6 +25,7 @@ import {
   formatHostingOffer,
   openingOffer,
   type CreatorTier,
+  type NegotiationLogRow,
 } from "./collab-cmo-rules.ts";
 import {
   extractCreatorHandle,
@@ -88,6 +89,8 @@ export type CollabStepResult = {
   handToHost?: boolean;
   /** One line for the owner's card. */
   cmoNote?: string;
+  /** What to log for learning (no message text). */
+  learning?: NegotiationLogRow;
 };
 
 /** Initial state for a new collab conversation. */
@@ -255,6 +258,7 @@ function makeOpeningOffer(entry: CollabEntry, options: CollabStepOptions): Colla
     reply: formatHostingOffer(entry.creatorHandle ?? "", offer),
     submitProposal: false,
     cmoNote: `${note}. Offered ${offer.nights} complimentary nights.`,
+    learning: { tier: assessment.tier, event: "opening", outcome: "offered", offeredNights: offer.nights, rounds: 0 },
   };
 }
 
@@ -283,15 +287,22 @@ function answerOfferReply(entry: CollabEntry, events: IgEvent[], options: Collab
     rationale: [entry.rationale, decision.note].filter(Boolean).join(". "),
     updatedAt: new Date().toISOString(),
   };
+  const learning: NegotiationLogRow = {
+    tier: entry.creatorTier ?? null,
+    event: reply.kind,
+    outcome: decision.outcome,
+    offeredNights: decision.offer.nights,
+    rounds: decision.rounds,
+  };
   switch (decision.outcome) {
     case "accepted":
-      return { next, reply: decision.reply, submitProposal: true, cmoNote: decision.note };
+      return { next, reply: decision.reply, submitProposal: true, cmoNote: decision.note, learning };
     case "declined":
-      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note };
+      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note, learning };
     case "to_host":
-      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, handToHost: true, cmoNote: decision.note };
+      return { next: { ...next, state: "handed_off" }, reply: decision.reply, submitProposal: false, handToHost: true, cmoNote: decision.note, learning };
     default:
-      return { next: { ...next, state: "offered" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note };
+      return { next: { ...next, state: "offered" }, reply: decision.reply, submitProposal: false, cmoNote: decision.note, learning };
   }
 }
 
