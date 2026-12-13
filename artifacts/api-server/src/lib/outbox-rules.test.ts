@@ -1,0 +1,58 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules.ts";
+
+const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
+
+test("backoff doubles from 1 minute and caps at 32", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 9].map((n) => backoffMs(n) / 60_000), [1, 2, 4, 8, 16, 32, 32, 32]);
+});
+
+test("rate limits and server errors retry with backoff, then stop", () => {
+  for (const code of [130429, 131056, 131000, 2]) {
+    assert.equal(classifyFailure(fail(code), 0).kind, "retry");
+  }
+  assert.equal(classifyFailure({ error: "HTTP 503", retryable: true }, 2).kind, "retry");
+  assert.equal(classifyFailure({ error: "HTTP 503", retryable: true }, MAX_AUTO_ATTEMPTS - 1).kind, "stop");
+});
+
+test("a timeout or missing id is never resent", () => {
+  const a = classifyFailure({ error: "timeout", retryable: true, unknownOutcome: true }, 0);
+  assert.equal(a.kind, "unknown");
+  assert.match(a.why, /Check the chat/);
+});
+
+test("template and account problems open a circuit", () => {
+  for (const code of [132001, 132015, 132016, 132000]) {
+    const a = classifyFailure(fail(code), 0);
+    assert.ok(a.kind === "circuit" && a.scope === "kind");
+  }
+  for (const code of [190, 131031, 131005]) {
+    const a = classifyFailure(fail(code), 0);
+    assert.ok(a.kind === "circuit" && a.scope === "global");
+  }
+});
+
+test("an unreachable guest is final and says so", () => {
+  for (const code of [131026, 131021]) {
+    const a = classifyFailure(fail(code), 0);
+    assert.ok(a.kind === "stop" && /unreachable/.test(a.why));
+  }
+});
+
+test("131049 retries once, a day later", () => {
+  const first = classifyFailure(fail(131049), 0);
+  assert.ok(first.kind === "retry" && first.delayMs === 24 * 60 * 60_000);
+  assert.equal(classifyFailure(fail(131049), 1).kind, "stop");
+});
+
+test("an unknown 4xx is final", () => {
+  assert.equal(classifyFailure(fail(131008), 0).kind, "stop");
+  assert.equal(classifyFailure({ error: "bad", retryable: false }, 0).kind, "stop");
+});
+
+test("auto retry is off unless WHATSAPP_AUTO_RETRY=on", () => {
+  assert.equal(autoRetryOn({}), false);
+  assert.equal(autoRetryOn({ WHATSAPP_AUTO_RETRY: "on" }), true);
+  assert.equal(autoRetryOn({ WHATSAPP_AUTO_RETRY: "true" }), false);
+});
