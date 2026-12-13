@@ -74,6 +74,12 @@ ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_in text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_out text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_nights integer;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_party integer;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS min_nights integer;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS max_nights integer;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS max_guests integer;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS allow_pets boolean;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS stay_from text;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS stay_to text;
 `;
 
 let migrated = false;
