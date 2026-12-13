@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   db,
   bookings,
@@ -69,32 +70,105 @@ export async function claimDueMessages(
   /** Deposit templates on: the Wi-Fi/house-rules welcome also waits for a captured deposit. */
   depositGate = false,
 ): Promise<WhatsappMessage[]> {
-  return db
-    .select()
-    .from(whatsappMessages)
+  // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
+  // replica or an overlapping deploy takes different rows) and stamp them with a lease.
+  return db.transaction(async (tx) => {
+    const due = await tx
+      .select({ id: whatsappMessages.id })
+      .from(whatsappMessages)
+      .where(
+        and(
+          eq(whatsappMessages.status, "pending"),
+          lte(whatsappMessages.sendAfter, now),
+          // A held lease means another drain is on it; an expired one is released below.
+          or(isNull(whatsappMessages.claimedUntil), lte(whatsappMessages.claimedUntil, now)),
+          // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
+          sql`${whatsappMessages.toPhone} <> ''`,
+          sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+          depositGate
+            ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
+                select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
+                where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
+            : undefined,
+          // The confirmation PDF goes only after a verified ID check, never before one exists.
+          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+        ),
+      )
+      .orderBy(asc(whatsappMessages.sendAfter))
+      .limit(limit)
+      .for("update", { skipLocked: true });
+    if (!due.length) return [];
+    return tx
+      .update(whatsappMessages)
+      .set({
+        claimToken: randomUUID(),
+        claimedUntil: new Date(now.getTime() + CLAIM_LEASE_MS),
+        lastAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(inArray(whatsappMessages.id, due.map((r) => r.id)))
+      .returning();
+  });
+}
+
+/** Long enough for a PDF upload plus a slow Meta call; a crash is detected after this. */
+export const CLAIM_LEASE_MS = 10 * 60_000;
+
+/**
+ * Called right before the provider is contacted. From here the outcome is
+ * unknown until we record it, so a crash is never answered with a resend.
+ * False means the lease was lost (taken over, cancelled): do not send.
+ */
+export async function markAttempt(id: string, claimToken: string | null): Promise<boolean> {
+  if (!claimToken) return false;
+  const rows = await db
+    .update(whatsappMessages)
+    .set({ lastAttemptAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), eq(whatsappMessages.claimToken, claimToken), eq(whatsappMessages.status, "pending")))
+    .returning({ id: whatsappMessages.id });
+  return rows.length > 0;
+}
+
+/**
+ * A lease that ran out after an attempt began means a crash or restart between
+ * "about to send" and "recorded the result". The guest may or may not have the
+ * message, so it is failed for a human (Retry or Mark sent), never resent.
+ */
+export async function failUnknownOutcomes(now = new Date()): Promise<number> {
+  const rows = await db
+    .update(whatsappMessages)
+    .set({
+      status: "failed",
+      error: "Outcome unknown: the server stopped while sending. Check the chat, then Retry or Mark sent.",
+      claimToken: null,
+      claimedUntil: null,
+      attempts: sql`${whatsappMessages.attempts} + 1`,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(whatsappMessages.status, "pending"),
-        lte(whatsappMessages.sendAfter, now),
-        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
-        depositGate
-          ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
-              select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
-              where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
-          : undefined,
-        // The confirmation PDF goes only after a verified ID check, never before one exists.
-        sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+        lte(whatsappMessages.claimedUntil, now),
+        sql`${whatsappMessages.lastAttemptAt} is not null`,
       ),
     )
-    .orderBy(asc(whatsappMessages.sendAfter))
-    .limit(limit);
+    .returning({ id: whatsappMessages.id });
+  return rows.length;
 }
+
+/** Where a result is recorded: the row, and only while the caller still holds its lease. */
+const heldBy = (id: string, claimToken?: string | null) =>
+  claimToken ? and(eq(whatsappMessages.id, id), eq(whatsappMessages.claimToken, claimToken)) : eq(whatsappMessages.id, id);
+
+/** The lease ends with the result, whatever it was. */
+const noLease = { claimToken: null, claimedUntil: null, lastAttemptAt: null } as const;
 
 export async function markSent(
   id: string,
   providerMessageId: string,
+  claimToken?: string | null,
 ): Promise<void> {
   await db
     .update(whatsappMessages)
@@ -105,8 +179,9 @@ export async function markSent(
       error: null,
       attempts: sql`${whatsappMessages.attempts} + 1`,
       updatedAt: new Date(),
+      ...noLease,
     })
-    .where(eq(whatsappMessages.id, id));
+    .where(heldBy(id, claimToken));
 }
 
 /**
@@ -118,7 +193,7 @@ export async function markSent(
 export async function requeueMessage(id: string, sendAfter: Date, templateName?: string): Promise<void> {
   await db
     .update(whatsappMessages)
-    .set({ status: "pending", sendAfter, ...(templateName ? { templateName } : {}), updatedAt: new Date() })
+    .set({ status: "pending", sendAfter, ...(templateName ? { templateName } : {}), updatedAt: new Date(), ...noLease })
     .where(eq(whatsappMessages.id, id));
 }
 
@@ -128,6 +203,7 @@ export async function markFailed(
   retryable: boolean,
   attempts: number,
   maxAttempts: number,
+  claimToken?: string | null,
 ): Promise<void> {
   const giveUp = !retryable || attempts + 1 >= maxAttempts;
   const backoffMs = Math.min(2 ** attempts, 32) * 60_000;
@@ -140,8 +216,9 @@ export async function markFailed(
       attempts: attempts + 1,
       sendAfter: giveUp ? undefined : new Date(Date.now() + backoffMs),
       updatedAt: new Date(),
+      ...noLease,
     })
-    .where(eq(whatsappMessages.id, id));
+    .where(heldBy(id, claimToken));
 }
 
 /** Bookings that might be due a message: confirmed, and not long past. */
