@@ -8,6 +8,8 @@ import {
   holdAlert,
   isEveningRun,
   istTomorrow,
+  phoneNeededAlert,
+  phoneNeededSlot,
   reviewAlert,
   utrAlert,
 } from "./owner-alert-rules.ts";
@@ -87,4 +89,23 @@ test("handoffAlert: one per guest per hour, quotes what they said, error has its
   const e = handoffAlert({ phone: "919800000000", reason: "error", lastText: null, now });
   assert.equal(e.title, "WhatsApp assistant couldn't reply");
   assert.doesNotMatch(e.body, /They said/);
+});
+
+test("MakeMyTrip number alert: from 24 hours before check-in, every 2 hours, until check-in time", () => {
+  // Check-in 24 Dec at 12:00 IST = 06:30 UTC.
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-23T06:29:00Z")), null, "not before 24 hours out");
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-23T06:30:00Z")), 0);
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-23T08:29:00Z")), 0, "same slot: no second alert");
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-23T08:30:00Z")), 1);
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-24T06:29:00Z")), 11);
+  assert.equal(phoneNeededSlot("2026-12-24", new Date("2026-12-24T06:30:00Z")), null, "stops at check-in");
+});
+
+test("MakeMyTrip number alert names only the first name and dates, and the /phone line to send", () => {
+  const first = phoneNeededAlert({ guestName: "Avijnan Chatterjee MMTBlack", reference: "RK-24DEC-GG6S6", externalRef: "NH24124530531044", checkIn: "2026-12-24", checkOut: "2026-12-26", repeat: 0 });
+  assert.match(first.title, /^Urgent: Avijnan's number from MakeMyTrip$/);
+  assert.match(first.body, /NH24124530531044 \(RK-24DEC-GG6S6\)/);
+  assert.match(first.body, /send Ryan: \/phone NH24124530531044 <mobile>$/);
+  assert.doesNotMatch(first.body, /Chatterjee/);
+  assert.match(phoneNeededAlert({ guestName: null, reference: "RK-02JAN-YDX8W", externalRef: null, checkIn: "2027-01-02", checkOut: "2027-01-04", repeat: 3 }).title, /^Still needed: A guest's/);
 });

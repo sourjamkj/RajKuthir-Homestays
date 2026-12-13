@@ -108,6 +108,7 @@ export const OWNER_EVENTS = [
   'ops_incident',
   'guest_wants_host',
   'instagram_dm',
+  'guest_phone_needed',
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
