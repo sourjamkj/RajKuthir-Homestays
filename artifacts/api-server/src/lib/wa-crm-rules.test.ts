@@ -5,8 +5,12 @@ import {
   computeThreadFlags,
   extractWaLocation,
   extractWaMedia,
+  isBookedThread,
   matchesCrmThread,
   normalizeCrmTags,
+  phoneKey,
+  pickStay,
+  stayStageOf,
 } from "./wa-crm-rules.ts";
 
 describe("extractWaMedia & extractWaLocation", () => {
@@ -93,6 +97,82 @@ describe("matchesCrmThread", () => {
     assert.equal(matchesCrmThread(base, "human", ""), false);
     assert.equal(matchesCrmThread(base, "all", "RK-11DEC"), true);
     assert.equal(matchesCrmThread(base, "all", "nonexistent"), false);
+  });
+
+  it("shows only guests with a stay from today on under Upcoming", () => {
+    assert.equal(matchesCrmThread({ ...base, stayStage: "upcoming", hasBooking: true }, "upcoming", ""), true);
+    assert.equal(matchesCrmThread({ ...base, stayStage: "in_house", hasBooking: true }, "upcoming", ""), false);
+    assert.equal(matchesCrmThread({ ...base, stayStage: "past", hasBooking: true }, "upcoming", ""), false);
+    assert.equal(matchesCrmThread({ ...base, stayStage: null }, "upcoming", ""), false);
+    assert.equal(matchesCrmThread({ ...base, stayStage: "in_house", hasBooking: true }, "in_house", ""), true);
+    assert.equal(matchesCrmThread({ ...base, stayStage: "past", hasBooking: true }, "past_guest", ""), true);
+  });
+
+  it("files a converted lead under Booked, not Lead", () => {
+    const booked = { ...base, category: "lead", hasBooking: true, stayStage: "upcoming" as const };
+    assert.equal(matchesCrmThread(booked, "lead", ""), false);
+    assert.equal(matchesCrmThread(booked, "converted", ""), true);
+    assert.equal(isBookedThread(booked), true);
+    const openLead = { ...base, category: "lead", hasBooking: false, stayStage: null };
+    assert.equal(matchesCrmThread(openLead, "lead", ""), true);
+    assert.equal(matchesCrmThread(openLead, "converted", ""), false);
+  });
+
+  it("does not count a chat whose only booking was cancelled as Booked", () => {
+    const cancelledOnly = { ...base, category: "lead", bookingReference: "RK-OLD", hasBooking: false };
+    assert.equal(matchesCrmThread(cancelledOnly, "converted", ""), false);
+    assert.equal(matchesCrmThread({ ...cancelledOnly, category: "converted" }, "converted", ""), true);
+  });
+
+  it("filters unread chats", () => {
+    assert.equal(matchesCrmThread({ ...base, unread: true }, "unread", ""), true);
+    assert.equal(matchesCrmThread({ ...base, unread: false }, "unread", ""), false);
+  });
+});
+
+describe("stay matching", () => {
+  const today = "2026-12-13";
+  const stay = (id: string, checkIn: string, checkOut: string, status = "confirmed") => ({
+    bookingId: id,
+    reference: "RK-" + id,
+    status,
+    checkIn,
+    checkOut,
+  });
+
+  it("puts arrival today under upcoming, an ongoing stay in house, an ended one past", () => {
+    assert.equal(stayStageOf(stay("a", "2026-12-13", "2026-12-15"), today), "upcoming");
+    assert.equal(stayStageOf(stay("b", "2026-12-20", "2026-12-22", "pending"), today), "upcoming");
+    assert.equal(stayStageOf(stay("c", "2026-12-11", "2026-12-13"), today), "in_house");
+    assert.equal(stayStageOf(stay("d", "2026-12-10", "2026-12-12"), today), "past");
+    assert.equal(stayStageOf(stay("e", "2026-12-20", "2026-12-22", "cancelled"), today), null);
+  });
+
+  it("prefers the stay in progress, then the next arrival, then the latest past stay", () => {
+    const past = stay("p", "2026-10-01", "2026-10-03");
+    const older = stay("o", "2026-01-01", "2026-01-03");
+    const next = stay("n", "2026-12-24", "2026-12-26");
+    const later = stay("l", "2027-01-10", "2027-01-12");
+    const now = stay("h", "2026-12-12", "2026-12-14");
+    assert.deepEqual(pickStay([past, later, next], today), { stay: next, stage: "upcoming" });
+    assert.deepEqual(pickStay([past, next, now], today), { stay: now, stage: "in_house" });
+    assert.deepEqual(pickStay([older, past], today), { stay: past, stage: "past" });
+  });
+
+  it("ignores cancelled bookings and counts a booking found twice once", () => {
+    const cancelled = stay("x", "2026-12-20", "2026-12-22", "cancelled");
+    assert.equal(pickStay([cancelled], today), null);
+    const past = stay("p", "2026-10-01", "2026-10-03");
+    assert.deepEqual(pickStay([cancelled, past, past], today), { stay: past, stage: "past" });
+    assert.equal(pickStay([], today), null);
+  });
+
+  it("matches phones on their last ten digits", () => {
+    assert.equal(phoneKey("+91 98765 43210"), "9876543210");
+    assert.equal(phoneKey("09876543210"), "9876543210");
+    assert.equal(phoneKey("919876543210"), "9876543210");
+    assert.equal(phoneKey("12345"), null);
+    assert.equal(phoneKey(null), null);
   });
 });
 

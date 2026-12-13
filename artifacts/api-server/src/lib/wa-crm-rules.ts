@@ -116,11 +116,74 @@ export function computeThreadFlags(input: ThreadFlagInput): {
   return { unread, needsReply, windowHoursLeft };
 }
 
+/* ------------------------------------------------ Stays: which booking a chat is about */
+
+export type StayStage = "upcoming" | "in_house" | "past";
+
+/** One booking that may belong to a chat, from whichever link found it. */
+export type StayCandidate = {
+  bookingId: string;
+  reference: string | null;
+  status: string;
+  checkIn: string;
+  checkOut: string;
+};
+
+/**
+ * Where a stay sits against today's date in India (YYYY-MM-DD).
+ * Arriving today counts as upcoming; a guest who arrived earlier and leaves
+ * today or later is in house; a stay that ended before today is past.
+ * Cancelled bookings have no stage.
+ */
+export function stayStageOf(stay: Pick<StayCandidate, "status" | "checkIn" | "checkOut">, todayIst: string): StayStage | null {
+  if (stay.status === "cancelled") return null;
+  if (stay.checkIn >= todayIst) return "upcoming";
+  if (stay.checkOut >= todayIst) return "in_house";
+  return "past";
+}
+
+/**
+ * Picks the stay a chat is about from every booking linked to that guest:
+ * the stay in progress first, then the next arrival, then the latest past stay.
+ * Cancelled bookings never count.
+ */
+export function pickStay(
+  candidates: StayCandidate[],
+  todayIst: string,
+): { stay: StayCandidate; stage: StayStage } | null {
+  const seen = new Set<string>();
+  let inHouse: StayCandidate | null = null;
+  let upcoming: StayCandidate | null = null;
+  let past: StayCandidate | null = null;
+  for (const c of candidates) {
+    if (seen.has(c.bookingId)) continue;
+    seen.add(c.bookingId);
+    const stage = stayStageOf(c, todayIst);
+    if (stage === "in_house" && (!inHouse || c.checkIn < inHouse.checkIn)) inHouse = c;
+    if (stage === "upcoming" && (!upcoming || c.checkIn < upcoming.checkIn)) upcoming = c;
+    if (stage === "past" && (!past || c.checkOut > past.checkOut)) past = c;
+  }
+  if (inHouse) return { stay: inHouse, stage: "in_house" };
+  if (upcoming) return { stay: upcoming, stage: "upcoming" };
+  if (past) return { stay: past, stage: "past" };
+  return null;
+}
+
+/** The last ten digits of a phone, so "+91 98…", "098…" and "9198…" all match. */
+export function phoneKey(phone: string | null | undefined): string | null {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
 export type CrmFilterTab =
   | "all"
   | "needs_reply"
+  | "unread"
   | "ai_queued"
   | "human"
+  | "upcoming"
+  | "in_house"
+  | "past_guest"
   | "lead"
   | "collab"
   | "converted"
@@ -136,18 +199,30 @@ export type FilterableThread = {
   state: "bot" | "human";
   category?: string | null;
   needsReply?: boolean;
+  unread?: boolean;
   aiQueued?: boolean;
   replyWindowOpen: boolean;
   staffRole?: string | null;
+  stayStage?: StayStage | null;
+  hasBooking?: boolean;
 };
+
+/** A lead whose guest already holds a live booking is a booking, not a lead. */
+export function isBookedThread(thread: Pick<FilterableThread, "category" | "hasBooking">): boolean {
+  return thread.category === "converted" || Boolean(thread.hasBooking);
+}
 
 export function matchesCrmThread(thread: FilterableThread, filter: CrmFilterTab, query: string): boolean {
   if (filter === "needs_reply" && !thread.needsReply) return false;
+  if (filter === "unread" && !thread.unread) return false;
   if (filter === "ai_queued" && !thread.aiQueued) return false;
   if (filter === "human" && thread.state !== "human") return false;
-  if (filter === "lead" && thread.category !== "lead") return false;
+  if (filter === "upcoming" && thread.stayStage !== "upcoming") return false;
+  if (filter === "in_house" && thread.stayStage !== "in_house") return false;
+  if (filter === "past_guest" && thread.stayStage !== "past") return false;
+  if (filter === "lead" && (thread.category !== "lead" || isBookedThread(thread))) return false;
   if (filter === "collab" && thread.category !== "collab") return false;
-  if (filter === "converted" && thread.category !== "converted" && !thread.bookingReference) return false;
+  if (filter === "converted" && !isBookedThread(thread)) return false;
   if (filter === "window_closed" && (thread.replyWindowOpen || Boolean(thread.staffRole))) return false;
 
   const q = query.trim().toLowerCase();
