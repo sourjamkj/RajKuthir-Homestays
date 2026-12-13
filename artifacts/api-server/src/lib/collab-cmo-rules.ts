@@ -108,13 +108,26 @@ export function openingOffer(tier: CreatorTier, ceilings: CollabCeilings): Hosti
 /** What we ask for in return (owner's needs). Shown to the creator as • bullets. */
 export const DEFAULT_DELIVERABLES = [
   "1 Reel of your stay as a collab post with @rajkuthirhomestays",
-  "3 or more Stories during the stay, tagging @rajkuthirhomestays",
-  "Posted within 7 days of check-out, with the Paid Partnership label",
-  "Raw photos and clips shared with us for our page, with credit to you",
+  "1 carousel post of the villa and garden",
+  "5 or more Stories across the stay, tagging @rajkuthirhomestays and our location",
+  "A Story highlight of the stay kept up for at least 30 days",
+  "Everything posted within 7 days of check-out, with the Paid Partnership label",
+  "Raw photos and clips we can use on our page and ads, with credit to you",
 ] as const;
 
-export function deliverablesNote(): string {
-  return DEFAULT_DELIVERABLES.join("; ");
+/** What an extra night costs the creator when we stretch the offer. */
+export const EXTRA_NIGHT_DELIVERABLE = "one more Reel";
+
+/** Short form for the owner's card and the approved offer (stored up to 300 characters). */
+export function deliverablesNote(extraNight = false): string {
+  return [
+    extraNight ? "2 collab Reels" : "1 collab Reel",
+    "1 carousel",
+    "5+ Stories tagging us and our location",
+    "30-day Story highlight",
+    "posted within 7 days of check-out with the Paid Partnership label",
+    "raw photos/clips for our page and ads, credited",
+  ].join("; ");
 }
 
 const DEPOSIT_LINE = "A refundable ₹2,500 security deposit applies at check-in, as for every guest, and is returned after check-out.";
@@ -323,10 +336,10 @@ export function cmoDecide(state: CmoState, reply: CreatorReply, ceilings: Collab
         offer: { ...state.offer, nights },
         rounds: state.rounds + 1,
         reply:
-          `${hi}! Your audience is a great fit for us, so we can stretch to a complimentary ${nightAdj(nights)} weeknight stay for the same deliverables. ` +
+          `${hi}! Your audience is a great fit for us, so we can stretch to a complimentary ${nightAdj(nights)} weeknight stay if you add ${EXTRA_NIGHT_DELIVERABLE} to the list. ` +
           "Shall we go ahead?",
         outcome: "countered",
-        note: `Conceded to ${nightsText(nights)} (ceiling ${ceiling}) for a ${state.tier} creator.`,
+        note: `Conceded to ${nightsText(nights)} (ceiling ${ceiling}) for a ${state.tier} creator, for ${EXTRA_NIGHT_DELIVERABLE}.`,
       };
     }
     if (wanted > ceiling && earns && state.offer.nights >= ceiling) {

@@ -21,6 +21,7 @@ import {
   classifyCreatorReply,
   cmoDecide,
   deliverablesNote,
+  EXTRA_NIGHT_DELIVERABLE,
   formatHostingOffer,
   openingOffer,
   type CreatorTier,
@@ -339,7 +340,7 @@ export function buildProposalInput(
     maxNights: entry.proposedKind === "free" ? entry.proposedNights : null,
     maxGuests,
     allowPets: true,
-    deliverablesNote: entry.proposedKind === "free" ? deliverablesNote() : null,
+    deliverablesNote: entry.proposedKind === "free" ? deliverablesNote(Boolean(entry.rationale?.includes(EXTRA_NIGHT_DELIVERABLE))) : null,
     rationale:
       entry.rationale?.trim() ||
       `Creator outreach via ${entry.channel}. ${entry.contentTheme ?? ""} ${entry.mentionsStay ? "Mentions stay/villa content." : ""}`.trim(),

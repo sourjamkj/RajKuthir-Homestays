@@ -4,6 +4,7 @@ import {
   assessCreator,
   classifyCreatorReply,
   cmoDecide,
+  deliverablesNote,
   extractStayDates,
   formatHostingOffer,
   openingOffer,
@@ -61,6 +62,8 @@ describe("formatHostingOffer", () => {
   const msg = formatHostingOffer("@trailsofbengal", { nights: 2, guests: 4 });
   it("lists our needs as bullets and states the deposit, weeknights and cafe", () => {
     assert.ok(msg.includes("• 1 Reel"));
+    assert.ok(msg.includes("• 1 carousel post"));
+    assert.ok(msg.includes("Story highlight"));
     assert.ok(msg.includes("₹2,500 security deposit"));
     assert.ok(/weeknights/i.test(msg));
     assert.ok(msg.includes("Cafe Soi"));
@@ -123,6 +126,7 @@ describe("cmoDecide", () => {
     const d = cmoDecide(state(), { kind: "more_nights", nights: 4 }, CEIL3);
     assert.equal(d.outcome, "countered");
     assert.equal(d.offer.nights, 3);
+    assert.ok(d.reply?.includes("one more Reel"));
     const again = cmoDecide(state({ offer: { nights: 3, guests: 4 }, rounds: 1 }), { kind: "more_nights", nights: 4 }, CEIL3);
     assert.equal(again.outcome, "to_host");
   });
@@ -149,6 +153,13 @@ describe("cmoDecide", () => {
   it("closes a decline warmly", () => {
     const d = cmoDecide(state(), { kind: "decline" }, CEIL3);
     assert.equal(d.outcome, "declined");
+  });
+});
+
+describe("deliverablesNote", () => {
+  it("fits the 300-character card field and adds the Reel for an extra night", () => {
+    assert.ok(deliverablesNote().length <= 300);
+    assert.ok(deliverablesNote(true).startsWith("2 collab Reels"));
   });
 });
 
