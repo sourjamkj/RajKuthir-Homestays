@@ -73,7 +73,12 @@ export async function storeInboundIg(
          ON CONFLICT (igsid) DO UPDATE
            SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
                -- a fresh echo is the owner typing in the Instagram app (our own sends are stored first): hand the chat to him
-               state = CASE WHEN $3 = 'echo' THEN 'human' ELSE ig_conversations.state END,
+               -- an owner chat goes back to Hermes when the guest writes again 24h after his last echo (the reply window), so one reply never silences it for good
+               state = CASE WHEN $3 = 'echo' THEN 'human'
+                            WHEN ig_conversations.state = 'human'
+                                 AND (SELECT max(m.created_at) FROM ig_messages m WHERE m.igsid = ig_conversations.igsid AND m.direction = 'echo') < now() - interval '24 hours'
+                            THEN 'bot'
+                            ELSE ig_conversations.state END,
                updated_at = now()
          RETURNING 1
        )
