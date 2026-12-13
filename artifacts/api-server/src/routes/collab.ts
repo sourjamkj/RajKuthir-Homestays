@@ -3,6 +3,7 @@ import { requireAdmin } from "../lib/admin-auth";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { ensureCollabTables, listCollabOffers } from "../lib/collab-repo";
 import { reviewCollabOffer } from "../lib/collab-service";
+import { negotiationLearning } from "../lib/collab-negotiate";
 import { logger } from "../lib/logger";
 import { recordOwnerAudit } from "./wa-inbox";
 import { priceCheck, readParty } from "../routes/book";
@@ -29,6 +30,26 @@ router.post("/ops/collab/review", async (req, res) => {
     return;
   }
   res.json({ text: result.text });
+});
+
+/** What creator negotiations taught us, with proposed style changes. Owner console or Ryan (RYAN_TOKEN). */
+async function sendLearning(req: { query: Record<string, unknown> }, res: { setHeader: (k: string, v: string) => void; json: (b: unknown) => void; status: (n: number) => { json: (b: unknown) => void } }) {
+  res.setHeader("Cache-Control", "no-store");
+  const days = Math.max(7, Math.min(365, Number(req.query["days"]) || 90));
+  try {
+    res.json(await negotiationLearning(days));
+  } catch (error) {
+    logger.error({ err: error }, "Could not summarise collab negotiations");
+    res.status(500).json({ error: "Could not load the negotiation summary." });
+  }
+}
+router.get("/admin/collab/learning", requireAdmin, (req, res) => void sendLearning(req, res));
+router.get("/ops/collab/learning", (req, res) => {
+  if (!guestTokenMatches(req.headers.authorization, process.env["RYAN_TOKEN"]?.trim() ?? "")) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  void sendLearning(req, res);
 });
 
 /** Owner console queue of creator collab proposals (pending, approved, sent, rejected). */

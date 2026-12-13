@@ -4,27 +4,20 @@
  * Drives the per-conversation negotiation state machine:
  *   asking_handle   → ask for Instagram handle
  *   asking_insights → ask for Insights screenshot
- *   negotiating_dates → ask for dates, check availability via quote_stay
- *   negotiating_rate → propose offer within ceilings
- *   proposed        → submitted to owner for Approve tap on Telegram
+ *   awaiting_owner_approval → handle + Insights went to the owner's Approve card
  *   approved        → owner approved, offer sent
  *   handed_off      → handed to owner manually
  *
- * Hermes negotiates using guest tools (quote_stay) and only comes to the
- * owner for final Approve/Reject on Telegram. No terms are shared with the
- * creator until Approve is tapped.
+ * The creator is never asked for dates, budgets or discounts and never quoted a price:
+ * terms come only from the owner, after the Approve tap.
  *
  * Never throws — failures fall back to handing the conversation to the owner.
  */
+import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import {
   buildProposalInput,
-  collabAskHandle,
-  collabAskInsights,
-  collabAskDates,
-  collabCheckingDates,
-  collabNegotiatingRate,
   collabAwaitingOwner,
   collabHandOff,
   initialCollabEntry,
@@ -32,12 +25,14 @@ import {
   type CollabEntry,
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
-import { collabCeilings } from "./owner-settings-state";
+import { collabCeilings, hermesCollabOfferOn, hermesCollabOn } from "./owner-settings-state";
+import { fetchCreatorPublicStats } from "./ig-client";
 import { getPeaks } from "./rates-repo";
 import { addDaysIso } from "./collab-rules";
 import { sendOwnerTelegramMessage } from "./telegram-owner";
 import { type IgEvent } from "./ig-rules";
 import { type IgMediaAnalysis } from "./ig-multimodal-rules";
+import { summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
 
 const NEGOTIATION_SQL = `
 CREATE TABLE IF NOT EXISTS collab_negotiations (
@@ -59,6 +54,21 @@ CREATE TABLE IF NOT EXISTS collab_negotiations (
   offer_id          uuid,
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS rationale text;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS creator_tier text;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS negotiation_rounds integer NOT NULL DEFAULT 0;
+ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS cash_asks integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS collab_negotiation_log (
+  id             serial PRIMARY KEY,
+  igsid_hash     text NOT NULL,
+  tier           text,
+  event          text NOT NULL,
+  outcome        text NOT NULL,
+  offered_nights integer,
+  rounds         integer NOT NULL DEFAULT 0,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS collab_negotiation_log_created_idx ON collab_negotiation_log (created_at DESC);
 -- collab-repo.ts creates this table first with a narrower shape, so the CREATE above can be a no-op in production.
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_in text;
 ALTER TABLE collab_negotiations ADD COLUMN IF NOT EXISTS proposed_check_out text;
@@ -93,6 +103,9 @@ function rowToEntry(row: any): CollabEntry {
     proposedValue: row.proposed_value,
     offerId: row.offer_id,
     rationale: row.rationale,
+    creatorTier: row.creator_tier ?? null,
+    negotiationRounds: row.negotiation_rounds ?? 0,
+    cashAsks: row.cash_asks ?? 0,
     updatedAt: row.updated_at?.toISOString() ?? new Date().toISOString(),
   };
 }
@@ -149,13 +162,15 @@ export async function saveCollabEntry(entry: CollabEntry): Promise<void> {
          proposed_check_in = $10, proposed_check_out = $11,
          proposed_nights = $12, proposed_party = $13,
          proposed_kind = $14, proposed_value = $15,
-         offer_id = $16, updated_at = now()
+         offer_id = $16, rationale = $17, creator_tier = $18,
+         negotiation_rounds = $19, cash_asks = $20, updated_at = now()
      WHERE igsid = $1`,
     [
       entry.igsid, entry.channel, entry.state, entry.creatorHandle, entry.followers,
       entry.avgViews, entry.insightsSummary, entry.contentTheme, entry.mentionsStay,
       entry.proposedCheckIn, entry.proposedCheckOut, entry.proposedNights,
       entry.proposedParty, entry.proposedKind, entry.proposedValue, entry.offerId,
+      entry.rationale, entry.creatorTier ?? null, entry.negotiationRounds ?? 0, entry.cashAsks ?? 0,
     ],
   );
 }
@@ -170,25 +185,34 @@ export async function runCollabNegotiationStep(
   channel: "instagram" | "whatsapp",
   events: IgEvent[],
   mediaAnalysis: IgMediaAnalysis | null,
-  quoteResult: { available: boolean; checkIn: string; checkOut: string; nights: number; totalPaise: number; advancePaise: number; nextFree?: string[] } | null,
-): Promise<{ reply: string | null; submitted: boolean }> {
+  _quoteResult?: unknown,
+): Promise<{ reply: string | null; submitted: boolean; handToHost: boolean; cmoNote: string | null }> {
   const entry = await getOrCreateCollabEntry(igsid, channel);
-  if (entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
-    return { reply: null, submitted: false };
+  if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
+    return { reply: null, submitted: false, handToHost: false, cmoNote: null };
   }
 
-  const { next, reply, submitProposal } = collabNegotiateStep(entry, events, mediaAnalysis, quoteResult);
+  const ceilings = collabCeilings();
+  const offerMode = hermesCollabOn() && hermesCollabOfferOn();
+  const peaks = offerMode ? await getPeaks().catch(() => []) : [];
+  const todayIso = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  // Public profile check, once, just before the opening offer (best effort; null when Meta refuses).
+  const handle = entry.creatorHandle ?? mediaAnalysis?.handle ?? null;
+  const aboutToOffer = offerMode && entry.state !== "offered" && Boolean(handle);
+  const publicStats = aboutToOffer && handle ? await fetchCreatorPublicStats(handle).catch(() => null) : null;
+
+  const step = collabNegotiateStep(entry, events, mediaAnalysis, { offerMode, ceilings, peaks, todayIso, publicStats });
+  const { next, reply, submitProposal } = step;
+  const cmoNote = step.cmoNote ?? null;
+  if (step.learning) await logNegotiation(igsid, step.learning).catch(() => undefined);
 
   if (submitProposal) {
-    const proposalInput = buildProposalInput(next, collabCeilings());
+    const proposalInput = buildProposalInput(next, ceilings);
     if (!proposalInput) {
-      // Can't propose without handle + insights; hand off to owner
       await saveCollabEntry({ ...next, state: "handed_off" });
-      return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false };
+      return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false, handToHost: true, cmoNote };
     }
 
-    const peaks = await getPeaks().catch(() => []);
-    const today = new Date().toISOString().slice(0, 10);
     const result = await proposeCollabDeal({
       channel: proposalInput.channel,
       senderRef: entry.igsid,
@@ -215,16 +239,46 @@ export async function runCollabNegotiationStep(
         offerId: result.offerId,
         rationale: proposalInput.rationale,
       });
-      return { reply: collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true };
+      // In offer mode the creator already accepted, so they get the CMO's thank-you line.
+      return { reply: reply ?? collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true, handToHost: false, cmoNote };
     }
 
-    // Proposal failed validation; hand off to owner
+    logger.info({ reason: result.internalReason ?? "unknown" }, "Collab proposal not submitted; handed to host");
     await saveCollabEntry({ ...next, state: "handed_off" });
-    return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false };
+    return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false, handToHost: true, cmoNote };
   }
 
   await saveCollabEntry(next);
-  return { reply, submitted: false };
+  return { reply, submitted: false, handToHost: Boolean(step.handToHost), cmoNote };
+}
+
+/** One outcome row for learning. No message text and no raw sender id. */
+async function logNegotiation(igsid: string, row: NegotiationLogRow): Promise<void> {
+  await ensureTables();
+  await pool.query(
+    `INSERT INTO collab_negotiation_log (igsid_hash, tier, event, outcome, offered_nights, rounds) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [createHash("sha256").update(igsid).digest("hex").slice(0, 16), row.tier, row.event, row.outcome, row.offeredNights, row.rounds],
+  );
+}
+
+/** What the negotiations taught us over the last `days`: counts and proposed style changes. */
+export async function negotiationLearning(days = 90): Promise<NegotiationSummary & { days: number }> {
+  await ensureTables();
+  const { rows } = await pool.query<{ tier: string | null; event: string; outcome: string; offered_nights: number | null; rounds: number }>(
+    `SELECT tier, event, outcome, offered_nights, rounds FROM collab_negotiation_log
+      WHERE created_at > now() - make_interval(days => $1::int) ORDER BY created_at`,
+    [days],
+  );
+  const summary = summarizeNegotiations(
+    rows.map((r) => ({
+      tier: r.tier as NegotiationLogRow["tier"],
+      event: r.event as NegotiationLogRow["event"],
+      outcome: r.outcome as NegotiationLogRow["outcome"],
+      offeredNights: r.offered_nights,
+      rounds: r.rounds,
+    })),
+  );
+  return { ...summary, days };
 }
 
 /** Mark a collab entry as approved (owner tapped Approve on Telegram). */
