@@ -65,6 +65,9 @@ approvals:
     # Refunds only through the owner's buttons (or typed /refunds + /refundok), never by the AI.
     - "*deposits/refund*"
     - "*deposit.py*"
+    # A guest's phone only through the owner's typed /phone (patch_phone.py), never by the AI.
+    - "*bookings/phone*"
+    - "*guestphone.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"
