@@ -11,7 +11,12 @@ class Buttons(unittest.TestCase):
         self.assertEqual((t, r), ("Hi", [[("Go", "rk:ask:ab12")]]))
         self.assertEqual(a._rk_split_buttons("plain")[1], None)
         self.assertEqual(a._rk_split_buttons("x @@rk-buttons [1]")[1], None)  # must be its own line
-        self.assertEqual(a._rk_split_buttons("x\n@@rk-buttons not json")[1], None)
+        self.assertEqual(a._rk_split_buttons("x\n@@rk-buttons not json"), ("x", None))  # raw line never shown
+        # Hermes cron wraps output with a header and footer: the line is not last
+        wrapped = 'Cronjob Response: rk\n----\n\nDue: 1\n@@rk-buttons [[["Go","rk:ask:ab12"]]]\n\nTo stop, message me.'
+        t, r = a._rk_split_buttons(wrapped)
+        self.assertEqual(r, [[("Go", "rk:ask:ab12")]])
+        self.assertNotIn("@@rk-buttons", t)
 
     def test_only_owner_in_private_chat(self):
         q = NS(from_user=NS(id=999), answer=mock.AsyncMock(), edit_message_text=mock.AsyncMock())
