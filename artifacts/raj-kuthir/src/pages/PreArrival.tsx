@@ -95,7 +95,9 @@ export default function PreArrival() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<false | 'submitted' | 'verified'>(false);
+  // Bumped after Claude turns an ID down, to reload the page with the reasons.
+  const [reload, setReload] = useState(0);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -145,7 +147,7 @@ export default function PreArrival() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'This link is unavailable.'));
     return () => meta.remove();
-  }, [token]);
+  }, [token, reload]);
 
   const update = (slot: number, change: (card: Card) => Card) => setCards((all) => all.map((c) => (c.slot === slot ? change(c) : c)));
 
@@ -198,7 +200,9 @@ export default function PreArrival() {
       const response = await fetch('/api/guest/onboarding/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, fullName: name, phone, email, address, country, guests }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body?.error ?? 'Could not save your verification.');
-      setSaved(true);
+      // IDs Claude turned down come back as cards with the reason; the rest stay done.
+      if (Array.isArray(body?.rejected) && body.rejected.length) { setLookup(null); setReload((n) => n + 1); window.scrollTo(0, 0); }
+      else setSaved(body?.status === 'verified' ? 'verified' : 'submitted');
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your verification.'); }
     finally { setSaving(false); }
   };
@@ -224,7 +228,7 @@ export default function PreArrival() {
 
       <div className="mt-7 rounded-2xl border border-border bg-card p-5 text-sm"><p className="font-medium text-primary">{lookup.booking.guestName ?? 'Guest'}</p><p className="mt-1 text-muted-foreground">{lookup.booking.checkIn} → {lookup.booking.checkOut} · {booked} guest{booked === 1 ? '' : 's'}{lookup.booking.pets ? ` · ${lookup.booking.pets} pet${lookup.booking.pets === 1 ? '' : 's'}` : ''}</p></div>
 
-      {deadlinePassed && !saved ? <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-7"><AlertIcon size="md" className="text-terracotta" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification deadline passed.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">The mandatory 48-hour verification window has closed. Please contact the property team; they will review your booking and advise you on the next step.</p></div> : saved ? <div className="mt-7 rounded-2xl border border-olive/40 bg-olive/10 p-7"><CheckCircleIcon size="md" className="text-olive-ink" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification submitted.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">Thank you. Your documents have been submitted for review. Please keep your phone available in case the property team needs clarification.</p></div> : <form onSubmit={submit} className="mt-7 space-y-6">
+      {deadlinePassed && !saved ? <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-7"><AlertIcon size="md" className="text-terracotta" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification deadline passed.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">The mandatory 48-hour verification window has closed. Please contact the property team; they will review your booking and advise you on the next step.</p></div> : saved ? <div className="mt-7 rounded-2xl border border-olive/40 bg-olive/10 p-7"><CheckCircleIcon size="md" className="text-olive-ink" /><h2 className="mt-4 font-journal text-3xl text-primary">{saved === 'verified' ? 'IDs verified.' : 'Verification submitted.'}</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">{saved === 'verified' ? 'Thank you. Every ID is verified, and your confirmation and arrival details follow on WhatsApp.' : 'Thank you. Your documents have been submitted for review. Please keep your phone available in case the property team needs clarification.'}</p></div> : <form onSubmit={submit} className="mt-7 space-y-6">
         {lookup.rejection && <div className="rounded-2xl border border-terracotta/40 bg-terracotta/10 p-5" role="alert" data-testid="text-prearrival-rejected"><p className="font-bold text-primary">{fixing ? 'Some IDs need to be uploaded again' : 'Your earlier upload was not accepted'}</p>{!fixing && <p className="mt-1 text-sm leading-6 text-terracotta">Reason: {lookup.rejection.reason || 'The documents could not be verified.'}</p>}<p className="mt-2 text-sm leading-6 text-muted-foreground">{fixing ? 'Only the guests below need a new upload. The others are already accepted.' : 'Please upload again, following the checklist below.'}</p></div>}
 
         {needContact && <>
@@ -290,7 +294,7 @@ export default function PreArrival() {
         {tooBig && <p className="text-sm text-terracotta" role="alert">These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</p>}
         {error && <p className="text-sm text-terracotta" role="alert">{error}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <button disabled={saving || !ready} className="flex items-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} Submit verification</button>
+          <button disabled={saving || !ready} className="flex items-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
           {!ready && !tooBig && <span className="text-sm text-muted-foreground">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</span>}
         </div>
       </form>}
