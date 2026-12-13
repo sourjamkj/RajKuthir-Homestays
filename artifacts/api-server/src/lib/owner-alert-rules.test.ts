@@ -12,6 +12,7 @@ import {
   phoneNeededSlot,
   reviewAlert,
   utrAlert,
+  missedMessageAlert,
 } from "./owner-alert-rules.ts";
 import { chunk, deadTokens, expoMessages } from "./expo-push-rules.ts";
 import { OWNER_EVENTS, applySettingsPatch, eventEnabled, inQuietHours, settingsView } from "./owner-settings-rules.ts";
@@ -108,4 +109,10 @@ test("MakeMyTrip number alert names only the first name and dates, and the /phon
   assert.match(first.body, /send Ryan: \/phone NH24124530531044 <mobile>$/);
   assert.doesNotMatch(first.body, /Chatterjee/);
   assert.match(phoneNeededAlert({ guestName: null, reference: "RK-02JAN-YDX8W", externalRef: null, checkIn: "2027-01-02", checkOut: "2027-01-04", repeat: 3 }).title, /^Still needed: A guest's/);
+});
+
+test("missedMessageAlert names the guest and dedupes per phone per hour", () => {
+  const a = missedMessageAlert({ phone: "919876543210", now: new Date("2026-12-14T01:30:00Z") });
+  assert.match(a.body, /^\+919876543210 on WhatsApp\./);
+  assert.equal(a.dedupeKey, "ai-missed:919876543210:2026-12-14T01");
 });

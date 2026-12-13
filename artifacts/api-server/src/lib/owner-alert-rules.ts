@@ -103,6 +103,15 @@ export function handoffAlert(input: { phone: string; reason: "handoff" | "error"
   };
 }
 
+/** Hermes answered a guest but never received an earlier message of theirs (see missedByHermes). */
+export function missedMessageAlert(input: { phone: string; now: Date }) {
+  return {
+    title: "Guest message the assistant never saw",
+    body: `+${input.phone} on WhatsApp. An earlier message of theirs did not reach the assistant, which has since answered a newer one. Open the chat and check nothing is left unanswered.`,
+    dedupeKey: `ai-missed:${input.phone}:${input.now.toISOString().slice(0, 13)}`,
+  };
+}
+
 /** How often the "get the MakeMyTrip number" alert repeats until the number is on the stay. */
 export const PHONE_NEEDED_EVERY_HOURS = 2;
 

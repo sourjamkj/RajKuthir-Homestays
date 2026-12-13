@@ -9,6 +9,7 @@ import {
   INFLIGHT_TIMEOUT_MS,
   MAX_ATTEMPTS,
   MAX_RETRY_AGE_MS,
+  missedByHermes,
   nextRetryDelayMs,
   replayDelayMs,
   retryDropReason,
@@ -116,5 +117,19 @@ describe("allowAiForward", () => {
     assert.equal(allowAiForward("p1", t + 100), false);
     assert.equal(allowAiForward("p2", t + 100), true);
     assert.equal(allowAiForward("p1", t + 61 * 60_000), true);
+  });
+});
+
+describe("missedByHermes", () => {
+  it("flags a forward Hermes refused or could not be reached for", () => {
+    assert.equal(missedByHermes({ kind: "wa_forward", status: "pending", lastError: "hermes_http_502" }), true);
+    assert.equal(missedByHermes({ kind: "wa_flow_forward", status: "pending", lastError: "fetch failed" }), true);
+  });
+  it("leaves out forwards Hermes may have, and turns it already handed to the owner", () => {
+    assert.equal(missedByHermes({ kind: "wa_forward", status: "inflight", lastError: null }), false);
+    assert.equal(missedByHermes({ kind: "wa_forward", status: "pending", lastError: "The operation was aborted due to timeout" }), false);
+    assert.equal(missedByHermes({ kind: "wa_forward", status: "pending", lastError: null }), false);
+    assert.equal(missedByHermes({ kind: "wa_error_retry", status: "pending", lastError: "hermes_ai_error" }), false);
+    assert.equal(missedByHermes({ kind: "ig_reply", status: "pending", lastError: "hermes_http_500" }), false);
   });
 });
