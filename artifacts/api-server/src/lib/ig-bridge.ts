@@ -27,7 +27,7 @@ import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rule
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
-import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
+import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
 import {
