@@ -112,6 +112,11 @@ export const whatsappMessages = pgTable(
     claimedUntil: timestamp("claimed_until", { withTimezone: true }),
     lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
 
+    /** The owner paused this message: the drain skips it until resumed. Status is left alone. */
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
+    /** The owner changed its time or text, so the scheduler must not overwrite it. */
+    ownerEditedAt: timestamp("owner_edited_at", { withTimezone: true }),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -267,6 +267,7 @@ async function promoteDrafts(now = new Date()): Promise<void> {
     `UPDATE whatsapp_messages m SET status = 'pending', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'draft' AND m.kind::text = ANY($1)
+       AND m.paused_at IS NULL AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = b.id)
        AND b.status = 'confirmed' AND b.check_out >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
        AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_received', 'booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
     [kinds, now],

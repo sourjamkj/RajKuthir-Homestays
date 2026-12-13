@@ -223,6 +223,8 @@ export type OutboxMessage = {
   providerMessageId: string | null;
   deliveryStatus: string | null;
   sentAt: string | null;
+  /** The owner paused this message; it stays queued but does not go out. */
+  pausedAt: string | null;
 };
 
 export const getOutbox = () =>

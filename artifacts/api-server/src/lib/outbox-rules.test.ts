@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS, outboxButtons } from "./outbox-rules.ts";
+import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, validateParams, validateReschedule } from "./outbox-rules.ts";
 
 const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
 
@@ -64,4 +64,22 @@ test("alert buttons fit Telegram's 64-byte limit and offer only safe actions", (
   }
   assert.deepEqual(outboxButtons(id, true).flat().map(([, d]) => d), [`wm:r:${id}`]); // delivered-failed: retry only
   assert.equal(outboxButtons(id, false).flat().length, 3);
+});
+
+test("a reschedule must be in the future and not after check-out", () => {
+  const now = new Date("2026-12-13T10:00:00Z");
+  assert.equal(validateReschedule("nonsense", now, null).ok, false);
+  assert.equal(validateReschedule("2026-12-13T10:00:30Z", now, null).ok, false);
+  assert.equal(validateReschedule("2026-12-14T09:00:00Z", now, "2026-12-15").ok, true);
+  assert.equal(validateReschedule("2026-12-16T09:00:00Z", now, "2026-12-15").ok, false);
+});
+
+test("edited variables keep their count, take no links or line breaks", () => {
+  const cur = ["Asha", "14 Dec"];
+  assert.equal(validateParams(["Asha", "15 Dec"], cur).ok, true);
+  assert.equal(validateParams(["Asha"], cur).ok, false);
+  assert.equal(validateParams(["Asha", "see https://x.co"], cur).ok, false);
+  assert.equal(validateParams(["Asha", "a\nb"], cur).ok, false);
+  assert.equal(validateParams(["Asha", " "], cur).ok, false);
+  assert.equal(previewWith("Hi Asha, arriving 14 Dec", cur, ["Asha", "15 Dec"]), "Hi Asha, arriving 15 Dec");
 });

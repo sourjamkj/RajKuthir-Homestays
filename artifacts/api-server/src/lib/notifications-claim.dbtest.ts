@@ -148,4 +148,35 @@ if (!url) {
     assert.equal(again?.status, "pending");
     assert.equal(again?.providerMessageId, null);
   });
+
+  test("a paused message or booking is never claimed, and a refresh keeps owner edits", async () => {
+    await reset();
+    const id = await queue();
+    assert.equal((await repo.setPaused(id, true))?.status, "pending");
+    assert.equal((await repo.claimDueMessages(5)).length, 0);
+    await repo.setPaused(id, false);
+    assert.equal((await repo.claimDueMessages(5)).length, 1);
+
+    await reset();
+    const bookingId = (await pool.query("SELECT gen_random_uuid() AS id")).rows[0].id as string;
+    const input = { bookingId, kind: "checkout_today" as const, toPhone: "919999900009", templateName: "t", templateParams: ["old"], preview: "p old", sendAfter: new Date(Date.now() + 3_600_000), status: "pending" as const };
+    assert.equal(await repo.queueMessage(input), true);
+    assert.equal(await repo.queueMessage({ ...input, templateParams: ["new"], preview: "p new" }), false);
+    const refreshed = (await pool.query("SELECT template_params, preview FROM whatsapp_messages WHERE booking_id = $1", [bookingId])).rows[0];
+    assert.deepEqual(refreshed, { template_params: ["new"], preview: "p new" }); // moved dates reach the queued reminder
+
+    const [{ id: mid }] = (await pool.query("SELECT id FROM whatsapp_messages WHERE booking_id = $1", [bookingId])).rows;
+    const later = new Date(Date.now() + 7_200_000);
+    assert.ok(await repo.rescheduleMessage(mid, later));
+    await repo.queueMessage({ ...input, templateParams: ["newer"], preview: "p newer" }); // scheduler pass after the owner edited
+    const kept = (await pool.query("SELECT template_params, send_after FROM whatsapp_messages WHERE id = $1", [mid])).rows[0];
+    assert.deepEqual(kept.template_params, ["new"]);
+    assert.equal(kept.send_after.getTime(), later.getTime());
+
+    await pool.query("UPDATE whatsapp_messages SET send_after = now() - interval '1 minute', owner_edited_at = null");
+    await repo.setBookingPaused(bookingId, true, "calling the guest");
+    assert.equal((await repo.claimDueMessages(5)).length, 0);
+    await repo.setBookingPaused(bookingId, false);
+    assert.equal((await repo.claimDueMessages(5)).length, 1);
+  });
 }
