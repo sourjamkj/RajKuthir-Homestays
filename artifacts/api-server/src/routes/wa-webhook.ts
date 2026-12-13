@@ -31,7 +31,8 @@ import { sendBookingEnquiryFlow } from "../lib/whatsapp-client";
 import { captureWhatsappProspect } from "../lib/enquiries-repo";
 import { staffRole } from "../lib/staff-wa";
 import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
-import { aiRetryDedupeKey } from "../lib/ai-retry-rules";
+import { aiRetryDedupeKey, allowAiForward } from "../lib/ai-retry-rules";
+import { notifyOwner } from "../lib/owner-alerts";
 
 const router: IRouter = Router();
 
@@ -193,6 +194,17 @@ async function dispatchNewMessages(
         continue;
       }
       if (!shouldAutoReply(msg.phone)) continue;
+      if (!allowAiForward(msg.phone)) {
+        logger.warn({ phone: msg.phone }, "WhatsApp AI dispatch skipped: hourly message cap reached");
+        void notifyOwner({
+          event: "guest_wants_host",
+          title: "Many messages from one number",
+          body: "A number sent over 30 messages in an hour, so the AI stopped replying to it. Please check the chat.",
+          dedupeKey: `ai-forward-cap:${msg.phone}:${new Date().toISOString().slice(0, 13)}`,
+          href: "/admin/whatsapp",
+        }).catch(() => undefined);
+        continue;
+      }
       // A Flow reply never goes to the AI raw; accepted ones are forwarded after validation (POST handler).
       if (msg.type === "interactive" && (msg.payload as { interactive?: { type?: string } })?.interactive?.type === "nfm_reply") continue;
       // Only once the Flow is published (WHATSAPP_BOOKING_FLOW_ID); until then these words go to the AI like any message.
