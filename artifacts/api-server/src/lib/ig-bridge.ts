@@ -11,6 +11,7 @@ import { logger } from "./logger";
 import {
   buildChat,
   composeReply,
+  COLLAB_INTRO,
   extractIgActionLink,
   igNeedsOwnerHandoff,
   igSystemPromptWithFacts,
@@ -179,7 +180,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }
       if (reply) {
-        const pieces = composeReply(reply, intro);
+        const pieces = composeReply(reply, intro, COLLAB_INTRO);
         if (pieces.length) {
           for (const [i, piece] of pieces.entries()) {
             const sent = await sendIgText(igsid, piece);
