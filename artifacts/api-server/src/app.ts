@@ -103,7 +103,8 @@ app.use((_req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader(
     "Permissions-Policy",
-    "geolocation=(), microphone=(), camera=(), payment=()",
+    // camera=(self): the pre-arrival page lets guests photograph their ID in the page.
+    "geolocation=(), microphone=(), camera=(self), payment=()",
   );
   next();
 });
