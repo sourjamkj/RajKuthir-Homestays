@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertIcon, CalendarIcon, SpinnerIcon, WhatsappIcon } from '@/components/icons';
 
-import { stayFromLink } from '@/lib/book-link';
+import { holdLength, stayFromLink } from '@/lib/book-link';
 import { formatRupees, useRatePlan } from '@/lib/rates';
 import { basePath, track } from '@/lib/site';
 
@@ -380,7 +380,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
             Hold dates &amp; pay {formatRupees(quote.advancePaise)}
           </button>
           <p className="text-xs leading-5 text-muted-foreground">
-            Paying holds these dates for {quote.holdMinutes} minutes; we confirm as soon as we see the payment. By booking you
+            Paying holds these dates for {holdLength(quote.holdMinutes)}; we confirm as soon as we see the payment. By booking you
             agree to our{' '}
             <a href={`${basePath}/house-rules`} className="underline decoration-accent underline-offset-2">house rules</a>.
           </p>

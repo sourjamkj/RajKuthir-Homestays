@@ -156,6 +156,7 @@ export const pgStartStore: StartStore<Tx> = {
         quotedTotalPaise: record.totalPaise,
         quotedAdvancePaise: record.advancePaise,
         quoteSentAt: record.quoteSentAt,
+        holdExpiresAt: record.holdExpiresAt,
       })
       .returning({ id: enquiries.id });
 
@@ -273,6 +274,7 @@ export function offerStartStore(enquiryId: string): StartStore<Tx> {
           quotedTotalPaise: record.totalPaise,
           quotedAdvancePaise: record.advancePaise,
           quoteSentAt: record.quoteSentAt,
+          holdExpiresAt: record.holdExpiresAt,
         })
         .where(eq(enquiries.id, enquiryId));
 

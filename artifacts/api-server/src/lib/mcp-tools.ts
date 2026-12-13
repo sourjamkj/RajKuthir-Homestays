@@ -263,7 +263,7 @@ export function buildMcpServer(): McpServer {
     {
       title: "Send the quote",
       description:
-        "Prepares the quote with the UPI payment details (the agreed price when set) and starts the 24-hour hold on the dates. With WhatsApp Business off (as now) nothing reaches the guest until the owner taps the returned whatsappUrl and presses send; say so to the owner. Re-sending is allowed.",
+        "Prepares the quote with the UPI payment details (the agreed price when set) and starts the 2-hour hold on the dates. With WhatsApp Business off (as now) nothing reaches the guest until the owner taps the returned whatsappUrl and presses send; say so to the owner. Re-sending is allowed.",
       inputSchema: { id: z.string().uuid() },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

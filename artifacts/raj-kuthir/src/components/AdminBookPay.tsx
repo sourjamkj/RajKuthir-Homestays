@@ -67,7 +67,7 @@ const refundable = (online: OnlinePayment) =>
   Math.max(0, online.amountPaise - (online.feePaise ?? 0) - online.refunds.filter((r) => LIVE_REFUND.includes(r.status)).reduce((sum, r) => sum + r.amountPaise, 0));
 
 type Response = {
-  settings: { advancePercent: number; holdMinutes: number; cardFeePercent?: number; agentOfferMaxPercent?: number };
+  settings: { advancePercent: number; cardFeePercent?: number; agentOfferMaxPercent?: number };
   upiReady: boolean;
   onlinePayment?: 'sandbox' | 'production' | null;
   payments: Row[];
@@ -102,7 +102,7 @@ export function AdminBookPay() {
   });
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [showSettings, setShowSettings] = useState(false);
-  const [draft, setDraft] = useState<{ advancePercent: string; holdMinutes: string; cardFeePercent: string; agentOfferMaxPercent: string } | null>(null);
+  const [draft, setDraft] = useState<{ advancePercent: string; cardFeePercent: string; agentOfferMaxPercent: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const refresh = () => {
@@ -206,7 +206,7 @@ export function AdminBookPay() {
   });
 
   const saveSettings = useMutation({
-    mutationFn: (values: { advancePercent: number; holdMinutes: number; cardFeePercent: number; agentOfferMaxPercent: number }) =>
+    mutationFn: (values: { advancePercent: number; cardFeePercent: number; agentOfferMaxPercent: number }) =>
       adminFetch('/api/admin/book-pay/settings', { method: 'PUT', body: JSON.stringify(values) }),
     onSuccess: () => {
       setShowSettings(false);
@@ -355,7 +355,6 @@ export function AdminBookPay() {
           onClick={() => {
             setDraft({
               advancePercent: String(data?.settings.advancePercent ?? 50),
-              holdMinutes: String(data?.settings.holdMinutes ?? 10),
               cardFeePercent: String(data?.settings.cardFeePercent ?? 0),
               agentOfferMaxPercent: String(data?.settings.agentOfferMaxPercent ?? 0),
             });
@@ -384,7 +383,6 @@ export function AdminBookPay() {
             event.preventDefault();
             saveSettings.mutate({
               advancePercent: Number(draft.advancePercent),
-              holdMinutes: Number(draft.holdMinutes),
               cardFeePercent: Number(draft.cardFeePercent || 0),
               agentOfferMaxPercent: Number(draft.agentOfferMaxPercent || 0),
             });
@@ -396,10 +394,6 @@ export function AdminBookPay() {
             <input id="bookpay-advance" type="number" min={10} max={100} value={draft.advancePercent} onChange={(e) => setDraft({ ...draft, advancePercent: e.target.value })} className="mt-1 block w-24 rounded-lg border border-border bg-background px-3 py-2 text-primary" />
           </label>
           <label className="text-[12px] text-muted-foreground">
-            Hold (minutes)
-            <input id="bookpay-hold" type="number" min={10} max={1440} value={draft.holdMinutes} onChange={(e) => setDraft({ ...draft, holdMinutes: e.target.value })} className="mt-1 block w-28 rounded-lg border border-border bg-background px-3 py-2 text-primary" />
-          </label>
-          <label className="text-[12px] text-muted-foreground">
             Card / net banking fee %
             <input id="bookpay-card-fee" type="number" min={0} max={5} step={0.01} value={draft.cardFeePercent} onChange={(e) => setDraft({ ...draft, cardFeePercent: e.target.value })} className="mt-1 block w-28 rounded-lg border border-border bg-background px-3 py-2 text-primary" data-testid="input-bookpay-card-fee" />
           </label>
@@ -408,7 +402,7 @@ export function AdminBookPay() {
             <input id="bookpay-agent-offer" type="number" min={0} max={20} step={1} value={draft.agentOfferMaxPercent} onChange={(e) => setDraft({ ...draft, agentOfferMaxPercent: e.target.value })} className="mt-1 block w-28 rounded-lg border border-border bg-background px-3 py-2 text-primary" data-testid="input-bookpay-agent-offer" />
           </label>
           <button type="submit" className="rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground">Save</button>
-          <p className="w-full text-[11px] text-muted-foreground">Applies to new bookings. A hold stretches to 12 hours once the guest submits a UTR.</p>
+          <p className="w-full text-[11px] text-muted-foreground">Applies to new bookings. Dates are held for 2 hours while the guest pays; once the guest submits a UTR they stay held until you confirm or reject.</p>
           <p className="w-full text-[11px] text-muted-foreground">
             WhatsApp offer: the most the WhatsApp assistant may take off room nights to win a direct booking (it offers half first, then the full amount). Never on peak dates, never below the nightly floor. 0 = no offers.
           </p>

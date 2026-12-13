@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { firstConflict, rangesOverlap, type DateRange } from "./availability.ts";
 import { bytesMatchMime } from "./document-security.ts";
 import { nightsOf } from "./enquiry-quote.ts";
+import { HOLD_HOURS } from "./enquiry-hold.ts";
 import type { MergedEvent } from "./calendar-bookings.ts";
 
 /**
@@ -36,8 +37,6 @@ export const isNotMigrated = (error: unknown) => {
 export type BookPaySettings = {
   /** Share of the total paid up front to hold the booking. */
   advancePercent: number;
-  /** Minutes the dates are held while the guest pays. */
-  holdMinutes: number;
   /**
    * Convenience fee on online CARD and NET BANKING payments, as a percentage
    * of the advance (the owner's Cashfree rate, e.g. 2.3). UPI is always free.
@@ -53,8 +52,6 @@ export type BookPaySettings = {
 
 export const DEFAULT_BOOK_PAY_SETTINGS: BookPaySettings = {
   advancePercent: 50,
-  // Ten minutes on the payment page, like a cinema seat hold. The owner can change it in the console.
-  holdMinutes: 10,
   cardFeePercent: 0,
   agentOfferMaxPercent: 0,
 };
@@ -69,12 +66,9 @@ export const MAX_CARD_FEE_PERCENT = 5;
 export const SUBMITTED_HOLD_HOURS = 12;
 
 export function settingsProblem(settings: BookPaySettings): string | null {
-  const { advancePercent, holdMinutes } = settings;
+  const { advancePercent } = settings;
   if (!Number.isInteger(advancePercent) || advancePercent < 10 || advancePercent > 100) {
     return "The advance must be a whole percentage between 10 and 100.";
-  }
-  if (!Number.isInteger(holdMinutes) || holdMinutes < 10 || holdMinutes > 24 * 60) {
-    return "The hold must be between 10 minutes and 24 hours.";
   }
   // Older saved settings have no fee: that is 0, not an error.
   const fee = settings.cardFeePercent ?? 0;
@@ -100,7 +94,10 @@ export function parseSettings(raw: string | null | undefined): BookPaySettings {
   try {
     const parsed = raw ? (JSON.parse(raw) as Partial<BookPaySettings>) : {};
     const merged = { ...DEFAULT_BOOK_PAY_SETTINGS, ...parsed };
-    return settingsProblem(merged) ? DEFAULT_BOOK_PAY_SETTINGS : merged;
+    // Saved settings may still carry the old holdMinutes; the hold is fixed now, so it is dropped.
+    const { advancePercent, cardFeePercent, agentOfferMaxPercent } = merged;
+    const known = { advancePercent, cardFeePercent, agentOfferMaxPercent };
+    return settingsProblem(known) ? DEFAULT_BOOK_PAY_SETTINGS : known;
   } catch {
     return DEFAULT_BOOK_PAY_SETTINGS;
   }
@@ -244,8 +241,11 @@ export function extendedHold(current: Date, now: Date): Date {
   return new Date(Math.max(current.getTime(), floor));
 }
 
-export function holdExpiry(now: Date, settings: BookPaySettings): Date {
-  return new Date(now.getTime() + settings.holdMinutes * 60_000);
+/** Every Book & Pay hold lasts HOLD_HOURS, the same as a quote's (owner, 14 Dec 2026). */
+export const HOLD_MINUTES = HOLD_HOURS * 60;
+
+export function holdExpiry(now: Date): Date {
+  return new Date(now.getTime() + HOLD_MINUTES * 60_000);
 }
 
 /** Whole seconds left, never negative. What the /pay countdown starts from. */

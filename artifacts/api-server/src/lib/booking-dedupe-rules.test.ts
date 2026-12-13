@@ -13,7 +13,6 @@ import {
   type OwnHold,
 } from "./booking-dedupe-rules.ts";
 import { startHold, type StartStore } from "./book-pay-start.ts";
-import { DEFAULT_BOOK_PAY_SETTINGS } from "./book-pay-rules.ts";
 
 const NOW = new Date("2026-10-28T08:00:00Z");
 
@@ -126,7 +125,7 @@ test("startHold: resuming hands back the same reference under a new link, no sec
   };
   const input = { name: "Prasun", phone: "8961680600", email: null, requests: null, ...party };
   const quote = { ok: true, totalPaise: 640000, advancePaise: 320000 } as never;
-  const result = await startHold(store, input, quote, DEFAULT_BOOK_PAY_SETTINGS, NOW, "2026-10-28");
+  const result = await startHold(store, input, quote, NOW, "2026-10-28");
   assert.equal(result.ok, true);
   if (result.ok) {
     assert.equal(result.resumed, true);

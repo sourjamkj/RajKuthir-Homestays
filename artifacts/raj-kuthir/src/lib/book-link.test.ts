@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { stayFromLink } from "./book-link.ts";
+import { holdLength, stayFromLink } from "./book-link.ts";
 
 const TODAY = "2026-11-30";
 
@@ -27,4 +27,10 @@ test("ignores bad or past links", () => {
     "?in=2026-12-03&out=2026-12-04&adults=0",
     "?in=2026-12-03&out=2026-12-04&pets=-1",
   ]) assert.equal(stayFromLink(search, TODAY), null, search);
+});
+
+test("hold length reads in hours when whole", () => {
+  assert.equal(holdLength(120), "2 hours");
+  assert.equal(holdLength(60), "1 hour");
+  assert.equal(holdLength(45), "45 minutes");
 });

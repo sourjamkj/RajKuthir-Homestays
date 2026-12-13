@@ -66,7 +66,7 @@ export async function notifyFreedDates(now = new Date()): Promise<number> {
         {
           event: "enquiry",
           title: "Dates free again: guest told",
-          body: `${e?.name ?? "A guest"} was told ${e?.checkIn} to ${e?.checkOut} are free, with the price and a Book button. Held 24 hours.`,
+          body: `${e?.name ?? "A guest"} was told ${e?.checkIn} to ${e?.checkOut} are free, with the price and a Book button. Held 2 hours.`,
           href: `/admin/guests#enquiry-${id}`,
           dedupeKey: `dates-free-${id}`,
         },

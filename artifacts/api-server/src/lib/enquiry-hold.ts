@@ -19,8 +19,11 @@
  * is a test rather than a wait.
  */
 
-/** Hours the guest has to send the advance before the dates go back on sale. */
-export const HOLD_HOURS = 24;
+/** Hours the guest has to send the advance before the dates go back on sale. Every date hold uses it (owner, 14 Dec 2026). */
+export const HOLD_HOURS = 2;
+
+/** Quotes sent before the deadline was stored on the enquiry were promised a day; they keep it. */
+export const LEGACY_HOLD_HOURS = 24;
 
 const HOUR_MS = 3_600_000;
 
@@ -28,10 +31,11 @@ export type HoldInput = {
   quoteSentAt: Date | string | null;
   advancePaidAt: Date | string | null;
   /**
-   * An explicit deadline, when the hold is not the standard HOLD_HOURS from
-   * the quote — the self-serve Book & Pay flow holds for minutes, not a day,
-   * and extends when the guest submits a UTR. Still derived at read time:
-   * the deadline is stored, the "is it held" answer never is.
+   * The deadline stored when the quote went out (enquiries.hold_expires_at),
+   * or the Book & Pay request's, which extends when the guest submits a UTR.
+   * Absent only on quotes sent before the deadline was stored: those keep the
+   * 24 hours they were told. Still derived at read time: the deadline is
+   * stored, the "is it held" answer never is.
    */
   holdExpiresAt?: Date | string | null;
 };
@@ -67,7 +71,8 @@ export function holdStateOf(input: HoldInput, now: Date): HoldState {
   const sentAt = asDate(input.quoteSentAt);
   if (!sentAt) return { state: "none" };
 
-  const expiresAt = asDate(input.holdExpiresAt ?? null) ?? holdExpiryOf(sentAt);
+  const expiresAt =
+    asDate(input.holdExpiresAt ?? null) ?? new Date(sentAt.getTime() + LEGACY_HOLD_HOURS * HOUR_MS);
 
   if (now >= expiresAt) return { state: "released", expiresAt };
 
@@ -84,7 +89,7 @@ export function holdStateOf(input: HoldInput, now: Date): HoldState {
 /**
  * The deadline as a guest in India should read it: "13 Sep 2026, 5:30 pm".
  *
- * Written out in full rather than as "24 hours from now", because a message
+ * Written out in full rather than as "2 hours from now", because a message
  * is read whenever it is read. Someone opening this at breakfast should not
  * have to work out when it was sent to know how long they have.
  */

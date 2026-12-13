@@ -26,3 +26,10 @@ export function stayFromLink(search: string, today: string): LinkedStay | null {
   if (!adults || !children || !pets) return null;
   return { checkIn, checkOut, adults, children, pets };
 }
+
+/** "2 hours" or "45 minutes": how long paying holds the dates, from the server's minutes. */
+export function holdLength(minutes: number): string {
+  if (minutes % 60 !== 0) return `${minutes} minutes`;
+  const hours = minutes / 60;
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+}

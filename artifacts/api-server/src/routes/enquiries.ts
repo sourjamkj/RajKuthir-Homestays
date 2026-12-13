@@ -465,7 +465,7 @@ router.delete("/enquiries/:id/quote", requireAdmin, async (req, res) => {
 
 /**
  * Records that the advance arrived — which is what stops these dates being
- * released when the 24 hours are up.
+ * released when the hold ends.
  *
  * Deliberately a human decision rather than anything automatic: the money
  * lands in a bank account this server cannot see, so somebody has to look at

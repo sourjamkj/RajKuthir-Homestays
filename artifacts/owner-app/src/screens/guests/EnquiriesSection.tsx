@@ -299,7 +299,7 @@ export function EnquiriesSection({
                             delete next[row.id];
                             return next;
                           });
-                          say('Quote send recorded. The 24-hour hold has started.');
+                          say('Quote send recorded. The 2-hour hold has started.');
                         },
                         'Could not confirm the quote send.',
                       )
