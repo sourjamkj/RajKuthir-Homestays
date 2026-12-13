@@ -53,3 +53,24 @@ test("instagram handoff body labels Instagram, omits phone and keeps Ref code", 
   assert.match(body, /goes to them on Instagram/);
   assert.equal(codeFromAlertText(body), "M7P4WR");
 });
+
+test("guest words and email addresses are not read as creator outreach", () => {
+  for (const t of [
+    "my email is ria@gmail.com",
+    "Please send the bill to me@company.in",
+    "Do you have any promotion or discount?",
+    "Can we shoot reels in the garden?",
+    "Is the cafe open on Sunday?",
+  ]) assert.equal(looksLikeCollab([t]), false, t);
+});
+
+test("creator outreach is still recognised", () => {
+  for (const t of [
+    "Hi, I'm a travel influencer",
+    "Check my page @trailsofbengal",
+    "I have 45k followers on Instagram",
+    "Would love to make a reel collab with you",
+    "I can promote your homestay",
+    "instagram.com/trailsofbengal",
+  ]) assert.equal(looksLikeCollab([t]), true, t);
+});
