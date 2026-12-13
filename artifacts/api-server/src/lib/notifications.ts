@@ -321,16 +321,16 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  * When a message that repeats goes out again, or null when it is done.
  *  - ID reminder: every 18 hours, the last one on the day before check-in.
  *    (Verification stops it sooner: the send is cancelled once verified.)
- *  - Review request: one reminder at 6 pm the day after check-out, only
- *    after the first ask on check-out day.
+ *  - Review request: at most one reminder, 6 pm two days after the first
+ *    ask (a row that has already been sent once is the reminder).
  */
-async function nextSendOf(message: { kind: string; bookingId: string | null }, now: Date): Promise<Date | null> {
+async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
   if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
   );
-  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now) : null;
+  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
 }
 
 /** Sweeps recent and upcoming bookings, queueing anything still missing. */
@@ -445,7 +445,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     let sendName = checkinTemplate;
     let sendParams = message.templateParams;
     if (message.kind === "review_request") {
-      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true));
+      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true, true));
     } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }

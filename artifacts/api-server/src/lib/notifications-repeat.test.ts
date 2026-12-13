@@ -11,8 +11,9 @@ test("verification reminder repeats every 18 hours until check-in", () => {
   assert.equal(nextRepeat("verification_reminder", "2026-12-23", "2026-12-25", at("2026-12-22T06:30:00Z")), null, "do not schedule beyond check-in");
 });
 
-test("review: one reminder at 6 pm the next day, only after the check-out-day ask", () => {
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-25T08:30:00Z"))?.toISOString(), "2026-12-26T12:30:00.000Z");
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-26T12:30:00Z")), null, "the reminder itself does not repeat");
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-26T05:30:00Z")), null, "a late first ask (next day 11 am) gets no reminder");
+test("review: one reminder, 6 pm two days after the first ask, never a second", () => {
+  // First ask 26 Dec 3 pm IST (after a refund notice): reminder 28 Dec 6 pm IST.
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-26T09:30:00Z"))?.toISOString(), "2026-12-28T12:30:00.000Z");
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-28T12:30:00Z"), true), null, "the reminder itself does not repeat");
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2027-01-04T05:30:00Z")), null, "no reminder beyond 10 days after check-out");
 });

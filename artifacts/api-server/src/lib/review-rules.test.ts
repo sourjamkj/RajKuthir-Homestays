@@ -8,6 +8,9 @@ import {
   approvalProblem,
   checkDraft,
   decideReviewRequest,
+  depositGate,
+  inAskHours,
+  reminderBlock,
   fallbackDraft,
   finishDraft,
   isComplaint,
@@ -295,4 +298,61 @@ test("star ratings from Google's words", () => {
 test("duplicate review ids are ignored, also within one batch", () => {
   const fetched = [{ reviewId: "r1" }, { reviewId: "r2" }, { reviewId: "r2" }, { reviewId: "r3" }];
   assert.deepEqual(onlyNewReviews(fetched, ["r1"]).map((r) => r.reviewId), ["r2", "r3"]);
+});
+
+/* ----------------------- review follows the refund ----------------------- */
+
+const paidRefund = (over = {}) => ({ flowOn: true, paid: true, refund: { processedAt: ist("2026-11-18", 12), manual: false, notifyGuest: false }, notice: null, ...over });
+
+test("deposit gate: no deposit paid, or the flow is off, means not applicable", () => {
+  assert.deepEqual(depositGate(paidRefund({ paid: false })), { ok: true, readyAt: null });
+  assert.deepEqual(depositGate(paidRefund({ flowOn: false })), { ok: true, readyAt: null });
+});
+
+test("deposit gate: paid but not refunded holds the ask", () => {
+  assert.equal(depositGate(paidRefund({ refund: null })).ok, false);
+});
+
+test("deposit gate: the ask follows the sent refund notice by two hours; an unsent notice holds it", () => {
+  const sent = depositGate(paidRefund({ notice: { status: "sent", sentAt: ist("2026-11-18", 15) } }));
+  assert.equal(sent.ok && sent.readyAt?.toISOString(), ist("2026-11-18", 17).toISOString());
+  assert.equal(depositGate(paidRefund({ notice: { status: "pending", sentAt: null } })).ok, false);
+  assert.equal(depositGate(paidRefund({ notice: { status: "draft", sentAt: null } })).ok, false);
+});
+
+test("deposit gate: a manual refund (#257) waits a day for the owner's optional notice, then the ask goes", () => {
+  const manual = depositGate(paidRefund({ refund: { processedAt: ist("2026-11-18", 12), manual: true, notifyGuest: false } }));
+  assert.equal(manual.ok && manual.readyAt?.toISOString(), ist("2026-11-19", 12).toISOString());
+  const withNotice = depositGate(paidRefund({ refund: { processedAt: ist("2026-11-18", 12), manual: true, notifyGuest: true }, notice: { status: "sent", sentAt: ist("2026-11-18", 13) } }));
+  assert.equal(withNotice.ok && withNotice.readyAt?.toISOString(), ist("2026-11-18", 15).toISOString());
+});
+
+test("send time with a refund: held until ready, kept out of the night, window runs from the refund", () => {
+  assert.equal(reviewSendTime("2026-11-18", ist("2026-11-18", 15), ist("2026-11-18", 17))?.toISOString(), ist("2026-11-18", 17).toISOString());
+  assert.equal(reviewSendTime("2026-11-18", ist("2026-11-18", 15), ist("2026-11-18", 22))?.toISOString(), ist("2026-11-19", 9).toISOString(), "22:00 moves to 9 am");
+  assert.equal(reviewSendTime("2026-11-18", ist("2026-11-24", 10), ist("2026-11-24", 8))?.toISOString(), ist("2026-11-24", 10).toISOString(), "a late refund still gets its own 3 days");
+  assert.equal(reviewSendTime("2026-11-18", ist("2026-11-29", 10), ist("2026-11-24", 8)), null);
+  assert.equal(inAskHours(ist("2026-11-18", 3)).toISOString(), ist("2026-11-18", 9).toISOString());
+});
+
+test("decide: a held deposit is retried, not recorded, until 10 days after check-out", () => {
+  const input = { status: "confirmed", checkOut: "2026-11-18", source: "direct", whatsappNumber: "919999999999", issueOpen: false, optedOut: false, lastSentToNumberAt: null, openRequestForNumber: false, depositHold: "Deposit refund not done yet", now: ist("2026-11-20", 10) };
+  const held = decideReviewRequest(input);
+  assert.equal(held.ok, false);
+  assert.equal(!held.ok && held.persist, false);
+  const late = decideReviewRequest({ ...input, now: ist("2026-11-29", 10) });
+  assert.equal(!late.ok && late.persist, true);
+});
+
+test("reminder stops for a review, a reply or an opt-out", () => {
+  assert.equal(reminderBlock({ optedOut: false, repliedSinceAsk: false, reviewed: false }), null);
+  for (const stop of [{ optedOut: true }, { repliedSinceAsk: true }, { reviewed: true }]) {
+    assert.ok(reminderBlock({ optedOut: false, repliedSinceAsk: false, reviewed: false, ...stop }));
+  }
+});
+
+test("still sendable: the 3 days run from the anchor (refund-based ask or first send)", () => {
+  const base = { bookingStatus: "confirmed", checkOut: "2026-11-18", issueOpen: false };
+  assert.equal(stillSendable({ ...base, anchor: ist("2026-11-24", 10), now: ist("2026-11-26", 20) }).ok, true);
+  assert.equal(stillSendable({ ...base, anchor: ist("2026-11-24", 10), now: ist("2026-11-27", 12) }).ok, false);
 });

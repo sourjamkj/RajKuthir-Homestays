@@ -4,6 +4,7 @@ import {
   bookingIssues,
   bookings,
   db,
+  pool,
   whatsappMessages,
   type Booking,
   type WhatsappMessage,
@@ -11,9 +12,15 @@ import {
 
 import { logger } from "./logger";
 import { hasOptedOutOfMarketing } from "./notifications-repo";
+import { depositTemplatesOn } from "./deposit-rules";
 import {
+  REVIEW_MAX_DAYS,
   addDays,
   decideReviewRequest,
+  depositGate,
+  namesMatch,
+  reminderBlock,
+  type DepositGate,
   istDateOf,
   isOtaSource,
   nightsBetween,
@@ -84,6 +91,38 @@ async function openRequestFor(phone: string, exceptBookingId: string): Promise<b
   return Boolean(row);
 }
 
+/** Deposit facts for depositGate(): paid, the processed refund, and the deposit_refunded notice row. */
+async function depositGateFor(bookingId: string): Promise<DepositGate> {
+  const flowOn = depositTemplatesOn(process.env);
+  if (!flowOn) return depositGate({ flowOn, paid: false, refund: null, notice: null });
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
+  if (!exists[0]?.t) return depositGate({ flowOn, paid: false, refund: null, notice: null }); // no deposit was ever taken
+  const { rows } = await pool.query<{ paid: boolean; processedAt: Date | null; method: string | null; notifyGuest: boolean | null }>(
+    `SELECT EXISTS (SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+                     WHERE d.booking_id = $1 AND p.status = 'captured') AS paid,
+            r.processed_at AS "processedAt", r.method, r.notify_guest AS "notifyGuest"
+       FROM (SELECT 1) one
+       LEFT JOIN LATERAL (SELECT r.* FROM security_deposit_refunds r
+                            JOIN security_deposit_payments p ON p.id = r.payment_id
+                            JOIN booking_security_deposits d ON d.id = p.deposit_id
+                           WHERE d.booking_id = $1 AND r.status = 'processed'
+                           ORDER BY r.created_at DESC LIMIT 1) r ON true`,
+    [bookingId],
+  );
+  const row = rows[0];
+  const [notice] = await db
+    .select({ status: whatsappMessages.status, sentAt: whatsappMessages.sentAt })
+    .from(whatsappMessages)
+    .where(and(eq(whatsappMessages.bookingId, bookingId), eq(whatsappMessages.kind, "deposit_refunded")))
+    .limit(1);
+  return depositGate({
+    flowOn,
+    paid: Boolean(row?.paid),
+    refund: row?.processedAt ? { processedAt: row.processedAt, manual: row.method === "manual", notifyGuest: Boolean(row.notifyGuest) } : null,
+    notice: notice ?? null,
+  });
+}
+
 export type ScheduleOutcome = {
   queued: number;
   skipped: Array<{ bookingId: string; guestName: string | null; reason: string }>;
@@ -92,7 +131,10 @@ export type ScheduleOutcome = {
 /** Queues a review ask for one booking, or records/logs why not. */
 async function considerBooking(booking: Booking, issues: Set<string>, now: Date, outcome: ScheduleOutcome): Promise<void> {
   const to = toWhatsappNumber(booking.guestPhone);
+  const gate = await depositGateFor(booking.id);
   const decision = decideReviewRequest({
+    depositHold: gate.ok ? null : gate.reason,
+    readyAt: gate.ok ? gate.readyAt : null,
     status: booking.status,
     checkOut: booking.checkOut,
     source: booking.source,
@@ -154,7 +196,7 @@ async function considerBooking(booking: Booking, issues: Set<string>, now: Date,
 }
 
 /**
- * Stays that ended in the last three days and have no review ask yet.
+ * Stays that ended in the last ten days (the ask itself waits for the deposit refund notice, and keeps its own 3-day window) and have no review ask yet.
  * Idempotent: the (booking, kind) unique index drops anything already queued.
  */
 export async function scheduleReviewRequests(now = new Date()): Promise<ScheduleOutcome> {
@@ -168,7 +210,7 @@ export async function scheduleReviewRequests(now = new Date()): Promise<Schedule
     .where(
       and(
         eq(bookings.status, "confirmed"),
-        gte(bookings.checkOut, addDays(today, -3)),
+        gte(bookings.checkOut, addDays(today, -REVIEW_MAX_DAYS)),
         lte(bookings.checkOut, today),
       ),
     );
@@ -205,22 +247,39 @@ export async function scheduleReviewRequests(now = new Date()): Promise<Schedule
  * owner may approve a draft days later, or cancel the stay, or flag an issue.
  */
 export async function reviewStillSendable(
-  message: Pick<WhatsappMessage, "bookingId">,
+  message: Pick<WhatsappMessage, "bookingId" | "sendAfter" | "sentAt" | "toPhone">,
   now = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!message.bookingId) return { ok: false, reason: "Not tied to a booking" };
   const [booking] = await db
-    .select({ status: bookings.status, checkOut: bookings.checkOut })
+    .select({ status: bookings.status, checkOut: bookings.checkOut, guestName: bookings.guestName })
     .from(bookings)
     .where(eq(bookings.id, message.bookingId))
     .limit(1);
   const issues = await openIssueIds([message.bookingId]);
-  return stillSendable({
+  const base = stillSendable({
     bookingStatus: booking?.status ?? null,
     checkOut: booking?.checkOut ?? null,
     issueOpen: issues.has(message.bookingId),
+    anchor: message.sentAt ?? message.sendAfter,
     now,
   });
+  // A sent ask being sent again is the reminder: it stops for a review, a reply or an opt-out.
+  if (!base.ok || !message.sentAt || !booking) return base;
+  const { rows: replies } = await pool.query(
+    `SELECT 1 FROM wa_inbound_messages WHERE phone = $1 AND direction = 'inbound' AND created_at > $2 LIMIT 1`,
+    [message.toPhone, message.sentAt],
+  );
+  const { rows: reviews } = await pool.query<{ reviewer: string | null }>(
+    `SELECT reviewer_name AS reviewer FROM google_reviews WHERE matched_booking_id = $1 OR created_at >= $2::date`,
+    [message.bookingId, booking.checkOut],
+  );
+  const block = reminderBlock({
+    optedOut: await hasOptedOutOfMarketing(message.toPhone),
+    repliedSinceAsk: replies.length > 0,
+    reviewed: reviews.some((review) => namesMatch(review.reviewer, booking.guestName)),
+  });
+  return block ? { ok: false, reason: block } : base;
 }
 
 /* -------------------------------- admin -------------------------------- */

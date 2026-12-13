@@ -30,6 +30,11 @@ test("deposit_refunded confirms the ₹2,500 refund and carries only the first n
   assert.match(spec.preview, /\*₹2,500\*/);
 });
 
+test("buttonTwin with always never leaves the link in the body, switch or not", () => {
+  delete process.env["WHATSAPP_BUTTON_TEMPLATES"];
+  assert.deepEqual(buttonTwin("rk_review_general", ["Asha", "https://x"], true, true), { name: "rk_review_general_btn", params: ["Asha"] });
+});
+
 test("buttonTwin is a no-op until WHATSAPP_BUTTON_TEMPLATES=on, then drops the link param", () => {
   delete process.env["WHATSAPP_BUTTON_TEMPLATES"];
   assert.deepEqual(buttonTwin("rk_review_general", ["Asha", "https://x"], true), { name: "rk_review_general", params: ["Asha", "https://x"] });
