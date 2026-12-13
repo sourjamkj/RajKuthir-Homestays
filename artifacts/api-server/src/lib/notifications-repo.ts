@@ -24,39 +24,37 @@ export type QueueInput = {
 
 /**
  * Queues a message once per booking and kind (the unique index on
- * (booking_id, kind) makes that safe under concurrent scheduler runs). One
- * exception: a verification reminder that is still unsent and never attempted
- * has its time and text refreshed, so one queued with a stale send_after is not
- * stranded. Status is kept, so draft/pending controls are never bypassed; once
- * attempted or sent, the repeat cadence and retry backoff own it.
+ * (booking_id, kind) makes that safe under concurrent scheduler runs). A message
+ * that is still unsent and never attempted is refreshed (time, phone, text), so a
+ * booking whose dates or phone changed does not keep a stale reminder. Not refreshed:
+ * anything the owner edited or paused. Status is kept, so draft/pending controls are
+ * never bypassed; once attempted or sent, the repeat cadence and retry backoff own it.
  */
 export async function queueMessage(input: QueueInput): Promise<boolean> {
   const insert = db.insert(whatsappMessages).values({ ...input, updatedAt: new Date() });
-  const saved =
-    input.kind === "verification_reminder"
-      ? await insert
-          .onConflictDoUpdate({
-            target: [whatsappMessages.bookingId, whatsappMessages.kind],
-            set: {
-              toPhone: input.toPhone,
-              templateName: input.templateName,
-              templateParams: input.templateParams,
-              preview: input.preview,
-              sendAfter: input.sendAfter,
-              updatedAt: new Date(),
-            },
-            setWhere: and(
-              inArray(whatsappMessages.status, ["draft", "pending"]),
-              isNull(whatsappMessages.sentAt),
-              eq(whatsappMessages.attempts, 0),
-            ),
-          })
-          .returning({ id: whatsappMessages.id })
-      : await insert
-          .onConflictDoNothing({ target: [whatsappMessages.bookingId, whatsappMessages.kind] })
-          .returning({ id: whatsappMessages.id });
+  const saved = await insert
+    .onConflictDoUpdate({
+      target: [whatsappMessages.bookingId, whatsappMessages.kind],
+      set: {
+        toPhone: input.toPhone,
+        templateName: input.templateName,
+        templateParams: input.templateParams,
+        preview: input.preview,
+        sendAfter: input.sendAfter,
+        updatedAt: new Date(),
+      },
+      setWhere: and(
+        inArray(whatsappMessages.status, ["draft", "pending"]),
+        isNull(whatsappMessages.sentAt),
+        eq(whatsappMessages.attempts, 0),
+        isNull(whatsappMessages.ownerEditedAt),
+        isNull(whatsappMessages.pausedAt),
+      ),
+    })
+    .returning({ id: whatsappMessages.id, inserted: sql<boolean>`(xmax = 0)` });
 
-  return saved.length > 0;
+  // True only for a new row; a refreshed one was updated in place (xmax is set).
+  return saved.length > 0 && saved[0]!.inserted;
 }
 
 /**
@@ -86,6 +84,9 @@ export async function claimDueMessages(
           // While Meta rejects a template (or the whole account), its messages wait instead of failing one by one.
           sql`not exists (select 1 from outbox_circuit c where c.open_until > ${now}
             and (c.scope = 'global' or c.scope = 'kind:' || ${whatsappMessages.kind}::text))`,
+          // Paused by the owner, for this message or for the whole booking.
+          isNull(whatsappMessages.pausedAt),
+          sql`not exists (select 1 from booking_message_pauses p where p.booking_id = ${whatsappMessages.bookingId})`,
           // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
           sql`${whatsappMessages.toPhone} <> ''`,
           sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
@@ -302,7 +303,8 @@ export async function setMessageStatus(
     .update(whatsappMessages)
     .set({
       status,
-      ...(sendAfterNow ? { sendAfter: now, error: null } : {}),
+      // Send-now is an owner decision: the scheduler must not move it back.
+      ...(sendAfterNow ? { sendAfter: now, error: null, ownerEditedAt: now, pausedAt: null } : {}),
       updatedAt: now,
     })
     // Cancel only what has not gone out; a sent message stays sent.
@@ -362,4 +364,52 @@ export async function cancelWithReason(id: string, reason: string, claimToken?: 
     .update(whatsappMessages)
     .set({ status: "cancelled", error: reason.slice(0, 500), updatedAt: new Date(), ...noLease })
     .where(heldBy(id, claimToken));
+}
+
+/* ----- Owner controls: pause, reschedule, edit, per booking or per message ----- */
+
+const UNSENT = ["draft", "pending", "failed"] as const;
+
+export async function setPaused(id: string, paused: boolean): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ pausedAt: paused ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending"])))
+    .returning();
+  return row ?? null;
+}
+
+export async function rescheduleMessage(id: string, at: Date): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ sendAfter: at, ownerEditedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, UNSENT)))
+    .returning();
+  return row ?? null;
+}
+
+export async function editMessageParams(id: string, params: string[], preview: string): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ templateParams: params, preview, ownerEditedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, UNSENT)))
+    .returning();
+  return row ?? null;
+}
+
+/** Pausing a booking holds every unsent message of its flow until resumed. */
+export async function setBookingPaused(bookingId: string, paused: boolean, reason?: string): Promise<void> {
+  if (paused) {
+    await pool.query(
+      `INSERT INTO booking_message_pauses (booking_id, reason) VALUES ($1, $2) ON CONFLICT (booking_id) DO UPDATE SET reason = EXCLUDED.reason`,
+      [bookingId, reason?.slice(0, 200) ?? null],
+    );
+  } else {
+    await pool.query(`DELETE FROM booking_message_pauses WHERE booking_id = $1`, [bookingId]);
+  }
+}
+
+export async function pausedBookingIds(): Promise<string[]> {
+  const { rows } = await pool.query<{ booking_id: string }>(`SELECT booking_id FROM booking_message_pauses`);
+  return rows.map((r) => r.booking_id);
 }

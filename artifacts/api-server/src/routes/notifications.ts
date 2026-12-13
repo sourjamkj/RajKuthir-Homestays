@@ -2,11 +2,18 @@ import { Router, type IRouter } from "express";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
 import {
+  editMessageParams,
   getMessageById,
   listRecentMessages,
   markSentManually,
+  pausedBookingIds,
+  rescheduleMessage,
+  setBookingPaused,
   setMessageStatus,
+  setPaused,
 } from "../lib/notifications-repo";
+import { previewWith, validateParams, validateReschedule } from "../lib/outbox-rules";
+import { pool } from "@workspace/db";
 import { runNotifications, scheduleUpcoming } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { guestApiSendingOn } from "../lib/whatsapp-mode";
@@ -43,6 +50,7 @@ router.get("/notifications", async (_req, res) => {
     enabled: guestApiSendingOn(),
     mode: whatsappMode(),
     messages: await listRecentMessages(200),
+    pausedBookingIds: await pausedBookingIds(),
   });
 });
 
@@ -145,6 +153,54 @@ router.post("/notifications/:id/sent-manually", async (req, res) => {
     detail: { messageId: id, kind: updated.kind },
   });
   res.json(updated);
+});
+
+/** Owner controls on one unsent message: pause, resume, move to another time, edit the variables. */
+async function control(req: { params: Record<string, unknown> }, res: Parameters<typeof sessionOf>[0], action: string, run: (id: string, existing: NonNullable<Awaited<ReturnType<typeof getMessageById>>>) => Promise<{ error?: string; row?: unknown }>) {
+  const id = idFrom(req.params["id"]);
+  if (!isUuid(id)) return void (res as any).status(400).json({ error: "Invalid message id." });
+  const existing = await getMessageById(id);
+  if (!existing) return void (res as any).status(404).json({ error: "That message no longer exists." });
+  const out = await run(id, existing);
+  if (out.error || !out.row) return void (res as any).status(409).json({ error: out.error ?? "That message has already gone out or was cancelled." });
+  const session = sessionOf(res);
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: `whatsapp.${action}`, detail: { messageId: id, kind: existing.kind } });
+  (res as any).json(out.row);
+}
+
+router.post("/notifications/:id/pause", (req, res) => control(req, res, "pause", async (id) => ({ row: await setPaused(id, true) })));
+router.post("/notifications/:id/resume", (req, res) => control(req, res, "resume", async (id) => ({ row: await setPaused(id, false) })));
+
+router.post("/notifications/:id/reschedule", (req, res) =>
+  control(req, res, "reschedule", async (id, existing) => {
+    const { rows } = existing.bookingId
+      ? await pool.query<{ check_out: string }>("SELECT check_out::text FROM bookings WHERE id = $1", [existing.bookingId])
+      : { rows: [] as Array<{ check_out: string }> };
+    const check = validateReschedule(req.body?.sendAfter, new Date(), rows[0]?.check_out ?? null);
+    return check.ok ? { row: await rescheduleMessage(id, check.at) } : { error: check.error };
+  }),
+);
+
+router.patch("/notifications/:id", (req, res) =>
+  control(req, res, "edit", async (id, existing) => {
+    const check = validateParams(req.body?.templateParams, existing.templateParams);
+    if (!check.ok) return { error: check.error };
+    return { row: await editMessageParams(id, check.params, previewWith(existing.preview, existing.templateParams, check.params)) };
+  }),
+);
+
+/** Pause or resume every unsent message of one booking (the owner is handling that guest personally). */
+router.post("/notifications/bookings/:bookingId/:action", async (req, res) => {
+  const bookingId = idFrom(req.params.bookingId);
+  const action = idFrom(req.params.action);
+  if (!isUuid(bookingId) || (action !== "pause" && action !== "resume")) {
+    res.status(400).json({ error: "Invalid request." });
+    return;
+  }
+  await setBookingPaused(bookingId, action === "pause", typeof req.body?.reason === "string" ? req.body.reason : undefined);
+  const session = sessionOf(res);
+  void audit({ via: session.via, deviceId: session.via === "app" ? session.deviceId : null, action: `whatsapp.booking_${action}`, detail: { bookingId } });
+  res.json({ paused: action === "pause" });
 });
 
 /**

@@ -17,6 +17,38 @@ export type FailureAction =
 
 export const MAX_AUTO_ATTEMPTS = 6;
 
+/** The owner moves an unsent message: strictly in the future, and not after the stay ends (check-out day, IST). */
+export function validateReschedule(sendAfter: unknown, now: Date, checkOut: string | null): { ok: true; at: Date } | { ok: false; error: string } {
+  const at = typeof sendAfter === "string" ? new Date(sendAfter) : null;
+  if (!at || Number.isNaN(at.getTime())) return { ok: false, error: "Pick a valid date and time." };
+  if (at.getTime() < now.getTime() + 60_000) return { ok: false, error: "Pick a time in the future." };
+  if (checkOut) {
+    const end = new Date(`${checkOut}T23:59:00+05:30`);
+    if (at.getTime() > end.getTime()) return { ok: false, error: "That is after the stay ends." };
+  }
+  return { ok: true, at };
+}
+
+/**
+ * The owner edits the template variables of an unsent message. Same count as queued, no links
+ * (guests never get raw links), no line breaks (Meta rejects them in a variable), sensible length.
+ */
+export function validateParams(next: unknown, current: string[]): { ok: true; params: string[] } | { ok: false; error: string } {
+  if (!Array.isArray(next) || next.length !== current.length || next.some((v) => typeof v !== "string")) {
+    return { ok: false, error: `Send exactly ${current.length} text value(s).` };
+  }
+  for (const v of next as string[]) {
+    if (!v.trim() || v.length > 600) return { ok: false, error: "Each value must be 1 to 600 characters." };
+    if (/[\r\n\t]/.test(v)) return { ok: false, error: "No line breaks in a value." };
+    if (/https?:\/\/|www\./i.test(v)) return { ok: false, error: "No links: guests get buttons, not raw links." };
+  }
+  return { ok: true, params: next as string[] };
+}
+
+/** The preview the owner sees, with each changed value swapped in. */
+export function previewWith(preview: string, before: string[], after: string[]): string {
+  return before.reduce((text, old, i) => (old !== after[i] && old ? text.split(old).join(after[i]!) : text), preview);
+}
 /**
  * Telegram buttons on a failed-send alert. Callback data `wm:<r|c|m>:<uuid>` is 40 bytes (limit 64).
  * A message Meta accepted but failed to deliver can only be retried; one that never left can also be
