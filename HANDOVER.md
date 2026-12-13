@@ -359,3 +359,9 @@ You are taking over engineering work on the public repo sourjamkj/RajKuthir-Home
 
 ## 13 Dec 2026: Ryan cron buttons (Claude, Sonnet 5.5)
 - Cause: Hermes cron wraps output in a 'Cronjob Response' header and a 'To stop or manage this job' footer, so the `@@rk-buttons` line was no longer last and was shown as text. Fix (PR claude/ryan-cron-buttons): `cron.wrap_response: false` in services/ryan/config.yaml, and `_rk_split_buttons` now finds the line anywhere and never leaves it in the text. Affects rk-refunds, rk-refund-reminder, knowledge nudge. Effective after the Ryan service redeploys.
+
+## 13 Dec 2026: Manual deposit refund (Claude, Sonnet 5.5; branch claude/manual-deposit-refund)
+- Why: Sourja refunded Palash's ₹2,500 (ref RK-09DEC-N5H5P) over PhonePe. Before this change Refund then Confirm would have asked Razorpay for a second refund (or errored if the deposit was a manual UPI one); Razorpay cannot see PhonePe.
+- What: Ryan's refund list and Confirm card get "Already refunded outside Razorpay" (`rk:mx`), then Confirm (`rk:mgo`). It calls `POST /api/ops/deposits/refund/manual`, which records the refund row as method `manual` (columns `method`, `manual_ref`, `notify_guest` on `security_deposit_refunds`, idempotent ALTERs in `DEPOSITS_MIGRATION_SQL`). No Razorpay call, no guest message; the deposit leaves `/refunds` and the 3-hourly reminders.
+- Guest notice is a separate tap: "Send refund notice to guest" (`rk:ntf:<bookingId>`, `POST .../refund/manual/notice`, once only) sets `notify_guest`, then the normal `deposit_refunded` / `rk_deposit_refunded` path runs (`refundNoticeRef` in `deposit-rules.ts`: manual rows queue nothing until allowed). Template needs no reference; falls back to the booking reference.
+- Not done: an optional typed PhonePe reference (buttons only; the route accepts `reference` for later). Palash's deposit is NOT marked: only Sourja taps it after the deploy.
