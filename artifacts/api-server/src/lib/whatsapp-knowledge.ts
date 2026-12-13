@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
 import { isStale, pickNudges, reviewByFrom } from "./wa-knowledge-rules";
 import { ensureWaInboundTables } from "./wa-webhook";
+import { ensureIgTables } from "./ig-repo";
 import { buildProposals, mergeMinedCandidates, pairOwnerAnswers, type MineRow } from "./wa-knowledge-mine-rules";
 
 const KEY = "whatsapp_business_knowledge_v1";
@@ -162,14 +163,23 @@ export async function approvedKnowledgeText(): Promise<string> {
   return entries.map(e => `[${e.topic}] ${e.fact}`).join("\n");
 }
 
-/** Owner-triggered: proposes PENDING candidates from owner replies. Never approves; raw guest text stays in memory. */
+/** Proposes PENDING candidates from owner replies on WhatsApp and Instagram. Never approves; raw guest text stays in memory. */
 export async function mineKnowledgeCandidates() {
   await ensureWaInboundTables();
-  // shortcut: 90-day/20k-row window, add a watermark when volume outgrows it
-  const { rows } = await pool.query<{ phone: string; direction: string; source: string | null; body_text: string; created_at: Date }>(
+  await ensureIgTables();
+  // shortcut: 1-year/20k-row window per channel, add a watermark when volume outgrows it
+  const wa = await pool.query<{ phone: string; direction: string; source: string | null; body_text: string; created_at: Date }>(
     `SELECT phone, direction, payload->>'source' AS source, body_text, created_at FROM wa_inbound_messages
-     WHERE created_at > now() - interval '90 days' AND body_text IS NOT NULL ORDER BY phone, created_at LIMIT 20000`,
+     WHERE created_at > now() - interval '365 days' AND body_text IS NOT NULL ORDER BY phone, created_at LIMIT 20000`,
   );
+  // An Instagram echo is the owner's unless Hermes sent it (or it may have, see ig-repo sent_by).
+  const ig = await pool.query<{ phone: string; direction: string; source: string | null; body_text: string; created_at: Date }>(
+    `SELECT 'ig:' || igsid AS phone, CASE WHEN direction = 'in' THEN 'inbound' ELSE 'outbound' END AS direction,
+            CASE WHEN direction = 'in' THEN NULL WHEN sent_by IS NULL OR sent_by = 'owner' THEN 'owner_inbox' ELSE 'hermes' END AS source,
+            body_text, created_at FROM ig_messages
+     WHERE created_at > now() - interval '365 days' AND body_text IS NOT NULL ORDER BY igsid, created_at LIMIT 20000`,
+  );
+  const rows = [...wa.rows, ...ig.rows];
   const mine: MineRow[] = rows.map((r) => ({ phone: r.phone, direction: r.direction, source: r.source, body: r.body_text, at: r.created_at }));
   const pairs = pairOwnerAnswers(mine);
   const proposals = buildProposals(pairs);
