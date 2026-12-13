@@ -139,7 +139,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (manual replies pause Hermes on that thread until you click Resume bot). Works inside the 24-hour window after the guest's last message.</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (manual replies pause Hermes on that thread until you click Resume bot, or the guest writes again after 24 hours). Works inside the 24-hour window after the guest's last message.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => sync.mutate()} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50" data-testid="button-ig-sync-categorize">
