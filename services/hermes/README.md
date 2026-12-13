@@ -47,6 +47,7 @@ Templates (confirmations, reminders) stay with the api-server outbox; Hermes can
 ## Safety
 
 - `config.yaml` gives WhatsApp only `clarify` + `raj-kuthir-guest` and disables terminal, files, code, browser, web, memory and skills everywhere. Hermes's default for WhatsApp includes the terminal and code execution — never use the default.
+- Hermes reads the `/mcp/guest` tool list once, at start (the api-server's MCP is stateless, so nothing tells Hermes it changed). After a merge that adds or changes guest tools, restart the `hermes` service once the api-server deploy is live; until then Hermes uses the old tool list.
 - `/mcp/guest` exposes only guest-safe tools: `quote_stay` (live availability/rates) and `start_stay_booking` (creates the existing temporary Book & Pay hold after an exact accepted-quote match). The owner's connector (`/mcp`) is never given to Hermes.
 - `start_stay_booking` rechecks dates, party, total and advance against the guest's accepted quote, then uses the existing advisory-lock hold service and pay page. It cannot create a confirmed booking directly.
 - Cashfree/Razorpay auto-confirm only after the provider is independently verified by the existing payment pipeline. UPI QR + UTR/screenshot stays pending for the owner to verify. The bot must not treat guest proof or claims as verified money.

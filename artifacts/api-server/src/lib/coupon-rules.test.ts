@@ -106,7 +106,8 @@ test("a code on the pay page only lowers a live, unpaid, uncoded hold", () => {
   assert.match(holdCouponProblem({ ...ok, awaitingPayment: false })!, /no longer waiting/);
   assert.match(holdCouponProblem({ ...ok, utrSubmitted: true })!, /already being checked/);
   assert.match(holdCouponProblem({ ...ok, alreadyCoded: true })!, /already applied/);
-  assert.match(holdCouponProblem({ ...ok, newTotalPaise: 0 })!, /complimentary/);
+  // A free-stay code is allowed: the route confirms the stay at once, as the booking form does.
+  assert.equal(holdCouponProblem({ ...ok, newTotalPaise: 0 }), null);
   // An offer the guest already has at a lower price wins; codes never stack.
   assert.match(holdCouponProblem({ ...ok, newTotalPaise: 290_000 })!, /as good as/);
   assert.match(holdCouponProblem({ ...ok, currentTotalPaise: 250_000 })!, /as good as/);
