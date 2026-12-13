@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
-import { DEPOSIT_PAISE, newDepositToken } from "./deposit-rules";
+import { DEPOSIT_PAISE, newDepositToken, refundNoticeRef } from "./deposit-rules";
 
 /**
  * Normalized refundable-deposit ledger.
@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS security_deposit_refunds (
 );
 CREATE INDEX IF NOT EXISTS security_deposit_refund_payment_idx
   ON security_deposit_refunds (payment_id, created_at DESC);
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS method text NOT NULL DEFAULT 'razorpay';
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS manual_ref text;
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS notify_guest boolean NOT NULL DEFAULT false;
 -- At most one live (pending or processed) refund per payment: this is what makes a refund claimable once.
 CREATE UNIQUE INDEX IF NOT EXISTS security_deposit_refund_live_idx
   ON security_deposit_refunds (payment_id) WHERE status IN ('pending', 'processed');
@@ -251,19 +254,38 @@ export async function finishDepositRefund(id: string, providerRefundId: string |
   );
 }
 
-/** The Razorpay refund reference once a refund for the booking's deposit has been processed (the guest message quotes it); null before then. Never creates tables. */
+/** What the guest's refund notice quotes: the Razorpay refund reference ("" for a manual one); null while no notice should be sent. Never creates tables. */
 export async function depositRefundReference(bookingId: string): Promise<string | null> {
   const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
-  if (!exists[0]?.t) return null;
-  const { rows } = await pool.query<{ ref: string | null }>(
-    `SELECT r.provider_refund_id AS ref FROM security_deposit_refunds r
+  if (!exists[0]?.t || !(await ensureDepositsTable())) return null;
+  const { rows } = await pool.query<{ method: string; notifyGuest: boolean; providerRefundId: string | null }>(
+    `SELECT r.method, r.notify_guest AS "notifyGuest", r.provider_refund_id AS "providerRefundId" FROM security_deposit_refunds r
        JOIN security_deposit_payments p ON p.id = r.payment_id
        JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = $1 AND r.status = 'processed'
       ORDER BY r.created_at DESC LIMIT 1`,
     [bookingId],
   );
-  return rows[0] ? (rows[0].ref ?? "") : null;
+  return rows[0] ? refundNoticeRef(rows[0]) : null;
+}
+
+/** Records a claimed refund as paid back outside Razorpay. Money never moves here. */
+export async function finishManualRefund(id: string, reference: string | null): Promise<void> {
+  await pool.query(
+    `UPDATE security_deposit_refunds SET status = 'processed', method = 'manual', manual_ref = $2, processed_at = now() WHERE id = $1`,
+    [id, reference],
+  );
+}
+
+/** The owner chose to tell the guest about a manual refund. True once per booking; false if there is none or it was already allowed. */
+export async function allowManualRefundNotice(bookingId: string): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `UPDATE security_deposit_refunds r SET notify_guest = true
+       FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE r.payment_id = p.id AND d.booking_id = $1 AND r.method = 'manual' AND r.status = 'processed' AND NOT r.notify_guest`,
+    [bookingId],
+  );
+  return (rowCount ?? 0) > 0;
 }
 
 /** Refund rows still unfinished, for the reconciler. Never creates tables. */
