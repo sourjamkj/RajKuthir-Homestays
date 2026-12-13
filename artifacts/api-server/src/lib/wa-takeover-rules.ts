@@ -14,3 +14,19 @@ export function lastOwnerMessageSql(phoneSql: string): string {
   return `(SELECT max(o.created_at) FROM wa_inbound_messages o
      WHERE o.phone = ${phoneSql} AND o.direction = 'outbound' AND o.payload->>'source' IN ('owner_inbox', 'admin_template'))`;
 }
+
+/**
+ * Telegram card for a message held while the owner has the chat. Callback data `wm:<s|h|b>:<uuid>`
+ * (40 bytes, limit 64): send it now, hold it one more hour, or hand the chat back to Hermes.
+ */
+export function heldCard(input: { kind: string; phone: string; releaseAt: Date }) {
+  const at = input.releaseAt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true });
+  return {
+    title: "Scheduled message waiting for you",
+    body: `${input.kind.replace(/_/g, " ")} to +${input.phone} is waiting because you are in this chat. It goes by itself at ${at} IST, ${HOLD_HOURS} hour after your last message.`,
+  };
+}
+
+export function heldButtons(id: string): Array<Array<[label: string, data: string]>> {
+  return [[["Send now", `wm:s:${id}`], ["Hold 1 more hour", `wm:h:${id}`]], [["Hand back to Hermes", `wm:b:${id}`]]];
+}

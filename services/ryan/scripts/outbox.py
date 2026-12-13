@@ -1,7 +1,8 @@
 """Owner taps on a failed WhatsApp message (Telegram buttons), no AI.
 
-patch_buttons.py runs `outbox.py --tap <r|c|m> <id>` for a `wm:` tap from the owner.
-r = retry, c = cancel, m = "I sent it myself". The server decides; a repeat tap is harmless.
+patch_buttons.py runs `outbox.py --tap <action> <id>` for a `wm:` tap from the owner.
+r = retry, c = cancel, m = "I sent it myself"; for a message held while the owner has the chat,
+s = send now, h = hold one more hour, b = hand the chat back to Hermes. The server decides; a repeat tap is harmless.
 """
 import json
 import os
@@ -10,7 +11,7 @@ import urllib.error
 import urllib.request
 
 SITE = os.environ.get("SITE_URL", "https://rajkuthirhomestays.casa").rstrip("/")
-ACTIONS = {"r": "retry", "c": "cancel", "m": "sent"}
+ACTIONS = {"r": "retry", "c": "cancel", "m": "sent", "s": "send", "h": "hold", "b": "handback"}
 
 
 def tap(code, mid):
