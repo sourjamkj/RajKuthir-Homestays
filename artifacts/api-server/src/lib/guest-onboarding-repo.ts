@@ -542,7 +542,7 @@ export async function submitGuestOnboarding(input: {
     return guest;
   });
 
-  return { ok: true as const, guest: result };
+  return { ok: true as const, guest: result, bookingId: found.booking.id, slots: [...new Set(meta.map((m) => m.slot))] };
 }
 
 export async function listAdminGuestStays() {

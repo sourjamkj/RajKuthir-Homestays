@@ -435,3 +435,23 @@ export async function pausedBookingIds(): Promise<string[]> {
   const { rows } = await pool.query<{ booking_id: string }>(`SELECT booking_id FROM booking_message_pauses`);
   return rows.map((r) => r.booking_id);
 }
+
+/**
+ * After Claude turns down a guest's ID: the ID request (with a fresh upload
+ * link, added at send time) goes out again now. Draft instead of pending when
+ * the owner has unticked the ID reminder's auto-send. False when the stay has
+ * no ID reminder row yet, or it is paused.
+ */
+export async function rearmIdReminder(bookingId: string, auto: boolean, now = new Date()): Promise<boolean> {
+  const rows = await db
+    .update(whatsappMessages)
+    .set({ status: auto ? "pending" : "draft", sendAfter: now, error: null, updatedAt: now, ...noLease })
+    .where(and(
+      eq(whatsappMessages.bookingId, bookingId),
+      eq(whatsappMessages.kind, "verification_reminder"),
+      inArray(whatsappMessages.status, ["cancelled", "sent", "pending", "draft"]),
+      isNull(whatsappMessages.pausedAt),
+    ))
+    .returning({ id: whatsappMessages.id });
+  return rows.length > 0;
+}

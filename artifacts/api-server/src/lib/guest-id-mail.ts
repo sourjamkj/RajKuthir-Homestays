@@ -8,6 +8,8 @@ import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
 import { assignmentsFromRead } from "./id-read-rules";
 import { readIdFiles } from "./id-reader";
+import { idCheckOn } from "./id-check-rules";
+import { checkUploadedIds } from "./id-check";
 import type { MailMessage, SyncableAccount } from "./mail-sync";
 import {
   bookingForMail,
@@ -236,6 +238,12 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
         });
       }
       await markMailDone(key, upload.held ? "held_for_review" : "filed", match.bookingId);
+      // Claude checks the filed IDs as it does a guest's own upload, when the owner has it on.
+      if (idCheckOn()) {
+        await checkUploadedIds(match.bookingId, [...new Set(upload.assignments.map((a) => a.slot))]).catch((err) => {
+          logger.warn({ err: err instanceof Error ? err.message : err, bookingId: match.bookingId }, "ID check after an email failed");
+        });
+      }
 
       logger.info(
         { bookingId: match.bookingId, via: match.via, files: upload.uploaded, readFromPhotos: upload.readFromPhotos, heldForReview: upload.held },

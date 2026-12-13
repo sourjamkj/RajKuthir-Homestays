@@ -1,13 +1,14 @@
 import { logger } from "./logger";
 import { parseRead, readPrompt, READ_SCHEMA, type FileRead } from "./id-read-rules.ts";
+import { CHECK_SCHEMA, checkPrompt, expectedLine, parseCheck, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
 
 /**
- * Reads a stack of emailed ID photos with Claude: who each file belongs to,
- * the ID type, the side, adult or child, Indian or foreign. The rules and the
- * mapping onto guest cards are in id-read-rules.ts.
+ * Reads ID files with Claude: for an emailed stack, who each file belongs to,
+ * the ID type, the side, adult or child, Indian or foreign (id-read-rules.ts);
+ * for any upload, whether it is the ID the guest said it is (id-check-rules.ts).
  *
- * The owner approved sending emailed ID photos to Anthropic's API for this
- * (13 Dec 2026). No ID number is asked for, and nothing read is logged.
+ * The owner approved sending emailed ID photos to Anthropic's API (13 Dec 2026),
+ * and asked the same day for Claude to check and verify every guest ID. No ID number is asked for, and nothing read is logged.
  * Returns null when there is no ANTHROPIC_API_KEY, a file is too large to
  * send, the call fails or the answer does not cover every file; the caller
  * then sorts by file name as before.
@@ -32,7 +33,12 @@ function block(file: IdFile): Record<string, unknown> | null {
   return { type: "image", source: { type: "base64", media_type: mediaType, data } };
 }
 
-export async function readIdFiles(files: IdFile[], now = new Date()): Promise<FileRead[] | null> {
+/**
+ * One Claude call over a list of ID files with a structured answer. Null when
+ * there is no ANTHROPIC_API_KEY, a file is too large to send, or the call fails.
+ * The text before each file (`labels`) carries no ID data, and nothing is logged but the error.
+ */
+async function askAboutFiles(files: IdFile[], labels: string[], prompt: string, schema: unknown, what: string): Promise<unknown | null> {
   const key = process.env["ANTHROPIC_API_KEY"]?.trim();
   if (!key || !files.length) return null;
 
@@ -40,10 +46,9 @@ export async function readIdFiles(files: IdFile[], now = new Date()): Promise<Fi
   for (const [i, file] of files.entries()) {
     const part = block(file);
     if (!part) return null;
-    content.push({ type: "text", text: `File ${i + 1}:` }, part);
+    content.push({ type: "text", text: labels[i] ?? `File ${i + 1}:` }, part);
   }
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
-  content.push({ type: "text", text: readPrompt(files.length, today) });
+  content.push({ type: "text", text: prompt });
 
   try {
     const response = await fetch(API_URL, {
@@ -59,7 +64,7 @@ export async function readIdFiles(files: IdFile[], now = new Date()): Promise<Fi
         model: process.env["ID_READER_MODEL"]?.trim() || DEFAULT_MODEL,
         max_tokens: 16000,
         fallbacks: "default",
-        output_config: { effort: "medium", format: { type: "json_schema", schema: READ_SCHEMA } },
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
         messages: [{ role: "user", content }],
       }),
       signal: AbortSignal.timeout(120_000),
@@ -73,11 +78,26 @@ export async function readIdFiles(files: IdFile[], now = new Date()): Promise<Fi
     if (body.stop_reason === "refusal") throw new Error("The model declined to read the files.");
     const text = body.content?.filter((part) => part.type === "text").map((part) => part.text ?? "").join("").trim();
     if (!text) throw new Error("The model returned no text.");
-    const reads = parseRead(JSON.parse(text), files.length);
-    if (!reads) throw new Error("The answer did not cover every file.");
-    return reads;
+    return JSON.parse(text);
   } catch (error) {
-    logger.warn({ err: error instanceof Error ? error.message : error, files: files.length }, "Reading emailed IDs failed; sorting by file name");
+    logger.warn({ err: error instanceof Error ? error.message : error, files: files.length }, `${what} failed`);
     return null;
   }
+}
+
+const today = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+
+export async function readIdFiles(files: IdFile[], now = new Date()): Promise<FileRead[] | null> {
+  const raw = await askAboutFiles(files, files.map((_, i) => `File ${i + 1}:`), readPrompt(files.length, today(now)), READ_SCHEMA, "Reading emailed IDs");
+  const reads = raw ? parseRead(raw, files.length) : null;
+  if (raw && !reads) logger.warn({ files: files.length }, "Reading emailed IDs: the answer did not cover every file; sorting by file name");
+  return reads;
+}
+
+/** Claude's check of each uploaded ID against what the guest said it is (id-check-rules.ts). Null when it could not run. */
+export async function checkIdFiles(files: Array<IdFile & { expected: ExpectedFile }>, now = new Date()): Promise<FileCheck[] | null> {
+  const raw = await askAboutFiles(files, files.map((f, i) => expectedLine(i + 1, f.expected)), checkPrompt(files.length, today(now)), CHECK_SCHEMA, "Checking guest IDs");
+  const checks = raw ? parseCheck(raw, files.length) : null;
+  if (raw && !checks) logger.warn({ files: files.length }, "Checking guest IDs: the answer did not cover every file");
+  return checks;
 }
