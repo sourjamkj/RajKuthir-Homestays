@@ -6,6 +6,8 @@ Buttons never expire: a tap re-checks the site, so a deposit refunded meanwhile 
 tap Refund  -> deposit.py --tap ask <id>  : asks "Confirm?" (consumes nothing)
 tap Confirm -> deposit.py --tap go <id>   : refunds that one deposit, once
 tap Cancel  -> deposit.py --tap no <id>   : forgets it
+tap "Already refunded outside Razorpay" -> --tap mx <id> (Confirm?) then --tap mgo <id>: records it as manual, no money moves;
+  then "Send refund notice to guest" -> --tap ntf <booking id>: WhatsApp rk_deposit_refunded, only on that tap
 /refundok   -> deposit.py --approve       : typed fallback, refunds the oldest listed deposit
 
 Each listed deposit is a file in STATE; unlinking it is the single-use claim, so a
@@ -117,9 +119,10 @@ def list_due():
             json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "n": n, "at": time.time(), "sent": old.get("sent", 0) + 1}, f)
         lines.append(f"• {label} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}")
         rows.append([[f"Refund {rupees(d['amountPaise'])} · {d['guestName']}"[:40], f"rk:ask:{nid}"]])
+        rows.append([["Already refunded outside Razorpay", f"rk:mx:{nid}"]])
     if not rows:
         return "No deposits to refund." if "--list" in sys.argv else ""
-    return "\n".join([("Reminder: " if remind else "") + f"Deposits waiting for your refund: {len(rows)}", *lines, "", "Tap a button to refund. You will be asked to confirm.", buttons(rows)])
+    return "\n".join([("Reminder: " if remind else "") + f"Deposits waiting for your refund: {len(rows)}", *lines, "", "Tap a button to refund. You will be asked to confirm. Already paid it back yourself (PhonePe)? Use the second button.", buttons(rows)])
 
 
 def still_due(item, nid):
@@ -151,20 +154,55 @@ def refund(nid):
     return f"Refund recorded for {item['label']}: {rupees(got['amountPaise'])}" + (f" ({got['alreadyRefunded']} already refunded on Razorpay, not repeated)" if got.get("alreadyRefunded") else "") + ". Send /refunds for the next one."
 
 
+def manual(nid):
+    """Record a deposit as already refunded outside Razorpay. No money moves, no guest message."""
+    item = load(nid)
+    if not item:
+        return "Already handled. Send /refunds for the current list."
+    ok = still_due(item, nid)
+    if ok is None:
+        return "Could not check the deposit just now. Tap again in a minute."
+    if not ok or not claim(nid):
+        return f"{item['label']} is already refunded or no longer due. Nothing done."
+    try:
+        got = call("/api/ops/deposits/refund/manual", {"bookingId": item["bookingId"]})
+    except Exception:
+        return f"Status unknown for {item['label']}. Send /refunds: a recorded deposit no longer appears."
+    if "error" in got:
+        return f"Not recorded: {got['error']}"
+    return f"Recorded: {item['label']} {rupees(got['amountPaise'])} was refunded outside Razorpay. Nothing was sent to Razorpay and the guest has not been messaged.\n" + buttons([[["Send refund notice to guest", f"rk:ntf:{item['bookingId']}"]]])
+
+
+def notice(booking_id):
+    got = call("/api/ops/deposits/refund/manual/notice", {"bookingId": booking_id})
+    return f"Not sent: {got['error']}" if "error" in got else "Refund notice queued for the guest on WhatsApp (it goes out if refund notices are on in the console, otherwise it waits there as a draft)."
+
+
 def tap(action, nid):
     if action == "no":
         claim(nid)
         return "Cancelled. Nothing refunded. You will be reminded again if it is still due."
+    if action == "ntf":
+        return notice(nid)
     item = load(nid)
     if not item:
         return "Already handled. Send /refunds for the current list."
+    if action == "mx":
+        ok = still_due(item, nid)
+        if ok is None:
+            return "Could not check the deposit just now. Tap again in a minute."
+        if not ok:
+            return f"{item['label']} is already refunded or no longer due. Nothing done."
+        return f"Mark {item['label']} ({rupees(item['amountPaise'])}) as already refunded outside Razorpay? Nothing is sent to Razorpay and the guest is not messaged.\n" + buttons([[["Yes, already refunded", f"rk:mgo:{nid}"], ["Cancel", f"rk:no:{nid}"]]])
+    if action == "mgo":
+        return manual(nid)
     if action == "ask":
         ok = still_due(item, nid)
         if ok is None:
             return "Could not check the deposit just now. Tap again in a minute."
         if not ok:
             return f"{item['label']} is already refunded or no longer due. Nothing done."
-        return f"Refund {rupees(item['amountPaise'])} to {item['label']}? Full amount back to the same account. This cannot be undone.\n" + buttons([[["Confirm refund", f"rk:go:{nid}"], ["Cancel", f"rk:no:{nid}"]]])
+        return f"Refund {rupees(item['amountPaise'])} to {item['label']}? Full amount back to the same account. This cannot be undone.\n" + buttons([[["Confirm refund", f"rk:go:{nid}"], ["Cancel", f"rk:no:{nid}"]], [["Already refunded outside Razorpay", f"rk:mx:{nid}"]]])
     return refund(nid) if action == "go" else "Unknown action."
 
 

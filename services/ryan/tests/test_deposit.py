@@ -23,7 +23,7 @@ class Deposit(unittest.TestCase):
     def ids(self):
         out = d.list_due()
         rows = json.loads(out.split("@@rk-buttons ")[1])
-        return [r[0][1].split(":")[2] for r in rows]
+        return [r[0][1].split(":")[2] for r in rows[::2]]  # each deposit: Refund row, then the manual row
 
     def test_double_tap_refunds_once(self):
         a, _ = self.ids()
@@ -74,6 +74,19 @@ class Deposit(unittest.TestCase):
             self.assertEqual(d.list_due(), "")
         finally:
             d.quiet = lambda: False
+
+    def test_manual_refund_never_calls_razorpay_and_is_single_use(self):
+        a, _ = self.ids()
+        self.assertIn("outside Razorpay", d.list_due())
+        self.assertIn("Yes, already refunded", d.tap("mx", a))
+        self.assertEqual([c for c in self.calls if "refund" in c[0]], [])  # asking consumes nothing
+        out = d.tap("mgo", a)
+        self.assertIn("Recorded", out)
+        self.assertIn("rk:ntf:b1", out)  # the notice is a separate, optional tap
+        self.assertEqual([c[0] for c in self.calls if "refund" in c[0]], ["/api/ops/deposits/refund/manual"])
+        self.assertIn("Already handled", d.tap("mgo", a))
+        self.assertIn("queued", d.tap("ntf", "b1"))
+        self.assertEqual(self.calls[-1], ("/api/ops/deposits/refund/manual/notice", {"bookingId": "b1"}))
 
     def test_bad_ids(self):
         self.assertIn("Already handled", d.tap("go", "../x"))

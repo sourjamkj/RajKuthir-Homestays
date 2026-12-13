@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, existingRefund, settlingPayment } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -58,4 +58,11 @@ test("existingRefund: never refund a payment twice", () => {
   assert.equal(existingRefund([r("a", 100, "pending", "row")], 250_000, "row")?.id, "a", "ours, matched on receipt");
   assert.equal(existingRefund([r("a", 250_000, "failed")], 250_000, "row"), null, "a failed refund does not count");
   assert.equal(existingRefund([r("a", 5_000, "processed", "other")], 250_000, "row"), null, "an unrelated partial refund does not count");
+});
+
+test("refundNoticeRef: a manual refund tells the guest only once the owner allowed it", () => {
+  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1" }), "rfnd_1");
+  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: null }), "");
+  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: false, providerRefundId: null }), null);
+  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null }), "");
 });

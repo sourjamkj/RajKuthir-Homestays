@@ -71,3 +71,9 @@ export function existingRefund<T extends { id: string; amount: number; status: s
 ): T | null {
   return refunds.find((r) => r.status !== "failed" && (r.receipt === receipt || r.amount === amountPaise)) ?? null;
 }
+
+/** What the guest's refund notice quotes for a processed refund row; null = send no notice. A manual refund tells the guest only after the owner allowed it, and has no Razorpay reference. */
+export function refundNoticeRef(row: { method: string; notifyGuest: boolean; providerRefundId: string | null }): string | null {
+  if (row.method === "manual") return row.notifyGuest ? "" : null;
+  return row.providerRefundId ?? "";
+}

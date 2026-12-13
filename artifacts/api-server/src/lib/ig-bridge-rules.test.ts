@@ -1,6 +1,7 @@
 import test from "node:test";
+import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -38,7 +39,7 @@ test("model-name leaks and provider errors are blocked before sending to a guest
   assert.deepEqual(composeReply("⚠️ check gateway logs", false), []);
   const redacted = composeReply("I run on NVIDIA Nemotron!", false).join(" ");
   assert.ok(!/nemotron|nvidia|claude/i.test(redacted));
-  assert.ok(redacted.includes("AI assistant"));
+  assert.ok(redacted.includes("Marketing Team"));
 });
 
 test("Instagram defaults to Nemotron-only and enables Claude only when failover toggle is on", () => {
@@ -96,4 +97,17 @@ test("owner Reel insight is only read from allowed owner ids and returns the cap
   assert.equal(ownerReelInsight(owner, [owner], [{ direction: "in", msgType: "attachment", bodyText: "image x" }]), null);
   assert.equal(ownerReelInsight(owner, [owner], [{ direction: "in", msgType: "attachment", bodyText: "ig_reel" }]), null);
   assert.equal(ownerReelInsight(owner, [owner], [reelRow]), "A sunset stay at the villa");
+});
+
+test("first creator reply is one humane message: greeting + ask, no AI line, no double thanks", () => {
+  const ask = collabAskHandle("instagram");
+  const pieces = composeReply(ask, true, COLLAB_INTRO);
+  assert.equal(pieces.length, 1);
+  const msg = pieces[0]!;
+  assert.ok(msg.startsWith("Hi, this is the Raj Kuthir Marketing Team") && msg.includes("rajkuthirhomestays.casa"));
+  assert.ok(msg.includes("Instagram handle") && msg.includes("Insights"));
+  assert.ok(!/\bAI\b|assistant|Thank you for reaching out/i.test(msg));
+  assert.equal(msg.match(/thank/gi)?.length, 1);
+  assert.ok(!/barter|off-peak|#collab|discount|free stay/i.test(msg));
+  assert.ok(!/\bAI\b|assistant/i.test(INTRO));
 });

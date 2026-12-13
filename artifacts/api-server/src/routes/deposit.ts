@@ -5,11 +5,13 @@ import { pool } from "@workspace/db";
 import { upiIntentUrl } from "../lib/book-pay-rules";
 import { depositPageOpen, existingRefund, looksLikeDepositToken, refundDue, refundRowStatus, settlingPayment } from "../lib/deposit-rules";
 import {
+  allowManualRefundNotice,
   claimDepositRefunds,
   depositByToken,
   depositOrderForToken,
   dueDeposits,
   finishDepositRefund,
+  finishManualRefund,
   markDepositPaid,
   openDepositOrder,
   recordDepositOrder,
@@ -250,6 +252,46 @@ router.post("/ops/deposits/refund", async (req, res) => {
     return;
   }
   res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refunds: refunded, alreadyRefunded: adopted });
+});
+
+/**
+ * The owner already paid this deposit back outside Razorpay (e.g. PhonePe). Records it as refunded
+ * (method "manual") so it leaves /refunds and the reminders. Never calls Razorpay, never messages the guest.
+ * Bearer RYAN_TOKEN required.
+ */
+router.post("/ops/deposits/refund/manual", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  const reference = typeof req.body?.reference === "string" ? req.body.reference.trim().slice(0, 80) || null : null;
+  const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
+  const claims = deposit ? await claimDepositRefunds(bookingId) : [];
+  if (!deposit || !claims.length) {
+    res.status(409).json({ error: "Nothing to mark for that booking (not paid, or already refunded)." });
+    return;
+  }
+  for (const claim of claims) await finishManualRefund(claim.id, reference);
+  logger.info({ bookingId }, "Deposit marked refunded outside Razorpay");
+  res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise });
+});
+
+/** The owner chose to send the guest the refund-processed WhatsApp notice for a manual refund. Once only. */
+router.post("/ops/deposits/refund/manual/notice", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
+  if (!(await allowManualRefundNotice(bookingId))) {
+    res.status(409).json({ error: "No manual refund waiting for a notice (none recorded, or already sent)." });
+    return;
+  }
+  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));
+  res.json({ ok: true });
 });
 
 /**

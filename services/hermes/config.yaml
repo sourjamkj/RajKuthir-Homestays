@@ -1,15 +1,16 @@
 # Hermes Agent config for the Raj Kuthir WhatsApp guest agent.
 # Copied into $HERMES_HOME on every start; secrets are Railway variables.
 
+# Sonnet answers; the Opus advisor (ADVISOR_MODEL) is consulted only on hard turns (advisor.txt). Cost cut 13 Dec 2026.
 model:
   provider: anthropic
-  default: claude-opus-5-5
+  default: claude-sonnet-5-5
 
 # Claude is the only primary and the only fallback. NVIDIA is never a fallback:
 # rk_router.py sends selected enquiry small talk to Nemotron per turn (README.md).
 fallback_providers:
   - provider: anthropic
-    model: claude-opus-5-5
+    model: claude-sonnet-5-5
 
 # Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
