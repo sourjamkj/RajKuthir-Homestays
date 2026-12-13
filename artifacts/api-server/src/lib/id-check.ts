@@ -42,7 +42,7 @@ export async function checkUploadedIds(bookingId: string, slots: number[]): Prom
   const files: Array<{ filename: string; mimeType: string; fileData: Buffer; expected: ExpectedFile }> = [];
   for (const row of rows) {
     const doc = await getAdminDocument(bookingId, row.documentId);
-    if (!doc) return { ran: false };
+    if (!doc?.fileData) return { ran: false };
     files.push({
       filename: doc.originalFilename ?? "id",
       mimeType: doc.mimeType ?? "image/jpeg",
