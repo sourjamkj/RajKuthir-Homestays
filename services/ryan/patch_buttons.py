@@ -49,7 +49,7 @@ RK_METHODS = '''    def _rk_markup(self, rows):
         parts = data.split(":", 2)
         # prefix -> (script, allowed actions); ids are letters, digits, '-' or '_' (UUIDs are fine)
         script, actions = {
-            "rk": ("deposit", ("ask", "go", "no")),
+            "rk": ("deposit", ("ask", "go", "no", "mx", "mgo", "ntf")),
             "kn": ("knowledge", ("a", "r", "y", "n")),
             "cl": ("collab", ("a", "r")),
         }[parts[0]]
