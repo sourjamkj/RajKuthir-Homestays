@@ -19,8 +19,8 @@ const NVIDIA_KEY = {
   unknown: 'not reported yet (shows after the next guest message)',
 } as const;
 
-type HermesKey = 'hold' | 'offers' | 'autoConvert' | 'collab' | 'nemotron';
-type HermesField = 'hermesHold' | 'hermesOffers' | 'hermesAutoConvert' | 'hermesCollab' | 'hermesNemotron';
+type HermesKey = 'hold' | 'offers' | 'autoConvert' | 'collab' | 'collabOffer' | 'nemotron';
+type HermesField = 'hermesHold' | 'hermesOffers' | 'hermesAutoConvert' | 'hermesCollab' | 'hermesCollabOffer' | 'hermesNemotron';
 
 const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; note: string }> = [
   { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
@@ -36,6 +36,12 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
     field: 'hermesCollab',
     label: 'Propose creator collab deals for Telegram approval',
     note: 'Off by default (unticked). On: once a creator gives handle + Insights, Hermes prepares a proposal within your ceilings for your Approve tap on Telegram (never reveals terms or creates codes alone).',
+  },
+  {
+    key: 'collabOffer',
+    field: 'hermesCollabOffer',
+    label: 'Let Hermes make the hosting offer and handle counters',
+    note: 'Off by default (unticked); needs the switch above on. On: after handle + Insights, Hermes offers a complimentary weeknight stay within your ceilings for the listed deliverables, explains the hosting-only budget if asked for a fee, steers away from peak dates, and concedes at most one night when the numbers earn it. Only an accepted deal reaches your Approve card; the booking code still waits for your tap.',
   },
   {
     key: 'nemotron',
