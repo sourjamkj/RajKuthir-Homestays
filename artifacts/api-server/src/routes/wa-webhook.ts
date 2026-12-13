@@ -33,6 +33,8 @@ import { staffRole } from "../lib/staff-wa";
 import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
 import { aiRetryDedupeKey, allowAiForward } from "../lib/ai-retry-rules";
 import { notifyOwner } from "../lib/owner-alerts";
+import { noteWhatsappImages } from "../lib/media-read";
+import { annotateImageCaptions } from "../lib/media-read-rules";
 
 const router: IRouter = Router();
 
@@ -225,6 +227,12 @@ async function dispatchNewMessages(
   if (!eligible.length) return;
 
   if (hermesUrl) {
+    // Screenshots: Claude reads each image and Hermes gets a short note in its caption (off unless MEDIA_READER=on).
+    const notes = await noteWhatsappImages(eligible);
+    if (notes.size) {
+      body = annotateImageCaptions(body, notes);
+      rawBody = Buffer.alloc(0);
+    }
     const keys: string[] = [];
     for (const msg of eligible) {
       const dedupeKey = aiRetryDedupeKey("wa_forward", msg.waId);
@@ -237,7 +245,7 @@ async function dispatchNewMessages(
         status: "inflight",
       }).catch(() => undefined);
     }
-    if (eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
+    if (rawBody.length && eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
       await forwardToHermes(hermesUrl, rawBody, signature, keys);
       return;
     }
