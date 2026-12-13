@@ -123,7 +123,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   enquiry_quote: {
     label: "Enquiry quote",
-    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 24 hours. Agreed prices and discounts still come from you.",
+    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 2 hours. Agreed prices and discounts still come from you.",
   },
   review_request: {
     label: "Google review request",
@@ -131,7 +131,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   dates_available: {
     label: "Dates free again",
-    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 24 hours.",
+    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 2 hours.",
   },
 };
 

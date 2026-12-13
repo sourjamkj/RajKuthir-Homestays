@@ -65,7 +65,7 @@ export async function enquiryViews(rows: Enquiry[], now = new Date()) {
       ...row,
       ...rowTerms,
       quote,
-      hold: holdStateOf({ ...row, holdExpiresAt: deadlines.get(row.id) ?? null }, now),
+      hold: holdStateOf({ ...row, holdExpiresAt: deadlines.get(row.id) ?? row.holdExpiresAt }, now),
       datesTaken,
       returningGuest,
       /** The WhatsApp reply the console and the app open; written here once. */
