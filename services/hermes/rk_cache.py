@@ -24,6 +24,7 @@ PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 4.00),
     "claude-opus-5-5": (4.00, 20.00, 0.20, 8.00),
     "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20),
+    "gemini-3.6-flash": (1.50, 7.50, 0.15, 0.0),  # price from 1 Jan 2027 ($0.75 / $3.75 until then)
     "gemini-3.5-flash-lite": (0.30, 2.50, 0.03, 0.30),
     "gemini-3.1-flash-lite": (0.25, 1.50, 0.025, 0.25),
 }

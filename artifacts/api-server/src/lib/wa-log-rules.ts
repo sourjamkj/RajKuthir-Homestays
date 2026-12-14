@@ -10,6 +10,7 @@
 export type WaSender =
   | "claude" // Hermes answered with Claude
   | "nvidia" // Hermes answered with NVIDIA Nemotron
+  | "gemini" // Hermes answered with Google Gemini (backup when Nemotron is down)
   | "ai" // Hermes answered, model not reported (older Hermes build)
   | "owner" // Sourja, from the console, Telegram or a template sent by hand
   | "automatic" // the site's own scheduled or triggered messages
@@ -19,6 +20,7 @@ export type WaSender =
 const LABELS: Record<WaSender, string> = {
   claude: "Claude",
   nvidia: "NVIDIA",
+  gemini: "Gemini",
   ai: "AI",
   owner: "You",
   automatic: "Automatic",
@@ -36,6 +38,7 @@ export function hermesSender(model: unknown): WaSender {
   const m = model.trim().toLowerCase();
   if (m === "claude") return "claude";
   if (m === "nvidia" || m === "nemotron") return "nvidia";
+  if (m === "gemini") return "gemini";
   return "ai";
 }
 

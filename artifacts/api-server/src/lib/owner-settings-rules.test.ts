@@ -24,6 +24,7 @@ import {
   resolveHermesInstagramShared,
   resolveHermesCaseFile,
   resolveHermesGuestThreads,
+  resolveHermesGeminiFirst,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -254,6 +255,10 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   assert.deepEqual(resolveHermesGuestThreads({}), { value: false, source: "default" });
   const threads = applySettingsPatch({}, { hermesGuestThreads: true }, {});
   assert.ok(threads.ok && threads.next.hermesGuestThreads === true && threads.sensitive);
+  assert.deepEqual(resolveHermesGeminiFirst({}), { value: false, source: "default" });
+  const gem = applySettingsPatch({}, { hermesGeminiFirst: true }, {});
+  assert.ok(gem.ok && gem.next.hermesGeminiFirst === true && gem.sensitive);
+  assert.equal(applySettingsPatch({}, { hermesGeminiFirst: "yes" }, {}).ok, false);
 });
 
 test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { llmCostUsd, llmCounts, llmDebugOn, llmLogFields, usdInr } from "./llm-cost-rules.ts";
+import { geminiUsage, llmCostUsd, llmCounts, llmDebugOn, llmLogFields, usdInr } from "./llm-cost-rules.ts";
 
 test("counts read the Anthropic usage fields and default to 0", () => {
   assert.deepEqual(llmCounts({ input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 30, output_tokens: 40 }),
@@ -33,4 +33,10 @@ test("log fields: counts and cost always, detail only in debug mode", () => {
   assert.equal(loud["model"], "claude-opus-5");
   assert.equal(loud["requestedModel"], "claude-opus-5-5");
   assert.equal(loud["stopReason"], "end_turn");
+});
+
+test("Gemini usage reads like Claude's and is priced", () => {
+  const u = geminiUsage({ promptTokenCount: 1000, cachedContentTokenCount: 200, candidatesTokenCount: 50, thoughtsTokenCount: 30 });
+  assert.deepEqual(llmCounts(u), { in: 800, cacheRead: 200, cacheWrite: 0, out: 80 });
+  assert.ok(Math.abs((llmCostUsd("gemini-3.6-flash", llmCounts(u)) ?? 0) - (800 * 1.5 + 80 * 7.5 + 200 * 0.15) / 1e6) < 1e-12);
 });

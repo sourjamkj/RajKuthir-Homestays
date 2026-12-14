@@ -19,6 +19,8 @@ const MAX_FACTS_CHARS = 2500;
 export const MAX_SENDS_PER_HOUR = 10;
 
 export type IgModelAlias = "ig-nemotron" | "hermes-agent" | "ig-hermes";
+/** Which model Hermes says wrote an Instagram reply. */
+export type IgAnsweredBy = "nvidia" | "gemini" | "claude";
 
 export const INTRO =
   "Hi, this is the Raj Kuthir team 🙂 Thanks for messaging us! We're a private villa with an attached café on campus in Santiniketan, and you can book directly at rajkuthirhomestays.casa";
@@ -59,8 +61,9 @@ export function igSystemPromptWithFacts(
 }
 
 export function selectIgModelOrder(claudeFailover: boolean, shared = false): readonly IgModelAlias[] {
-  // Shared engine: Hermes picks NVIDIA or Claude per turn as on WhatsApp; Claude always backs a failed turn up.
-  if (shared) return ["ig-hermes", "hermes-agent"];
+  // Shared engine: Hermes picks NVIDIA, Gemini or Claude per turn as on WhatsApp. A second ig-hermes try lets Gemini
+  // take over when Nemotron failed (the bridge skips it when Claude already answered); Claude always backs a failed turn up.
+  if (shared) return ["ig-hermes", "ig-hermes", "hermes-agent"];
   return claudeFailover ? ["ig-nemotron", "hermes-agent"] : ["ig-nemotron"];
 }
 

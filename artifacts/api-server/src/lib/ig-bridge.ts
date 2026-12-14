@@ -24,6 +24,7 @@ import {
   HANDBACK_HISTORY_MAX,
   HISTORY_MAX,
   type IgChatRow,
+  type IgAnsweredBy,
   type IgModelAlias,
 } from "./ig-bridge-rules";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
@@ -63,16 +64,16 @@ function ownerIgIds(): Set<string> {
   return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
 }
 
-/** The reply, and which model wrote it ("nvidia" | "claude"; Hermes reports it for the shared engine, else the alias decides). */
+/** The reply, and which model wrote it ("nvidia" | "gemini" | "claude"; Hermes reports it for the shared engine, else the alias decides). */
 async function askHermes(
   chat: { role: string; content: string }[],
   systemPrompt: string,
   model: IgModelAlias,
   chatKey: string,
-): Promise<{ text: string | null; answeredBy: "nvidia" | "claude"; tokensIn?: number; tokensOut?: number }> {
+): Promise<{ text: string | null; answeredBy: IgAnsweredBy; tokensIn?: number; tokensOut?: number }> {
   const base = process.env["HERMES_API_URL"]?.trim();
   const key = process.env["HERMES_API_KEY"]?.trim();
-  const byAlias = model === "ig-nemotron" ? "nvidia" : "claude";
+  const byAlias: IgAnsweredBy = model === "ig-nemotron" ? "nvidia" : "claude";
   if (!base || !key) return { text: null, answeredBy: byAlias };
   const response = await fetch(`${base.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
@@ -88,7 +89,7 @@ async function askHermes(
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
   return {
     text: typeof text === "string" ? text : null,
-    answeredBy: reported === "nvidia" || reported === "claude" ? reported : byAlias,
+    answeredBy: reported === "nvidia" || reported === "gemini" || reported === "claude" ? reported : byAlias,
     tokensIn: num(body.usage?.prompt_tokens),
     tokensOut: num(body.usage?.completion_tokens),
   };
@@ -255,11 +256,18 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
 
     let rawReply: string | null = null;
     let pieces: string[] = [];
-    let answeredBy: "nvidia" | "claude" | null = null;
+    let answeredBy: IgAnsweredBy | null = null;
     const tokens = { in: 0, out: 0 };
+    let lastBy: IgAnsweredBy | null = null;
+    let lastModel: IgModelAlias | null = null;
     for (const model of models) {
+      // The second ig-hermes try is only for Gemini after Nemotron failed: skip it when Claude already had this turn.
+      if (model === "ig-hermes" && lastModel === "ig-hermes" && lastBy === "claude") continue;
+      lastModel = model;
+      lastBy = null;
       try {
         const { text: candidate, answeredBy: by, tokensIn, tokensOut } = await askHermes(chat, fullPrompt, model, who);
+        lastBy = by;
         tokens.in += tokensIn ?? 0;
         tokens.out += tokensOut ?? 0;
         const candidatePieces = candidate ? composeReply(candidate, intro) : [];
@@ -323,7 +331,7 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
       }
     }
     logger.info(
-      { who, route: answeredBy === "nvidia" ? "nemotron" : "claude", shared, pieces: pieces.length, intro, hasButton: Boolean(actionLink), tokensIn: tokens.in, tokensOut: tokens.out },
+      { who, route: answeredBy === "nvidia" ? "nemotron" : answeredBy === "gemini" ? "gemini" : "claude", shared, pieces: pieces.length, intro, hasButton: Boolean(actionLink), tokensIn: tokens.in, tokensOut: tokens.out },
       "Instagram auto-reply sent",
     );
     void completeAiRetryByKey(aiRetryDedupeKey("ig_reply", igsid), true);
