@@ -158,3 +158,15 @@ export function toIgAnalysis(read: MediaRead | null, unread = "image could not b
     summary: `${read.summary || "an image"}${warn}`,
   };
 }
+
+/** Monthly read ceiling (about Rs 500 at roughly Rs 1.2 a read; MEDIA_READER_MONTHLY_MAX overrides). */
+export const DEFAULT_MONTHLY_MAX = 400;
+
+/** What the n-th read of the month should do: allow it, allow it and warn the owner (80%), or pause (over the ceiling). */
+export function budgetState(n: number, max = DEFAULT_MONTHLY_MAX): "ok" | "warn" | "paused" {
+  if (n > max) return "paused";
+  return n === Math.ceil(max * 0.8) ? "warn" : "ok";
+}
+
+/** Calendar month in India, e.g. 2026-12. */
+export const monthKey = (now: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit" }).format(now).slice(0, 7);

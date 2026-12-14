@@ -3,6 +3,7 @@ import { askAboutFiles } from "./id-reader";
 import { logger } from "./logger";
 import { downloadWhatsappMedia } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
+import { takeMediaBudget } from "./media-usage";
 import { allowMediaRead, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
 
 /**
@@ -20,7 +21,7 @@ const tag = (s: string) => createHash("sha256").update(s).digest("hex").slice(0,
 export async function readImage(bytes: Buffer, who: string): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
-  if (!mime || !allowMediaRead(who)) return null;
+  if (!mime || !allowMediaRead(who) || !(await takeMediaBudget())) return null;
   const raw = await askAboutFiles(
     [{ filename: "image", mimeType: mime, fileData: bytes }],
     ["Image:"],

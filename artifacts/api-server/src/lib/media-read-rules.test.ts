@@ -57,3 +57,12 @@ test("Instagram: private documents are never described; Insights map to the coll
   assert.equal(ins.avgViews, 40000);
   assert.equal(ins.contentTheme, "insights_screenshot");
 });
+
+test("budget: warn at 80%, pause over the ceiling", async () => {
+  const { budgetState, monthKey } = await import("./media-read-rules.ts");
+  assert.equal(budgetState(1, 400), "ok");
+  assert.equal(budgetState(320, 400), "warn");
+  assert.equal(budgetState(400, 400), "ok");
+  assert.equal(budgetState(401, 400), "paused");
+  assert.equal(monthKey(new Date("2026-12-31T20:00:00Z")), "2027-01");
+});

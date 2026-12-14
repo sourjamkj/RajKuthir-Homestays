@@ -398,3 +398,8 @@ You are taking over engineering work on the public repo sourjamkj/RajKuthir-Home
 ## 13 Dec 2026: #249 and #260 reviewed against #281 (Claude)
 - #260 (HANDOVER cost notes) was docs only; its section is folded into this PR above, so #260 is superseded and can be closed.
 - #249 (Nemotron failover after 30 min of Claude failures with the console switch off) was NOT folded in: it is a Hermes router behaviour change, conflicts with main, and the cost plan above already schedules it inside B2 behind the router safety fix. Main's `rk_router.HARD_CLAUDE` already keeps booking, digits, price, payment, id and media on Claude. Leave #249 on Hold until B2.
+
+## 14 Dec 2026: Screenshot reader live + monthly budget (PR3, branch claude/media-usage-cap)
+- #282 merged. I set `MEDIA_READER=on` on api-server (14 Dec, under his standing rule for non-secret Railway variables; his words 13 Dec: "screenshots should be done for now"). To stop it: set `MEDIA_READER=off` or delete it. First real image not yet seen: check the api-server logs for "WhatsApp image read" (class only, never content).
+- PR3: `media-usage.ts` counts reads per month in table `media_read_usage` (created on first use); owner alert at 80%, reader pauses over `MEDIA_READER_MONTHLY_MAX` (default 400, about Rs 500) and guests are told a person will look; a database error also pauses it. Resets each calendar month (India time). In-memory daily caps (5 per number, 20 overall) stay.
+- Still not built: Instagram-to-WhatsApp handoff for confidential images (the reader already refuses to describe them on Instagram), voice notes (parked), video/PDF.
