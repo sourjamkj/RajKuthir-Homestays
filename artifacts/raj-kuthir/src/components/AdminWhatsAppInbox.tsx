@@ -559,7 +559,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const failedForGuest = useMemo(
     () =>
       outboxMessages
-        .filter((m) => m.toPhone === selectedPhone && m.status === 'failed')
+        // Failed to send, or sent but WhatsApp could not deliver it: both resend the same way.
+        .filter((m) => m.toPhone === selectedPhone && (m.status === 'failed' || (m.status === 'sent' && m.deliveryStatus === 'failed')))
         .map((m) => ({ id: m.id, label: OUTBOX_KIND_LABEL[m.kind] })),
     [outboxMessages, selectedPhone],
   );
