@@ -20,6 +20,11 @@ export type MailMessage = {
   /** When the email was sent (ISO), from the envelope; dates without a year are read against it. */
   date?: string;
   body: string;
+  /**
+   * The receiving server's Authentication-Results header (DKIM, SPF, DMARC),
+   * for senders whose mail is trusted only when it passes (Razorpay).
+   */
+  authResults?: string | null;
   /** PDF attachments only — OTA vouchers, cancellations and statements. */
   attachments?: MailAttachment[];
 };

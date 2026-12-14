@@ -7,7 +7,7 @@ import { normaliseMobile } from "./phone.ts";
  */
 
 // Our own reference (RK-24DEC-ABCDE) or the channel's booking ID (MakeMyTrip NH…, Booking.com digits).
-const REFERENCE = /^(RK-\d{2}[A-Z]{3}-[A-Z0-9]{5}|NH\d{8,20}|\d{8,12}|HM[A-Z0-9]{6,12})$/;
+export const BOOKING_REFERENCE = /^(RK-\d{2}[A-Z]{3}-[A-Z0-9]{5}|NH\d{8,20}|\d{8,12}|HM[A-Z0-9]{6,12})$/;
 
 export type PhoneCommand = { reference: string; phone: string } | { error: string };
 
@@ -17,7 +17,7 @@ export const PHONE_USAGE = "Send: /phone <booking ID or RK reference> <mobile>, 
 export function parsePhoneCommand(text: string): PhoneCommand {
   const [first, ...rest] = text.trim().split(/\s+/);
   const reference = (first ?? "").toUpperCase().replace(/^#/, "");
-  if (!REFERENCE.test(reference)) return { error: `That is not a booking ID or RK reference. ${PHONE_USAGE}` };
+  if (!BOOKING_REFERENCE.test(reference)) return { error: `That is not a booking ID or RK reference. ${PHONE_USAGE}` };
   const phone = normaliseMobile(rest.join(""));
   if (!phone) return { error: "That is not an Indian mobile number (10 digits, starting 6-9)." };
   return { reference, phone };

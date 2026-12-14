@@ -333,3 +333,73 @@ export async function pendingDepositRefunds(): Promise<{ id: string; refundId: s
   );
   return rows;
 }
+
+/**
+ * Confirmed stays a Razorpay payment made on `paidOn` (YYYY-MM-DD, India)
+ * could be the deposit for: the stay has not ended by then, checks in within
+ * two weeks of it, and falls under the deposit rule. `paid` marks a stay
+ * whose deposit is already recorded, so the same money is never filed twice.
+ * The caller picks the one whose guest mobile matches (depositStayFor).
+ */
+export async function depositStaysAround(paidOn: string): Promise<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string; paid: boolean }[]> {
+  await ensureDepositsTable();
+  const { rows } = await pool.query<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string; paid: boolean }>(
+    `SELECT b.id AS "bookingId", b.guest_phone AS phone, b.check_in::text AS "checkIn", b.check_out::text AS "checkOut",
+            EXISTS (SELECT 1 FROM booking_security_deposits d
+                      JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+                     WHERE d.booking_id = b.id) AS paid
+       FROM bookings b
+      WHERE b.status = 'confirmed' AND b.check_in::date >= DATE '2026-12-04'
+        AND b.check_out::date >= $1::date AND b.check_in::date <= $1::date + 14`,
+    [paidOn],
+  );
+  return rows;
+}
+
+/**
+ * When the booking's deposit was first recorded as paid, with its check-out
+ * day, for the check-in welcome's last check. Null when it is not paid.
+ */
+export async function depositPaidAtFor(bookingId: string): Promise<{ paidAt: Date; checkOut: string } | null> {
+  const { rows } = await pool.query<{ paidAt: Date | null; checkOut: string }>(
+    `SELECT min(p.paid_at) AS "paidAt", b.check_out::text AS "checkOut"
+       FROM bookings b
+       JOIN booking_security_deposits d ON d.booking_id = b.id
+       JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+      WHERE b.id = $1
+      GROUP BY b.check_out`,
+    [bookingId],
+  );
+  return rows[0]?.paidAt ? { paidAt: rows[0].paidAt, checkOut: rows[0].checkOut } : null;
+}
+
+/** The deposit a Razorpay payment id was recorded against, with how many captured payments that deposit has. */
+export async function depositByRazorpayPayment(paymentId: string): Promise<{ bookingId: string; amountPaise: number; payments: number } | null> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_payments') AS t`);
+  if (!exists[0]?.t) return null;
+  const { rows } = await pool.query<{ bookingId: string; amountPaise: number; payments: number }>(
+    `SELECT d.booking_id AS "bookingId", p.amount_paise AS "amountPaise",
+            (SELECT COUNT(*)::int FROM security_deposit_payments q WHERE q.deposit_id = d.id AND q.status = 'captured') AS payments
+       FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE p.payment_id = $1 AND p.status = 'captured'`,
+    [paymentId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * A refund the owner made in the Razorpay dashboard, recorded on the deposit
+ * it paid back (anything kept back is the deduction). Kept as "refunded
+ * outside the site": no guest message, as with Ryan's "Already refunded
+ * outside Razorpay", whose "Send refund notice" button still works after.
+ * False when it was already recorded or the deposit has several payments.
+ */
+export async function recordDashboardDepositRefund(paymentId: string, refundId: string, refundPaise: number): Promise<boolean> {
+  const deposit = await depositByRazorpayPayment(paymentId);
+  if (!deposit || deposit.payments !== 1 || refundPaise <= 0 || refundPaise > deposit.amountPaise) return false;
+  const kept = deposit.amountPaise - refundPaise;
+  const claims = await claimDepositRefunds(deposit.bookingId, { paise: kept, note: kept ? "Kept back when refunded in Razorpay" : null });
+  if (!claims.length) return false;
+  for (const claim of claims) await finishManualRefund(claim.id, refundId);
+  return true;
+}

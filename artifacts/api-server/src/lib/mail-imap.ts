@@ -1,5 +1,6 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
+import { firstAuthenticationResults } from "./payment-mail-rules";
 
 import { logger } from "./logger";
 import { bodyText, isSentAsAttachment } from "./mail-body";
@@ -144,6 +145,7 @@ export async function readMailbox(
         if (typeof message.uid !== "number" || message.uid <= sinceUid) continue;
 
         const { body, attachments } = await readableBody(message.source);
+        const authResults = firstAuthenticationResults(message.source);
         messages.push({
           uid: message.uid,
           messageId: message.envelope?.messageId ?? undefined,
@@ -151,6 +153,7 @@ export async function readMailbox(
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,
           body,
+          authResults,
           attachments,
         });
       }
@@ -220,6 +223,7 @@ async function readSearch(
       )) {
         if (typeof message.uid !== "number") continue;
         const { body, attachments } = await readableBody(message.source);
+        const authResults = firstAuthenticationResults(message.source);
         messages.push({
           uid: message.uid,
           messageId: message.envelope?.messageId ?? undefined,
@@ -227,6 +231,7 @@ async function readSearch(
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,
           body,
+          authResults,
           attachments,
         });
       }

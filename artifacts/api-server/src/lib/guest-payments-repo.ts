@@ -149,14 +149,18 @@ export async function ignorePayment(paymentId: string): Promise<boolean> {
   return Boolean(rowCount);
 }
 
-/** An order the site itself created (Book & Pay or deposit): those payments are already counted there. */
-async function isSiteOrder(orderId: string | null): Promise<boolean> {
-  if (!orderId) return false;
+/**
+ * An order the site itself created (Book & Pay or deposit), or a payment
+ * already recorded as a deposit (console, Ryan or the mail sync): those
+ * payments are counted there, not here.
+ */
+export async function isSiteOrder(orderId: string | null, paymentId?: string): Promise<boolean> {
+  if (!orderId && !paymentId) return false;
   const { rows } = await pool.query(
-    `SELECT 1 FROM gateway_orders WHERE cf_order_id = $1
-     UNION ALL SELECT 1 FROM security_deposit_payments WHERE order_id = $1
+    `SELECT 1 FROM gateway_orders WHERE $1::text IS NOT NULL AND cf_order_id = $1
+     UNION ALL SELECT 1 FROM security_deposit_payments WHERE ($1::text IS NOT NULL AND order_id = $1) OR ($2::text IS NOT NULL AND payment_id = $2)
      LIMIT 1`,
-    [orderId],
+    [orderId, paymentId ?? null],
   );
   return rows.length > 0;
 }
@@ -168,7 +172,7 @@ async function isSiteOrder(orderId: string | null): Promise<boolean> {
  */
 export async function fileWebhookPayment(p: WebhookPayment, today: string): Promise<"site" | "recorded" | "unmatched" | "duplicate"> {
   await ensureGuestPaymentsTable();
-  if (await isSiteOrder(p.orderId)) return "site";
+  if (await isSiteOrder(p.orderId, p.paymentId)) return "site";
   const paidOn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(p.paidAt);
   const base = { amountPaise: p.amountPaise, method: "razorpay" as const, reference: p.paymentId, paidOn: paidOn > today ? today : paidOn };
   const ref = bookingReferenceIn(p.text);
