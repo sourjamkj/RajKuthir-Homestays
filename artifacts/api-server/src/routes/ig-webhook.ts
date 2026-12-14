@@ -10,7 +10,7 @@
 import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
 import { extractMessagingMediaMap, parseMessaging, shouldAlertNewDm, verifySignature, type IgEvent } from "../lib/ig-rules";
-import { storeInboundIg } from "../lib/ig-repo";
+import { markIgMessagesDeleted, storeInboundIg } from "../lib/ig-repo";
 import { notifyOwner } from "../lib/owner-alerts";
 import { instagramOn } from "../lib/owner-settings-state";
 import { maybeAutoReply } from "../lib/ig-bridge";
@@ -69,7 +69,9 @@ router.post("/webhooks/instagram", async (req, res) => {
     }
   }
   let fresh: IgEvent[];
+  let unsentBotReplies: string[];
   try {
+    unsentBotReplies = await markIgMessagesDeleted(parsed);
     fresh = await storeInboundIg(parsed, mediaByMid);
   } catch (error) {
     logger.error({ err: error }, "Instagram webhook persistence failed; asking Meta to retry");
@@ -83,7 +85,8 @@ router.post("/webhooks/instagram", async (req, res) => {
     );
   }
   // Hermes answers after Meta has its 200; maybeAutoReply is switch-gated and never throws.
-  for (const igsid of new Set(fresh.filter((ev) => ev.direction === "in").map((ev) => ev.igsid))) void maybeAutoReply(igsid);
+  // An unsent Hermes reply leaves the guest's message waiting again, so Hermes answers it afresh (only while the chat is the bot's).
+  for (const igsid of new Set([...fresh.filter((ev) => ev.direction === "in").map((ev) => ev.igsid), ...unsentBotReplies])) void maybeAutoReply(igsid);
   res.sendStatus(200);
 });
 

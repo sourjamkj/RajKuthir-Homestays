@@ -111,3 +111,13 @@ test("first creator reply is one humane message: greeting + ask, no AI line, no 
   assert.ok(!/barter|off-peak|#collab|discount|free stay/i.test(msg));
   assert.ok(!/\bAI\b|assistant/i.test(INTRO));
 });
+
+test("an unsent message is neither history nor an answer, so the guest's message waits again", () => {
+  const at = (m: number) => new Date(now.getTime() + m * 60_000);
+  const rows = [
+    { direction: "in", msgType: "text", bodyText: "Lemme know for 20-22 Dec", media: null, createdAt: at(0) },
+    { direction: "echo", msgType: "deleted", bodyText: null, media: null, createdAt: at(1) },
+  ];
+  assert.deepEqual(buildChat(rows), [{ role: "user", content: "Lemme know for 20-22 Dec" }]);
+});
+
