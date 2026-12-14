@@ -132,24 +132,3 @@ export function stayChecklist(booking: GuestFileBooking | null, enquiry: GuestFi
   });
   return rows;
 }
-
-/** Money lines for the guest file; the balance is worked out, never typed. */
-export function moneyLines(booking: GuestFileBooking | null, enquiry: GuestFileEnquiry | null) {
-  if (live(booking) && booking.grossPaise != null) {
-    const received = booking.receivedPaise ?? 0;
-    return {
-      lines: [
-        { label: 'Stay total', value: rupees(booking.grossPaise) },
-        { label: 'Received', value: received ? `−${rupees(received)}` : rupees(0) },
-      ],
-      total: { label: 'Balance', value: rupees(Math.max(booking.grossPaise - received, 0)) },
-    };
-  }
-  if (enquiry?.quotedTotalPaise != null) {
-    return {
-      lines: [{ label: 'Quoted', value: rupees(enquiry.quotedTotalPaise) }],
-      total: { label: 'Advance asked', value: rupees(enquiry.quotedAdvancePaise) },
-    };
-  }
-  return null;
-}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminFetch } from '@/lib/admin-api';
+import { GuestMoney } from '@/components/GuestMoney';
 import {
-  moneyLines,
   nextStep,
   stayChecklist,
   type CheckState,
@@ -17,7 +17,7 @@ export type GuestFileContext = {
   contactName: string | null;
   tags: string[];
   hostNotes: string | null;
-  booking: (GuestFileBooking & { guestName: string | null; guests: number | null; pets: number | null }) | null;
+  booking: (GuestFileBooking & { id: string; guestName: string | null; guests: number | null; pets: number | null }) | null;
   latestEnquiry:
     | (GuestFileEnquiry & {
         name: string;
@@ -92,6 +92,7 @@ export function AdminGuestFile(props: {
   onNotice: (text: string) => void;
 }) {
   const { phone, ctx, failed } = props;
+  const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -160,7 +161,6 @@ export function AdminGuestFile(props: {
 
   const step = nextStep({ booking: ctx.booking, enquiry: ctx.latestEnquiry, failed, today: indiaToday() });
   const rows = stayChecklist(ctx.booking, ctx.latestEnquiry);
-  const money = moneyLines(ctx.booking, ctx.latestEnquiry);
   const summary = staySummary(ctx);
   const addTag = (t: string) => {
     const tag = t.trim();
@@ -261,25 +261,13 @@ export function AdminGuestFile(props: {
         </div>
       )}
 
-      {money && (
-        <section aria-labelledby="guest-file-money">
-          <h4 id="guest-file-money" className="mb-2 font-semibold">Money</h4>
-          <table className="w-full">
-            <tbody>
-              {money.lines.map((line) => (
-                <tr key={line.label} className="border-t border-muted">
-                  <td className="py-2">{line.label}</td>
-                  <td className="py-2 text-right font-mono tabular-nums">{line.value}</td>
-                </tr>
-              ))}
-              <tr className="border-t border-foreground/60">
-                <td className="py-2 font-semibold">{money.total.label}</td>
-                <td className="py-2 text-right font-mono font-medium tabular-nums">{money.total.value}</td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
-      )}
+      <GuestMoney
+        phone={phone}
+        booking={ctx.booking}
+        quote={ctx.latestEnquiry?.quotedTotalPaise != null ? { totalPaise: ctx.latestEnquiry.quotedTotalPaise, advancePaise: ctx.latestEnquiry.quotedAdvancePaise } : null}
+        onChanged={() => void queryClient.invalidateQueries({ queryKey: ['wa-crm-context', phone] })}
+        onNotice={props.onNotice}
+      />
 
       {failed.length > 1 && (
         <section aria-labelledby="guest-file-failed">

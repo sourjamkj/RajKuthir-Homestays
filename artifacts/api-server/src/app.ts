@@ -127,6 +127,10 @@ app.use(
       if (req.url === "/api/book/cashfree/webhook" || req.url?.startsWith("/api/book/cashfree/webhook?")) {
         (req as unknown as { rawBody: Buffer }).rawBody = buf;
       }
+      // Razorpay's payment webhook: hex HMAC over the raw body.
+      if (req.url === "/api/razorpay/webhook" || req.url?.startsWith("/api/razorpay/webhook?")) {
+        (req as unknown as { rawBody: Buffer }).rawBody = buf;
+      }
     },
   }),
 );

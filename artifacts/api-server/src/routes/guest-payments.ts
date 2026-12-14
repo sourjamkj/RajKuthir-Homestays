@@ -1,0 +1,132 @@
+import { Router, type IRouter } from "express";
+
+import { requireAdmin } from "../lib/admin-auth";
+import { todayInIndia } from "../lib/guest-lookup";
+import { logger } from "../lib/logger";
+import {
+  attachPayment,
+  bookingForLedger,
+  fileWebhookPayment,
+  ignorePayment,
+  listBookingPayments,
+  listUnmatched,
+  recordOwnerPayment,
+} from "../lib/guest-payments-repo";
+import { capturedFromWebhook, ledgerView, parseRecordInput, razorpayWebhookValid } from "../lib/guest-payments-rules";
+import { recordOwnerAudit } from "./wa-inbox";
+
+const router: IRouter = Router();
+const isId = (raw: unknown): raw is string => typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
+
+/**
+ * Razorpay's payment webhook. Signed over the raw body with the webhook secret
+ * (RAZORPAY_WEBHOOK_SECRET, set in Railway); without it the route is off. It
+ * only files payments in the ledger: it sends nothing and changes no deposit.
+ */
+router.post("/razorpay/webhook", async (req, res) => {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET ?? "";
+  if (!secret) {
+    res.status(503).json({ error: "Not configured" });
+    return;
+  }
+  const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody;
+  if (!razorpayWebhookValid(rawBody, req.get("x-razorpay-signature") ?? undefined, secret)) {
+    logger.warn("Razorpay webhook refused: bad signature");
+    res.status(401).json({ error: "Invalid signature" });
+    return;
+  }
+  const payment = capturedFromWebhook(req.body);
+  if (!payment) {
+    res.json({ ok: true, ignored: true });
+    return;
+  }
+  try {
+    const outcome = await fileWebhookPayment(payment, todayInIndia());
+    res.json({ ok: true, outcome });
+  } catch (error) {
+    // A 500 makes Razorpay retry; filing is idempotent on the payment id.
+    logger.error({ err: error, paymentId: payment.paymentId }, "Razorpay webhook filing failed");
+    res.status(500).json({ error: "Could not file the payment" });
+  }
+});
+
+/** The payments listed under one booking, with any amount recorded before the ledger. */
+router.get("/admin/bookings/:id/payments", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  const booking = await bookingForLedger(req.params.id);
+  if (!booking) {
+    res.status(404).json({ error: "That booking no longer exists." });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(ledgerView(booking.receivedPaise, await listBookingPayments(booking.id)));
+});
+
+/** The owner records money that reached them outside the site's checkouts. */
+router.post("/admin/bookings/:id/payments", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  const parsed = parseRecordInput(req.body, todayInIndia());
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const booking = await bookingForLedger(req.params.id);
+  if (!booking) {
+    res.status(404).json({ error: "That booking no longer exists." });
+    return;
+  }
+  if (booking.status === "cancelled") {
+    res.status(409).json({ error: "This booking is cancelled, so it can't take a payment." });
+    return;
+  }
+  await recordOwnerPayment(booking.id, booking.phone, parsed.value);
+  recordOwnerAudit(res, "payment.record", { bookingId: booking.id, amountPaise: parsed.value.amountPaise, method: parsed.value.method });
+  res.json(ledgerView((booking.receivedPaise ?? 0) + parsed.value.amountPaise, await listBookingPayments(booking.id)));
+});
+
+/** Razorpay payments the webhook could not put on a booking, newest first; ?phone= narrows to one guest. */
+router.get("/admin/payments/unmatched", requireAdmin, async (req, res) => {
+  const phone = typeof req.query.phone === "string" ? req.query.phone : null;
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ payments: await listUnmatched(phone) });
+});
+
+router.post("/admin/payments/:id/attach", requireAdmin, async (req, res) => {
+  const bookingId = (req.body as { bookingId?: unknown } | undefined)?.bookingId;
+  if (!isId(req.params.id) || !isId(bookingId)) {
+    res.status(400).json({ error: "Invalid payment or booking id." });
+    return;
+  }
+  const booking = await bookingForLedger(bookingId);
+  if (!booking || booking.status === "cancelled") {
+    res.status(409).json({ error: "That booking is gone or cancelled." });
+    return;
+  }
+  if (!(await attachPayment(req.params.id, bookingId))) {
+    res.status(409).json({ error: "That payment was already handled." });
+    return;
+  }
+  recordOwnerAudit(res, "payment.attach", { paymentId: req.params.id, bookingId });
+  res.json({ ok: true });
+});
+
+router.post("/admin/payments/:id/ignore", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id)) {
+    res.status(400).json({ error: "Invalid payment id." });
+    return;
+  }
+  if (!(await ignorePayment(req.params.id))) {
+    res.status(409).json({ error: "That payment was already handled." });
+    return;
+  }
+  recordOwnerAudit(res, "payment.ignore", { paymentId: req.params.id });
+  res.json({ ok: true });
+});
+
+export default router;

@@ -9,6 +9,7 @@ import { startManagementPack } from "./lib/management-pack";
 import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
+import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
 import { startReviewsCron } from "./lib/reviews-cron";
 import { startKnowledgeCron } from "./lib/knowledge-cron";
@@ -119,6 +120,7 @@ app.listen(port, (err) => {
     .then(ensureCouponTables)
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
+    .then(ensureGuestPaymentsTable)
     .catch(() => false);
   startBookPayCron();
 
