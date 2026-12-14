@@ -32,6 +32,12 @@ When Nemotron fails a turn, or is in its 30-minute cooldown, **Gemini (`gemini-3
 - **Kill switch:** `GEMINI_BACKUP=off` skips Gemini without removing the key.
 - **Logs:** `RK_ROUTE` shows `"route": "gemini"`; `RK_LLM` lines show its tokens and cost; the inbox shows "Gemini" on its replies. On Instagram (shared engine) the website tries `ig-hermes` a second time only when the first try was not Claude's, so Gemini gets its turn before `hermes-agent`.
 
+## Gemini first (console switch, off by default)
+
+The console switch "Gemini first, Claude as backup" sends every WhatsApp and Instagram turn that Claude would answer (prices, dates, bookings, payments, IDs, complaints, media) to **Gemini (`gemini-3.6-flash`, `GEMINI_MAIN_MODEL` overrides)** first. These turns get exactly what Claude gets: the same system prompt and house rules, the guest's case file, the unredacted chat and the same guest tools (rates, quotes, holds, `get_business_knowledge`), and no "ESCALATE" routing note. If Gemini fails, Claude answers the same turn, and Gemini is skipped for 30 minutes before it is tried first again. Small talk still starts on Nemotron. The Opus advisor is a Claude tool, so Gemini turns have no advisor. `RK_ROUTE` reasons end in `_gemini_first`.
+
+ID reading and checking on the website follow `ID_READER_MODEL`: a Gemini model there is backed up by Sonnet, then Opus (`lib/id-model-rules.ts`), and needs `GEMINI_API_KEY` on the website service too. `ID_READER_SHADOW_MODEL` runs a second model on the same IDs in the background and logs only how often the two agree ("ID model comparison"), to compare before switching.
+
 ## Model tiers
 
 Sonnet 5.5 answers guests at `medium` effort (`agent.reasoning_overrides` in `config.yaml`; its default is `high`), with Opus as advisor on hard turns. Hermes's side jobs used to run on the main model: chat titles are off (`auxiliary.title_generation.enabled: false`) and long-chat summaries run on Haiku 5.5 (`auxiliary.compression`). On the website, review drafts use Haiku 5.5 (`REVIEW_DRAFT_MODEL` overrides), the screenshot reader Haiku 5.5 (`MEDIA_READER_MODEL`), and the ID reader Opus 5.5 (`ID_READER_MODEL`, e.g. `claude-sonnet-5-5` at half the price once tested on real IDs).

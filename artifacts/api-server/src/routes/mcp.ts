@@ -9,7 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { clearAttempts, recordFailedAttempt, requireAdmin, tooManyAttempts, verifyAdminPassword } from "../lib/admin-auth";
 import { logger } from "../lib/logger";
 import { buildMcpServer } from "../lib/mcp-tools";
-import { hermesCaseFileOn, hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
+import { hermesCaseFileOn, hermesGeminiFirstOn, hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
 import { waCaseFile } from "../lib/guest-case-file";
 import {
   CONSENT_SECRET,
@@ -262,7 +262,7 @@ router.post("/mcp/guest/routing", (req, res) => {
     return;
   }
   recordNvidiaKeyReport(req.body.nvidiaKeySet);
-  res.json({ nemotron: hermesNemotronOn() });
+  res.json({ nemotron: hermesNemotronOn(), geminiFirst: hermesGeminiFirstOn() });
 });
 
 /** Hermes tells the owner when Claude has been failing for 30 minutes (Nemotron takes plain enquiries), when it recovers,

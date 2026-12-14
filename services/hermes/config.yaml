@@ -12,6 +12,14 @@ fallback_providers:
   - provider: anthropic
     model: claude-sonnet-5-5
 
+# A stuck Nemotron or Gemini call gives up within a minute, so the next model in the chain answers quickly.
+# Claude keeps Hermes's default (long thinking turns with the Opus advisor need it).
+providers:
+  nvidia:
+    request_timeout_seconds: 60
+  gemini:
+    request_timeout_seconds: 45
+
 # Guests often reply more than 5 minutes apart; a 1-hour cache keeps the shared prompt warm (patch_cache.py).
 prompt_caching:
   cache_ttl: "1h"

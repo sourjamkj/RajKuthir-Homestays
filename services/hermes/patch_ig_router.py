@@ -63,7 +63,7 @@ sub(
     "                    from gateway import rk_router as _rk\n"
     "                    _rk_msg, _rk_hist = (\n"
     "                        _rk.redact_ig_chat(user_message, conversation_history)\n"
-    "                        if _rk.is_cheap_route(route)\n"
+    "                        if _rk.is_cheap_route(route) and not _rk.is_full_route(route)\n"
     "                        else (user_message, conversation_history)\n"
     "                    )\n"
     "                    result = agent.run_conversation(\n"
@@ -79,7 +79,7 @@ sub(
     "        from gateway import rk_router as _rk\n"
     "        if model_name == _rk.IG_AUTO_ALIAS:\n"
     "            route = _rk.ig_auto_route(gateway_session_key or session_id, user_message)\n"
-    "            if route:\n"
+    "            if route and not _rk.is_full_route(route):\n"
     "                system_prompt = _rk.nemotron_system(system_prompt)\n",
 )
 

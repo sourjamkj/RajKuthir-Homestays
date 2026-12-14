@@ -58,8 +58,8 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
 ];
 
 const INSTAGRAM_SWITCHES: Array<{
-  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads';
-  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads';
+  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads' | 'hermesGeminiFirst';
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads' | 'hermesGeminiFirst';
   label: string;
   note: string;
   showNvidiaKey?: boolean;
@@ -96,6 +96,12 @@ const INSTAGRAM_SWITCHES: Array<{
     label: 'One thread per guest request',
     note: 'On (needs guest case files on): each thing a guest asks for, like a booking, early check-in or a refund, gets its own line in their case file with its status, and Hermes updates it after every reply. A guest who writes on both WhatsApp and Instagram shares one case file once they give their mobile number on Instagram. Off (default): no request threads.',
   },
+  {
+    key: 'hermesGeminiFirst',
+    field: 'hermesGeminiFirst',
+    label: 'Gemini first, Claude as backup',
+    note: 'On: every WhatsApp and Instagram reply that Claude would write (prices, dates, bookings, payments, IDs, complaints) goes to Gemini first, with the same house rules, rate and booking tools, knowledge and case file. If Gemini fails, Claude answers that reply, and Gemini is skipped for 30 minutes before it is tried again. Small talk still starts on NVIDIA. Needs GEMINI_API_KEY on Hermes. Off (default): Claude answers those replies.',
+  },
 ];
 
 export function AdminHermesPowers() {
@@ -129,9 +135,10 @@ export function AdminHermesPowers() {
   const hermesInstagramShared = settings.data?.hermesInstagramShared;
   const hermesCaseFile = settings.data?.hermesCaseFile;
   const hermesGuestThreads = settings.data?.hermesGuestThreads;
-  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined || hermesCaseFile === undefined || hermesGuestThreads === undefined) return null;
+  const hermesGeminiFirst = settings.data?.hermesGeminiFirst;
+  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined || hermesCaseFile === undefined || hermesGuestThreads === undefined || hermesGeminiFirst === undefined) return null;
 
-  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared, hermesCaseFile, hermesGuestThreads };
+  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared, hermesCaseFile, hermesGuestThreads, hermesGeminiFirst };
   const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
   const hasPendingChanges = Object.keys(pendingChanges).length > 0;

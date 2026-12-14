@@ -25,6 +25,7 @@ NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_OFF_AFTER = 3  # failures in a row (each 30 minutes apart) before Gemini is off until restart
 CHEAP = ("nemotron", "gemini")  # routes that answer only safe small talk, with redacted text
+GEMINI_MAIN_MODEL = "gemini-3.6-flash"  # Gemini-first turns (full context, tools); env GEMINI_MAIN_MODEL overrides
 ESCALATE = "ESCALATE"
 MAX_CHARS = 300
 COOLDOWN_SECONDS = 30 * 60  # global Nemotron health cooldown after a provider failure
@@ -77,11 +78,18 @@ def guest_post(path, body, env=os.environ):
         return json.loads(resp.read().decode())
 
 
+_gemini_first = False  # console switch "Gemini first, Claude as backup", read with the Nemotron switch
+
+
 def fetch_console(env=os.environ, post=guest_post) -> bool:
-    """The owner's switch from the console, sent with whether this service has an NVIDIA key (never the key)."""
+    """The owner's switch from the console, sent with whether this service has an NVIDIA key (never the key).
+    Also notes the console's Gemini-first switch (missing or any error reads as off)."""
+    global _gemini_first
+    _gemini_first = False
     body = post("/routing", {"nvidiaKeySet": bool(env.get("NVIDIA_API_KEY"))}, env)
     if not isinstance(body, dict) or not isinstance(body.get("nemotron"), bool):
         raise ValueError("unexpected routing response")
+    _gemini_first = body.get("geminiFirst") is True
     return body["nemotron"]
 
 
@@ -137,6 +145,17 @@ def gemini_ready(now, env=os.environ) -> bool:
             log.warning("RK_GEMINI off: no GEMINI_API_KEY")
         return False
     return not _gemini_off and _gemini_down_until <= now
+
+
+def gemini_first_on(env=os.environ, console=None) -> bool:
+    """The owner chose Gemini first for every turn Claude would answer (prices, dates, bookings, payments, IDs too),
+    with Claude as the backup; GEMINI_BACKUP=off still stops it."""
+    (console or _console)(env)  # refreshes both console switches
+    return _gemini_first
+
+
+def gemini_main_model(env=os.environ) -> str:
+    return (env.get("GEMINI_MAIN_MODEL") or "").strip() or GEMINI_MAIN_MODEL
 
 
 def gemini_result(ok, now, post=None) -> None:
@@ -492,6 +511,9 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     else:
         route, reason, hard_claude, is_probe = _failover_decide(session_key, session_id, phone, message, env, clock, lookup)
     tried = set(_carry_tried.pop(session_id, ()))
+    full = False  # a Gemini-first turn: Claude's context and rules (case file, no redaction, no ESCALATE)
+    if route not in CHEAP and "gemini" not in tried and gemini_ready(clock(), env) and gemini_first_on(env, console):
+        route, reason, full = "gemini", reason + "_gemini_first", True
     tried.add(route)
     if route not in CHEAP:
         _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
@@ -503,6 +525,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         rt = resolve_runtime("nvidia" if route == "nemotron" else "gemini")
     except Exception:
         if route == "gemini":
+            full = False
             _gemini_off = True  # no usable Gemini runtime: off until restart, chain stays Nemotron -> Claude
             log.warning("RK_GEMINI off: runtime unavailable")
         else:
@@ -524,11 +547,13 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "credential_pool": rt.get("credential_pool"),
         "max_tokens": None,
     }
-    model = NEMOTRON_MODEL if route == "nemotron" else GEMINI_MODEL
-    _turn_state[session_id] = {"route": route, "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
+    model = NEMOTRON_MODEL if route == "nemotron" else gemini_main_model(env) if full else GEMINI_MODEL
+    _turn_state[session_id] = {"route": route, "hard_claude": hard_claude, "tried": tried, "phone": phone,
+                               "is_probe": is_probe, "full": full}
     _mark_answered(phone, route, clock)
     _log(phone, route, reason)
     return {
+        "full": full,  # the patch pops it: full turns keep the case file, the unredacted chat and Claude's rules
         "model": model,
         "runtime": runtime,
         "signature": (model, runtime["provider"], runtime["base_url"], runtime["api_mode"],
@@ -562,7 +587,15 @@ def needs_rerun(session_id, result, clock=time.monotonic, env=os.environ) -> boo
         return False
     now = clock()
     route = turn["route"]
-    failed, fail_kind = _is_failure(result, allow_escalate=(route in CHEAP))
+    failed, fail_kind = _is_failure(result, allow_escalate=(route in CHEAP and not turn.get("full")))
+    if route == "gemini" and turn.get("full"):
+        gemini_result(not failed, now)  # a failure skips Gemini for 30 minutes, then it is tried again
+        if failed:
+            return "claude" not in turn["tried"] and _rerun(session_id, turn, "claude", "gemini_failed")
+        until = _claude_until.get(session_id)
+        if until is None or now >= until:
+            _claude_until[session_id] = now + CHAT_PIN_SECONDS  # as after a Claude answer: off Nemotron for a day
+        return False
     if route == "gemini":
         if fail_kind == "escalate":
             _claude_until[session_id] = now + CHAT_PIN_SECONDS
@@ -632,6 +665,11 @@ def is_cheap_route(route) -> bool:
     return isinstance(route, dict) and str(route.get("provider") or "").strip().lower() in ("nvidia", "gemini")
 
 
+def is_full_route(route) -> bool:
+    """A Gemini-first route: Claude's context and rules, no redaction, no routing note (console switch)."""
+    return isinstance(route, dict) and route.get("rk_full") is True
+
+
 def redact_ig_chat(user_message, history):
     """Prepare Instagram history/message for tool-enabled Nemotron without breaking quote dates or booking mobiles."""
     safe_msg = redact_ig_text(user_message) if isinstance(user_message, str) else ""
@@ -662,6 +700,9 @@ def ig_auto_route(session_key, user_message, env=os.environ, console=None, clock
         log_ig_route("claude", "media")
         return None
     route, reason, _, _ = _decide_turn(None, sid, user_message, env, console, clock)
+    if route not in CHEAP and gemini_ready(clock(), env) and gemini_first_on(env, console):
+        log_ig_route("gemini", reason + "_gemini_first")
+        return {"model": gemini_main_model(env), "provider": "gemini", "rk_full": True}
     log_ig_route(route, reason)
     if route == "gemini":
         return {"model": GEMINI_MODEL, "provider": "gemini"}
@@ -678,7 +719,13 @@ def ig_turn_done(session_key, route, result, clock=time.monotonic) -> None:
     sid = "ig:" + str(session_key or "")
     now = clock()
     cheap = is_cheap_route(route)
-    failed, kind = _is_failure(result, allow_escalate=cheap)
+    full = is_full_route(route)
+    failed, kind = _is_failure(result, allow_escalate=cheap and not full)
+    if full:
+        gemini_result(not failed, now)
+        if not failed:
+            _claude_until[sid] = now + CHAT_PIN_SECONDS
+        return
     if cheap:
         gemini = not is_nvidia_route(route)
         if kind == "escalate":

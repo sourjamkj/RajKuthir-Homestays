@@ -24,15 +24,17 @@ sub(
     "        audio_file_paths: list[str] = []\n",
 )
 sub("            nonlocal message\n", "            nonlocal message, enabled_toolsets\n")
-# Pick the model for this turn; Nemotron turns keep guest tools and redact sensitive IDs.
+# Pick the model for this turn; Nemotron and Gemini turns keep guest tools (incl. get_business_knowledge) and redact sensitive IDs.
 sub(
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n",
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n"
     "            from gateway import rk_router as _rk\n"
     "            _rk_nemo = _rk.route_turn(session_key, session_id, source.chat_id, message, history, _resolve_runtime_agent_kwargs_for_provider)\n"
+    "            _rk_full = bool(_rk_nemo.pop(\"full\", False)) if _rk_nemo else False\n"
     "            if _rk_nemo:\n"
     "                turn_route = _rk_nemo\n"
-    "                combined_ephemeral = _rk.nemotron_system(combined_ephemeral)\n",
+    "                if not _rk_full:\n"
+    "                    combined_ephemeral = _rk.nemotron_system(combined_ephemeral)\n",
 )
 # The guest's case file rides this turn's user message (never the system prompt, which must stay byte-stable for
 # prompt caching), and only on Claude turns: NVIDIA small talk doesn't need it and never sees the guest's records.
@@ -44,21 +46,21 @@ sub(
     "                self._consume_pending_turn_sidecar_notes(session_key)\n"
     "            )\n"
     "            from gateway import rk_router as _rk_cf\n"
-    "            _rk_case = \"\" if _rk_nemo else _rk_cf.case_file_text(source.chat_id)\n"
+    "            _rk_case = \"\" if (_rk_nemo and not _rk_full) else _rk_cf.case_file_text(source.chat_id)\n"
     "            if _rk_case:\n"
     "                agent._gateway_turn_context_notes = (agent._gateway_turn_context_notes + \"\\n\\n\" + _rk_case).strip()\n",
 )
 sub(
     "                result = agent.run_conversation(_api_run_message, **_conversation_kwargs)\n",
     "                _rk_usage0 = _rk.usage_snapshot(agent)\n"
-    "                _rk_safe = _rk.nemotron_payload(_api_run_message, agent_history, getattr(agent, \"tools\", None)) if _rk_nemo else None\n"
+    "                _rk_safe = _rk.nemotron_payload(_api_run_message, agent_history, getattr(agent, \"tools\", None)) if (_rk_nemo and not _rk_full) else None\n"
     "                if _rk_nemo and _rk_safe is None:\n"
     "                    result = {\"final_response\": _rk.ESCALATE, \"messages\": [], \"failed\": True}\n"
     "                else:\n"
     "                    if _rk_safe is not None:\n"
     "                        _api_run_message, _conversation_kwargs[\"conversation_history\"] = _rk_safe\n"
     "                    result = agent.run_conversation(_api_run_message, **_conversation_kwargs)\n"
-    "                _rk.log_usage(source.chat_id, \"nemotron\" if _rk_nemo else \"claude\", _rk_usage0, _rk.usage_snapshot(agent))\n",
+    "                _rk.log_usage(source.chat_id, (\"gemini\" if str(_rk_nemo.get(\"model\", \"\")).startswith(\"gemini\") else \"nemotron\") if _rk_nemo else \"claude\", _rk_usage0, _rk.usage_snapshot(agent))\n",
 )
 
 # A Nemotron ESCALATE is re-answered by Claude in a second run of the same turn.
