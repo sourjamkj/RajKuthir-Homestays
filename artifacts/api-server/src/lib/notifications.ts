@@ -39,7 +39,7 @@ import {
 import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
-import { autoSendKinds } from "./owner-settings-state";
+import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { ensureReviewTables } from "./reviews-migrate";
 
@@ -401,7 +401,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, true);
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the

@@ -19,6 +19,7 @@ const row = (over: Partial<OutboxRow> = {}): OutboxRow => ({
   hasPhone: true,
   bookingPaused: false,
   circuitOpen: false,
+  takeoverHeld: false,
   onboarding: "pending",
   ...over,
 });
@@ -41,4 +42,8 @@ test("failed rows show the provider error, sanitised", () => {
   const r = holdReason(row({ status: "failed", attempts: 6, error: "Meta 131047 for 919812345678 token=abcdefgh123" }), now);
   assert.match(r, /Failed after 6/);
   assert.doesNotMatch(r, /919812345678|abcdefgh123/);
+});
+
+test("a message held for the owner's own chat says so", () => {
+  assert.match(holdReason(row({ takeoverHeld: true }), now), /owner is writing to this guest/);
 });

@@ -3,6 +3,9 @@ import { pool } from "@workspace/db";
 import { listActivity } from "./activity-repo";
 import { logger } from "./logger";
 import { outboxButtons } from "./outbox-rules";
+import { TAKEOVER_HELD_SQL } from "./notifications-repo";
+import { waTakeoverHoldOn } from "./owner-settings-state";
+import { HOLD_HOURS, heldButtons, heldCard, lastOwnerMessageSql } from "./wa-takeover-rules";
 import { flushPendingOwnerTelegramAlerts, notifyOwner } from "./owner-alerts";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow, phoneNeededAlert, phoneNeededSlot } from "./owner-alert-rules";
@@ -95,6 +98,25 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
       },
       now,
     );
+  }
+
+  // 2b. Switch waTakeoverHold: a due message held because the owner is in that chat gets one card.
+  if (waTakeoverHoldOn()) {
+    const held = await pool
+      .query<{ id: string; kind: string; to_phone: string; release_at: Date }>(
+        `SELECT m.id, m.kind::text AS kind, m.to_phone,
+                ${lastOwnerMessageSql("m.to_phone")} + interval '${HOLD_HOURS} hours' AS release_at
+           FROM whatsapp_messages m
+          WHERE m.status = 'pending' AND m.send_after <= now() AND m.paused_at IS NULL AND ${TAKEOVER_HELD_SQL}
+          ORDER BY m.send_after LIMIT 20`,
+      )
+      .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; release_at: Date }> }));
+    for (const m of held.rows) {
+      await notifyOwner(
+        { event: "message_draft", ...heldCard({ kind: m.kind, phone: m.to_phone, releaseAt: new Date(m.release_at) }), href: "/admin/whatsapp", dedupeKey: `held:${m.id}`, buttons: heldButtons(m.id) },
+        now,
+      );
+    }
   }
 
   // 3. Messages waiting for the owner: once a day, while there are any.
