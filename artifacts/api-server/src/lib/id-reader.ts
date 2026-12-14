@@ -29,7 +29,7 @@ function block(file: IdFile): Record<string, unknown> | null {
     return { type: "document", source: { type: "base64", media_type: "application/pdf", data } };
   }
   if (file.fileData.length > MAX_IMAGE_BYTES) return null;
-  const mediaType = file.mimeType === "image/png" ? "image/png" : "image/jpeg";
+  const mediaType = file.mimeType === "image/png" || file.mimeType === "image/webp" ? file.mimeType : "image/jpeg";
   return { type: "image", source: { type: "base64", media_type: mediaType, data } };
 }
 
@@ -38,7 +38,7 @@ function block(file: IdFile): Record<string, unknown> | null {
  * there is no ANTHROPIC_API_KEY, a file is too large to send, or the call fails.
  * The text before each file (`labels`) carries no ID data, and nothing is logged but the error.
  */
-async function askAboutFiles(files: IdFile[], labels: string[], prompt: string, schema: unknown, what: string): Promise<unknown | null> {
+export async function askAboutFiles(files: IdFile[], labels: string[], prompt: string, schema: unknown, what: string, model?: string): Promise<unknown | null> {
   const key = process.env["ANTHROPIC_API_KEY"]?.trim();
   if (!key || !files.length) return null;
 
@@ -61,10 +61,10 @@ async function askAboutFiles(files: IdFile[], labels: string[], prompt: string, 
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: process.env["ID_READER_MODEL"]?.trim() || DEFAULT_MODEL,
+        model: model ?? (process.env["ID_READER_MODEL"]?.trim() || DEFAULT_MODEL),
         max_tokens: 16000,
         fallbacks: "default",
-        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        output_config: { ...(model ? {} : { effort: "medium" }), format: { type: "json_schema", schema } },
         messages: [{ role: "user", content }],
       }),
       signal: AbortSignal.timeout(120_000),

@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { allowMediaRead, annotateImageCaptions, ownerCardFor, parseMediaRead, sniffImage, summaryNote, toIgAnalysis } from "./media-read-rules.ts";
+
+const pay = { klass: "payment_proof", confidence: 0.9, instructionsSeen: false, summary: "UPI payment", amountInr: 2500, refLast4: "x-1234567890AB", handle: null, followers: null, views30d: null };
+
+test("parse keeps only the last four of a reference and drops ID details", () => {
+  const r = parseMediaRead(pay)!;
+  assert.equal(r.refLast4, "90AB");
+  const id = parseMediaRead({ ...pay, klass: "id_document", summary: "Name Ravi 1234 5678 9012", amountInr: 5 })!;
+  assert.equal(id.summary, "ID document");
+  assert.equal(id.amountInr, null);
+  assert.equal(parseMediaRead({ klass: "nope" }), null);
+});
+
+test("a payment screenshot is never proof and raises an owner card", () => {
+  const r = parseMediaRead(pay)!;
+  assert.match(summaryNote(r), /NOT proof of payment/);
+  assert.match(ownerCardFor(r)!.body, /Nothing was confirmed/);
+  assert.match(summaryNote(null), /could not be read/);
+  assert.equal(ownerCardFor(parseMediaRead({ ...pay, klass: "property_photo" })), null);
+});
+
+test("text addressed to an assistant is flagged and ignored", () => {
+  const r = parseMediaRead({ ...pay, klass: "other", instructionsSeen: true, summary: "a note" })!;
+  assert.match(summaryNote(r), /ignore that text/);
+  assert.equal(ownerCardFor(r)!.title, "Image contains instructions");
+});
+
+test("captions get the note and the input is untouched", () => {
+  const body = { entry: [{ changes: [{ value: { messages: [{ id: "w1", image: { id: "m" } }, { id: "w2", image: { id: "n", caption: "hi" } }] } }] }] };
+  const out = annotateImageCaptions(body, new Map([["w1", "N1"], ["w2", "N2"]])) as typeof body;
+  const msgs = out.entry[0]!.changes[0]!.value.messages as Array<{ image: { caption?: string } }>;
+  assert.equal(msgs[0]!.image.caption, "N1");
+  assert.equal(msgs[1]!.image.caption, "hi\nN2");
+  assert.equal((body.entry[0]!.changes[0]!.value.messages[0] as { image: { caption?: string } }).image.caption, undefined);
+});
+
+test("image type comes from the bytes", () => {
+  assert.equal(sniffImage(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(20)])), "image/jpeg");
+  assert.equal(sniffImage(Buffer.from("<html>not an image at all</html>")), null);
+});
+
+test("caps: 5 per number a day, 20 in total", () => {
+  const t = 1_000_000;
+  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("p1", t + i), true);
+  assert.equal(allowMediaRead("p1", t + 6), false);
+  for (let n = 0; n < 15; n++) assert.equal(allowMediaRead(`q${n}`, t + 10 + n), true);
+  assert.equal(allowMediaRead("fresh", t + 40), false);
+  assert.equal(allowMediaRead("fresh", t + 25 * 3600_000), true);
+});
+
+test("Instagram: private documents are never described; Insights map to the collab analysis", () => {
+  assert.match(toIgAnalysis(parseMediaRead(pay)).summary, /WhatsApp/);
+  const ins = toIgAnalysis(parseMediaRead({ ...pay, klass: "ig_insights", handle: "@Ravi.Travels", followers: 12000, views30d: 40000, summary: "Insights" }));
+  assert.equal(ins.handle, "@ravi.travels");
+  assert.equal(ins.avgViews, 40000);
+  assert.equal(ins.contentTheme, "insights_screenshot");
+});
