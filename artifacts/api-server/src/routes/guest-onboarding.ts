@@ -33,7 +33,9 @@ import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
-import { maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
+import { idCheckOn } from "../lib/id-check-rules";
+import { checkUploadedIds } from "../lib/id-check";
+import { digilockerHelpOn, maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_ADULT_PAISE } from "../lib/party";
 
@@ -117,6 +119,8 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
     // Why the last upload was turned down, so the guest sees it on the page
     // they re-upload from. Null once they upload again.
     rejection: await currentRejection(found.booking.id),
+    // Show the "download from DigiLocker, then upload" help (owner's switch).
+    digilockerHelp: digilockerHelpOn(),
     // One card per guest: who is already accepted, who must re-upload, the
     // most cards allowed, and what an extra guest costs per night.
     party: {
@@ -202,7 +206,15 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
   }
-  res.json({ saved: true, status: "verified" });
+  // Claude checks the IDs now, so the guest sees on this page which ones to upload again.
+  const check = idCheckOn() && result.slots.length
+    ? await checkUploadedIds(result.bookingId, result.slots).catch((err) => {
+      logger.warn({ err: err instanceof Error ? err.message : err, bookingId: result.bookingId }, "ID check failed");
+      return { ran: false as const };
+    })
+    : { ran: false as const };
+  const rejected = check.ran ? check.rejected.map(({ slot, reason }) => ({ slot, reason })) : [];
+  res.json({ saved: true, status: rejected.length ? "rejected" : check.ran ? "verified" : "submitted", rejected });
 });
 
 router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, async (req, res) => {

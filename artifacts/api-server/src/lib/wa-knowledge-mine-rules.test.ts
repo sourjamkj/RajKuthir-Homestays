@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { redactPii, stripInstructionLike, isGuestSpecific, pairOwnerAnswers, buildProposals, mergeMinedCandidates, type MineRow, type MinedPair } from "./wa-knowledge-mine-rules.ts";
+import { redactPii, stripInstructionLike, isGuestSpecific, pairOwnerAnswers, buildProposals, mergeMinedCandidates, questionTopic, type MineRow, type MinedPair } from "./wa-knowledge-mine-rules.ts";
 import type { KnowledgeEntry } from "./whatsapp-knowledge.ts";
 
 test("redacts PII classes and keeps business text", () => {
@@ -71,4 +71,31 @@ test("merge is pending-only, idempotent, and respects decisions", () => {
   const manual: KnowledgeEntry[] = [{ id: "m", topic: "pet policy", fact: "x", status: "pending", source: "s", createdAt: "", updatedAt: "" }];
   mergeMinedCandidates(manual, props, "now", () => "z");
   assert.equal(manual.length, 1);
+});
+
+test("an owner answer to a hand-off is proposed once, under the redacted guest question", () => {
+  const pairs = pairOwnerAnswers([
+    row("5", "inbound", null, "Hi, I'm Rahul", 0), row("5", "inbound", null, "Can we bring our two penguins?", 1),
+    row("5", "outbound", "hermes", "Let me check with the host.", 2),
+    row("5", "outbound", "owner_inbox", "Sorry, penguins and other exotic animals are not allowed.", 30),
+  ]);
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0]!.ask, "Can we bring our two penguins?");
+  const p = buildProposals(pairs);
+  assert.equal(p.length, 1);
+  assert.equal(p[0]!.topic, "Can we bring our two penguins?");
+  assert.equal(p[0]!.fact, "Sorry, penguins and other exotic animals are not allowed.");
+  assert.match(p[0]!.minedKey, /^mined:q:[0-9a-f]{16}$/);
+  // Same question again later: same key, more evidence.
+  assert.equal(buildProposals([...pairs, { ...pairs[0]!, ask: "can we bring our two PENGUINS?", at: t(90) }])[0]!.evidenceCount, 2);
+  // Without Hermes in between it is an ordinary reply: fixed topics still need two of them.
+  assert.equal(buildProposals([{ ...pairs[0]!, afterHermes: false }]).length, 0);
+});
+
+test("question topics drop names, dates, amounts and too-personal questions", () => {
+  assert.equal(questionTopic("Hello, I am Priya. Can we come with our dog on 15 Dec?"), "I am [name]. Can we come with our dog on [date]?");
+  assert.equal(questionTopic("Is ₹3000 ok for 15 Dec, Mr. Sen?"), null);
+  assert.equal(questionTopic("??"), null);
+  assert.equal(questionTopic("[phone] 9876543210 ok?"), null);
+  assert.equal(questionTopic(undefined), null);
 });

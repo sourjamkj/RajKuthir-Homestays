@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * Which stay an emailed ID belongs to.
  *
@@ -96,4 +98,18 @@ export function looksLikeIdAttachment(file: { filename: string; contentType: str
   const typeOk = ALLOWED.test(file.contentType) || (file.contentType === "" && IMAGE_BY_EXTENSION.test(file.filename));
   if (!typeOk) return false;
   return file.size >= MIN_ID_BYTES && file.size <= MAX_ID_BYTES;
+}
+
+/**
+ * The email itself, once handled, so it is never read or sent to Claude again,
+ * whether the mailbox is re-read, the look-back runs or a sync repeats. Keyed
+ * by its Message-ID header; a mail without one by its sender, subject, date
+ * and attachment hashes. Kept in the database rather than as a Gmail label,
+ * because the sync only reads the mailbox and never changes it.
+ */
+export function idMailKey(message: { messageId?: string; from: string; subject: string; date?: string }, shas: string[]): string {
+  const id = message.messageId?.trim();
+  if (id) return `mid:${id.slice(0, 400)}`;
+  const basis = [message.from, message.subject, message.date ?? "", ...[...shas].sort()].join("\n");
+  return `hash:${createHash("sha256").update(basis).digest("hex")}`;
 }

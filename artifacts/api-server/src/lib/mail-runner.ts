@@ -14,7 +14,8 @@ import {
 } from "./mail-sync";
 import { parseMessage, type ParsedVoucher } from "./mail-parsers/index";
 import { backfillOtaDocuments, saveOtaDocuments } from "./ota-documents";
-import { fileGuestIdEmails } from "./guest-id-mail";
+import { backfillGuestIdEmails, fileGuestIdEmails } from "./guest-id-mail";
+import { fillBookingsFromPdfMail } from "./booking-pdf-mail";
 import { appSettings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
@@ -73,6 +74,8 @@ async function readMailbox(
   // Guest IDs sent to the same mailbox are filed against their stay, sorted
   // into guests, verified, and deduplicated by file hash. Also never throws.
   await fileGuestIdEmails(read.messages);
+  // Booking.com reservation PDFs (often forwarded by the owner) fill in their booking. Never throws.
+  await fillBookingsFromPdfMail(read.messages);
   return read;
 }
 
@@ -328,4 +331,22 @@ export function scheduleOtaDocumentBackfill(): void {
       }
     })();
   }, 120_000).unref?.();
+}
+
+/**
+ * Files the guest ID emails the sync passed over while Gmail attachments were
+ * being dropped, once, three minutes after boot (after the other backfills).
+ */
+export function scheduleGuestIdBackfill(): void {
+  setTimeout(() => {
+    void (async () => {
+      try {
+        if (encryptionProblem()) return;
+        const { readSince } = await import("./mail-imap");
+        await backfillGuestIdEmails(await listForSync(), readSince);
+      } catch (error) {
+        logger.error({ err: error }, "Guest ID email backfill failed");
+      }
+    })();
+  }, 180_000).unref?.();
 }

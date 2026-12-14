@@ -1,7 +1,7 @@
 """Build-time patch: owner approvals on Telegram arrive as tap buttons.
 1. Any text ending in a line `@@rk-buttons [[["label","data"],...],...]` is sent with
    those inline buttons (callback data `rk:<action>:<id>`, at most 64 bytes).
-2. Taps on `rk:` / `kn:` / `cl:` buttons run `deposit.py` / `knowledge.py` / `collab.py --tap <action> <id>` and show its output,
+2. Taps on `rk:` / `kn:` / `cl:` / `wm:` buttons run `deposit.py` / `knowledge.py` / `collab.py` / `outbox.py --tap <action> <id>` and show its output,
    with new buttons if it prints some. Only the owner (TELEGRAM_HOME_CHANNEL) in a
    private chat is accepted. Nothing here approves anything by itself.
 Fails the build if the code it patches has moved."""
@@ -10,16 +10,18 @@ import pathlib
 
 RK_HELPERS = '''
 def _rk_split_buttons(text):
-    """Split a trailing '@@rk-buttons <json>' line off the text. Returns (text, rows or None)."""
+    """Take the '@@rk-buttons <json>' line out of the text (it may sit before a footer). Returns (text, rows or None)."""
     import json
-    head, sep, tail = text.rstrip().rpartition("@@rk-buttons ")
-    if not sep or (head and not head.endswith("\\n")):
-        return text, None
-    try:
-        rows = [[(str(b[0])[:60], str(b[1])[:64]) for b in row] for row in json.loads(tail)]
-    except (ValueError, TypeError, IndexError):
-        return text, None
-    return head.rstrip(), rows or None
+    lines = text.rstrip().split("\\n")
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].startswith("@@rk-buttons "):
+            rest = "\\n".join(lines[:i] + lines[i + 1:]).strip()
+            try:
+                rows = [[(str(b[0])[:60], str(b[1])[:64]) for b in row] for row in json.loads(lines[i][13:])]
+            except (ValueError, TypeError, IndexError):
+                return rest, None
+            return rest, rows or None
+    return text, None
 
 
 '''
@@ -47,9 +49,10 @@ RK_METHODS = '''    def _rk_markup(self, rows):
         parts = data.split(":", 2)
         # prefix -> (script, allowed actions); ids are letters, digits, '-' or '_' (UUIDs are fine)
         script, actions = {
-            "rk": ("deposit", ("ask", "go", "no")),
+            "rk": ("deposit", ("ask", "go", "no", "mx", "mgo", "ntf")),
             "kn": ("knowledge", ("a", "r", "y", "n")),
             "cl": ("collab", ("a", "r")),
+            "wm": ("outbox", ("r", "c", "m", "s", "h", "b")),
         }[parts[0]]
         if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")

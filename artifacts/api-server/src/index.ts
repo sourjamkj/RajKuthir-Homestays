@@ -6,9 +6,10 @@ import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
-import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
+import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
+import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
 import { startReviewsCron } from "./lib/reviews-cron";
 import { startKnowledgeCron } from "./lib/knowledge-cron";
@@ -25,7 +26,9 @@ import { ensureOwnerAlertsTable } from "./lib/owner-alerts";
 import { ensureEnquiryTermsTable } from "./lib/enquiry-terms";
 import { ensureCouponTables } from "./lib/coupons-repo";
 import { ensureCollabTables } from "./lib/collab-repo";
+import { ensureCollabNegotiationTables } from "./lib/collab-negotiate";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
+import { ensureEnquiryHoldColumn } from "./lib/enquiries-repo";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
 import { ensureComplianceTables } from "./lib/compliance-repo";
@@ -49,6 +52,9 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+// Every enquiry query reads hold_expires_at, so the column exists before the first request.
+await ensureEnquiryHoldColumn().catch((error) => logger.error({ err: error }, "Could not add enquiries.hold_expires_at"));
 
 app.listen(port, (err) => {
   if (err) {
@@ -98,12 +104,24 @@ app.listen(port, (err) => {
   // the mailbox. New ones are filed by the mail sync as they arrive.
   scheduleOtaDocumentBackfill();
 
+  // One-off: file guest ID emails the sync read while it was dropping Gmail
+  // attachments. Deduplicated by file hash; skips itself once done.
+  scheduleGuestIdBackfill();
+
   // Releases unpaid Book & Pay holds and tells the guest. The dates free
   // themselves without it (holds are derived); this tidies and notifies.
   // Creates the Book & Pay tables if they are missing (additive, idempotent),
   // so online booking switches itself on with no hand-run SQL.
   // Cashfree tables reference payment_requests, so they come second.
-  void ensureBookPayTables().then(ensureCashfreeTables).then(ensureCouponTables).then(ensureCollabTables);
+  // The negotiation columns are added here too, not only on the first creator chat,
+  // so the startup schema check below sees the finished table.
+  const tablesReady = ensureBookPayTables()
+    .then(ensureCashfreeTables)
+    .then(ensureCouponTables)
+    .then(ensureCollabTables)
+    .then(ensureCollabNegotiationTables)
+    .then(ensureGuestPaymentsTable)
+    .catch(() => false);
   startBookPayCron();
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
@@ -173,7 +191,7 @@ app.listen(port, (err) => {
   // already serving by now, and a schema warning must never delay or prevent
   // a boot. runSchemaCheck resolves rather than rejects, and the catch is
   // belt and braces.
-  void runSchemaCheck().catch((error) => {
+  void tablesReady.then(runSchemaCheck).catch((error) => {
     logger.error({ err: error }, "Schema check failed unexpectedly");
   });
 });

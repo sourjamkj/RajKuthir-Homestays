@@ -40,15 +40,15 @@ export type CollabOfferRow = typeof collabOffers.$inferSelect;
 
 /**
  * Tracks the negotiation state of an in-progress creator collaboration
- * conversation. Hermes drives this state machine autonomously, using guest
- * tools (quote_stay, start_ig_stay_booking, submit_collab_proposal) to
- * negotiate, and only comes to the owner for final Approve/Reject on Telegram.
- * No terms are ever shared with the creator until the owner taps Approve.
+ * conversation (lib/collab-negotiation-rules.ts + collab-cmo-rules.ts). With the
+ * owner's `hermesCollabOffer` switch on, Hermes makes the hosting offer and reads
+ * counters; only an accepted deal reaches the owner's Approve card, and the
+ * booking code is created only after that tap.
  */
 export const collabNegotiations = pgTable("collab_negotiations", {
   igsid: text("igsid").primaryKey(),
   channel: text("channel").notNull().default("instagram"),
-  state: text("state").notNull().default("asking_handle"), // asking_handle | asking_insights | negotiating | proposed | approved | handed_off
+  state: text("state").notNull().default("asking_handle"), // asking_handle | asking_insights | offered | awaiting_owner_approval | approved | handed_off (negotiating_* legacy)
   creatorHandle: text("creator_handle"),
   followers: integer("followers"),
   avgViews: integer("avg_views"),
@@ -66,5 +66,12 @@ export const collabNegotiations = pgTable("collab_negotiations", {
   deliverablesNote: text("deliverables_note"),
   rationale: text("rationale"),
   offerId: uuid("offer_id"),
+  proposedCheckIn: text("proposed_check_in"),
+  proposedCheckOut: text("proposed_check_out"),
+  proposedNights: integer("proposed_nights"),
+  proposedParty: integer("proposed_party"),
+  creatorTier: text("creator_tier"),
+  negotiationRounds: integer("negotiation_rounds").notNull().default(0),
+  cashAsks: integer("cash_asks").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

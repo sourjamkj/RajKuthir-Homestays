@@ -15,6 +15,8 @@ import {
   resolveCollabCeilings,
   resolveHermesAutoConvert,
   resolveHermesCollab,
+  resolveHermesCollabOffer,
+  resolveWaTakeoverHold,
   resolveHermesNemotron,
   resolveInstagram,
   resolveHermesInstagram,
@@ -254,4 +256,24 @@ test("hermesAutoConvert, hermesCollab & collabCeilings default safely and valida
   assert.ok(ceilOk.ok && ceilOk.sensitive && ceilOk.next.collabCeilings?.maxPercent === 40);
   assert.equal(applySettingsPatch({}, { collabCeilings: { maxPercent: 150 } }, {}).ok, false);
   assert.equal(applySettingsPatch({}, { collabCeilings: { maxFreeNights: 99 } }, {}).ok, false);
+});
+
+test("creator hosting offer switch starts off and can be switched", () => {
+  assert.deepEqual(resolveHermesCollabOffer({}), { value: false, source: "default" });
+  const on = applySettingsPatch({}, { hermesCollabOffer: true }, {});
+  assert.equal(on.ok, true);
+  if (on.ok) {
+    assert.equal(on.next.hermesCollabOffer, true);
+    assert.equal(on.sensitive, true);
+  }
+});
+
+test("WhatsApp takeover hold starts off and can be switched", () => {
+  assert.deepEqual(resolveWaTakeoverHold({}), { value: false, source: "default" });
+  const on = applySettingsPatch({}, { waTakeoverHold: true }, {});
+  assert.equal(on.ok, true);
+  if (on.ok) {
+    assert.equal(on.next.waTakeoverHold, true);
+    assert.equal(on.sensitive, true);
+  }
 });

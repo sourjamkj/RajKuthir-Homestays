@@ -1,13 +1,15 @@
 /**
- * Pure logic for mining owner WhatsApp replies into PENDING knowledge candidates.
- * No DB, no network. Raw guest text is used only in memory to pick a topic and is
- * never stored; only the redacted owner answer survives, and only as pending.
+ * Pure logic for mining owner WhatsApp and Instagram replies into PENDING knowledge candidates.
+ * No DB, no network. Raw guest text stays in memory; the only guest words ever stored are the
+ * redacted question of a hand-off the owner answered, and only as a pending suggestion.
  */
+import { createHash } from "node:crypto";
 import type { KnowledgeEntry } from "./whatsapp-knowledge";
 import { looksLikeCollab } from "./handoff-rules.ts";
 
 export type MineRow = { phone: string; direction: string; source: string | null; body: string; at: Date };
-export type MinedPair = { question: string; answer: string; afterHermes: boolean; at: Date };
+/** `question` is every guest message since the owner last spoke (max 3); `ask` is the one that asked. */
+export type MinedPair = { question: string; ask?: string; answer: string; afterHermes: boolean; at: Date };
 export type Proposal = { minedKey: string; topic: string; fact: string; evidenceCount: number; afterHermesCount: number; lastAt: Date };
 
 export function redactPii(input: string): string {
@@ -26,6 +28,7 @@ export function redactPii(input: string): string {
     .replace(/\b\d{6,}\b/g, "[number]")
     .replace(/^\s*(hi|hello|hey|dear|namaste|namaskar)\b[^,.!\n]{0,30}[,.!\n]\s*/i, "")
     .replace(/\n[^\n]{0,60}(regards|thanks|thank you|team raj kuthir)[^\n]*$/i, "")
+    .replace(/\b([Ii] am|I'm|[Mm]y name is|[Tt]his is)\s+[A-Z][a-z]+/g, "$1 [name]")
     .replace(/\b([Mm]rs?|[Mm]s|[Mm]iss|[Dd]r|[Ss]hri|[Ss]mt)\.?\s+[A-Z][a-z]+/g, "[name]")
     .replace(/\b[A-Z][a-z]+\s+ji\b/g, "[name]")
     .replace(/\b(sir|madam)\s+[A-Z][a-z]+/g, "[name]");
@@ -79,37 +82,64 @@ export function topicFor(question: string, answer: string): string | null {
 /** Rows must be ordered by phone, then time. */
 export function pairOwnerAnswers(rows: MineRow[]): MinedPair[] {
   const out: MinedPair[] = [];
-  let phone = "", guest: MineRow | null = null, hermes = false;
+  let phone = "", asks: MineRow[] = [], hermes = false;
   for (const r of rows) {
-    if (r.phone !== phone) { phone = r.phone; guest = null; hermes = false; }
-    if (r.direction === "inbound") { guest = r; hermes = false; continue; }
+    if (r.phone !== phone) { phone = r.phone; asks = []; hermes = false; }
+    if (r.direction === "inbound") { asks = [...asks, r].slice(-3); continue; }
     if (r.source === "hermes") { hermes = true; continue; }
-    if (r.source === "owner_inbox" && guest) {
+    if (r.source === "owner_inbox" && asks.length) {
+      const last = asks[asks.length - 1]!;
+      const texts = asks.map((a) => a.body);
       // Creator deals are negotiation, never guest-facing knowledge.
-      if (r.at.getTime() - guest.at.getTime() <= 24 * 3600_000 && !looksLikeCollab([guest.body, r.body]))
-        out.push({ question: guest.body, answer: r.body, afterHermes: hermes, at: r.at });
-      guest = null; hermes = false;
+      if (r.at.getTime() - last.at.getTime() <= 24 * 3600_000 && !looksLikeCollab([...texts, r.body]))
+        out.push({ question: texts.join("\n"), ask: [...texts].reverse().find((x) => x.includes("?")) ?? last.body, answer: r.body, afterHermes: hermes, at: r.at });
+      asks = []; hermes = false;
     }
   }
   return out;
 }
 
+/** The redacted guest question used as the topic of a hand-off answer, or null when it is too short or too personal. */
+export function questionTopic(ask: string | undefined): string | null {
+  if (!ask) return null;
+  const q = stripInstructionLike(redactPii(ask))
+    .replace(/\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/gi, "[date]")
+    .replace(/\b\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?\b/g, "[date]")
+    .replace(/(₹|\brs\.?|\binr)\s*[\d,]+/gi, "[amount]");
+  const tokens = q.split(/\s+/);
+  if (q.length < 8 || !/\p{L}{3}/u.test(q) || tokens.filter((t) => /^\[[a-z]+\]/.test(t)).length / tokens.length > 0.25) return null;
+  return q.length <= 100 ? q : q.slice(0, 100).replace(/\s+\S*$/, "") + "…";
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+const questionKey = (q: string) => `mined:q:${createHash("sha256").update(q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()).digest("hex").slice(0, 16)}`;
+
+/**
+ * Fixed topics need `minEvidence` owner replies. A reply to a chat Hermes had already answered or
+ * handed off is the owner filling a gap, so it is proposed on its own, under the guest's question.
+ */
 export function buildProposals(pairs: MinedPair[], minEvidence = 2): Proposal[] {
-  const groups = new Map<string, Array<{ fact: string; afterHermes: boolean; at: Date }>>();
+  const groups = new Map<string, { topic: string; min: number; items: Array<{ fact: string; afterHermes: boolean; at: Date }> }>();
+  const add = (key: string, topic: string, min: number, item: { fact: string; afterHermes: boolean; at: Date }) => {
+    const g = groups.get(key) ?? { topic, min, items: [] };
+    g.items.push(item);
+    groups.set(key, g);
+  };
   for (const p of pairs) {
     const fact = stripInstructionLike(redactPii(p.answer)).slice(0, 300);
     if (!fact || isGuestSpecific(fact)) continue;
+    const item = { fact, afterHermes: p.afterHermes, at: p.at };
     const topic = topicFor(p.question, p.answer);
-    if (!topic) continue;
-    groups.set(topic, [...(groups.get(topic) ?? []), { fact, afterHermes: p.afterHermes, at: p.at }]);
+    if (topic) add(`mined:${slug(topic)}`, topic, minEvidence, item);
+    const asked = p.afterHermes ? questionTopic(p.ask) : null;
+    if (asked) add(questionKey(asked), asked, 1, item);
   }
-  return [...groups].filter(([, g]) => g.length >= minEvidence).map(([topic, g]) => {
-    const latest = g.reduce((a, b) => (b.at > a.at ? b : a));
+  return [...groups].filter(([, g]) => g.items.length >= g.min).map(([minedKey, g]) => {
+    const latest = g.items.reduce((a, b) => (b.at > a.at ? b : a));
     return {
-      minedKey: `mined:${slug(topic)}`, topic, fact: latest.fact, evidenceCount: g.length,
-      afterHermesCount: g.filter((x) => x.afterHermes).length, lastAt: latest.at,
+      minedKey, topic: g.topic, fact: latest.fact, evidenceCount: g.items.length,
+      afterHermesCount: g.items.filter((x) => x.afterHermes).length, lastAt: latest.at,
     };
   });
 }

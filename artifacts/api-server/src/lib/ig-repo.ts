@@ -30,6 +30,14 @@ ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS category text;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS categorized_at timestamptz;
+-- Who wrote an echo, for knowledge mining: 'hermes', 'owner', or NULL (the owner in the Instagram app).
+-- Echoes from when Hermes started on Instagram (8 Dec 2026) until this column existed can't be told apart: 'unknown', never mined as the owner's.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ig_messages' AND column_name = 'sent_by') THEN
+    ALTER TABLE ig_messages ADD COLUMN sent_by text;
+    UPDATE ig_messages SET sent_by = 'unknown' WHERE direction = 'echo' AND created_at >= '2026-12-08T19:00:00Z';
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS ig_token (
   id           int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   sealed       text NOT NULL,
@@ -73,7 +81,12 @@ export async function storeInboundIg(
          ON CONFLICT (igsid) DO UPDATE
            SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
                -- a fresh echo is the owner typing in the Instagram app (our own sends are stored first): hand the chat to him
-               state = CASE WHEN $3 = 'echo' THEN 'human' ELSE ig_conversations.state END,
+               -- an owner chat goes back to Hermes when the guest writes again 24h after his last echo (the reply window), so one reply never silences it for good
+               state = CASE WHEN $3 = 'echo' THEN 'human'
+                            WHEN ig_conversations.state = 'human'
+                                 AND (SELECT max(m.created_at) FROM ig_messages m WHERE m.igsid = ig_conversations.igsid AND m.direction = 'echo') < now() - interval '24 hours'
+                            THEN 'bot'
+                            ELSE ig_conversations.state END,
                updated_at = now()
          RETURNING 1
        )
@@ -208,8 +221,8 @@ export async function getIgLastInboundAt(igsid: string): Promise<Date | null> {
 export async function recordOutboundIg(igsid: string, mid: string, text: string): Promise<void> {
   await ensureIgTables();
   await pool.query(
-    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'echo', 'text', $3)
-     ON CONFLICT (mid) DO NOTHING`,
+    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, sent_by) VALUES ($1, $2, 'echo', 'text', $3, 'owner')
+     ON CONFLICT (mid) DO UPDATE SET sent_by = 'owner'`,
     [mid, igsid, text],
   );
   await pool.query(`UPDATE ig_conversations SET state = 'human', updated_at = now() WHERE igsid = $1`, [igsid]);
@@ -237,7 +250,8 @@ export async function getIgBotContext(igsid: string) {
 export async function recordBotReplyIg(igsid: string, mid: string, text: string, introSent: boolean): Promise<void> {
   await ensureIgTables();
   await pool.query(
-    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text) VALUES ($1, $2, 'echo', 'text', $3) ON CONFLICT (mid) DO NOTHING`,
+    // DO UPDATE: Meta's echo webhook can store this mid first, unmarked.
+    `INSERT INTO ig_messages (mid, igsid, direction, msg_type, body_text, sent_by) VALUES ($1, $2, 'echo', 'text', $3, 'hermes') ON CONFLICT (mid) DO UPDATE SET sent_by = 'hermes'`,
     [mid, igsid, text],
   );
   if (introSent) await pool.query(`UPDATE ig_conversations SET intro_sent_at = now(), updated_at = now() WHERE igsid = $1`, [igsid]);

@@ -12,12 +12,15 @@ import {
   buildWaReplayWebhookBody,
   INFLIGHT_TIMEOUT_MS,
   isSubstantiveOutboundReply,
+  missedByHermes,
   nextRetryDelayMs,
+  replayDelayMs,
   retryDropReason,
   type AiRetryKind,
   type AiRetryStatus,
 } from "./ai-retry-rules";
 import { logger } from "./logger";
+import { missedMessageAlert } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
 import { hermesInstagramClaudeFailoverOn, hermesNemotronOn } from "./owner-settings-state";
 import { emitWaInboxEvent } from "./wa-events";
@@ -57,6 +60,7 @@ type QueueRow = {
   payload: Record<string, unknown>;
   status: AiRetryStatus;
   attempts: number;
+  last_error: string | null;
   created_at: Date;
 };
 
@@ -113,15 +117,21 @@ export async function demoteInflightToPending(dedupeKey: string, lastError: stri
 }
 
 /** Marks active retries for a phone/igsid completed and kicks recovery drain when live traffic succeeds. */
-export async function completeAiRetriesForTarget(targetKey: string, triggerDrain = true): Promise<void> {
+export async function completeAiRetriesForTarget(targetKey: string, triggerDrain = true, alertMissed = true): Promise<void> {
   try {
     await ensureAiRetryQueueTable();
-    await pool.query(
-      `UPDATE ai_retry_queue
-          SET status = 'completed', updated_at = now()
-        WHERE target_key = $1 AND status IN ('inflight', 'pending')`,
+    const { rows } = await pool.query<{ kind: string; status: string; last_error: string | null }>(
+      `WITH prev AS (
+         SELECT id, kind, status, last_error FROM ai_retry_queue
+          WHERE target_key = $1 AND status IN ('inflight', 'pending') FOR UPDATE)
+       UPDATE ai_retry_queue q SET status = 'completed', updated_at = now()
+         FROM prev WHERE q.id = prev.id
+       RETURNING prev.kind, prev.status, prev.last_error`,
       [targetKey],
     );
+    if (alertMissed && rows.some((r) => missedByHermes({ kind: r.kind, status: r.status, lastError: r.last_error }))) {
+      alertMissedMessage(targetKey);
+    }
     emitWaInboxEvent("queue", targetKey);
     if (triggerDrain) void drainAiRetryQueue().catch(() => undefined);
   } catch (error) {
@@ -237,8 +247,22 @@ async function pingHermesModel(base: string, key: string, model: string): Promis
   }
 }
 
-/** Silently probes Hermes api_server models so queued turns only replay once an engine is actually up. */
+const PROBE_TTL_MS = 5 * 60_000;
+let probeCache: { at: number; value: AiEngineProbe } | null = null;
+
+/**
+ * Silently probes Hermes api_server models so queued turns only replay once an engine is actually up.
+ * The "hermes-agent" probe is a full Claude agent turn (system prompt + tools), so the result is
+ * reused for 5 minutes instead of being paid for on every 2-minute tick.
+ */
 export async function probeAiEngines(): Promise<AiEngineProbe> {
+  if (probeCache && Date.now() - probeCache.at < PROBE_TTL_MS) return probeCache.value;
+  const value = await probeAiEnginesNow();
+  probeCache = { at: Date.now(), value };
+  return value;
+}
+
+async function probeAiEnginesNow(): Promise<AiEngineProbe> {
   const base = process.env["HERMES_API_URL"]?.trim();
   const key = process.env["HERMES_API_KEY"]?.trim();
   if (!base || !key) {
@@ -277,6 +301,25 @@ async function deferQueueItem(row: QueueRow, errorText: string): Promise<void> {
   );
 }
 
+function alertMissedMessage(phone: string): void {
+  void notifyOwner({ event: "guest_wants_host", ...missedMessageAlert({ phone, now: new Date() }), href: "/admin/whatsapp" }).catch(() => undefined);
+}
+
+function giveUpAlert(row: QueueRow, drop: string): void {
+  if (drop === "already_replied" && missedByHermes({ kind: row.kind, status: row.status, lastError: row.last_error })) {
+    alertMissedMessage(row.target_key);
+    return;
+  }
+  if (drop !== "too_many_attempts") return;
+  void notifyOwner({
+    event: "guest_wants_host",
+    title: "AI could not answer a guest",
+    body: "A guest message was retried several times without a reply, so automatic retries stopped. Please answer it yourself.",
+    dedupeKey: `ai-retry-gave-up:${row.id}`,
+    href: row.kind === "ig_reply" ? "/admin/instagram" : "/admin/whatsapp",
+  }).catch(() => undefined);
+}
+
 async function hasSubstantiveWaReplyAfter(phone: string, after: Date): Promise<boolean> {
   const { rows } = await pool.query<{ body_text: string | null }>(
     `SELECT body_text
@@ -289,7 +332,7 @@ async function hasSubstantiveWaReplyAfter(phone: string, after: Date): Promise<b
   return rows.some((r) => isSubstantiveOutboundReply(r.body_text));
 }
 
-async function processWaQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<"replayed" | "deferred" | "dropped"> {
+async function processWaQueueItem(row: QueueRow, getProbe: () => Promise<AiEngineProbe>): Promise<"replayed" | "deferred" | "dropped"> {
   const phone = row.target_key;
   const convRes = await pool.query<{ state: string; last_inbound_at: Date | null }>(
     `SELECT state, last_inbound_at FROM wa_conversations WHERE phone = $1 LIMIT 1`,
@@ -302,14 +345,17 @@ async function processWaQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<
     hasSubstantiveReplyAfter: replied,
     lastInboundAt: conv?.last_inbound_at ?? null,
     createdAt: row.created_at,
+    attempts: row.attempts,
   });
   if (drop) {
     await markQueueState(row.id, "dropped", drop);
+    giveUpAlert(row, drop);
     return "dropped";
   }
 
-  const anyEngineUp = !probe.configured || probe.claudeUp || (hermesNemotronOn() && probe.nemotronUp);
-  if (row.kind === "wa_error_retry" && !anyEngineUp) {
+  const probe = row.kind === "wa_error_retry" ? await getProbe() : null;
+  const anyEngineUp = !probe || !probe.configured || probe.claudeUp || (hermesNemotronOn() && probe.nemotronUp);
+  if (!anyEngineUp) {
     await deferQueueItem(row, "ai_engines_still_unavailable");
     return "deferred";
   }
@@ -339,7 +385,7 @@ async function processWaQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<
       await deferQueueItem(row, `hermes_http_${res.status}`);
       return "deferred";
     }
-    // Keep inflight for 3m until Hermes mirrors outbound or hands off; avoids losing a mid-turn crash.
+    // Keep inflight (3m minimum, longer with each attempt) until Hermes mirrors outbound or hands off; avoids losing a mid-turn crash.
     await pool.query(
       `UPDATE ai_retry_queue
           SET status = 'inflight',
@@ -347,7 +393,7 @@ async function processWaQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<
               next_retry_at = now() + ($3 * interval '1 millisecond'),
               updated_at = now()
         WHERE id = $1`,
-      [row.id, row.attempts + 1, INFLIGHT_TIMEOUT_MS],
+      [row.id, row.attempts + 1, replayDelayMs(row.attempts + 1)],
     );
     return "replayed";
   } catch (error) {
@@ -356,7 +402,7 @@ async function processWaQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<
   }
 }
 
-async function processIgQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<"replayed" | "deferred" | "dropped"> {
+async function processIgQueueItem(row: QueueRow, getProbe: () => Promise<AiEngineProbe>): Promise<"replayed" | "deferred" | "dropped"> {
   const igsid = row.target_key;
   const convRes = await pool.query<{ state: string; last_inbound_at: Date | null }>(
     `SELECT state, last_inbound_at FROM ig_conversations WHERE igsid = $1 LIMIT 1`,
@@ -372,12 +418,15 @@ async function processIgQueueItem(row: QueueRow, probe: AiEngineProbe): Promise<
     hasSubstantiveReplyAfter: (echoRes.rows[0]?.n ?? 0) > 0,
     lastInboundAt: conv?.last_inbound_at ?? null,
     createdAt: row.created_at,
+    attempts: row.attempts,
   });
   if (drop) {
     await markQueueState(row.id, "dropped", drop);
+    giveUpAlert(row, drop);
     return "dropped";
   }
 
+  const probe = await getProbe();
   const igEngineUp = !probe.configured || probe.nemotronUp || (hermesInstagramClaudeFailoverOn() && probe.claudeUp);
   if (!igEngineUp) {
     await deferQueueItem(row, "ig_ai_engines_still_unavailable");
@@ -415,7 +464,7 @@ export async function drainAiRetryQueue(): Promise<DrainSummary> {
   try {
     await ensureAiRetryQueueTable();
     const { rows } = await pool.query<QueueRow>(
-      `SELECT id, kind, dedupe_key, target_key, payload, status, attempts, created_at
+      `SELECT id, kind, dedupe_key, target_key, payload, status, attempts, last_error, created_at
          FROM ai_retry_queue
         WHERE status IN ('pending', 'inflight')
           AND next_retry_at <= now()
@@ -424,7 +473,9 @@ export async function drainAiRetryQueue(): Promise<DrainSummary> {
     );
     if (!rows.length) return summary;
 
-    const probe = await probeAiEngines();
+    // Probe only if an item needs it (wa_forward replays don't), and at most once per tick.
+    let probing: Promise<AiEngineProbe> | undefined;
+    const probe = () => (probing ??= probeAiEngines());
     for (const row of rows) {
       summary.attempted += 1;
       const outcome =

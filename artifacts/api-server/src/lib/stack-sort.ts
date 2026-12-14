@@ -1,4 +1,4 @@
-import { ID_TYPES, PDF_BOTH_SIDES, type GuestAge, type IdTypeKey, documentLabel } from "./guest-id-rules.ts";
+import { ID_TYPES, PASSPORT_EXTRA_PAGE, PDF_BOTH_SIDES, type GuestAge, type GuestSlotInput, type IdTypeKey, documentLabel, partyProblem } from "./guest-id-rules.ts";
 
 /**
  * Sorting a stack of ID files into the guests of one stay.
@@ -25,6 +25,8 @@ export type StackAssignment = {
   idType: IdTypeKey;
   side: string;
   documentType: string;
+  /** A foreign national, so the passport needs the Indian visa too. Known only when the photos were read. */
+  foreign?: boolean;
 };
 
 const FILLER = new Set(["guest", "guests", "the", "and", "img", "image", "scan", "copy", "photo", "side", "front", "back", "document", "doc"]);
@@ -142,4 +144,32 @@ export function sortStack(files: StackFile[], guests: StackGuest[]): StackAssign
       documentType: documentLabel(target.slot, idType, side, target.name),
     };
   });
+}
+
+/**
+ * The pre-arrival page's own rule (partyProblem) applied to a sorted stack:
+ * one complete ID per booked guest, children included, of a type accepted for
+ * that age, with every side it needs (and the Indian visa for a foreign
+ * national). Null when the stack passes. It checks the sorting: types come
+ * from the file names, or from the photos when they were read.
+ */
+export function stackProblem(assignments: StackAssignment[], booked: number, keptSlots: number[]): string | null {
+  const bySlot = new Map<number, GuestSlotInput>();
+  for (const placed of assignments) {
+    const slot = bySlot.get(placed.slot) ?? {
+      slot: placed.slot,
+      name: placed.guestName,
+      age: placed.guestAge,
+      idType: placed.idType,
+      foreign: placed.foreign === true,
+      files: [],
+    };
+    if (slot.idType !== placed.idType) return `Guest ${placed.slot} has files of two different ID types.`;
+    if (placed.foreign) slot.foreign = true;
+    // Extra passport pages are more than the rule asks for, never less.
+    if (!(placed.idType === "passport" && placed.side === PASSPORT_EXTRA_PAGE)) slot.files.push({ side: placed.side });
+    bySlot.set(placed.slot, slot);
+  }
+  const slots = [...bySlot.values()];
+  return partyProblem({ booked, keptSlots: keptSlots.filter((kept) => !bySlot.has(kept)), slots });
 }

@@ -77,6 +77,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_booking_kind_uniq
 -- EXISTS does not add columns to an existing production table.
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS enquiry_id uuid;
 ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS delivery_status text;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS claim_token uuid;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS claimed_until timestamptz;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS paused_at timestamptz;
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS owner_edited_at timestamptz;
+CREATE TABLE IF NOT EXISTS booking_message_pauses (
+  booking_id  uuid PRIMARY KEY,
+  paused_at   timestamptz NOT NULL DEFAULT now(),
+  reason      text
+);
+
+CREATE TABLE IF NOT EXISTS outbox_circuit (
+  scope       text PRIMARY KEY,
+  open_until  timestamptz NOT NULL,
+  reason      text,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE INDEX IF NOT EXISTS whatsapp_enquiry_idx
   ON whatsapp_messages (enquiry_id);

@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { phoneEnd } from "./wa-log-rules.ts";
 import { randomUUID } from "node:crypto";
 
 /**
@@ -68,7 +69,8 @@ export function toWhatsappNumber(raw: string | null | undefined): string | null 
 
 export type SendResult =
   | { ok: true; providerMessageId: string }
-  | { ok: false; error: string; retryable: boolean };
+  /** `unknownOutcome`: Meta may have accepted it (timeout, or no id returned), so a resend could duplicate. */
+  | { ok: false; error: string; retryable: boolean; unknownOutcome?: boolean; code?: number };
 
 /**
  * Sends one pre-approved template.
@@ -83,7 +85,30 @@ export type SendResult =
  * window (the guest messaged us within the last 24 hours).
  * ------------------------------------------------------------------ */
 
-export async function sendText(input: {
+export async function sendText(input: { to: string; text: string }): Promise<SendResult> {
+  const result = await postText(input);
+  if (result.ok) await mirrorToInbox(input.to, result.providerMessageId, "text", input.text, { source: "send_text" });
+  return result;
+}
+
+/**
+ * Every message the business sends shows in the console's WhatsApp inbox,
+ * whichever code path sent it (quotes, confirmations, Book & Pay, invoices).
+ * Callers that store their own richer copy still do; theirs replaces this one.
+ * Never fails the send: the guest already has the message.
+ */
+async function mirrorToInbox(to: string, waId: string, type: string, text: string, payload: unknown): Promise<void> {
+  try {
+    const inbox = await import("./wa-webhook");
+    const phone = toWhatsappNumber(to) ?? to;
+    await inbox.getOrCreateConversation(phone);
+    await inbox.storeOutbound({ waId, phone, type, text, payload });
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Sent WhatsApp message not mirrored to the inbox");
+  }
+}
+
+async function postText(input: {
   to: string;
   text: string;
 }): Promise<SendResult> {
@@ -120,7 +145,7 @@ export async function sendText(input: {
     if (!response.ok) {
       const message = body.error?.message ?? `HTTP ${response.status}`;
       const retryable = response.status === 429 || response.status >= 500;
-      logger.warn({ status: response.status, code: body.error?.code, message }, "WhatsApp text send rejected");
+      logger.warn({ area: "whatsapp", status: response.status, code: body.error?.code, message, phoneEnd: phoneEnd(input.to) }, "WhatsApp text send rejected");
       return { ok: false, error: message, retryable };
     }
 
@@ -208,7 +233,7 @@ export async function sendInteractive(input: {
     if (!response.ok) {
       const message = body.error?.message ?? `HTTP ${response.status}`;
       const retryable = response.status === 429 || response.status >= 500;
-      logger.warn({ status: response.status, code: body.error?.code, message }, "WhatsApp interactive send rejected");
+      logger.warn({ area: "whatsapp", status: response.status, code: body.error?.code, message, phoneEnd: phoneEnd(input.to) }, "WhatsApp interactive send rejected");
       return { ok: false, error: message, retryable };
     }
 
@@ -284,7 +309,7 @@ export async function markRead(messageId: string): Promise<void> {
  * Templates — business-initiated, outside the 24-hour window.
  * ------------------------------------------------------------------ */
 
-export async function sendTemplate(input: {
+type TemplateSend = {
   to: string;
   templateName: string;
   languageCode?: string;
@@ -293,7 +318,24 @@ export async function sendTemplate(input: {
   headerDocument?: { mediaId: string; filename: string };
   /** The variable end of the template's first (dynamic) URL button, e.g. an offer token. */
   urlButtonParam?: string;
-}): Promise<SendResult> {
+};
+
+export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
+  const result = await postTemplate(input);
+  if (result.ok) {
+    const { renderTemplatePreview } = await import("./whatsapp-templates");
+    await mirrorToInbox(
+      input.to,
+      result.providerMessageId,
+      "template",
+      renderTemplatePreview(input.templateName, input.params, input.headerDocument?.filename),
+      { source: "send_template", templateName: input.templateName, params: input.params },
+    );
+  }
+  return result;
+}
+
+async function postTemplate(input: TemplateSend): Promise<SendResult> {
   if (!isWhatsappEnabled()) {
     return {
       ok: false,
@@ -368,24 +410,25 @@ export async function sendTemplate(input: {
       const retryable = response.status === 429 || response.status >= 500;
 
       logger.warn(
-        { status: response.status, code: body.error?.code, message },
+        { area: "whatsapp", status: response.status, code: body.error?.code, message, template: input.templateName, phoneEnd: phoneEnd(input.to) },
         "WhatsApp send rejected",
       );
-      return { ok: false, error: message, retryable };
+      return { ok: false, error: message, retryable, code: body.error?.code };
     }
 
     const providerMessageId = body.messages?.[0]?.id;
     if (!providerMessageId) {
-      return { ok: false, error: "Provider returned no message id.", retryable: true };
+      return { ok: false, error: "Provider returned no message id.", retryable: true, unknownOutcome: true };
     }
 
     return { ok: true, providerMessageId };
   } catch (error) {
-    // Network failure or the 15s abort — worth another go.
+    // Network failure or the 15s abort. The request may have reached Meta, so the outcome is unknown.
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Network error.",
       retryable: true,
+      unknownOutcome: true,
     };
   } finally {
     clearTimeout(timeout);

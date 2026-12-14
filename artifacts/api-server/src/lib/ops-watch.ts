@@ -1,4 +1,7 @@
 import { pool } from "@workspace/db";
+import { ensureDepositsTable } from "./deposit-repo";
+import { overdueOutboxSql } from "./notifications-repo";
+import { waTakeoverHoldOn } from "./owner-settings-state";
 
 import { auditCalendar } from "./calendar-repo";
 
@@ -82,15 +85,8 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
   const istHour = new Date(now.getTime() + 330 * 60_000).getUTCHours();
   if (dbOk && guestApiSendingOn() && istHour >= 9 && istHour < 23) {
     try {
-      // Same holds as claimDueMessages: arrival messages and the confirmation PDF wait for a verified ID.
-      const { rows } = await pool.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM whatsapp_messages m
-         WHERE m.status = 'pending' AND m.send_after < now() - interval '45 minutes'
-           AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome') AND EXISTS (
-             SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-           AND (m.kind <> 'booking_confirmed' OR EXISTS (
-             SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))`,
-      );
+      await ensureDepositsTable(); // the overdue count reads deposit payments; ops watch can run before the first drain
+      const { rows } = await pool.query<{ n: string }>(overdueOutboxSql(waTakeoverHoldOn()));
       results.push(outboxCheck(Number(rows[0]?.n ?? 0)));
     } catch (error) {
       logger.warn({ err: error }, "Ops watch could not read the outbox");
@@ -176,6 +172,12 @@ export function openIncidents() {
   return Object.entries(states)
     .filter(([, s]) => s.failing)
     .map(([id, s]) => ({ id, label: labels[id] ?? id, severity: s.severity, since: s.openedAt, summary: lastResults.find((r) => r.id === id)?.summary ?? "" }));
+}
+
+/** Each watched job's last run, for Ryan's diagnose readout. lastError is raw: the caller sanitises it. */
+export function jobBeats() {
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  return [...beats].map(([id, b]) => ({ id, label: JOBS[id].label, everyMin: JOBS[id].everyMs / 60_000, startedAt: iso(b.startedAt), lastOk: iso(b.lastOk), failsInRow: b.failsInRow, lastError: b.lastError }));
 }
 
 let started = false;

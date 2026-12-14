@@ -37,6 +37,7 @@ class Base(unittest.TestCase):
         r._carry_tried.clear()
         r._claude_fail_since = r._claude_last_fail = r._claude_probe_at = 0.0
         r._failover_on = False
+        r._answered.clear()
 
 
 class Classify(Base):
@@ -123,9 +124,16 @@ class Decide(Base):
     def test_env_on_no_longer_forces_routing(self):
         self.assertEqual(r.decide("k", "k3", "919876543210", "hi", 0, Lookup(), {"HERMES_NEMOTRON_ROUTING": "on"}, C_OFF), ("claude", "off"))
 
-    def test_nemotron_is_default_for_enquiries_and_quotes(self):
+    def test_quotes_dates_and_numbers_never_go_to_nemotron(self):
         clk = Clock()
-        for msg in ("hi", "price for 2 adults 13-15 Dec?", "can I bring my dog?", "[Fri 2026-12-11 14:40:00 IST] [WhatsApp message id: wamid.1]\n\nhow much?"):
+        for idx, msg in enumerate(("price for 2 adults 13-15 Dec?", "is 20 dec free?", "how much?", "I want to book the villa", "[Fri 2026-12-11 14:40:00 IST] [WhatsApp message id: wamid.1]\n\nhow much?")):
+            sid = f"q-{idx}"
+            self.assertIsNone(r.route_turn("k", sid, "919876543210", msg, [], self.fake_runtime, None, ON, C_ON, clock=clk), msg)
+            self.assertFalse(r.needs_rerun(sid, {"failed": True, "final_response": r._HANDOFF_TEXT}, clock=clk), msg)
+
+    def test_nemotron_is_default_for_enquiries(self):
+        clk = Clock()
+        for msg in ("hi", "can I bring my dog?", "[Fri 2026-12-11 14:40:00 IST] [WhatsApp message id: wamid.1]\n\nhello there"):
             route = r.route_turn("k", "s1", "919876543210", msg, [], self.fake_runtime, Lookup(value=True), ON, C_ON, clock=clk)
             self.assertIsNotNone(route, msg)
             self.assertEqual(route["model"], r.NEMOTRON_MODEL)
@@ -173,7 +181,7 @@ class Decide(Base):
         rt2 = r.route_turn("k3", "chat_c", "919876543212", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk)
         self.assertIsNotNone(rt2)
         self.assertFalse(r.needs_rerun("chat_c", {"final_response": "Nemotron is back!"}, clock=clk))
-        rt3 = r.route_turn("k4", "chat_d", "919876543213", "check dates", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        rt3 = r.route_turn("k4", "chat_d", "919876543213", "hello there", [], self.fake_runtime, None, ON, C_ON, clock=clk)
         self.assertIsNotNone(rt3)
 
     def test_30min_per_chat_escalation_cooldown_repeats(self):
@@ -187,29 +195,29 @@ class Decide(Base):
         self.assertIsNotNone(r.route_turn("k2", "s_other", "919876543219", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertFalse(r.needs_rerun("s_other", {"final_response": "Hi!"}, clock=clk))
 
-        # Before 30 mins: s_cycle stays on Claude.
-        clk.now += 1799
-        self.assertIsNone(r.route_turn("k", "s_cycle", "919876543210", "check dates", [], self.fake_runtime, None, ON, C_ON, clock=clk))
-        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Claude reply 2"}, clock=clk))
+        # A chat that moved to Claude stays there for 24 h, even for small talk and even if Claude fails.
+        clk.now += 23 * 3600
+        self.assertIsNone(r.route_turn("k", "s_cycle", "919876543210", "thanks", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("s_cycle", {"failed": True, "final_response": r._HANDOFF_TEXT}, clock=clk))
 
-        # At 30 mins: s_cycle switches back to Nemotron.
-        clk.now += 1
-        rt = r.route_turn("k", "s_cycle", "919876543210", "still free?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        # After 24 h of quiet it may return to Nemotron.
+        clk.now += 2 * 3600
+        rt = r.route_turn("k", "s_cycle", "919876543210", "hello again", [], self.fake_runtime, None, ON, C_ON, clock=clk)
         self.assertIsNotNone(rt)
-        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Yes, available!"}, clock=clk))
+        self.assertFalse(r.needs_rerun("s_cycle", {"final_response": "Hi!"}, clock=clk))
 
     def test_claude_failure_fails_over_to_nemotron_without_looping(self):
         clk = Clock()
-        r._claude_until["s_cf"] = clk.now + r.COOLDOWN_SECONDS
-        # Inside 30m Claude window -> Claude runs and hits workspace limit -> fails over to Nemotron.
-        self.assertIsNone(r.route_turn("k", "s_cf", "919876543210", "dates for 2?", [], self.fake_runtime, None, ON, C_ON, clock=clk))
+        r._force_route["s_cf"] = "claude"
+        # Claude runs a chat that has not moved to Claude, hits the workspace limit -> fails over to Nemotron.
+        self.assertIsNone(r.route_turn("k", "s_cf", "919876543210", "hello", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertTrue(r.needs_rerun("s_cf", {"final_response": r._HANDOFF_TEXT}, clock=clk))
         rt = r.route_turn("k", "s_cf", "919876543210", "dates for 2?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
         self.assertIsNotNone(rt)
         self.assertFalse(r.needs_rerun("s_cf", {"final_response": "Quote ready!"}, clock=clk))
 
         # If BOTH Claude and Nemotron fail on the same turn, stop after 1 failover (no loop).
-        r._claude_until["s_both"] = clk.now + r.COOLDOWN_SECONDS
+        r._force_route["s_both"] = "claude"
         self.assertIsNone(r.route_turn("k", "s_both", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
         self.assertTrue(r.needs_rerun("s_both", {"failed": True}, clock=clk))
         self.assertIsNotNone(r.route_turn("k", "s_both", "919876543210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk))
@@ -255,7 +263,7 @@ class Failover(Base):
     def fake(self, provider):
         return {"api_key": "x", "base_url": "u", "provider": "nvidia", "api_mode": "chat", "command": None, "args": []}
 
-    def turn(self, clk, sid, text="Is a room free this weekend?", lookup=None):
+    def turn(self, clk, sid, text="Hello! Do you have parking?", lookup=None):
         route = r.route_turn("k", sid, "919876543210", text, [], self.fake, lookup or Lookup(), ON, C_OFF, clock=clk)
         return route["model"] if route else "claude"
 
@@ -290,6 +298,16 @@ class Failover(Base):
         self.assertEqual(self.turn(clk, "s3"), r.NEMOTRON_MODEL)
         self.assertEqual(sent, ["started"])
 
+    def test_prices_dates_and_bookings_stay_claude_during_failover(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        clk.now += r.FAILOVER_PROBE
+        self.assertEqual(self.turn(clk, "s5"), "claude")  # probe
+        r.needs_rerun("s5", self.FAIL, clock=clk)
+        for text in ("Is a room free this weekend?", "How much for 2 nights?", "Can I book for 4 people?"):
+            self.assertEqual(self.turn(clk, "s6", text=text), "claude", text)
+
     def test_risky_converted_or_unknown_stage_stay_claude_with_handoff(self):
         clk = Clock()
         r._tell_owner = lambda *a, **k: None
@@ -317,6 +335,30 @@ class Failover(Base):
         self.start(clk)
         route = r.route_turn("k", "s5", "919876543210", "hi", [], self.fake, Lookup(), {"HERMES_NEMOTRON_ROUTING": "off"}, C_OFF, clock=clk)
         self.assertIsNone(route)
+
+
+class AnsweredBy(Base):
+    def fake_runtime(self, provider):
+        return {"api_key": "x", "base_url": "u", "provider": provider, "api_mode": "chat", "command": None, "args": []}
+
+    def test_reports_the_model_that_answered_each_chat(self):
+        clk = Clock()
+        r.route_turn("k", "s1", "+91 98765 43210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "nvidia")
+        r.route_turn("k", "s2", "919876500000", "price for 2 nights?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertEqual(r.answered_by("919876500000", clock=clk), "claude")
+
+    def test_switch_off_means_claude(self):
+        clk = Clock()
+        r.route_turn("k", "s1", "919876543210", "hi", [], self.fake_runtime, None, ON, C_OFF, clock=clk)
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "claude")
+
+    def test_unknown_or_old_chat_reports_nothing(self):
+        clk = Clock()
+        self.assertIsNone(r.answered_by("919876543210", clock=clk))
+        r.route_turn("k", "s1", "919876543210", "hi", [], self.fake_runtime, None, ON, C_OFF, clock=clk)
+        clk.now += r.ANSWERED_TTL + 1
+        self.assertIsNone(r.answered_by("919876543210", clock=clk))
 
 
 class Console(Base):

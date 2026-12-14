@@ -5,6 +5,7 @@ import { withHouseRules } from "./house-rules";
 import { sendConfirmationOnWhatsapp } from "./invoices";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
 import { nextRepeat } from "./notifications-repeat";
+import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
 import { readFile } from "node:fs/promises";
 import {
   sendTemplate,
@@ -19,8 +20,12 @@ import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
   claimDueMessages,
+  failUnknownOutcomes,
   hasOptedOutOfMarketing,
+  cancelWithReason,
+  markAttempt,
   markFailed,
+  openCircuit,
   markSent,
   queueMessage,
   requeueMessage,
@@ -31,10 +36,10 @@ import {
   setAssignedBooking,
   storeOutbound,
 } from "./wa-webhook";
-import { createOrRefreshOnboarding } from "./guest-onboarding-repo";
+import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
-import { autoSendKinds } from "./owner-settings-state";
+import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { ensureReviewTables } from "./reviews-migrate";
 
@@ -150,23 +155,18 @@ export async function scheduleForBooking(
   let queued = (await queueOwnerAlert(booking, now)) ? 1 : 0;
   const to = toWhatsappNumber(booking.guestPhone);
 
-  // A verified guest never gets an ID reminder; the next steps follow on their own.
+  // A guest who has uploaded (waiting on management) or been verified never gets an ID reminder.
   const verified = (
-    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status = 'verified'", [booking.id])
+    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status IN ('verified', 'submitted')", [booking.id])
   ).rowCount;
 
   // AUTO-CREATE ONBOARDING + VERIFICATION REMINDER for ALL confirmed bookings
   // (fixes leakage where owner had to manually click "Send verification link")
-  if (!verified) {
-    const onboarding = await pool.query<{ status: string }>(
-      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
-      [booking.id]
-    );
-    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
-      // Create/refresh onboarding row so verification_reminder can be queued
-      await createOrRefreshOnboarding(booking.id);
-    }
-  }
+  // Create only: refreshing here rotated the link token on every sweep, so links guests had been sent stopped working.
+  if (!verified) await ensureOnboarding(booking);
+  // Every guest owes the refundable deposit, OTA guests and collaborators included (owner's rule, 14 Dec 2026):
+  // the obligation exists from booking, so the console and the deposit page see it long before check-in.
+  if (booking.status !== "cancelled") await depositTokenFor(booking.id).catch((error) => logger.warn({ err: error, bookingId: booking.id }, "Could not create the booking's deposit"));
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
@@ -219,13 +219,7 @@ export async function scheduleForBooking(
   // (they're not in bookingsNeedingMessages because status != 'confirmed')
   if (to && booking.status === "pending") {
     // Create onboarding for pending bookings too so they get reminders
-    const onboarding = await pool.query<{ status: string }>(
-      "SELECT status FROM guest_onboarding WHERE booking_id = $1",
-      [booking.id]
-    );
-    if (!onboarding.rows[0] || onboarding.rows[0].status !== "verified") {
-      await createOrRefreshOnboarding(booking.id);
-    }
+    if (!verified) await ensureOnboarding(booking);
     // Queue verification_reminder for pending booking
     const at = scheduleFor("verification_reminder", booking, now);
     if (at) {
@@ -262,6 +256,7 @@ async function promoteDrafts(now = new Date()): Promise<void> {
     `UPDATE whatsapp_messages m SET status = 'pending', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'draft' AND m.kind::text = ANY($1)
+       AND m.paused_at IS NULL AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = b.id)
        AND b.status = 'confirmed' AND b.check_out >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
        AND (m.send_after > $2::timestamptz - interval '1 hour' OR m.kind IN ('booking_received', 'booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'verification_reminder'))`,
     [kinds, now],
@@ -283,13 +278,14 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
          OR (m.kind IN ('booking_confirmed', 'checkin_welcome') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
-  // ID reminders that no longer have a job: the ID is verified, or check-in day has come.
+  // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
+  // Strictly before today: a booking made on its own check-in day still needs its ID request (Sourav Das, 14 Dec 2026).
   await pool.query(
-    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID verified or check-in reached', updated_at = now()
+    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID uploaded or check-in day over', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending', 'failed')
-       AND (b.check_in <= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified'))`,
+       AND (b.check_in < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status IN ('verified', 'submitted')))`,
     [now],
   );
 }
@@ -304,7 +300,7 @@ async function issueIdLinkIfUnverified(bookingId: string): Promise<string | null
     "SELECT status FROM guest_onboarding WHERE booking_id = $1",
     [bookingId],
   );
-  if (rows[0]?.status === "verified") return null;
+  if (rows[0]?.status === "verified" || rows[0]?.status === "submitted") return null;
   return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
 }
 
@@ -329,16 +325,16 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  * When a message that repeats goes out again, or null when it is done.
  *  - ID reminder: every 18 hours, the last one on the day before check-in.
  *    (Verification stops it sooner: the send is cancelled once verified.)
- *  - Review request: one reminder at 6 pm the day after check-out, only
- *    after the first ask on check-out day.
+ *  - Review request: at most one reminder, 6 pm two days after the first
+ *    ask (a row that has already been sent once is the reminder).
  */
-async function nextSendOf(message: { kind: string; bookingId: string | null }, now: Date): Promise<Date | null> {
-  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request")) return null;
+async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
+  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request" && message.kind !== "checkin_deposit")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
   );
-  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now) : null;
+  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
 }
 
 /** Sweeps recent and upcoming bookings, queueing anything still missing. */
@@ -364,7 +360,7 @@ export async function scheduleUpcoming(now = new Date()): Promise<number> {
 export type DrainResult = { attempted: number; sent: number; failed: number };
 
 /** Sends whatever is due. One message at a time — the volume never justifies more. */
-export async function drainOutbox(now = new Date()): Promise<DrainResult> {
+export async function drainOutbox(now = new Date(), send: typeof sendTemplate = sendTemplate): Promise<DrainResult> {
   const result: DrainResult = { attempted: 0, sent: 0, failed: 0 };
 
   // Retire legacy owner_new_booking WhatsApp rows even in manual mode. Owner
@@ -399,9 +395,13 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
   // Manual mode: drafts wait for the owner to send them from their own WhatsApp.
   if (!guestApiSendingOn()) return result;
 
-  const depositsOn = depositTemplatesOn(process.env);
-  if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
+  // A send that was in flight when the server stopped is never repeated on its own.
+  const unknown = await failUnknownOutcomes(now);
+  if (unknown) logger.warn({ unknown }, "WhatsApp sends with unknown outcome need a human check");
+
+  // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
+  await ensureDepositsTable(); // the welcome's gate queries these tables
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -409,7 +409,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
     if (message.kind === "review_request") {
       const check = await reviewStillSendable(message, now);
       if (!check.ok) {
-        await markFailed(message.id, `Not sent: ${check.reason}`, false, message.attempts, MAX_ATTEMPTS);
+        await cancelWithReason(message.id, `Not sent: ${check.reason}`, message.claimToken);
         continue;
       }
     }
@@ -449,11 +449,13 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
     let sendName = checkinTemplate;
     let sendParams = message.templateParams;
     if (message.kind === "review_request") {
-      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true));
+      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true, true));
     } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }
 
+    // From here the outcome is unknown until recorded; if the lease was lost, someone else owns this row.
+    if (!(await markAttempt(message.id, message.claimToken))) continue;
     result.attempted += 1;
 
     const outcome =
@@ -461,7 +463,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
-          : await sendTemplate({
+          : await send({
         to: message.toPhone,
         templateName:
           message.kind === "review_request"
@@ -477,7 +479,7 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
       });
 
     if (outcome.ok) {
-      await markSent(message.id, outcome.providerMessageId);
+      await markSent(message.id, outcome.providerMessageId, message.claimToken);
       // Mirror the outbound send into the admin inbox (wa_inbound_messages +
       // wa_conversations) so the owner sees it as a conversation, and link it
       // to its booking so the inbox shows stay context. Never lets a DB hiccup
@@ -506,8 +508,28 @@ export async function drainOutbox(now = new Date()): Promise<DrainResult> {
         "WhatsApp message sent",
       );
     } else {
-      // No automatic retries: the owner is alerted (owner-alerts-watch) and retries after fixing.
-      await markFailed(message.id, outcome.error, false, message.attempts, MAX_ATTEMPTS);
+      // Final failures alert the owner (owner-alerts-watch). With WHATSAPP_AUTO_RETRY=on, transient
+      // failures retry with backoff and a rejected template or account holds its messages for a while.
+      const action = autoRetryOn() ? classifyFailure(outcome, message.attempts) : null;
+      if (action?.kind === "retry") {
+        await markFailed(message.id, `Will retry: ${action.why}`, true, message.attempts, MAX_AUTO_ATTEMPTS, message.claimToken, action.delayMs);
+      } else if (action?.kind === "circuit") {
+        const scope = action.scope === "global" ? "global" : `kind:${message.kind}`;
+        if (await openCircuit(scope, action.holdMs, action.why, now)) {
+          await notifyOwner({
+            event: "message_failed",
+            title: action.scope === "global" ? "WhatsApp sending paused" : `WhatsApp ${message.kind} messages paused`,
+            body: `${action.why}. Messages wait and resume by themselves in ${action.holdMs / 60_000} min; they are not lost.`,
+            href: "/admin/whatsapp",
+            dedupeKey: `outbox-circuit:${scope}:${Math.floor(now.getTime() / action.holdMs)}`,
+          }, now);
+        }
+        await markFailed(message.id, `Will retry: ${action.why}`, true, message.attempts, MAX_AUTO_ATTEMPTS, message.claimToken, action.holdMs);
+      } else {
+        const text = action ? action.why : "unknownOutcome" in outcome && outcome.unknownOutcome
+          ? `Outcome unknown: ${outcome.error}. Check the chat, then Retry or Mark sent.` : outcome.error;
+        await markFailed(message.id, text, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
+      }
       result.failed += 1;
     }
   }

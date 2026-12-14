@@ -1,0 +1,131 @@
+import { ID_TYPES, type IdTypeKey } from "./guest-id-rules.ts";
+
+/**
+ * Claude's check of each uploaded ID, before management looks.
+ *
+ * The owner's call (13 Dec 2026, after a photo of a bed passed as an ID):
+ * Claude reads every upload; anything it flags is rejected at once with the
+ * reason, and the guest re-uploads only that guest's ID. A clean ID still
+ * waits for management's Verify, which is the owner's rule for who verifies.
+ *
+ * This is the pure half: the switch, the prompt, the answer's shape, and the
+ * reasons a guest is shown. No ID number or date of birth is asked for.
+ */
+
+/** Off until the owner sets ID_CLAUDE_CHECK=on on the api-server. */
+export function idCheckOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["ID_CLAUDE_CHECK"]?.trim().toLowerCase() === "on";
+}
+
+/** What the guest said this file is. */
+export type ExpectedFile = { slot: number; name: string; idType: IdTypeKey; side: string };
+
+export const CHECK_ANSWERS = ["yes", "no", "not_shown"] as const;
+type Answer = (typeof CHECK_ANSWERS)[number];
+
+export type FileCheck = {
+  index: number;
+  isIdentityDocument: boolean;
+  matchesExpected: boolean;
+  readable: boolean;
+  allCornersVisible: boolean;
+  nameMatches: Answer;
+  expired: Answer;
+};
+
+export const CHECK_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["files"],
+  properties: {
+    files: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["index", "isIdentityDocument", "matchesExpected", "readable", "allCornersVisible", "nameMatches", "expired"],
+        properties: {
+          index: { type: "integer" },
+          isIdentityDocument: { type: "boolean" },
+          matchesExpected: { type: "boolean" },
+          readable: { type: "boolean" },
+          allCornersVisible: { type: "boolean" },
+          nameMatches: { type: "string", enum: [...CHECK_ANSWERS] },
+          expired: { type: "string", enum: [...CHECK_ANSWERS] },
+        },
+      },
+    },
+  },
+} as const;
+
+const withArticle = (label: string) => `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label}`;
+
+/** One line per file telling the model what the guest said it is. */
+export function expectedLine(index: number, file: ExpectedFile): string {
+  return `File ${index}: should be the ${file.side.toLowerCase()} of ${withArticle(ID_TYPES[file.idType]?.label ?? "photo ID")} for a guest named "${file.name}".`;
+}
+
+export function checkPrompt(fileCount: number, today: string): string {
+  return [
+    `These ${fileCount} files were uploaded by guests of an Indian homestay as their identity documents. Each file is preceded by what the guest said it is.`,
+    "For every file, answer:",
+    "- index: its number.",
+    "- isIdentityDocument: true only if the file shows a real government or school identity document (Aadhaar, passport, OCI card, driving licence, voter ID, school ID, birth certificate, Indian visa). A photo of a room, a person, a screen with no document, or any other object is false.",
+    "- matchesExpected: true if it is the document type and side the guest said. A single PDF that holds both the front and the back of the card counts as the front. The back of an Aadhaar card counts even though it shows no photo.",
+    "- readable: true if the printed text and photo are sharp and bright enough to read.",
+    "- allCornersVisible: true if no part of the document is cut off by the edge of the picture.",
+    "- nameMatches: yes if the holder's name printed on it is the guest's name given (allow spelling, initials, a missing middle name or a different order), no if it is clearly someone else, not_shown if this side shows no name.",
+    `- expired: yes if a printed expiry or validity date is before ${today}, no if it is on or after, not_shown if it shows none.`,
+    "Do not copy any ID number, name or date of birth into your answer.",
+  ].join("\n");
+}
+
+/** Null unless the answer covers each file exactly once. */
+export function parseCheck(raw: unknown, fileCount: number): FileCheck[] | null {
+  const files = (raw as { files?: unknown })?.files;
+  if (!Array.isArray(files) || files.length !== fileCount) return null;
+  const seen = new Set<number>();
+  const out: FileCheck[] = [];
+  for (const entry of files as Array<Record<string, unknown>>) {
+    const index = Number(entry?.index);
+    if (!Number.isInteger(index) || index < 1 || index > fileCount || seen.has(index)) return null;
+    if (!CHECK_ANSWERS.includes(entry.nameMatches as Answer) || !CHECK_ANSWERS.includes(entry.expired as Answer)) return null;
+    seen.add(index);
+    out.push({
+      index,
+      isIdentityDocument: entry.isIdentityDocument === true,
+      matchesExpected: entry.matchesExpected === true,
+      readable: entry.readable === true,
+      allCornersVisible: entry.allCornersVisible === true,
+      nameMatches: entry.nameMatches as Answer,
+      expired: entry.expired as Answer,
+    });
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** Why one file will not do, in words the guest can act on; null when it is fine. */
+export function fileProblem(file: ExpectedFile, check: FileCheck): string | null {
+  const label = ID_TYPES[file.idType]?.label ?? "ID";
+  if (!check.isIdentityDocument) return `The ${file.side.toLowerCase()} is not a photo of an ID. Please upload a clear photo of the ${label}`;
+  if (!check.matchesExpected) return `The ${file.side.toLowerCase()} is not the ${file.side.toLowerCase()} of ${withArticle(label)}. Upload that side, or pick the right ID type`;
+  if (!check.readable) return `The ${file.side.toLowerCase()} is blurred or too dark to read`;
+  if (!check.allCornersVisible) return `Part of the ${file.side.toLowerCase()} is cut off; all four corners must be visible`;
+  if (check.expired === "yes") return `The ${label} has expired`;
+  if (check.nameMatches === "no") return `The name on the ${label} does not match ${file.name || "the guest"}`;
+  return null;
+}
+
+/** One reason per guest whose ID will not do, joining that guest's problems. */
+export function slotReasons(files: ExpectedFile[], checks: FileCheck[]): Map<number, string> {
+  const bySlot = new Map<number, string[]>();
+  for (const [i, file] of files.entries()) {
+    const check = checks.find((c) => c.index === i + 1);
+    const problem = check ? fileProblem(file, check) : null;
+    if (!problem) continue;
+    const list = bySlot.get(file.slot) ?? [];
+    if (!list.includes(problem)) list.push(problem);
+    bySlot.set(file.slot, list);
+  }
+  return new Map([...bySlot].map(([slot, problems]) => [slot, `${problems.join(". ")}.`.slice(0, 500)]));
+}

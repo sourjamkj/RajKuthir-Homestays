@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { guessIdType, guessSide, sortStack, type StackGuest } from "./stack-sort.ts";
+import { guessIdType, guessSide, sortStack, stackProblem, type StackGuest } from "./stack-sort.ts";
 import { PDF_BOTH_SIDES } from "./guest-id-rules.ts";
 
 const couple: StackGuest[] = [
@@ -82,4 +82,26 @@ test("children keep their age, so the printed sheet says child", () => {
 test("a driving licence is recognised and keeps its own sides", () => {
   assert.equal(guessIdType("DL-Riya.jpg"), "dl");
   assert.equal(guessSide("DL-Riya-back.jpg", "dl"), "Back");
+});
+
+test("an emailed stack is verified only when it meets the pre-arrival rule", () => {
+  const complete = sortStack(
+    [{ filename: "riya-front.jpg" }, { filename: "riya-back.jpg" }, { filename: "arnab-front.jpg" }, { filename: "arnab-back.jpg" }],
+    couple,
+  );
+  assert.equal(stackProblem(complete, 2, []), null);
+
+  // A missing back side holds the whole stack for review.
+  const noBack = sortStack([{ filename: "riya-front.jpg" }, { filename: "riya-back.jpg" }, { filename: "arnab-front.jpg" }], couple);
+  assert.match(stackProblem(noBack, 2, []) ?? "", /back of Arnab Sen's Aadhaar/);
+
+  // Fewer guests than booked: one ID per guest, children included.
+  const onlyRiya = sortStack([{ filename: "riya-front.jpg" }, { filename: "riya-back.jpg" }], couple);
+  assert.match(stackProblem(onlyRiya, 2, []) ?? "", /Add an ID for Guest 2/);
+  // ...unless that guest's ID is already on file.
+  assert.equal(stackProblem(onlyRiya, 2, [2]), null);
+
+  // Two ID types on one guest cannot be one card.
+  const mixed = sortStack([{ filename: "riya-aadhaar-front.jpg" }, { filename: "riya-passport.jpg" }], couple);
+  assert.match(stackProblem(mixed, 1, []) ?? "", /two different ID types/);
 });

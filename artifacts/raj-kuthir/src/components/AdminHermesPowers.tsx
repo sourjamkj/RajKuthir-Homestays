@@ -19,8 +19,8 @@ const NVIDIA_KEY = {
   unknown: 'not reported yet (shows after the next guest message)',
 } as const;
 
-type HermesKey = 'hold' | 'offers' | 'autoConvert' | 'collab' | 'nemotron';
-type HermesField = 'hermesHold' | 'hermesOffers' | 'hermesAutoConvert' | 'hermesCollab' | 'hermesNemotron';
+type HermesKey = 'hold' | 'offers' | 'autoConvert' | 'collab' | 'collabOffer' | 'takeover' | 'nemotron';
+type HermesField = 'hermesHold' | 'hermesOffers' | 'hermesAutoConvert' | 'hermesCollab' | 'hermesCollabOffer' | 'waTakeoverHold' | 'hermesNemotron';
 
 const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; note: string }> = [
   { key: 'hold', field: 'hermesHold', label: 'Hold dates and send a payment link', note: 'Off: Hermes quotes, then hands the guest to you to book.' },
@@ -36,6 +36,18 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
     field: 'hermesCollab',
     label: 'Propose creator collab deals for Telegram approval',
     note: 'Off by default (unticked). On: once a creator gives handle + Insights, Hermes prepares a proposal within your ceilings for your Approve tap on Telegram (never reveals terms or creates codes alone).',
+  },
+  {
+    key: 'collabOffer',
+    field: 'hermesCollabOffer',
+    label: 'Let Hermes make the hosting offer and handle counters',
+    note: 'Off by default (unticked); needs the switch above on. On: after handle + Insights, Hermes offers a complimentary weeknight stay within your ceilings for the listed deliverables, explains the hosting-only budget if asked for a fee, steers away from peak dates, and concedes at most one night when the numbers earn it. Only an accepted deal reaches your Approve card; the booking code still waits for your tap.',
+  },
+  {
+    key: 'takeover',
+    field: 'waTakeoverHold',
+    label: 'Hold scheduled messages while you have a guest\'s chat',
+    note: 'Off by default (unticked). On: while you are writing to a guest on WhatsApp, their scheduled messages (ID reminder, check-in reminder, welcome) wait, but only until 1 hour after your last message, then go out by themselves. Send now on a message overrides the hold. The chat also goes back to Hermes when the guest writes 24 hours or more after your last message, so a chat you forget to resume never stays silent.',
   },
   {
     key: 'nemotron',

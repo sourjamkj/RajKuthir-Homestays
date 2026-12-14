@@ -38,6 +38,7 @@ ALTER TABLE owner_alerts ADD COLUMN IF NOT EXISTS telegram_sent boolean NOT NULL
 ALTER TABLE owner_alerts ADD COLUMN IF NOT EXISTS telegram_attempts integer NOT NULL DEFAULT 0;
 ALTER TABLE owner_alerts ADD COLUMN IF NOT EXISTS telegram_last_attempt_at timestamptz;
 ALTER TABLE owner_alerts ADD COLUMN IF NOT EXISTS telegram_last_error text;
+ALTER TABLE owner_alerts ADD COLUMN IF NOT EXISTS telegram_buttons jsonb;
 CREATE INDEX IF NOT EXISTS owner_alerts_created_idx ON owner_alerts (created_at DESC);
 CREATE INDEX IF NOT EXISTS owner_alerts_telegram_pending_idx
   ON owner_alerts (created_at) WHERE telegram_sent = false AND telegram_attempts < 10;
@@ -65,7 +66,7 @@ export async function ensureOwnerAlertsTable(): Promise<boolean> {
  */
 async function deliverOwnerTelegramAlert(id: string): Promise<boolean> {
   if (!ownerTelegramTarget()) return false;
-  const { rows } = await pool.query<{ title: string; body: string; href: string; attempts: number }>(
+  const { rows } = await pool.query<{ title: string; body: string; href: string; attempts: number; buttons: Array<Array<[string, string]>> | null }>(
     `UPDATE owner_alerts
         SET telegram_attempts = telegram_attempts + 1,
             telegram_last_attempt_at = now()
@@ -73,7 +74,7 @@ async function deliverOwnerTelegramAlert(id: string): Promise<boolean> {
         AND telegram_sent = false
         AND telegram_attempts < 10
         AND (telegram_last_attempt_at IS NULL OR telegram_last_attempt_at < now() - interval '2 minutes')
-      RETURNING title, body, href, telegram_attempts AS attempts`,
+      RETURNING title, body, href, telegram_buttons AS buttons, telegram_attempts AS attempts`,
     [id],
   );
   const row = rows[0];
@@ -87,7 +88,7 @@ async function deliverOwnerTelegramAlert(id: string): Promise<boolean> {
     row.body,
     ...(href ? [`Open: ${href}`] : []),
   ].filter(Boolean).join("\n").slice(0, 4000);
-  const sent = await sendOwnerTelegramMessage(message);
+  const sent = await sendOwnerTelegramMessage(message, row.buttons ?? undefined);
   if (!sent.configured) return false;
 
   await pool.query(
@@ -130,6 +131,10 @@ export type OwnerAlertInput = {
   /** Console path the alert opens, e.g. /admin/guests#payments. */
   href?: string;
   dedupeKey?: string;
+  /** Push with sound even in quiet hours (only for what cannot wait until morning). */
+  urgent?: boolean;
+  /** Telegram inline buttons, stored so a retried delivery keeps them (callback data at most 64 bytes). */
+  buttons?: Array<Array<[label: string, data: string]>>;
   /** The email that has always gone for this event (with its attachment). Sent if email is on for it. */
   email?: { subject: string; text: string; attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }> };
 };
@@ -140,10 +145,10 @@ export async function notifyOwner(input: OwnerAlertInput, now = new Date()): Pro
   try {
     if (await ensureOwnerAlertsTable()) {
       const { rows } = await pool.query<{ id: string }>(
-        `INSERT INTO owner_alerts (event, title, body, href, dedupe_key, telegram_sent)
-         VALUES ($1, $2, $3, $4, $5, false)
+        `INSERT INTO owner_alerts (event, title, body, href, dedupe_key, telegram_sent, telegram_buttons)
+         VALUES ($1, $2, $3, $4, $5, false, $6)
          ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
-        [input.event, input.title, input.body, input.href ?? "/admin", input.dedupeKey ?? null],
+        [input.event, input.title, input.body, input.href ?? "/admin", input.dedupeKey ?? null, input.buttons ? JSON.stringify(input.buttons) : null],
       );
       if (!rows[0]) return { id: null, pushed: 0, emailed: false }; // already recorded
       id = rows[0].id;
@@ -164,7 +169,7 @@ export async function notifyOwner(input: OwnerAlertInput, now = new Date()): Pro
       const result = await pushToPhones(
         await activePushTokens(now),
         { title: input.title, body: input.body, data: { alertId: id ?? "", event: input.event, href: input.href ?? "/admin" } },
-        quietHoursNow(now),
+        input.urgent ? false : quietHoursNow(now),
       );
       pushed = result.sent;
       await forgetPushTokens(result.dead);

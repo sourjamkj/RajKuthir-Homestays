@@ -103,6 +103,20 @@ export const whatsappMessages = pgTable(
     deliveryStatus: text("delivery_status"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
 
+    /**
+     * Lease taken by the drain that is sending this row. Only the holder of
+     * `claimToken` may mark it sent or failed; an expired lease with a
+     * `lastAttemptAt` means the outcome is unknown and a human decides.
+     */
+    claimToken: uuid("claim_token"),
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+
+    /** The owner paused this message: the drain skips it until resumed. Status is left alone. */
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
+    /** The owner changed its time or text, so the scheduler must not overwrite it. */
+    ownerEditedAt: timestamp("owner_edited_at", { withTimezone: true }),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 
-import { adminUploadStack } from "./guest-onboarding-repo";
+import { adminUploadStack, stayIdsVerified } from "./guest-onboarding-repo";
+import { hashesOnStay } from "./document-hashes";
 import { notifyOwner } from "./owner-alerts";
 import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
-import type { MailMessage } from "./mail-sync";
+import { assignmentsFromRead } from "./id-read-rules";
+import { readIdFiles } from "./id-reader";
+import { idCheckOn } from "./id-check-rules";
+import { checkUploadedIds } from "./id-check";
+import type { MailMessage, SyncableAccount } from "./mail-sync";
 import {
   bookingForMail,
+  idMailKey,
   looksLikeIdAttachment,
   looksLikeIdMail,
   type BookingCandidate,
@@ -37,6 +43,12 @@ CREATE TABLE IF NOT EXISTS guest_document_mail (
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS guest_document_mail_sha_uniq ON guest_document_mail (sha256);
+CREATE TABLE IF NOT EXISTS guest_id_mail_done (
+  mail_key   text PRIMARY KEY,
+  outcome    text NOT NULL,
+  booking_id uuid,
+  done_at    timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 let ready: Promise<boolean> | null = null;
@@ -108,6 +120,18 @@ async function rememberFile(input: {
   );
 }
 
+async function mailDone(key: string): Promise<boolean> {
+  const { rowCount } = await pool.query("SELECT 1 FROM guest_id_mail_done WHERE mail_key = $1", [key]);
+  return (rowCount ?? 0) > 0;
+}
+
+async function markMailDone(key: string, outcome: string, bookingId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO guest_id_mail_done (mail_key, outcome, booking_id) VALUES ($1, $2, $3) ON CONFLICT (mail_key) DO NOTHING`,
+    [key, outcome, bookingId],
+  );
+}
+
 export type IdMailResult = { filed: number; matched: number; unmatched: number; failed: number };
 
 /**
@@ -132,6 +156,10 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       const names = attachments.map((file) => file.filename);
       if (!looksLikeIdMail(message.subject, names)) continue;
 
+      const shas = attachments.map((file) => createHash("sha256").update(file.content).digest("hex"));
+      const key = idMailKey(message, shas);
+      if (await mailDone(key)) continue;
+
       const match = bookingForMail(
         { from: message.from, subject: message.subject, body: message.body, filenames: names },
         list,
@@ -142,26 +170,45 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
         continue;
       }
 
+      // A stay whose IDs are complete takes no more: a second copy, even the same ID re-photographed, is a duplicate.
+      if (await stayIdsVerified(match.bookingId)) {
+        logger.info({ bookingId: match.bookingId, files: names.length }, "ID email for a stay whose IDs are complete, left alone");
+        await markMailDone(key, "stay_complete", match.bookingId);
+        continue;
+      }
+
+      // One list for both routes: files already on the stay, from this mailbox or the guest's link, are skipped.
+      const onStay = await hashesOnStay(match.bookingId);
       const fresh: Array<{ file: (typeof attachments)[number]; sha: string }> = [];
       const seenHere = new Set<string>();
-      for (const file of attachments) {
-        const sha = createHash("sha256").update(file.content).digest("hex");
+      for (const [i, file] of attachments.entries()) {
+        const sha = shas[i]!;
         if (seenHere.has(sha)) continue;
         seenHere.add(sha);
-        if (await alreadyFiled(sha)) continue;
+        if (onStay.has(sha) || (await alreadyFiled(sha))) continue;
         fresh.push({ file, sha });
       }
-      if (!fresh.length) continue;
+      if (!fresh.length) {
+        await markMailDone(key, "already_on_stay", match.bookingId);
+        continue;
+      }
 
       const batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
+      const files = batch.map(({ file }) => ({
+        filename: file.filename,
+        mimeType: file.contentType || "application/octet-stream",
+        fileData: file.content,
+      }));
       const upload = await adminUploadStack({
         bookingId: match.bookingId,
         uploadedBy: `email:${message.from || "unknown"}`.slice(0, 100),
-        files: batch.map(({ file }) => ({
-          filename: file.filename,
-          mimeType: file.contentType || "application/octet-stream",
-          fileData: file.content,
-        })),
+        checkRules: true,
+        // File names like 1000042771.jpg say nothing, so the photos themselves are read for name, type and side.
+        sortWith: async (party, leadName) => {
+          const reads = await readIdFiles(files);
+          return reads ? assignmentsFromRead(reads, files, party, leadName) : null;
+        },
+        files,
       });
 
       if (!upload.ok) {
@@ -190,14 +237,67 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
           from: message.from,
         });
       }
+      await markMailDone(key, upload.held ? "held_for_review" : "filed", match.bookingId);
+      // Claude checks the filed IDs as it does a guest's own upload, when the owner has it on.
+      if (idCheckOn()) {
+        await checkUploadedIds(match.bookingId, [...new Set(upload.assignments.map((a) => a.slot))]).catch((err) => {
+          logger.warn({ err: err instanceof Error ? err.message : err, bookingId: match.bookingId }, "ID check after an email failed");
+        });
+      }
 
       logger.info(
-        { bookingId: match.bookingId, via: match.via, files: upload.uploaded },
-        "Guest IDs filed from email",
+        { bookingId: match.bookingId, via: match.via, files: upload.uploaded, readFromPhotos: upload.readFromPhotos, heldForReview: upload.held },
+        upload.held ? "Guest IDs from email held for review" : "Guest IDs filed from email",
       );
     }
   } catch (error) {
     logger.warn({ err: error instanceof Error ? error.message : error }, "Filing guest IDs from email failed");
   }
   return result;
+}
+
+/** The day ID filing went live; Gmail attachments were dropped from then until the fix. */
+const ID_BACKFILL_SINCE = new Date("2026-12-12T00:00:00Z");
+const ID_BACKFILL_KEY = "mail.backfill.guestIds.v1";
+
+/**
+ * One-off: files the ID emails the sync already passed over, once.
+ *
+ * The normal sync only reads above its high-water mark, so an ID email it read
+ * while attachments were being dropped is never looked at again. This re-reads
+ * the folder from ID_BACKFILL_SINCE through the same filing. Safe to repeat:
+ * every file is deduplicated by its SHA-256. Remembered only when every mailbox
+ * was read, so a failed attempt retries on the next start.
+ */
+export async function backfillGuestIdEmails(
+  accounts: SyncableAccount[],
+  readSince: (account: SyncableAccount, since: Date, limit: number) => Promise<MailMessage[]>,
+): Promise<IdMailResult | null> {
+  if (!accounts.length) return null;
+  const { rows } = await pool.query<{ value: string }>("SELECT value FROM app_settings WHERE key = $1", [ID_BACKFILL_KEY]);
+  if (rows[0]) return null;
+
+  const total: IdMailResult = { filed: 0, matched: 0, unmatched: 0, failed: 0 };
+  for (const account of accounts) {
+    let messages: MailMessage[];
+    try {
+      messages = await readSince(account, ID_BACKFILL_SINCE, 300);
+    } catch (error) {
+      logger.warn({ err: error instanceof Error ? error.message : error }, "Guest ID email backfill read failed");
+      return null; // try again on the next start
+    }
+    const result = await fileGuestIdEmails(messages);
+    total.filed += result.filed;
+    total.matched += result.matched;
+    total.unmatched += result.unmatched;
+    total.failed += result.failed;
+  }
+
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [ID_BACKFILL_KEY, JSON.stringify({ at: new Date().toISOString(), ...total })],
+  );
+  logger.info(total, "Guest ID email backfill finished");
+  return total;
 }

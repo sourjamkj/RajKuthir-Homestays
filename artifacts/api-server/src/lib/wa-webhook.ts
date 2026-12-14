@@ -24,16 +24,27 @@ import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
 import { emitWaInboxEvent } from "./wa-events";
+import { resendAfterTransientFailure } from "./notifications-repo";
+import { autoRetryOn, isTransientDeliveryFailure } from "./outbox-rules";
 import { staffRole } from "./staff-wa";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
+import { waTakeoverHoldOn } from "./owner-settings-state";
+import { RETURN_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
+import { logStatus, logStoredMessage, waLog } from "./wa-log";
+import { senderOf, type WaSender } from "./wa-log-rules.ts";
 import {
   computeThreadFlags,
   extractWaLocation,
   extractWaMedia,
   normalizeCrmTags,
+  phoneKey,
+  pickStay,
+  type StayCandidate,
+  type StayStage,
   type WaLocationInfo,
   type WaMediaInfo,
 } from "./wa-crm-rules";
+import { istToday } from "./caretaker-messages-rules";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -119,6 +130,25 @@ export async function ensureWaInboundTables(): Promise<void> {
   if (migrated) return;
   await pool.query(MIGRATION);
   migrated = true;
+  // Quotes sent before 14 Dec 2026 never reached the inbox; copy the recent ones in once per boot.
+  await pool
+    .query(
+      `INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload, created_at)
+       SELECT m.provider_message_id, m.to_phone, 'outbound', 'template', m.preview,
+              jsonb_build_object('source', 'outbox_backfill', 'kind', m.kind), COALESCE(m.sent_at, m.updated_at)
+         FROM whatsapp_messages m
+        WHERE m.status = 'sent' AND m.provider_message_id IS NOT NULL
+          AND m.provider_message_id NOT LIKE 'manual:%'
+          AND COALESCE(m.sent_at, m.updated_at) > now() - interval '30 days'
+       ON CONFLICT (wa_id) DO NOTHING`,
+    )
+    .then(() =>
+      pool.query(
+        `INSERT INTO wa_conversations (phone)
+         SELECT DISTINCT phone FROM wa_inbound_messages ON CONFLICT (phone) DO NOTHING`,
+      ),
+    )
+    .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Outbox-to-inbox backfill skipped"));
 }
 
 /* ------------------------------------------------------------------ *
@@ -155,14 +185,21 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
            EXCLUDED.last_inbound_at
          ),
          contact_name = COALESCE(NULLIF(wa_conversations.contact_name, ''), EXCLUDED.contact_name),
+         -- switch waTakeoverHold: an owner chat goes back to Hermes when the guest writes RETURN_HOURS after his last message
+         state = CASE WHEN $8::boolean AND wa_conversations.state = 'human'
+                           AND ${lastOwnerMessageSql("wa_conversations.phone")} < now() - interval '${RETURN_HOURS} hours'
+                      THEN 'bot' ELSE wa_conversations.state END,
          updated_at = now()
        RETURNING phone
      )
      SELECT inserted.phone FROM inserted JOIN conversation USING (phone)`,
-    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName],
+    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName, waTakeoverHoldOn()],
   );
   const inserted = (result.rowCount ?? 0) > 0;
-  if (inserted) emitWaInboxEvent("message", msg.phone);
+  if (inserted) {
+    emitWaInboxEvent("message", msg.phone);
+    logStoredMessage({ direction: "inbound", waId: msg.waId, phone: msg.phone, type: msg.type });
+  }
   return inserted;
 }
 
@@ -186,10 +223,16 @@ export async function storeOutbound(input: {
             event.status, event.status_at, event.error_code, event.error_title
      FROM (SELECT 1) AS seed
      LEFT JOIN wa_message_status_events AS event ON event.wa_id = $1
-     ON CONFLICT (wa_id) DO NOTHING`,
+     ON CONFLICT (wa_id) DO UPDATE
+       -- sendTemplate/sendText store a plain copy first; the caller's own copy replaces it.
+       SET msg_type = EXCLUDED.msg_type,
+           body_text = COALESCE(EXCLUDED.body_text, wa_inbound_messages.body_text),
+           payload = EXCLUDED.payload
+       WHERE wa_inbound_messages.direction = 'outbound'`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
   emitWaInboxEvent("message", input.phone);
+  logStoredMessage({ direction: "outbound", waId: input.waId, phone: input.phone, type: input.type, payload: input.payload });
 }
 
 /* ------------------------------------------------------------------ *
@@ -259,6 +302,16 @@ export async function updateMessageStatus(
        AND (message.status_at IS NULL OR latest.status_at >= message.status_at)`,
     [waId, status, timestamp, errorCode ?? null, errorTitle ?? null],
   );
+  if (status === "failed" || waLog.isLevelEnabled("debug")) {
+    const found = await pool
+      .query<{ phone: string; direction: string; payload: unknown }>(
+        "SELECT phone, direction, payload FROM wa_inbound_messages WHERE wa_id = $1",
+        [waId],
+      )
+      .catch(() => ({ rows: [] as { phone: string; direction: string; payload: unknown }[] }));
+    const row = found.rows[0];
+    logStatus({ waId, status, errorCode, errorTitle, phone: row?.phone, direction: row?.direction, payload: row?.payload });
+  }
   // The Outbox keeps provider acceptance separate from delivery. Meta may
   // report callbacks out of order; copy only the monotonic latest event.
   await pool.query(
@@ -271,6 +324,11 @@ export async function updateMessageStatus(
        AND event.wa_id = $1`,
     [waId],
   );
+  // "Something went wrong" (131000) and the like after Meta took the message: one more try, behind the owner's auto-retry switch.
+  if (status === "failed" && autoRetryOn() && isTransientDeliveryFailure(errorCode)) {
+    const id = await resendAfterTransientFailure(waId).catch(() => null);
+    if (id) logger.info({ messageId: id, errorCode }, "WhatsApp delivery failed at Meta; sending it once more");
+  }
   emitWaInboxEvent("status");
 }
 
@@ -431,6 +489,13 @@ export type WaInboxConversation = {
   bookingCheckOut: string | null;
   category: string | null;
   draftReply: string | null;
+  /** The guest's stay this chat is about: in house, next arrival, or latest past stay. */
+  stayStage: StayStage | null;
+  stayReference: string | null;
+  stayCheckIn: string | null;
+  stayCheckOut: string | null;
+  /** True when the guest holds a booking that is not cancelled. */
+  hasBooking: boolean;
 };
 
 export async function listWaConversations(limit = 200): Promise<WaInboxConversation[]> {
@@ -450,6 +515,7 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     last_message_type: string | null;
     last_sub_outbound_at: Date | null;
     assigned_booking_id: string | null;
+    booking_id: string | null;
     booking_guest_name: string | null;
     booking_reference: string | null;
     booking_status: string | null;
@@ -460,7 +526,7 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
   }>(
     `SELECT c.phone, c.state, c.last_inbound_at, c.last_read_at, c.contact_name, c.tags, c.host_notes,
             c.assigned_booking_id, c.category, c.draft_reply,
-            b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
+            b.id AS booking_id, b.guest_name AS booking_guest_name, b.reference AS booking_reference, b.status AS booking_status,
             b.check_in::text AS booking_check_in, b.check_out::text AS booking_check_out,
             m.created_at AS last_message_at, m.direction AS last_message_direction,
             m.body_text AS last_message_text, m.msg_type AS last_message_type,
@@ -503,6 +569,15 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     // Table may not exist yet during initial boot.
   }
 
+  // Every booking that may belong to each chat, keyed by the phone's last ten digits.
+  const stayCandidatesByKey = new Map<string, StayCandidate[]>();
+  const addStayCandidate = (key: string | null, candidate: StayCandidate) => {
+    if (!key) return;
+    const list = stayCandidatesByKey.get(key);
+    if (list) list.push(candidate);
+    else stayCandidatesByKey.set(key, [candidate]);
+  };
+
   // Backfill the display projection for conversations that pre-date booking assignment.
   const bookingByPhone = new Map<string, {
     phone: string;
@@ -528,20 +603,76 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
     for (const item of linked.rows) {
       const phone = toWhatsappNumber(item.phone);
       if (phone && !bookingByPhone.has(phone)) bookingByPhone.set(phone, item);
+      addStayCandidate(phoneKey(item.phone), {
+        bookingId: item.booking_id,
+        reference: item.reference,
+        status: item.status,
+        checkIn: item.check_in,
+        checkOut: item.check_out,
+      });
     }
   } catch (error) {
     logger.warn({ err: error }, "WhatsApp inbox historical booking backfill failed; showing conversations without historical booking labels");
   }
 
+  // Every live booking whose guest phone matches a chat (last ten digits), so a
+  // guest who booked on the site or through an OTA shows under their stay even
+  // when nobody linked the chat by hand and no enquiry was converted.
+  try {
+    const byPhone = await pool.query<{
+      id: string;
+      reference: string | null;
+      status: string;
+      check_in: string;
+      check_out: string;
+      guest_phone: string | null;
+    }>(
+      `SELECT id, reference, status::text AS status, check_in::text AS check_in, check_out::text AS check_out, guest_phone
+         FROM bookings
+        WHERE status <> 'cancelled' AND COALESCE(guest_phone, '') <> ''
+        ORDER BY check_in DESC
+        LIMIT 5000`,
+    );
+    for (const b of byPhone.rows) {
+      addStayCandidate(phoneKey(b.guest_phone), {
+        bookingId: b.id,
+        reference: b.reference,
+        status: b.status,
+        checkIn: b.check_in,
+        checkOut: b.check_out,
+      });
+    }
+  } catch (error) {
+    logger.warn({ err: error }, "WhatsApp inbox stay lookup by phone failed; stay filters use linked bookings only");
+  }
+
   const now = new Date();
+  const todayIst = istToday(now);
   return rows.map((row) => {
     const historicalBooking = bookingByPhone.get(row.phone);
+    const role = staffRole(row.phone);
+    // Staff numbers are often typed on walk-in bookings; they are never the guest.
+    const candidates: StayCandidate[] = role
+      ? []
+      : [
+          ...(row.booking_id && row.booking_status && row.booking_check_in && row.booking_check_out
+            ? [{
+                bookingId: row.booking_id,
+                reference: row.booking_reference,
+                status: row.booking_status,
+                checkIn: row.booking_check_in,
+                checkOut: row.booking_check_out,
+              }]
+            : []),
+          ...(stayCandidatesByKey.get(phoneKey(row.phone) ?? "") ?? []),
+        ];
+    const picked = pickStay(candidates, todayIst);
     const flags = computeThreadFlags({
       lastInboundAt: row.last_inbound_at,
       lastReadAt: row.last_read_at,
       lastMessageDirection: row.last_message_direction,
       lastSubstantiveOutboundAt: row.last_sub_outbound_at,
-      staffRole: staffRole(row.phone),
+      staffRole: role,
       now,
     });
     return {
@@ -569,6 +700,11 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
       bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
       category: row.category,
       draftReply: row.draft_reply,
+      stayStage: picked?.stage ?? null,
+      stayReference: picked?.stay.reference ?? null,
+      stayCheckIn: picked?.stay.checkIn ?? null,
+      stayCheckOut: picked?.stay.checkOut ?? null,
+      hasBooking: picked !== null,
     };
   });
 }
@@ -588,6 +724,8 @@ export type WaInboxMessage = {
   sentAt: Date | null;
   deliveredAt: Date | null;
   readAt: Date | null;
+  /** Who wrote it: claude, nvidia, ai, owner, automatic, staff_alert or guest. */
+  sentBy: WaSender;
 };
 
 export async function listWaMessages(phone: string, limit = 150): Promise<WaInboxMessage[]> {
@@ -640,6 +778,7 @@ export async function listWaMessages(phone: string, limit = 150): Promise<WaInbo
     sentAt: row.sent_at,
     deliveredAt: row.delivered_at,
     readAt: row.read_at,
+    sentBy: senderOf(row.direction, row.payload),
   }));
 }
 
@@ -802,7 +941,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
       };
     }
   } catch (error) {
-    logger.warn({ err: error, phone }, "Could not load booking context for WhatsApp CRM");
+    logger.warn({ err: error, phoneEnd: phone.replace(/\D/g, "").slice(-4) }, "Could not load booking context for WhatsApp CRM");
   }
 
   let latestEnquiry: WaCrmContext["latestEnquiry"] = null;

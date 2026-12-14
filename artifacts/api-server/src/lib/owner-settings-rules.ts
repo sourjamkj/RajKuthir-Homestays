@@ -34,6 +34,7 @@ export const OWNER_EVENTS = [
   "ops_incident",
   "guest_wants_host",
   "instagram_dm",
+  "guest_phone_needed",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 
@@ -54,6 +55,7 @@ export const OWNER_EVENT_INFO: Record<OwnerEvent, { label: string; description: 
   guest_feedback: { label: "Complaints & suggestions book", description: "A guest wrote in the online complaints & suggestions book.", push: true, email: true },
   guest_wants_host: { label: "Guest wants you on WhatsApp", description: "The WhatsApp assistant handed a guest over to you (a request for a person, a complaint, a refund or change, or it could not reply). Open the WhatsApp inbox and take over.", push: true, email: true },
   instagram_dm: { label: "New Instagram message", description: "A guest messaged the Instagram account. The alert names no text and no guest.", push: true, email: false },
+  guest_phone_needed: { label: "Get a MakeMyTrip guest's number", description: "Urgent, even in quiet hours: a MakeMyTrip stay is 24 hours from check-in and has no guest number yet. Repeats every 2 hours until you add it with Ryan's /phone or check-in passes.", push: true, email: false },
   ops_incident: { label: "System problem", description: "The database, a background job or the WhatsApp outbox stopped working, recovered, or is still broken (daily).", push: true, email: true },
 };
 
@@ -76,6 +78,10 @@ export type StoredOwnerSettings = {
   hermesAutoConvert?: boolean | null;
   /** Allow Hermes to propose creator collab deals for owner Telegram approval. Default OFF. */
   hermesCollab?: boolean | null;
+  /** Hermes makes the hosting offer to creators itself and handles counters (needs hermesCollab). Default OFF. */
+  hermesCollabOffer?: boolean | null;
+  /** Hold a guest's scheduled WhatsApp messages while the owner has their chat, and hand chats back on their own. Default OFF. */
+  waTakeoverHold?: boolean | null;
   /** Hard ceilings for Hermes-proposed creator collaborations (never shown to guests). */
   collabCeilings?: Partial<CollabCeilings> | null;
   /** Nemotron for enquiry small talk. Default OFF: the only switch that starts off. */
@@ -111,7 +117,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   checkin_welcome: { label: "Check-in welcome", description: "Check-in day at 12 noon, with the Wi-Fi poster PDF (Wi-Fi QR code, contact numbers) and the house rules. Waits for ID verification." },
   checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
   booking_received: { label: "Booking received", description: "The moment an OTA booking with a guest phone is recorded: confirmation with the refundable ₹2,500 deposit in bold, then the ID upload request a minute later. Needs the Meta template rk_booking_received approved first." },
-  checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500. The Wi-Fi and house-rules welcome then waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
+  checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500, repeated every 3 hours that day until it is paid. The Wi-Fi and contacts welcome waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
   deposit_refunded: { label: "Deposit refunded", description: "After you approve the refund in Ryan and Razorpay has processed it: tells the guest the refundable ₹2,500 is on its way back to their original payment method. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_deposit_refunded approved." },
   verification_reminder: {
     label: "ID verification reminder",
@@ -119,7 +125,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   enquiry_quote: {
     label: "Enquiry quote",
-    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 24 hours. Agreed prices and discounts still come from you.",
+    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 2 hours. Agreed prices and discounts still come from you.",
   },
   review_request: {
     label: "Google review request",
@@ -127,7 +133,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   dates_available: {
     label: "Dates free again",
-    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 24 hours.",
+    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 2 hours.",
   },
 };
 
@@ -204,6 +210,14 @@ export const resolveHermesAutoConvert = (stored: StoredOwnerSettings): Resolved<
 /** Creator collab negotiation proposals are OFF unless the owner switched them on (starts unticked). */
 export const resolveHermesCollab = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.hermesCollab === "boolean" ? { value: stored.hermesCollab, source: "console" } : { value: false, source: "default" };
+
+/** Hermes making the creator hosting offer itself is OFF unless the owner switched it on (starts unticked). */
+export const resolveHermesCollabOffer = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesCollabOffer === "boolean" ? { value: stored.hermesCollabOffer, source: "console" } : { value: false, source: "default" };
+
+/** Takeover hold and automatic hand-back (wa-takeover-rules.ts) are OFF unless the owner switched them on (starts unticked). */
+export const resolveWaTakeoverHold = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.waTakeoverHold === "boolean" ? { value: stored.waTakeoverHold, source: "console" } : { value: false, source: "default" };
 
 export type CollabCeilings = {
   maxPercent: number;
@@ -414,6 +428,8 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.hermesOffers === "boolean") out.hermesOffers = data.hermesOffers;
   if (typeof data.hermesAutoConvert === "boolean") out.hermesAutoConvert = data.hermesAutoConvert;
   if (typeof data.hermesCollab === "boolean") out.hermesCollab = data.hermesCollab;
+  if (typeof data.hermesCollabOffer === "boolean") out.hermesCollabOffer = data.hermesCollabOffer;
+  if (typeof data.waTakeoverHold === "boolean") out.waTakeoverHold = data.waTakeoverHold;
   const ceilings = sanitizeCollabCeilings(data.collabCeilings);
   if (ceilings) out.collabCeilings = ceilings;
   if (typeof data.hermesNemotron === "boolean") out.hermesNemotron = data.hermesNemotron;
@@ -433,7 +449,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -450,7 +466,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -513,7 +529,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     else if (typeof v === "boolean") next.hermesInstagramClaudeFailover = v;
     else return { ok: false, status: 400, error: "Instagram Claude failover must be on or off." };
   }
-  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesNemotron"] as const) {
+  for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
     const v = input[key];
     if (v === null) next[key] = null;
@@ -647,6 +663,8 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
       offers: resolveHermesPower(stored, "hermesOffers"),
       autoConvert: resolveHermesAutoConvert(stored),
       collab: resolveHermesCollab(stored),
+      collabOffer: resolveHermesCollabOffer(stored),
+      takeover: resolveWaTakeoverHold(stored),
       collabCeilings: resolveCollabCeilings(stored),
       nemotron: resolveHermesNemotron(stored),
       nvidiaKey,

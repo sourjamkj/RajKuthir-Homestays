@@ -108,6 +108,7 @@ export const OWNER_EVENTS = [
   'ops_incident',
   'guest_wants_host',
   'instagram_dm',
+  'guest_phone_needed',
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 export type SettingSource = 'console' | 'railway' | 'default';
@@ -155,6 +156,8 @@ export type SettingsView = {
     offers: Resolved<boolean>;
     autoConvert: Resolved<boolean>;
     collab: Resolved<boolean>;
+    collabOffer: Resolved<boolean>;
+    takeover: Resolved<boolean>;
     collabCeilings: Resolved<CollabCeilings>;
     nemotron: Resolved<boolean>;
     nvidiaKey: 'set' | 'missing' | 'unknown';
@@ -190,6 +193,8 @@ export type SettingsPatch = Partial<{
   hermesOffers: boolean | null;
   hermesAutoConvert: boolean | null;
   hermesCollab: boolean | null;
+  hermesCollabOffer: boolean | null;
+  waTakeoverHold: boolean | null;
   collabCeilings: Partial<CollabCeilings> | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;
@@ -223,6 +228,8 @@ export type OutboxMessage = {
   providerMessageId: string | null;
   deliveryStatus: string | null;
   sentAt: string | null;
+  /** The owner paused this message; it stays queued but does not go out. */
+  pausedAt: string | null;
 };
 
 export const getOutbox = () =>
@@ -235,6 +242,37 @@ export const markMessageSentManually = (id: string) => adminFetch<OutboxMessage>
 export function manualWhatsappLink(toPhone: string, text: string): string {
   return `https://wa.me/${toPhone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 }
+
+/* ------------------------------------------------ Guest payments ledger */
+
+export type PaymentMethod = 'upi' | 'razorpay' | 'bank' | 'cash' | 'ota';
+export type LedgerRow = { id: string; amountPaise: number; method: PaymentMethod; reference: string | null; paidOn: string; source: 'owner' | 'razorpay' };
+export type BookingLedger = { rows: LedgerRow[]; earlierPaise: number; receivedPaise: number };
+export type UnmatchedPayment = { id: string; amountPaise: number; phone: string | null; paidOn: string; reference: string | null; note: string | null };
+
+export const getBookingPayments = (bookingId: string) => adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments`);
+export const recordBookingPayment = (
+  bookingId: string,
+  input: { amountRupees: number; method: PaymentMethod; reference?: string; paidOn?: string },
+) => adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments`, json('POST', input));
+export const getUnmatchedPayments = (phone?: string) =>
+  adminFetch<{ payments: UnmatchedPayment[] }>('/api/admin/payments/unmatched' + (phone ? `?phone=${encodeURIComponent(phone)}` : ''));
+export const attachPayment = (paymentId: string, bookingId: string) =>
+  adminFetch<{ ok: true }>(`/api/admin/payments/${paymentId}/attach`, json('POST', { bookingId }));
+export const ignorePayment = (paymentId: string) => adminFetch<{ ok: true }>(`/api/admin/payments/${paymentId}/ignore`, json('POST'));
+
+/* ------------------------------------------------ Needs you */
+
+export type NeedsYouItem = {
+  key: string;
+  kind: 'failed_message' | 'unmatched_payment' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
+  phone: string | null;
+  name: string | null;
+  title: string;
+  detail: string | null;
+  due: string;
+};
+export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/admin/needs-you');
 
 /* ------------------------------------------------ Instagram inbox */
 

@@ -5,12 +5,12 @@ import { and, eq, gt, lt, ne } from "drizzle-orm";
 
 import { firstConflict } from "./availability";
 import { listPublicBlocks } from "./calendar-repo";
-import { bookEnquiryWithDetails, sendEnquiryQuote } from "./enquiry-actions";
+import { bookEnquiryWithDetails, markAdvanceReceived, sendEnquiryQuote } from "./enquiry-actions";
 import { datesTakenFor } from "./enquiry-clash";
 import { saveTerms, termsOf } from "./enquiry-terms";
 import { datesProblem, NO_TERMS, parseEnquiryEdit, termsProblem, type EnquiryTerms } from "./enquiry-terms-rules";
 import { enquiryViews } from "./enquiry-view";
-import { createEnquiry, getEnquiry, listEnquiries, setAdvancePaid, setEnquiryStatus, updateEnquiryFields } from "./enquiries-repo";
+import { createEnquiry, getEnquiry, listEnquiries, setEnquiryStatus, updateEnquiryFields } from "./enquiries-repo";
 import { auditCalendar, listAllEvents, releaseEvent } from "./calendar-repo";
 import { createOrRefreshOnboarding, listAdminGuestStays } from "./guest-onboarding-repo";
 import { updateBooking, upsertImportedBooking } from "./ledger-repo";
@@ -263,7 +263,7 @@ export function buildMcpServer(): McpServer {
     {
       title: "Send the quote",
       description:
-        "Prepares the quote with the UPI payment details (the agreed price when set) and starts the 24-hour hold on the dates. With WhatsApp Business off (as now) nothing reaches the guest until the owner taps the returned whatsappUrl and presses send; say so to the owner. Re-sending is allowed.",
+        "Sends the quote with the UPI payment details (the agreed price when set) and starts the 2-hour hold on the dates. The result's delivery says how: \"api\" means the WhatsApp Business API sent it to the guest (Meta accepted it; the console inbox shows whether it was delivered); \"manual_whatsapp\" means nothing has reached the guest until the owner taps the returned whatsappUrl and presses send, so say so. Re-sending is allowed.",
       inputSchema: { id: z.string().uuid() },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
@@ -286,14 +286,19 @@ export function buildMcpServer(): McpServer {
     {
       title: "Mark the advance received",
       description:
-        "Records that the guest's advance reached the owner's bank (only after the owner has seen it), which keeps the quoted dates held. received=false undoes it.",
-      inputSchema: { id: z.string().uuid(), received: z.boolean() },
+        "Records that the guest's money reached the owner's bank (only after the owner has seen it), which keeps the quoted dates held. amountRupees is what actually arrived (the full total if the guest paid in full); left out, the current advance to confirm. The booking made from this enquiry records that amount as received. received=false undoes it.",
+      inputSchema: {
+        id: z.string().uuid(),
+        received: z.boolean(),
+        amountRupees: z.number().positive().max(10_000_000).optional().describe("What actually arrived, in rupees"),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    async ({ id, received }) => {
-      const updated = await setAdvancePaid(id, received);
-      if (!updated) return fail("That enquiry no longer exists.");
-      await logChange("enquiry.advance", { enquiryId: id, received });
+    async ({ id, received, amountRupees }) => {
+      const marked = await markAdvanceReceived(id, received, amountRupees);
+      if (!marked.ok) return fail(String(marked.body.error ?? "Could not record the payment."));
+      const updated = marked.body;
+      await logChange("enquiry.advance", { enquiryId: id, received, receivedPaise: updated.advanceReceivedPaise });
       const [view] = await enquiryViews([updated]);
       return json(compactEnquiry(view!));
     },

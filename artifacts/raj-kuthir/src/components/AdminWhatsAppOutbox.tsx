@@ -11,10 +11,10 @@ import { manualWhatsappLink, type OutboxMessage, type WhatsappMode } from '@work
  * conversation, with Approve / Retry / Cancel / Resend on the bubble itself.
  */
 
-type Outbox = { configured: boolean; enabled: boolean; mode: WhatsappMode; messages: OutboxMessage[] };
+type Outbox = { configured: boolean; enabled: boolean; mode: WhatsappMode; messages: OutboxMessage[]; pausedBookingIds?: string[] };
 export const OUTBOX_KEY = ['/api/notifications'];
 
-const KIND: Record<OutboxMessage['kind'], string> = {
+export const OUTBOX_KIND_LABEL: Record<OutboxMessage['kind'], string> = {
   booking_confirmed: 'Confirmation PDF',
   checkin_reminder: 'Arrival reminder',
   checkin_welcome: 'Check-in welcome',
@@ -98,8 +98,8 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
   }, [threads, phone]);
 
   const act = useMutation({
-    mutationFn: async (input: { path: string; done: string }) => {
-      await adminFetch(input.path, { method: 'POST', body: '{}' });
+    mutationFn: async (input: { path: string; done: string; body?: object }) => {
+      await adminFetch(input.path, { method: 'POST', body: JSON.stringify(input.body ?? {}) });
       return input.done;
     },
     onSuccess: (done) => {
@@ -109,6 +109,9 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
     onError: (error) => setNotice(error instanceof Error ? error.message : 'Something went wrong.'),
   });
   const approve = (m: OutboxMessage, done: string) => act.mutate({ path: `/api/notifications/${m.id}/approve`, done });
+  const pausedBookings = new Set(outbox.data?.pausedBookingIds ?? []);
+  const bookingId = thread?.messages.find((m) => m.bookingId)?.bookingId ?? null;
+  const bookingPaused = bookingId ? pausedBookings.has(bookingId) : false;
 
   const shown = (thread?.messages ?? []).filter((m) => filter === 'all' || match(m));
   let lastDay = '';
@@ -134,7 +137,7 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
           <button
             type="button"
             disabled={act.isPending}
-            onClick={() => act.mutate({ path: '/api/notifications/drain', done: 'Sent due queued messages (respecting quiet hours).' })}
+            onClick={() => act.mutate({ path: '/api/notifications/drain', done: 'Sent due queued messages.' })}
             className={`${BTN} bg-primary text-primary-foreground`}
           >
             Send due now ({all.filter(dueSoon).length})
@@ -172,7 +175,7 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                     {t.next ? (
                       <>
                         <Clock3 size={12} aria-hidden />{' '}
-                        {KIND[t.next.kind]} · {idHeld(t.next) ? 'Held for ID check' : dueSoon(t.next) ? 'Due now' : `${dayLabel(dayKey(t.next.sendAfter))} ${clock(t.next.sendAfter)}`}
+                        {OUTBOX_KIND_LABEL[t.next.kind]} · {idHeld(t.next) ? 'Held for ID check' : dueSoon(t.next) ? 'Due now' : `${dayLabel(dayKey(t.next.sendAfter))} ${clock(t.next.sendAfter)}`}
                       </>
                     ) : (
                       'Nothing scheduled'
@@ -194,6 +197,22 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                   {thread.name ? `${thread.phone} · ` : ''}
                   {thread.messages.filter((m) => m.status === 'sent').length} sent · {thread.messages.filter((m) => m.status === 'pending').length} scheduled
                 </p>
+                {bookingId && (
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    {bookingPaused && <span className="font-semibold text-terracotta">All messages for this stay are paused.</span>}
+                    <button
+                      type="button"
+                      disabled={act.isPending}
+                      className={`${BTN} border border-border text-primary`}
+                      onClick={() => act.mutate({
+                        path: `/api/notifications/bookings/${bookingId}/${bookingPaused ? 'resume' : 'pause'}`,
+                        done: bookingPaused ? 'Resumed: this stay\'s messages go out again.' : 'Paused: nothing more is sent for this stay until you resume.',
+                      })}
+                    >
+                      {bookingPaused ? 'Resume this stay' : 'Pause this stay'}
+                    </button>
+                  </p>
+                )}
               </div>
               <ol className="flex-1 space-y-3 overflow-y-auto bg-background/60 p-4" aria-label={`Messages to ${thread.name ?? thread.phone}`}>
                 {shown.map((m) => {
@@ -209,7 +228,15 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                           </span>
                         </p>
                       )}
-                      <Bubble m={m} manual={manual} busy={act.isPending} onApprove={approve} onCancel={(x) => act.mutate({ path: `/api/notifications/${x.id}/cancel`, done: 'Cancelled.' })} />
+                      <Bubble
+                        m={m}
+                        manual={manual}
+                        busy={act.isPending}
+                        onApprove={approve}
+                        onCancel={(x) => act.mutate({ path: `/api/notifications/${x.id}/cancel`, done: 'Cancelled.' })}
+                        onPause={(x, paused) => act.mutate({ path: `/api/notifications/${x.id}/${paused ? 'pause' : 'resume'}`, done: paused ? 'Paused: it will not go out until you resume it.' : 'Resumed.' })}
+                        onReschedule={(x, iso) => act.mutate({ path: `/api/notifications/${x.id}/reschedule`, body: { sendAfter: iso }, done: 'Rescheduled.' })}
+                      />
                     </li>
                   );
                 })}
@@ -224,13 +251,17 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
 
 const BTN = 'cursor-pointer rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.08em] disabled:cursor-not-allowed disabled:opacity-40';
 
-function Bubble({ m, manual, busy, onApprove, onCancel }: {
+function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }: {
   m: OutboxMessage;
   manual: boolean;
   busy: boolean;
   onApprove: (m: OutboxMessage, done: string) => void;
   onCancel: (m: OutboxMessage) => void;
+  onPause: (m: OutboxMessage, paused: boolean) => void;
+  onReschedule: (m: OutboxMessage, iso: string) => void;
 }) {
+  const [moving, setMoving] = useState(false);
+  const [when, setWhen] = useState('');
   const tone = {
     sent: 'bg-primary text-primary-foreground',
     pending: 'border border-dashed border-primary/40 bg-card text-foreground',
@@ -241,7 +272,9 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
   const meta = m.status === 'sent' ? 'text-primary-foreground/70' : 'text-muted-foreground';
   const status = {
     sent: <><CheckCheck size={13} aria-hidden /> {m.deliveryStatus === 'read' ? 'Read' : m.deliveryStatus === 'delivered' ? 'Delivered' : m.deliveryStatus === 'failed' ? 'Delivery failed' : 'Accepted by WhatsApp'} {clock(m.sentAt ?? m.sendAfter)}</>,
-    pending: idHeld(m)
+    pending: m.pausedAt
+      ? <><Hourglass size={12} aria-hidden /> Paused by you</>
+      : idHeld(m)
       ? <><Hourglass size={12} aria-hidden /> {m.kind === 'booking_confirmed' ? 'Goes out once the ID is verified' : 'Held: waiting for the ID check'}</>
       : dueSoon(m)
         ? <><Clock3 size={12} aria-hidden /> Queued — sending shortly</>
@@ -254,7 +287,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
   return (
     <div className="flex justify-end">
       <div className={`max-w-[88%] rounded-2xl rounded-br-md px-3.5 py-2.5 ${tone}`}>
-        <p className={`text-[10px] font-bold uppercase tracking-[.08em] ${meta}`}>{KIND[m.kind]}</p>
+        <p className={`text-[10px] font-bold uppercase tracking-[.08em] ${meta}`}>{OUTBOX_KIND_LABEL[m.kind]}</p>
         <p className={`mt-1 whitespace-pre-wrap break-words text-sm ${m.status === 'cancelled' ? 'line-through' : ''}`}>{m.preview}</p>
         {m.error && m.status !== 'sent' && <p className="mt-1 text-[11px] text-terracotta">{m.error}</p>}
         <p className={`mt-1.5 flex items-center justify-end gap-1 text-[10px] ${meta}`}>{status}</p>
@@ -273,11 +306,19 @@ function Bubble({ m, manual, busy, onApprove, onCancel }: {
         {m.status === 'pending' && (
           <div className="mt-2 flex flex-wrap justify-end gap-2">
             {!manual && dueSoon(m) && (
-              <button type="button" disabled={busy} className={`${BTN} bg-primary text-primary-foreground`} onClick={() => onApprove(m, 'Sending due message now (respecting quiet hours).')}>
+              <button type="button" disabled={busy} className={`${BTN} bg-primary text-primary-foreground`} onClick={() => onApprove(m, 'Sending due message now.')}>
                 Send now
               </button>
             )}
+            <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => onPause(m, !m.pausedAt)}>{m.pausedAt ? 'Resume' : 'Pause'}</button>
+            <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => setMoving((v) => !v)}>Reschedule</button>
             <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => onCancel(m)}>Cancel</button>
+          </div>
+        )}
+        {moving && (m.status === 'pending' || m.status === 'draft') && (
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="New send time" className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground" />
+            <button type="button" disabled={busy || !when} className={`${BTN} bg-primary text-primary-foreground`} onClick={() => { onReschedule(m, new Date(when).toISOString()); setMoving(false); }}>Save time</button>
           </div>
         )}
         {m.status === 'sent' && !manual && (

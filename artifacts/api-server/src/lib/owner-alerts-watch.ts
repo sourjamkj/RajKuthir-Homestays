@@ -2,9 +2,13 @@ import { pool } from "@workspace/db";
 
 import { listActivity } from "./activity-repo";
 import { logger } from "./logger";
+import { outboxButtons } from "./outbox-rules";
+import { TAKEOVER_HELD_SQL } from "./notifications-repo";
+import { waTakeoverHoldOn } from "./owner-settings-state";
+import { HOLD_HOURS, heldButtons, heldCard, lastOwnerMessageSql } from "./wa-takeover-rules";
 import { flushPendingOwnerTelegramAlerts, notifyOwner } from "./owner-alerts";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
-import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow } from "./owner-alert-rules";
+import { checkinTomorrowAlert, eventForActivity, isEveningRun, istTomorrow, phoneNeededAlert, phoneNeededSlot } from "./owner-alert-rules";
 
 /**
  * Alerts for things that are not one request's doing: OTA bookings and
@@ -68,9 +72,51 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
         href: "/admin/whatsapp",
         // Per attempt: a retry that fails again alerts again.
         dedupeKey: `failed:${m.id}:${m.attempts}`,
+        buttons: outboxButtons(m.id, false),
       },
       now,
     );
+  }
+
+  // Meta accepted these but could not deliver them; the 'sent' status alone would hide that.
+  // 'pending' too: an ID reminder is queued for its next repeat as soon as it goes, before Meta reports back.
+  const undelivered = await pool
+    .query<{ id: string; kind: string; to_phone: string; error: string | null }>(
+      `SELECT id, kind::text, to_phone, error FROM whatsapp_messages WHERE status IN ('sent', 'pending') AND delivery_status = 'failed' AND updated_at > $1 ORDER BY updated_at LIMIT 20`,
+      [cursor],
+    )
+    .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; error: string | null }> }));
+  for (const m of undelivered.rows) {
+    await notifyOwner(
+      {
+        event: "message_failed",
+        title: "WhatsApp message not delivered",
+        body: `${m.kind.replace(/_/g, " ")} to +${m.to_phone} was accepted by Meta but not delivered${m.error ? `: ${m.error.slice(0, 120)}` : ""}`,
+        href: "/admin/whatsapp",
+        dedupeKey: `undelivered:${m.id}`,
+        buttons: outboxButtons(m.id, true),
+      },
+      now,
+    );
+  }
+
+  // 2b. Switch waTakeoverHold: a due message held because the owner is in that chat gets one card.
+  if (waTakeoverHoldOn()) {
+    const held = await pool
+      .query<{ id: string; kind: string; to_phone: string; release_at: Date }>(
+        `SELECT m.id, m.kind::text AS kind, m.to_phone,
+                ${lastOwnerMessageSql("m.to_phone")} + interval '${HOLD_HOURS} hours' AS release_at
+           FROM whatsapp_messages m
+          WHERE m.status = 'pending' AND m.send_after <= now() AND m.paused_at IS NULL AND ${TAKEOVER_HELD_SQL}
+          ORDER BY m.send_after LIMIT 20`,
+      )
+      .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; release_at: Date }> }));
+    for (const m of held.rows) {
+      await notifyOwner(
+        { event: "message_draft", ...heldCard({ kind: m.kind, phone: m.to_phone, releaseAt: new Date(m.release_at) }), href: "/admin/whatsapp", dedupeKey: `held:${m.id}`, buttons: heldButtons(m.id) },
+        now,
+      );
+    }
   }
 
   // 3. Messages waiting for the owner: once a day, while there are any.
@@ -103,6 +149,22 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
       const text = checkinTomorrowAlert({ guestName: b.guest_name, source: b.source, checkIn: b.check_in, checkOut: b.check_out, guests: b.guests });
       await notifyOwner({ event: "checkin_tomorrow", ...text, href: `/admin/guests#stay-${b.id}`, dedupeKey: `checkin:${b.id}:${b.check_in}` }, now);
     }
+  }
+
+  // 5. MakeMyTrip shows the guest's number 24 hours before check-in: until it is on the stay, the ID
+  // request cannot go out. Urgent, and again every 2 hours (a new dedupe key per slot) until it is.
+  const mmt = await pool.query<{ id: string; guest_name: string | null; reference: string | null; external_ref: string | null; check_in: string; check_out: string }>(
+    `SELECT b.id, b.guest_name, b.reference, b.external_ref, b.check_in::text, b.check_out::text FROM bookings b
+      WHERE b.status = 'confirmed' AND b.source = 'makeMyTrip' AND coalesce(b.guest_phone, '') = ''
+        AND b.check_in BETWEEN ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date AND ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1
+        AND NOT EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified')`,
+    [now],
+  );
+  for (const b of mmt.rows) {
+    const slot = phoneNeededSlot(b.check_in, now);
+    if (slot === null) continue;
+    const text = phoneNeededAlert({ guestName: b.guest_name, reference: b.reference, externalRef: b.external_ref, checkIn: b.check_in, checkOut: b.check_out, repeat: slot });
+    await notifyOwner({ event: "guest_phone_needed", ...text, urgent: true, href: `/admin/guests#stay-${b.id}`, dedupeKey: `phone-needed:${b.id}:${slot}` }, now);
   }
 
   await writeCursor(now);

@@ -20,6 +20,10 @@ platform_toolsets:
   telegram: [terminal, file, delegation, todo, clarify]
   cron: [terminal, file, delegation, todo]
 
+# Cron output goes to Telegram as is: Hermes' header/footer wrapper hid the button line.
+cron:
+  wrap_response: false
+
 agent:
   disabled_toolsets:
     - browser
@@ -61,6 +65,9 @@ approvals:
     # Refunds only through the owner's buttons (or typed /refunds + /refundok), never by the AI.
     - "*deposits/refund*"
     - "*deposit.py*"
+    # A guest's phone only through the owner's typed /phone (patch_phone.py), never by the AI.
+    - "*bookings/phone*"
+    - "*guestphone.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"
@@ -68,6 +75,10 @@ approvals:
     - "*railway*"
     - "*psql*"
     - "*DATABASE_URL*"
+    # The site's /api/ops/* token opens owner actions too (outbox retry/cancel, guest handoff
+    # replies). Only the scripts use it (watchdog, buttons, quick commands); the AI never does.
+    - "*RYAN_TOKEN*"
+    - "*Bearer*"
 
 # /prices on Telegram: the market check script, run directly with no AI (no tokens).
 quick_commands:
@@ -81,3 +92,7 @@ quick_commands:
   refundok:
     type: exec
     command: python3 /data/hermes/scripts/deposit.py --approve
+  # /diagnose: read-only readout (jobs, outbox messages that have not gone and why, template holds). No AI.
+  diagnose:
+    type: exec
+    command: python3 /data/hermes/scripts/watchdog.py --diagnose

@@ -217,3 +217,21 @@ test("a stay touching a peak period is paid in full at booking", () => {
   assert.equal(regular.advancePercent, 50);
   assert.equal(regular.peak, null);
 });
+
+test("quote · a last-minute stay is paid in full up front (owner's rule, 14 Dec 2026)", () => {
+  // Check-in 2 Oct, 12 noon IST.
+  const lastMinute = quoteForEnquiry(base, nightlyRate, { now: new Date("2026-09-30T13:00:00+05:30") });
+  assert.ok(lastMinute.ok);
+  assert.equal(lastMinute.advancePercent, 100);
+  assert.equal(lastMinute.advancePaise, lastMinute.totalPaise);
+
+  const sameDay = quoteForEnquiry(base, nightlyRate, { now: new Date("2026-10-02T16:00:00+05:30") });
+  assert.ok(sameDay.ok);
+  assert.equal(sameDay.advancePercent, 100);
+
+  const early = quoteForEnquiry(base, nightlyRate, { now: new Date("2026-09-30T11:00:00+05:30") });
+  assert.ok(early.ok);
+  assert.equal(early.advancePercent, ADVANCE_PERCENT, "more than 48 hours ahead keeps the usual advance");
+
+  assert.equal(quoteForEnquiry(base, nightlyRate).ok && quoteForEnquiry(base, nightlyRate).advancePercent, ADVANCE_PERCENT, "no clock, no change");
+});

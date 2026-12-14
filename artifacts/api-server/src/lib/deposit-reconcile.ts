@@ -1,3 +1,4 @@
+import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRefunds, unsettledDepositOrders } from "./deposit-repo";
@@ -68,4 +69,31 @@ export async function reconcileDepositRefunds(): Promise<number> {
     }
   }
   return settled;
+}
+
+/**
+ * Check-in day from 12 noon: tells the owner about every confirmed stay whose
+ * deposit is still unpaid, once per stay, because Wi-Fi and contacts are held
+ * back until it is paid (owner's rule, 14 Dec 2026).
+ */
+export async function alertUnpaidDeposits(now = new Date()): Promise<number> {
+  const { rows } = await pool.query<{ booking_id: string; guest_name: string | null; reference: string | null }>(
+    `SELECT b.id AS booking_id, b.guest_name, b.reference
+       FROM bookings b JOIN booking_security_deposits d ON d.booking_id = b.id
+      WHERE b.status = 'confirmed'
+        AND b.check_in = ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+        AND $1::timestamptz >= (b.check_in + time '12:00') AT TIME ZONE 'Asia/Kolkata'
+        AND NOT EXISTS (SELECT 1 FROM security_deposit_payments p WHERE p.deposit_id = d.id AND p.status = 'captured')`,
+    [now],
+  ).catch(() => ({ rows: [] as Array<{ booking_id: string; guest_name: string | null; reference: string | null }> }));
+  for (const row of rows) {
+    await notifyOwner({
+      event: "payment_submitted",
+      title: `Deposit unpaid at check-in: ${row.guest_name ?? "Guest"}`,
+      body: `${row.reference ?? "This stay"} checks in today and the ₹2,500 deposit isn't paid. Wi-Fi and contacts are held back until it is. The guest gets a Pay deposit reminder every 3 hours today.`,
+      href: `/admin/guests#stay-${row.booking_id}`,
+      dedupeKey: `deposit-unpaid:${row.booking_id}`,
+    });
+  }
+  return rows.length;
 }

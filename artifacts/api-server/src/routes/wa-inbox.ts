@@ -185,7 +185,7 @@ router.post("/admin/whatsapp/conversations/:phone/quote", async (req, res) => {
     `Here is your stay quote for Raj Kuthir Homestays – Sobuj Potro (${prettyDate(checked.checkIn)} to ${prettyDate(checked.checkOut)}, ${checked.nights} night${checked.nights === 1 ? "" : "s"}):\n` +
     `• Villa total: ₹${totalRupees.toLocaleString("en-IN")}\n` +
     `• Advance to hold (${checked.advancePercent}%): ₹${advanceRupees.toLocaleString("en-IN")}\n` +
-    `• Refundable security deposit: ₹2,500 (paid at check-in, returned at check-out)\n` +
+    `• Refundable security deposit: ₹2,500 (paid online before check-in, refunded after check-out)\n` +
     `• Book direct in one step: ${bookUrl}`;
   res.json({
     available: true,
@@ -416,7 +416,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
         }
       }
     } catch (e) {
-      logger.warn({ err: e, phone }, "Failed to auto-generate verification token, sending without button");
+      logger.warn({ err: e, phoneEnd: phone.replace(/\D/g, "").slice(-4) }, "Failed to auto-generate verification token, sending without button");
     }
   }
 

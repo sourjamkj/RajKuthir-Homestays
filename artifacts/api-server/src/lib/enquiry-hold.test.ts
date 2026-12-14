@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   HOLD_HOURS,
+  LEGACY_HOLD_HOURS,
   formatDeadline,
   holdExpiryOf,
   holdStateOf,
@@ -23,28 +24,37 @@ test("hold · nothing is held before a quote is sent", () => {
   assert.equal(state.state, "none");
 });
 
-test("hold · a fresh quote holds the dates for a full day", () => {
-  assert.equal(HOLD_HOURS, 24);
+test("hold · a fresh quote holds the dates for 2 hours", () => {
+  assert.equal(HOLD_HOURS, 2);
 
   const state = holdStateOf(
-    { quoteSentAt: SENT, advancePaidAt: null },
+    { quoteSentAt: SENT, advancePaidAt: null, holdExpiresAt: holdExpiryOf(SENT) },
     hoursAfter(SENT, 1),
   );
 
   assert.equal(state.state, "held");
   assert.ok(state.state === "held");
-  assert.equal(state.hoursLeft, 23);
+  assert.equal(state.hoursLeft, 1);
+  assert.equal(state.expiresAt.toISOString(), "2026-09-12T13:00:00.000Z");
+  assert.equal(holdStateOf({ quoteSentAt: SENT, advancePaidAt: null, holdExpiresAt: holdExpiryOf(SENT) }, hoursAfter(SENT, 2)).state, "released");
+});
+
+test("hold · a quote sent before the deadline was stored keeps the 24 hours it was told", () => {
+  // Shortening it would drop holds that are live when this ships.
+  assert.equal(LEGACY_HOLD_HOURS, 24);
+  const state = holdStateOf({ quoteSentAt: SENT, advancePaidAt: null, holdExpiresAt: null }, hoursAfter(SENT, 20));
+  assert.ok(state.state === "held");
   assert.equal(state.expiresAt.toISOString(), "2026-09-13T11:00:00.000Z");
 });
 
 test("hold · it releases itself when the clock passes, with nothing run", () => {
   // No sweep, no job, no flag cleared. The same row, one second later.
   const justInside = holdStateOf(
-    { quoteSentAt: SENT, advancePaidAt: null },
+    { quoteSentAt: SENT, advancePaidAt: null, holdExpiresAt: holdExpiryOf(SENT) },
     new Date(holdExpiryOf(SENT).getTime() - 1000),
   );
   const justOutside = holdStateOf(
-    { quoteSentAt: SENT, advancePaidAt: null },
+    { quoteSentAt: SENT, advancePaidAt: null, holdExpiresAt: holdExpiryOf(SENT) },
     holdExpiryOf(SENT),
   );
 

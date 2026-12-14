@@ -44,7 +44,7 @@ test("follow-up · a returning guest with dates and party gets the price, not qu
   assert.match(text, /• 2 pets: ₹375 each a night/);
   assert.match(text, /• Total: ₹22,900/);
   assert.match(text, /• Advance to confirm: ₹11,450, the balance at check-in/);
-  assert.match(text, /• Refundable security deposit: ₹2,500, paid at check-in and returned at check-out/);
+  assert.match(text, /• Refundable security deposit: ₹2,500, paid online before check-in and refunded after check-out/);
   assert.doesNotMatch(text, /website!|how many of you/i);
 });
 

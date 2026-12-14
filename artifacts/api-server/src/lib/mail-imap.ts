@@ -2,7 +2,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 
 import { logger } from "./logger";
-import { bodyText } from "./mail-body";
+import { bodyText, isSentAsAttachment } from "./mail-body";
 import type { MailAttachment, MailboxRead, MailMessage, SyncableAccount } from "./mail-sync";
 
 /**
@@ -70,10 +70,9 @@ async function readableBody(
     // owner receives at the same address. Anything else (calendars, vCards,
     // tracking pixels) is dropped here and never stored.
     const attachments = (parsed.attachments ?? [])
-      // A part with a Content-ID is embedded in the HTML body (a logo, a room
-      // photo in a signature), not something the guest attached. Filing one
-      // would put a decoration in the ID vault.
-      .filter((file) => !file.cid)
+      // Pictures drawn inside the body (a logo, a signature photo) are dropped;
+      // files sent as attachments are kept even with a Content-ID, as Gmail sends them.
+      .filter(isSentAsAttachment)
       .filter((file) => KEPT_TYPES.test(file.contentType ?? "") || KEPT_EXTENSIONS.test(file.filename ?? ""))
       .filter((file) => file.content && file.content.length <= MAX_ATTACHMENT_BYTES)
       .map((file) => ({
@@ -147,6 +146,7 @@ export async function readMailbox(
         const { body, attachments } = await readableBody(message.source);
         messages.push({
           uid: message.uid,
+          messageId: message.envelope?.messageId ?? undefined,
           from: addressOf(message.envelope?.from),
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,
@@ -160,6 +160,7 @@ export async function readMailbox(
           account: account.label,
           folder: account.folder,
           fetched: messages.length,
+          attachments: messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0),
           sinceUid,
         },
         "Mailbox read",
@@ -186,6 +187,20 @@ export async function readBySender(
   senderDomain: string,
   limit = 1000,
 ): Promise<MailMessage[]> {
+  return readSearch(account, { from: senderDomain }, limit, { senderDomain });
+}
+
+/** Every message in the folder that arrived on or after `since`, oldest first, newest `limit` kept. */
+export async function readSince(account: SyncableAccount, since: Date, limit = 300): Promise<MailMessage[]> {
+  return readSearch(account, { since }, limit, { since: since.toISOString() });
+}
+
+async function readSearch(
+  account: SyncableAccount,
+  query: { from?: string; since?: Date },
+  limit: number,
+  label: Record<string, string>,
+): Promise<MailMessage[]> {
   const client = imapClient(account);
 
   await client.connect();
@@ -193,7 +208,7 @@ export async function readBySender(
   try {
     const lock = await client.getMailboxLock(account.folder);
     try {
-      const found = await client.search({ from: senderDomain }, { uid: true });
+      const found = await client.search(query, { uid: true });
       const uids = (Array.isArray(found) ? found : []).sort((a, b) => a - b).slice(-limit);
       if (uids.length === 0) return [];
 
@@ -207,6 +222,7 @@ export async function readBySender(
         const { body, attachments } = await readableBody(message.source);
         messages.push({
           uid: message.uid,
+          messageId: message.envelope?.messageId ?? undefined,
           from: addressOf(message.envelope?.from),
           subject: message.envelope?.subject ?? "",
           date: message.envelope?.date ? new Date(message.envelope.date).toISOString() : undefined,
@@ -215,7 +231,7 @@ export async function readBySender(
         });
       }
 
-      logger.info({ account: account.label, senderDomain, fetched: messages.length }, "Mailbox backfill read");
+      logger.info({ account: account.label, ...label, fetched: messages.length }, "Mailbox backfill read");
       return messages.sort((a, b) => a.uid - b.uid);
     } finally {
       lock.release();

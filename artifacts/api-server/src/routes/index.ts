@@ -20,12 +20,15 @@ import complianceRouter from "./compliance";
 import waInboxRouter from "./wa-inbox";
 import igInboxRouter from "./ig-inbox";
 import depositRouter from "./deposit";
+import opsGuestPhoneRouter from "./ops-guest-phone";
 import knowledgeOpsRouter from "./knowledge-ops";
 import opsHandoffRouter from "./ops-handoff";
 import waKnowledgeRouter from "./wa-knowledge";
 import couponsRouter from "./coupons";
 import collabRouter from "./collab";
+import opsOutboxRouter from "./ops-outbox";
 import inboxConvertRouter from "./inbox-convert";
+import guestPaymentsRouter from "./guest-payments";
 
 const router: IRouter = Router();
 
@@ -47,8 +50,11 @@ router.use(mailRouter);
 router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
+router.use(guestPaymentsRouter);
+router.use(opsGuestPhoneRouter);
 router.use(couponsRouter);
 router.use(collabRouter);
+router.use(opsOutboxRouter);
 router.use(inboxConvertRouter);
 router.use(knowledgeOpsRouter);
 router.use(opsHandoffRouter);

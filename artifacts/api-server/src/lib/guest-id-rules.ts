@@ -33,6 +33,8 @@ export const ID_TYPES: Record<IdTypeKey, { label: string; sides: string[]; adult
 };
 
 export const VISA_SIDE = "Indian visa";
+/** A passport's other pages (address, family names) sent by email: filed with it, never required. */
+export const PASSPORT_EXTRA_PAGE = "Address page";
 /**
  * One PDF holding both sides of a two-sided ID: the e-Aadhaar download, a
  * scanned licence. Guests send exactly that, and asking them to split it
@@ -140,4 +142,13 @@ export function extraGuestPerNightPaise(booked: number, listed: number, rates: E
 /** "Guest 2 · Aadhaar · Front – Riya Sen", the label stored as the document type. */
 export function documentLabel(slot: number, idType: IdTypeKey, side: string, name: string): string {
   return `Guest ${slot} · ${ID_TYPES[idType].label} · ${side} – ${name.trim()}`.slice(0, 80);
+}
+
+/**
+ * DigiLocker help on the upload page: how to download an ID from DigiLocker
+ * and upload the PDF here. Off until the owner sets DIGILOCKER_UPLOAD_HELP=on.
+ */
+// shortcut: guests download from DigiLocker and upload; a direct "Fetch from DigiLocker" needs approved partner credentials first.
+export function digilockerHelpOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["DIGILOCKER_UPLOAD_HELP"]?.trim().toLowerCase() === "on";
 }

@@ -1,11 +1,11 @@
-"""Per-turn model router for the WhatsApp guest agent with 30-min Nemotron/Claude auto-switching.
+"""Per-turn model router for the WhatsApp guest agent (Nemotron for safe small talk, Claude otherwise).
 
 Nemotron is the default for WhatsApp enquiries (with guest tools). High-risk categories
 (refunds, cancellations, complaints/handoffs, collabs, payment/ID checks, injection, media)
-stay on Claude. When a chat switches to Claude (by escalation, high-risk turn, or Nemotron
-failure), it auto-switches back to Nemotron after 30 minutes; if Nemotron fails again, it
-returns to Claude for 30 minutes and repeats. If Claude itself fails on a non-high-risk turn,
-it fails over immediately to Nemotron.
+stay on Claude. Quotes, dates, numbers and prices are Claude-only too. Once a chat moves to Claude it stays on
+Claude for 24 h (CHAT_PIN_SECONDS). If Nemotron fails, it is skipped for 30 minutes for every
+chat, then one resume check runs. If Claude fails on a turn in a chat that has not moved to
+Claude, it fails over to Nemotron.
 Stdlib only. Patched into gateway/ by patch_router.py; see README.md ("Model routing").
 """
 import hashlib
@@ -22,10 +22,12 @@ log = logging.getLogger("gateway.rk_router")
 NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 ESCALATE = "ESCALATE"
 MAX_CHARS = 300
-COOLDOWN_SECONDS = 30 * 60  # 30 minutes before auto-switching Claude -> Nemotron
+COOLDOWN_SECONDS = 30 * 60  # global Nemotron health cooldown after a provider failure
+CHAT_PIN_SECONDS = 24 * 3600  # a chat that moved to Claude stays there (matches the 24 h idle session reset)
 
 # High-risk categories that must stay Claude-only (hand off to host if Claude is down).
-HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty"})
+# Quotes and booking holds (dates, numbers, prices) are Claude-only: money-adjacent turns never go to the cheap model.
+HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty", "digits", "price", "booking"})
 _HANDOFF_TEXT = (
     "Sorry, I couldn't reply just now. Our host Sourja will get back to you shortly, "
     "or you can call him on +91 62903 99165."
@@ -46,6 +48,8 @@ _failover_on: bool = False  # Claude has been failing for COOLDOWN_SECONDS; owne
 
 
 SWITCH_TTL = 30  # seconds the console's answer is reused
+ANSWERED_TTL = 15 * 60  # how long a chat's last model is reported on the replies it sends
+_answered: dict = {}  # last 10 digits of the chat -> ("claude" | "nvidia", monotonic time)
 
 
 def guest_post(path, body, env=os.environ):
@@ -326,7 +330,7 @@ def history_problem(history):
 
 def _failover_decide(session_key, session_id, phone, text, env, clock, lookup):
     """Console switch OFF: Nemotron may still answer, but only while Claude is down (failover on) and only
-    for plain enquiry turns of guests with no quote/payment/booking yet. Everything else stays Claude, which
+    for small talk and policy questions from guests with no quote/payment/booking yet. Everything else stays Claude, which
     means the host hand-off if Claude is down. Returns (route, reason, hard_claude, is_probe)."""
     global _claude_probe_at
     forced = _force_route.pop(session_id, None)  # same-turn rerun after a failed attempt
@@ -340,7 +344,9 @@ def _failover_decide(session_key, session_id, phone, text, env, clock, lookup):
     if session_key and session_key in _media:
         _media.discard(session_key)
         return ("claude", "media", True, False)
-    if classify(text) not in (None, "price", "booking", "policy"):
+    if _claude_until.get(session_id, 0.0) > now:
+        return ("claude", "failover_pinned", True, False)  # a chat pinned to Claude gets the host hand-off
+    if classify(text) not in (None, "policy"):  # prices, dates and bookings stay Claude-only (HARD_CLAUDE)
         return ("claude", "failover_risky", True, False)
     try:
         if (lookup or lookup_converted)(phone):
@@ -376,14 +382,14 @@ def _decide_turn(session_key, session_id, text, env=os.environ, console=None, cl
         return ("nemotron", "claude_failover", False, False)
     if session_key and session_key in _media:
         _media.discard(session_key)
-        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        _claude_until[session_id] = now + CHAT_PIN_SECONDS
         return ("claude", "media", True, False)
     reason = classify(text)
     if reason in HARD_CLAUDE:
-        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        _claude_until[session_id] = now + CHAT_PIN_SECONDS
         return ("claude", reason, True, False)
     if reason == "script":
-        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        _claude_until[session_id] = now + CHAT_PIN_SECONDS
         return ("claude", reason, False, False)
     if _nemotron_down_until > now:
         return ("claude", "nemotron_cooldown", False, False)
@@ -408,6 +414,24 @@ def decide(session_key, session_id, phone, text, history_len, lookup=None, env=o
     return (route, reason)
 
 
+def _mark_answered(phone, route, clock=time.monotonic) -> None:
+    """Remember which model is answering this chat, so the inbox can show who wrote each reply."""
+    key = _last10(phone)
+    if not key:
+        return
+    if len(_answered) > 20000:
+        _answered.clear()
+    _answered[key] = ("nvidia" if route == "nemotron" else "claude", clock())
+
+
+def answered_by(phone, clock=time.monotonic):
+    """"claude" or "nvidia" for the model that last answered this chat in the past 15 minutes, else None."""
+    hit = _answered.get(_last10(phone))
+    if not hit or clock() - hit[1] > ANSWERED_TTL:
+        return None
+    return hit[0]
+
+
 def _log(phone, route, reason):
     log.warning("RK_ROUTE %s", json.dumps({  # warning: Hermes prints only warnings; no guest text in it
         "chat": hashlib.sha256(str(phone).encode()).hexdigest()[:12],
@@ -427,6 +451,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     tried.add(route)
     if route != "nemotron":
         _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
+        _mark_answered(phone, "claude", clock)
         if reason != "off":
             _log(phone, route, reason)
         return None
@@ -438,6 +463,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
             _probe_session = ""
         tried.add("claude")
         _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": False}
+        _mark_answered(phone, "claude", clock)
         _log(phone, "claude", "nemotron_unavailable")
         return None
     runtime = {
@@ -451,6 +477,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "max_tokens": None,
     }
     _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
+    _mark_answered(phone, "nemotron", clock)
     _log(phone, route, reason)
     return {
         "model": NEMOTRON_MODEL,
@@ -488,7 +515,7 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
                 _nemotron_down_until = 0.0
             return False
         if fail_kind == "escalate":
-            _claude_until[session_id] = now + COOLDOWN_SECONDS
+            _claude_until[session_id] = now + CHAT_PIN_SECONDS
         else:
             # Provider/runtime failure: cool down Nemotron globally for 30 minutes across all chats.
             _nemotron_down_until = now + COOLDOWN_SECONDS
@@ -501,7 +528,7 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
     # Claude ran this turn.
     claude_down(now) if failed else claude_up()
     if failed:
-        if not turn["hard_claude"] and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
+        if not turn["hard_claude"] and session_id not in _claude_until and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
             _force_route[session_id] = "nemotron"
             _carry_tried[session_id] = turn["tried"]
             _log(turn["phone"], "nemotron", "claude_failed")
@@ -509,7 +536,7 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
         return False
     until = _claude_until.get(session_id)
     if until is None or now >= until:
-        _claude_until[session_id] = now + COOLDOWN_SECONDS
+        _claude_until[session_id] = now + CHAT_PIN_SECONDS
     return False
 
 

@@ -19,6 +19,7 @@ import {
   deadlineForIssue,
   linkExpiry,
   readinessOf,
+  verificationDeadline,
   type Readiness,
 } from "./guest-verification-rules.ts";
 import {
@@ -30,12 +31,13 @@ import {
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
-import { sortStack, type StackGuest } from "./stack-sort.ts";
+import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { effectiveOnboardingStatus, documentsSayVerified } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
+import { ensureDocumentHashes, hashesOnStay, rememberHash } from "./document-hashes.ts";
 
 const TOKEN_BYTES = 32;
 
@@ -47,14 +49,10 @@ const OTA_SOURCES = new Set(["bookingCom", "airbnb", "makeMyTrip"]);
 
 
 /**
- * Recorded in guest_documents.verified_by when a document was accepted simply
- * because it arrived, rather than because a person looked at it.
- *
- * Worth keeping distinct. "verified" now means two different things depending
- * on this column — the upload completed, or the owner opened the file and was
- * satisfied — and only one of those is a human judgement. Anything that ever
- * needs to know the difference (an audit, a dispute at the door) can read it
- * here instead of having to guess.
+ * Recorded in guest_documents.verified_by on documents that were accepted
+ * simply because they arrived (before 13 Dec 2026). New uploads are no longer
+ * auto-verified: a photo of a bed passed that way. Kept so the console can
+ * still mark those older rows "not opened yet".
  */
 export const VERIFIED_ON_UPLOAD = "auto:on-upload";
 
@@ -84,7 +82,7 @@ export async function createOrRefreshOnboarding(bookingId: string) {
   // deadlineForIssue, not verificationDeadline: re-sending a link after
   // rejecting a document must not hand the guest a deadline that has already
   // gone. See RESEND_GRACE_HOURS.
-  const verification = deadlineForIssue(booking.checkIn, booking.checkOut);
+  const verification = deadlineForIssue(booking.checkIn, booking.checkOut, undefined, booking.source);
   const expires = linkExpiry(booking.checkOut);
 
   const existing = (await db.select().from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1))[0];
@@ -114,6 +112,29 @@ export async function createOrRefreshOnboarding(bookingId: string) {
   }
 
   return { token, verificationDeadline: verification, expiresAt: expires, booking };
+}
+
+/**
+ * Makes sure a booking has an onboarding row, without touching one that
+ * exists. For the notifications sweep (every 2 minutes): calling
+ * createOrRefreshOnboarding there replaced the link token on every run, so
+ * every link a guest had been sent stopped working within minutes, and the
+ * deadline kept moving. Only an explicit "issue a link" may rotate the token.
+ */
+export async function ensureOnboarding(booking: { id: string; checkIn: string; checkOut: string; source: string }): Promise<void> {
+  await db.insert(guestOnboarding).values({
+    bookingId: booking.id,
+    // Never sent: the first real link comes from createOrRefreshOnboarding.
+    tokenHash: hashToken(makeGuestOnboardingToken()),
+    expiresAt: linkExpiry(booking.checkOut),
+    verificationDeadline: deadlineForIssue(booking.checkIn, booking.checkOut, undefined, booking.source),
+  }).onConflictDoUpdate({
+    target: guestOnboarding.bookingId,
+    // The token is never touched. A pending row's deadline only moves later, to the booking's
+    // fixed standard one (a MakeMyTrip stay stamped under the 48-hour rule moves to check-in time).
+    set: { verificationDeadline: sql`greatest(${guestOnboarding.verificationDeadline}, ${verificationDeadline(booking.checkIn, booking.source).toISOString()}::timestamptz)` },
+    setWhere: eq(guestOnboarding.status, "pending"),
+  });
 }
 
 /**
@@ -364,12 +385,22 @@ export async function submitGuestOnboarding(input: {
 
   // The same file twice (front used as back, or one ID for two guests).
   const seenFiles = new Map<string, string>();
+  const digests: string[] = [];
   for (const { doc, bytes } of checked) {
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     const first = seenFiles.get(digest);
     if (first) return { ok: false as const, reason: `The same file was uploaded twice (${first} and ${doc.documentType}).` as string };
     seenFiles.set(digest, doc.documentType);
+    digests.push(digest);
   }
+
+  // A file already on this stay, whether it came by email or an earlier upload, is not taken twice.
+  const onStay = await hashesOnStay(found.booking.id);
+  const repeat = checked.findIndex((_, index) => onStay.has(digests[index]!));
+  if (repeat >= 0) {
+    return { ok: false as const, reason: `${checked[repeat]!.doc.documentType} is already on this booking. Please add a different photo for it.` as string };
+  }
+  const hashesReady = await ensureDocumentHashes();
 
   const result = await db.transaction(async (tx) => {
     const existing = (await tx.select().from(guests).where(eq(guests.phone, phone)).orderBy(desc(guests.updatedAt)).limit(1))[0];
@@ -473,15 +504,11 @@ export async function submitGuestOnboarding(input: {
         mimeType,
         sizeBytes: bytes.length,
         fileData: sealFile(bytes),
-        // A completed upload lands as verified rather than waiting for the
-        // owner to click Verify on every stay. The owner's role here is the
-        // veto: they open the documents and reject the ones that will not do,
-        // which un-verifies them and asks the guest again. VERIFIED_ON_UPLOAD
-        // is recorded as the verifier so a row that nobody actually looked at
-        // is never mistaken for one an owner signed off by hand.
-        status: "verified",
-        verifiedAt: uploadedAt,
-        verifiedBy: VERIFIED_ON_UPLOAD,
+        // Waits for management's Verify in the console (owner's rule, 13 Dec 2026):
+        // an upload proves only that a file arrived, not that it is an ID.
+        status: "submitted",
+        verifiedAt: null,
+        verifiedBy: null,
       }).returning({ id: guestDocuments.id });
       const slot = meta[index];
       if (slot && inserted) {
@@ -489,10 +516,15 @@ export async function submitGuestOnboarding(input: {
           INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side)
           VALUES (${inserted.id}, ${found.booking.id}, ${slot.slot}, ${slot.name}, ${slot.age}, ${slot.idType}, ${slot.side})`);
       }
+      if (hashesReady && inserted) {
+        await tx.execute(sql`
+          INSERT INTO guest_document_hashes (document_id, booking_id, sha256)
+          VALUES (${inserted.id}, ${found.booking.id}, ${digests[index]!}) ON CONFLICT DO NOTHING`);
+      }
     }
 
     await tx.update(guestOnboarding).set({
-      status: "verified",
+      status: "submitted",
       completedAt: uploadedAt,
     }).where(eq(guestOnboarding.id, found.onboarding.id));
 
@@ -510,7 +542,7 @@ export async function submitGuestOnboarding(input: {
     return guest;
   });
 
-  return { ok: true as const, guest: result };
+  return { ok: true as const, guest: result, bookingId: found.booking.id, slots: [...new Set(meta.map((m) => m.slot))] };
 }
 
 export async function listAdminGuestStays() {
@@ -979,6 +1011,10 @@ export async function adminUploadStack(input: {
   bookingId: string;
   uploadedBy: string;
   files: Array<{ filename: string; mimeType: string; fileData: Buffer }>;
+  /** Hold the files for review unless they pass the pre-arrival page's ID rule (emailed IDs). */
+  checkRules?: boolean;
+  /** Sorts the files from what is on them (emailed IDs); null falls back to the file names. */
+  sortWith?: (party: StackGuest[], leadName: string | null) => Promise<StackAssignment[] | null>;
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
@@ -1018,7 +1054,13 @@ export async function adminUploadStack(input: {
     }
   }
 
-  const assignments = sortStack(input.files, party);
+  const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
+  const assignments = read ?? sortStack(input.files, party);
+  const fromEmail = input.uploadedBy.startsWith("email:");
+  // Nobody has looked at emailed IDs, so they always wait for management's Verify, like a guest's own upload.
+  const held = (input.checkRules
+    ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
+    : null) ?? (fromEmail ? "nobody has opened them yet." : null);
   const uploadedAt = new Date();
   const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
@@ -1034,9 +1076,9 @@ export async function adminUploadStack(input: {
       mimeType: file.mimeType,
       sizeBytes: file.fileData.length,
       fileData: sealFile(file.fileData),
-      status: "verified",
-      verifiedAt: uploadedAt,
-      verifiedBy: input.uploadedBy,
+      status: held ? "submitted" : "verified",
+      verifiedAt: held ? null : uploadedAt,
+      verifiedBy: held ? null : input.uploadedBy,
     }).returning({ id: guestDocuments.id });
 
     await db.execute(sql`
@@ -1049,6 +1091,10 @@ export async function adminUploadStack(input: {
         id_type = ${placed.idType},
         side = ${placed.side}`);
 
+    await rememberHash(inserted.id, input.bookingId, crypto.createHash("sha256").update(file.fileData).digest("hex")).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not record an ID file's fingerprint");
+    });
+
     filed.push({
       documentId: inserted.id,
       filename: file.filename,
@@ -1059,22 +1105,29 @@ export async function adminUploadStack(input: {
     });
   }
 
-  const fromEmail = input.uploadedBy.startsWith("email:");
   const emailFrom = fromEmail ? input.uploadedBy.slice("email:".length) : null;
 
-  // Same reasoning as the single upload: every file here is verified, so the
-  // stay is verified as soon as the last guest's ID is in.
-  await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
-    logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
-  });
+  // The owner's own upload is a person's check, so the stay is verified once the last guest's ID is in.
+  if (!held) {
+    await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
+      logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
+    });
+  } else {
+    // Held files show the console's Verify button, which reads the onboarding row.
+    await db.update(guestOnboarding).set({ status: "submitted", completedAt: uploadedAt })
+      .where(and(eq(guestOnboarding.bookingId, input.bookingId), inArray(guestOnboarding.status, ["pending", "expired"])))
+      .catch((err) => logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay submitted after a held upload"));
+  }
 
   await notifyOwner({
     event: "documents_uploaded",
-    title: fromEmail
+    title: held
+      ? `IDs from email held for review — ${filed.length} file${filed.length === 1 ? "" : "s"}`
+      : fromEmail
       ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,
-    body: `Sorted into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
-      emailFrom ? ` From ${emailFrom}, marked verified.` : ""
+    body: `${read ? "Read from the photos and sorted" : "Sorted"} into ${new Set(filed.map((file) => file.slot)).size} guest(s) for ${booking.guestName ?? "guest"} (${booking.checkIn} → ${booking.checkOut}).${
+      held ? ` Not verified: ${held} Check them and verify the stay from the console.` : emailFrom ? ` From ${emailFrom}, passed the ID rules, marked verified.` : ""
     }`,
     href: `/admin/guests#stay-${input.bookingId}`,
     dedupeKey: `admin-stack-upload:${input.bookingId}:${uploadedAt.getTime()}`,
@@ -1082,5 +1135,5 @@ export async function adminUploadStack(input: {
     logger.warn({ err, bookingId: input.bookingId }, "Failed to send Telegram alert for stack upload");
   });
 
-  return { ok: true as const, uploaded: filed.length, assignments: filed };
+  return { ok: true as const, uploaded: filed.length, assignments: filed, held, readFromPhotos: Boolean(read) };
 }

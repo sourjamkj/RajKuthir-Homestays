@@ -13,6 +13,7 @@ import { nextFreeWindows } from "./book-pay-rules";
 import { listPublicBlocks } from "./calendar-repo";
 import {
   addDaysIso,
+  collabOfferExpired,
   GUEST_SAFE_COLLAB_ACK,
   formatApprovedCollabOffer,
   formatCollabTelegramCard,
@@ -171,6 +172,16 @@ export async function reviewCollabOffer(
   const existing = await getCollabOffer(id);
   if (!existing) {
     return { ok: false, status: "not_found", text: "That collab proposal no longer exists." };
+  }
+
+  const todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  if (action === "approve" && existing.status === "pending" && collabOfferExpired(existing.expiresOn, todayIst)) {
+    return {
+      ok: false,
+      status: "expired",
+      text: `This collab offer for ${existing.handle} expired on ${existing.expiresOn}, so I didn't approve it. Nothing was sent to the creator.`,
+      offer: existing,
+    };
   }
 
   const claimed = await claimPendingCollabOffer(id, action === "approve" ? "approved" : "rejected", reviewedBy);

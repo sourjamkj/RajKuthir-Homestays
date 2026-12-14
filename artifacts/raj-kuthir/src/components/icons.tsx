@@ -14,6 +14,7 @@ import {
   ArrowSquareOut,
   Bathtub,
   Bed,
+  Camera,
   Car,
   CookingPot,
   Drop,
@@ -63,6 +64,7 @@ function make(Glyph: ComponentType<PhosphorProps>, name: string) {
 export const AlertIcon = make(WarningCircle, 'AlertIcon');
 export const BackIcon = make(CaretLeft, 'BackIcon');
 export const CalendarIcon = make(CalendarBlank, 'CalendarIcon');
+export const CameraIcon = make(Camera, 'CameraIcon');
 export const CaretDownIcon = make(CaretDown, 'CaretDownIcon');
 export const CaretLeftIcon = make(CaretLeft, 'CaretLeftIcon');
 export const CaretRightIcon = make(CaretRight, 'CaretRightIcon');

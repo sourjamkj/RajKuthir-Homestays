@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bookings } from "./bookings";
 
 /** Refundable security obligation: one record per booking, independent of payment attempts. */
@@ -39,6 +39,11 @@ export const securityDepositRefunds = pgTable("security_deposit_refunds", {
   status: text("status").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp("processed_at", { withTimezone: true }),
+  /** "razorpay" or "manual" (paid back outside Razorpay, e.g. PhonePe, and recorded by the owner). */
+  method: text("method").notNull().default("razorpay"),
+  manualRef: text("manual_ref"),
+  /** A manual refund tells the guest only after the owner taps "send notice". */
+  notifyGuest: boolean("notify_guest").notNull().default(false),
 }, (table) => [
   uniqueIndex("security_deposit_refund_provider_uniq").on(table.providerRefundId),
   index("security_deposit_refund_payment_idx").on(table.paymentId, table.createdAt),

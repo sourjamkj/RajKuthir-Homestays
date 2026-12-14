@@ -11,6 +11,7 @@ import { logger } from "./logger";
 import {
   buildChat,
   composeReply,
+  COLLAB_INTRO,
   extractIgActionLink,
   igNeedsOwnerHandoff,
   igSystemPromptWithFacts,
@@ -26,7 +27,7 @@ import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rule
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
-import { analyzeConversationMedia, multimodalAvailable } from "./ig-multimodal";
+import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
 import {
@@ -174,12 +175,16 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         timestampMs: r.createdAt.getTime(),
         mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
       }));
-      const { reply, submitted } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, null);
+      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, null);
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }
+      if (handToHost) {
+        logger.info({ who }, "Instagram collab handed to host");
+        await notifyIgHandoff(igsid, "handoff");
+      }
       if (reply) {
-        const pieces = composeReply(reply, intro);
+        const pieces = composeReply(reply, intro, COLLAB_INTRO);
         if (pieces.length) {
           for (const [i, piece] of pieces.entries()) {
             const sent = await sendIgText(igsid, piece);
@@ -199,8 +204,10 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
             await recordBotReplyIg(igsid, sent.mid, piece, intro && i === 0);
           }
         }
+        logger.info({ who, route: "collab", pieces: pieces.length, intro }, "Instagram auto-reply sent");
         return;
       }
+      if (handToHost) return;
       // Collab entry moved to awaiting_owner_approval or handed_off;
       // fall through to hand off to owner for Telegram Approve card.
     }

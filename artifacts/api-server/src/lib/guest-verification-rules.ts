@@ -36,8 +36,11 @@ export const LINK_TTL_DAYS = 30;
  * Returns a real instant, not a date string, because "48 hours before noon IST
  * on the 17th" is a moment in time and the server runs in UTC.
  */
-export function verificationDeadline(checkIn: string): Date {
+export function verificationDeadline(checkIn: string, source?: string | null): Date {
   const d = new Date(`${checkIn}T${CHECK_IN_LOCAL}`);
+  // MakeMyTrip reveals the guest's number only 24 hours before check-in (owner, 13 Dec 2026),
+  // so the ID request cannot reach them 48 hours ahead: their deadline is check-in time.
+  if (source === "makeMyTrip") return d;
   d.setTime(d.getTime() - VERIFICATION_LEAD_HOURS * 60 * 60 * 1000);
   return d;
 }
@@ -79,8 +82,9 @@ export function deadlineForIssue(
   checkIn: string,
   checkOut: string,
   now = new Date(),
+  source?: string | null,
 ): Date {
-  const standard = verificationDeadline(checkIn);
+  const standard = verificationDeadline(checkIn, source);
   if (standard.getTime() > now.getTime()) return standard;
 
   const grace = new Date(now.getTime() + RESEND_GRACE_HOURS * 60 * 60 * 1000);
@@ -132,14 +136,15 @@ export function readinessOf(input: {
 
   if (input.onboardingStatus === "blocked") return "blocked";
 
-  // Every live document verified means ready. Since documents are marked
-  // verified the moment a guest completes an upload, this is normally reached
-  // without the owner doing anything — the owner's part is the veto, not the
-  // gate. A rejection un-verifies the documents and puts the stay back to
-  // awaiting_documents, which is the truthful state: new ones are wanted.
+  // Every live document verified means ready. Only management's Verify (or the
+  // owner's own upload) marks a document verified; a guest's upload waits.
   if (input.documents.count > 0 && input.documents.verified === input.documents.count) {
     return "ready";
   }
+
+  // Uploaded in time and waiting on management: the guest complied, so a clock
+  // passing while it waits is not their miss.
+  if (input.documents.submitted > 0 && input.documents.rejected === 0) return "documents_submitted";
 
   if (input.verificationDeadline && deadlinePassed(input.verificationDeadline, now)) {
     return "deadline_passed";

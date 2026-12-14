@@ -249,7 +249,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
           ))}
         </div>
         <label className="block">
-          <span className="eyebrow text-muted-foreground">Collaborator code</span>
+          <span className="eyebrow text-muted-foreground">Coupon code</span>
           <input maxLength={40} value={coupon} onChange={(e) => { setCoupon(e.target.value); setQuote(null); }} className={`${field} uppercase`} placeholder="Optional" data-testid="input-book-coupon" />
         </label>
         {enquiryOnly && (

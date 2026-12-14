@@ -20,13 +20,17 @@ RUN python /opt/ryan/patch_merge.py
 # The owner's reply to a guest-handoff alert goes to the guest on WhatsApp (no AI).
 COPY patch_handoff.py /opt/ryan/patch_handoff.py
 RUN python /opt/ryan/patch_handoff.py
+# The owner's typed /phone <booking ID> <mobile> adds a guest's number to that one stay (no AI).
+COPY patch_phone.py /opt/ryan/patch_phone.py
+RUN python /opt/ryan/patch_phone.py
 # Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
 COPY patch_buttons.py /opt/ryan/patch_buttons.py
 COPY tests/ /opt/ryan/tests/
 COPY scripts/ /opt/ryan/scripts/
 RUN python /opt/ryan/patch_buttons.py \
  && python /opt/ryan/tests/test_patch_buttons.py \
- && python /opt/ryan/tests/test_deposit.py
+ && python /opt/ryan/tests/test_deposit.py \
+ && python /opt/ryan/tests/test_guestphone.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \

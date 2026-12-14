@@ -30,6 +30,9 @@ type PayData = {
   balancePaise: number;
   securityDepositPaise?: number;
   advancePercent: number;
+  /** The code this stay was priced with, and whether the guest can still add one here. */
+  coupon?: { label: string; discountPaise: number } | null;
+  couponOpen?: boolean;
   holdExpiresAt: string;
   secondsLeft: number;
   utrSubmitted: boolean;
@@ -148,6 +151,9 @@ export default function Pay() {
   const [cancelStep, setCancelStep] = useState<'idle' | 'confirm' | 'busy' | 'done'>('idle');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [homeIn, setHomeIn] = useState(30);
+  const [code, setCode] = useState('');
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const mobile = isMobile();
 
   useEffect(() => {
@@ -293,6 +299,32 @@ export default function Pay() {
       setFormError('Could not reach the server. Please try again.');
     } finally {
       setSending(false);
+    }
+  };
+
+  // The server prices the held stay again with the code; the page only shows what it says.
+  const applyCode = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!code.trim()) return;
+    setCodeError(null);
+    setCodeBusy(true);
+    try {
+      const response = await fetch('/api/book/pay/coupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, coupon: code.trim() }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setCodeError(body.error ?? 'Could not apply the code. Please try again.');
+        return;
+      }
+      setCode('');
+      await load();
+    } catch {
+      setCodeError('Could not reach the server. Please try again.');
+    } finally {
+      setCodeBusy(false);
     }
   };
 
@@ -608,6 +640,11 @@ export default function Pay() {
                     <dt className="text-muted-foreground">Stay</dt><dd className="text-right text-primary">{data.nights} night{data.nights === 1 ? '' : 's'} · {data.guests} guest{data.guests === 1 ? '' : 's'}{data.pets ? ` · ${data.pets} pet${data.pets === 1 ? '' : 's'}` : ''}</dd>
                   </dl>
                   <dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 border-t border-border pt-4 text-sm tabular-nums">
+                    {data.coupon && data.coupon.discountPaise > 0 && (
+                      <>
+                        <dt className="text-muted-foreground">Code: {data.coupon.label}</dt><dd className="text-right text-primary" data-testid="text-pay-coupon">−{formatRupees(data.coupon.discountPaise)}</dd>
+                      </>
+                    )}
                     <dt className="text-muted-foreground">Total for the stay</dt><dd className="text-right text-primary">{formatRupees(data.totalPaise)}</dd>
                     <dt className="text-muted-foreground">{data.advancePercent >= 100 ? 'Peak dates, paid in full' : `Advance (${data.advancePercent}%)`}</dt><dd className="text-right text-primary">{formatRupees(data.advancePaise)}</dd>
                     {chosen === 'card' && fee && data.status === 'awaiting_payment' && (
@@ -622,6 +659,36 @@ export default function Pay() {
                       </>
                     ) : null}
                   </dl>
+                  {data.couponOpen && left > 0 && (
+                    <form onSubmit={applyCode} className="mt-4 border-t border-border pt-4" data-testid="form-pay-coupon">
+                      <label htmlFor="pay-coupon" className="text-sm text-muted-foreground">Have a code?</label>
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          id="pay-coupon"
+                          autoComplete="off"
+                          autoCapitalize="characters"
+                          spellCheck={false}
+                          maxLength={40}
+                          value={code}
+                          onChange={(event) => { setCode(event.target.value); setCodeError(null); }}
+                          aria-invalid={codeError ? true : undefined}
+                          aria-describedby={codeError ? 'pay-coupon-error' : undefined}
+                          className="min-w-0 flex-1 rounded-full border border-border bg-transparent px-4 py-2 font-mono text-sm uppercase tracking-wider text-primary focus:border-primary"
+                          placeholder="RK-XXXX-XXXX"
+                          data-testid="input-pay-coupon"
+                        />
+                        <button
+                          type="submit"
+                          disabled={codeBusy || !code.trim()}
+                          className="flex shrink-0 items-center gap-2 rounded-full border border-primary px-4 py-2 text-sm font-semibold text-primary disabled:opacity-60"
+                          data-testid="button-pay-coupon"
+                        >
+                          {codeBusy && <SpinnerIcon className="animate-spin" />} Apply
+                        </button>
+                      </div>
+                      {codeError && <p id="pay-coupon-error" role="alert" className="mt-2 text-xs text-terracotta" data-testid="text-pay-coupon-error">{codeError}</p>}
+                    </form>
+                  )}
                   {data.status === 'awaiting_payment' && (
                     <div className="mt-4 flex items-baseline justify-between border-t border-border pt-4">
                       <span className="text-sm font-bold text-primary">Pay now</span>

@@ -1,6 +1,9 @@
-import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { HOLD_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
+import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
   db,
+  pool,
   bookings,
   guestContacts,
   whatsappMessages,
@@ -22,40 +25,73 @@ export type QueueInput = {
 
 /**
  * Queues a message once per booking and kind (the unique index on
- * (booking_id, kind) makes that safe under concurrent scheduler runs). One
- * exception: a verification reminder that is still unsent and never attempted
- * has its time and text refreshed, so one queued with a stale send_after is not
- * stranded. Status is kept, so draft/pending controls are never bypassed; once
- * attempted or sent, the repeat cadence and retry backoff own it.
+ * (booking_id, kind) makes that safe under concurrent scheduler runs). A message
+ * that is still unsent and never attempted is refreshed (time, phone, text), so a
+ * booking whose dates or phone changed does not keep a stale reminder. Not refreshed:
+ * anything the owner edited or paused. Status is kept, so draft/pending controls are
+ * never bypassed; once attempted or sent, the repeat cadence and retry backoff own it.
  */
 export async function queueMessage(input: QueueInput): Promise<boolean> {
   const insert = db.insert(whatsappMessages).values({ ...input, updatedAt: new Date() });
-  const saved =
-    input.kind === "verification_reminder"
-      ? await insert
-          .onConflictDoUpdate({
-            target: [whatsappMessages.bookingId, whatsappMessages.kind],
-            set: {
-              toPhone: input.toPhone,
-              templateName: input.templateName,
-              templateParams: input.templateParams,
-              preview: input.preview,
-              sendAfter: input.sendAfter,
-              updatedAt: new Date(),
-            },
-            setWhere: and(
-              inArray(whatsappMessages.status, ["draft", "pending"]),
-              isNull(whatsappMessages.sentAt),
-              eq(whatsappMessages.attempts, 0),
-            ),
-          })
-          .returning({ id: whatsappMessages.id })
-      : await insert
-          .onConflictDoNothing({ target: [whatsappMessages.bookingId, whatsappMessages.kind] })
-          .returning({ id: whatsappMessages.id });
+  const saved = await insert
+    .onConflictDoUpdate({
+      target: [whatsappMessages.bookingId, whatsappMessages.kind],
+      set: {
+        toPhone: input.toPhone,
+        templateName: input.templateName,
+        templateParams: input.templateParams,
+        preview: input.preview,
+        // The ID reminder is due "as soon as possible" (now + 1 min). Refreshing that on
+        // every 2-minute sweep kept it a minute away for ever, so it never sent. Keep the earlier time.
+        sendAfter: input.kind === "verification_reminder"
+          ? sql`least(${whatsappMessages.sendAfter}, excluded.send_after)`
+          : input.sendAfter,
+        updatedAt: new Date(),
+      },
+      setWhere: and(
+        inArray(whatsappMessages.status, ["draft", "pending"]),
+        isNull(whatsappMessages.sentAt),
+        eq(whatsappMessages.attempts, 0),
+        isNull(whatsappMessages.ownerEditedAt),
+        isNull(whatsappMessages.pausedAt),
+      ),
+    })
+    .returning({ id: whatsappMessages.id, inserted: sql<boolean>`(xmax = 0)` });
 
-  return saved.length > 0;
+  // True only for a new row; a refreshed one was updated in place (xmax is set).
+  return saved.length > 0 && saved[0]!.inserted;
 }
+
+/**
+ * Guest messages due 15+ minutes ago that the drain would send but has not: the ops
+ * watch's "stuck outbox" count. Same holds as claimDueMessages, so a message that is
+ * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
+ * message waiting for a verified ID) does not raise a P1.
+ */
+export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
+  WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'${takeoverHold ? `
+    AND NOT (${TAKEOVER_HELD_SQL})` : ""}
+    AND m.to_phone <> ''
+    AND m.paused_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = m.booking_id)
+    AND NOT EXISTS (SELECT 1 FROM outbox_circuit c WHERE c.open_until > now()
+      AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
+    AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') AND EXISTS (
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
+    AND (m.kind <> 'booking_confirmed' OR EXISTS (
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
+    AND (m.kind <> 'checkin_welcome' OR EXISTS (
+      SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.booking_id = m.booking_id AND p.status = 'captured'))`;
+
+/**
+ * Waiting while the owner writes to this guest himself (switch waTakeoverHold): the chat is his and his
+ * last message is under HOLD_HOURS old. Send now (owner_edited_at) in that time overrides it.
+ * Uses the row alias m and now().
+ */
+export const TAKEOVER_HELD_SQL = `EXISTS (SELECT 1 FROM wa_conversations c WHERE c.phone = m.to_phone AND c.state = 'human'
+      AND ${lastOwnerMessageSql("c.phone")} > now() - interval '${HOLD_HOURS} hours')
+    AND (m.owner_edited_at IS NULL OR m.owner_edited_at < now() - interval '${HOLD_HOURS} hours')`;
 
 /**
  * Messages that are ready to go out right now, oldest first. The arrival
@@ -68,33 +104,117 @@ export async function claimDueMessages(
   now = new Date(),
   /** Deposit templates on: the Wi-Fi/house-rules welcome also waits for a captured deposit. */
   depositGate = false,
+  /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
+  takeoverHold = false,
 ): Promise<WhatsappMessage[]> {
-  return db
-    .select()
-    .from(whatsappMessages)
+  // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
+  // replica or an overlapping deploy takes different rows) and stamp them with a lease.
+  return db.transaction(async (tx) => {
+    const due = await tx
+      .select({ id: whatsappMessages.id })
+      .from(whatsappMessages)
+      .where(
+        and(
+          eq(whatsappMessages.status, "pending"),
+          lte(whatsappMessages.sendAfter, now),
+          // A held lease means another drain is on it; an expired one is released below.
+          or(isNull(whatsappMessages.claimedUntil), lte(whatsappMessages.claimedUntil, now)),
+          // While Meta rejects a template (or the whole account), its messages wait instead of failing one by one.
+          sql`not exists (select 1 from outbox_circuit c where c.open_until > ${now}
+            and (c.scope = 'global' or c.scope = 'kind:' || ${whatsappMessages.kind}::text))`,
+          // Paused by the owner, for this message or for the whole booking.
+          isNull(whatsappMessages.pausedAt),
+          sql`not exists (select 1 from booking_message_pauses p where p.booking_id = ${whatsappMessages.bookingId})`,
+          // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
+          sql`${whatsappMessages.toPhone} <> ''`,
+          sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+          depositGate
+            ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
+                select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
+                where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
+            : undefined,
+          takeoverHold
+            ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
+            : undefined,
+          // The confirmation PDF goes only after a verified ID check, never before one exists.
+          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+        ),
+      )
+      .orderBy(asc(whatsappMessages.sendAfter))
+      .limit(limit)
+      .for("update", { skipLocked: true });
+    if (!due.length) return [];
+    return tx
+      .update(whatsappMessages)
+      .set({
+        claimToken: randomUUID(),
+        claimedUntil: new Date(now.getTime() + CLAIM_LEASE_MS),
+        lastAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(inArray(whatsappMessages.id, due.map((r) => r.id)))
+      .returning();
+  });
+}
+
+/** Long enough for a PDF upload plus a slow Meta call; a crash is detected after this. */
+export const CLAIM_LEASE_MS = 10 * 60_000;
+
+/**
+ * Called right before the provider is contacted. From here the outcome is
+ * unknown until we record it, so a crash is never answered with a resend.
+ * False means the lease was lost (taken over, cancelled): do not send.
+ */
+export async function markAttempt(id: string, claimToken: string | null): Promise<boolean> {
+  if (!claimToken) return false;
+  const rows = await db
+    .update(whatsappMessages)
+    .set({ lastAttemptAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), eq(whatsappMessages.claimToken, claimToken), eq(whatsappMessages.status, "pending")))
+    .returning({ id: whatsappMessages.id });
+  return rows.length > 0;
+}
+
+/**
+ * A lease that ran out after an attempt began means a crash or restart between
+ * "about to send" and "recorded the result". The guest may or may not have the
+ * message, so it is failed for a human (Retry or Mark sent), never resent.
+ */
+export async function failUnknownOutcomes(now = new Date()): Promise<number> {
+  const rows = await db
+    .update(whatsappMessages)
+    .set({
+      status: "failed",
+      error: "Outcome unknown: the server stopped while sending. Check the chat, then Retry or Mark sent.",
+      claimToken: null,
+      claimedUntil: null,
+      attempts: sql`${whatsappMessages.attempts} + 1`,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(whatsappMessages.status, "pending"),
-        lte(whatsappMessages.sendAfter, now),
-        sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') and exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
-        depositGate
-          ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
-              select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
-              where d.booking_id = ${whatsappMessages.bookingId} and p.status = 'captured'))`
-          : undefined,
-        // The confirmation PDF goes only after a verified ID check, never before one exists.
-        sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
-          select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+        lte(whatsappMessages.claimedUntil, now),
+        sql`${whatsappMessages.lastAttemptAt} is not null`,
       ),
     )
-    .orderBy(asc(whatsappMessages.sendAfter))
-    .limit(limit);
+    .returning({ id: whatsappMessages.id });
+  return rows.length;
 }
+
+/** Where a result is recorded: the row, and only while the caller still holds its lease. */
+const heldBy = (id: string, claimToken?: string | null) =>
+  claimToken ? and(eq(whatsappMessages.id, id), eq(whatsappMessages.claimToken, claimToken)) : eq(whatsappMessages.id, id);
+
+/** The lease ends with the result, whatever it was. */
+const noLease = { claimToken: null, claimedUntil: null, lastAttemptAt: null } as const;
 
 export async function markSent(
   id: string,
   providerMessageId: string,
+  claimToken?: string | null,
 ): Promise<void> {
   await db
     .update(whatsappMessages)
@@ -105,8 +225,9 @@ export async function markSent(
       error: null,
       attempts: sql`${whatsappMessages.attempts} + 1`,
       updatedAt: new Date(),
+      ...noLease,
     })
-    .where(eq(whatsappMessages.id, id));
+    .where(heldBy(id, claimToken));
 }
 
 /**
@@ -118,7 +239,7 @@ export async function markSent(
 export async function requeueMessage(id: string, sendAfter: Date, templateName?: string): Promise<void> {
   await db
     .update(whatsappMessages)
-    .set({ status: "pending", sendAfter, ...(templateName ? { templateName } : {}), updatedAt: new Date() })
+    .set({ status: "pending", sendAfter, ...(templateName ? { templateName } : {}), updatedAt: new Date(), ...noLease })
     .where(eq(whatsappMessages.id, id));
 }
 
@@ -128,9 +249,12 @@ export async function markFailed(
   retryable: boolean,
   attempts: number,
   maxAttempts: number,
+  claimToken?: string | null,
+  /** Wait before the retry; default is the exponential backoff. */
+  delayMs?: number,
 ): Promise<void> {
   const giveUp = !retryable || attempts + 1 >= maxAttempts;
-  const backoffMs = Math.min(2 ** attempts, 32) * 60_000;
+  const backoffMs = delayMs ?? Math.min(2 ** attempts, 32) * 60_000;
 
   await db
     .update(whatsappMessages)
@@ -140,8 +264,9 @@ export async function markFailed(
       attempts: attempts + 1,
       sendAfter: giveUp ? undefined : new Date(Date.now() + backoffMs),
       updatedAt: new Date(),
+      ...noLease,
     })
-    .where(eq(whatsappMessages.id, id));
+    .where(heldBy(id, claimToken));
 }
 
 /** Bookings that might be due a message: confirmed, and not long past. */
@@ -219,10 +344,12 @@ export async function setMessageStatus(
     .update(whatsappMessages)
     .set({
       status,
-      ...(sendAfterNow ? { sendAfter: now, error: null } : {}),
+      // Send-now is an owner decision: the scheduler must not move it back.
+      ...(sendAfterNow ? { sendAfter: now, error: null, ownerEditedAt: now, pausedAt: null } : {}),
       updatedAt: now,
     })
-    .where(eq(whatsappMessages.id, id))
+    // Cancel only what has not gone out; a sent message stays sent.
+    .where(status === "cancelled" ? and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending", "failed"])) : eq(whatsappMessages.id, id))
     .returning();
 
   return updated ?? null;
@@ -234,11 +361,135 @@ export async function setMessageStatus(
  * same whichever way a message went. Only a message that has not gone yet
  * (draft, pending or failed) can be marked; anything else returns null.
  */
-export async function markSentManually(id: string, via: "web" | "app"): Promise<WhatsappMessage | null> {
+/**
+ * Retry from a failed alert: a failed message, or one Meta accepted but reported undelivered
+ * (so a resend cannot duplicate a delivered one). Null when it is neither.
+ */
+export async function retryMessage(id: string): Promise<WhatsappMessage | null> {
+  const now = new Date();
+  const [updated] = await db
+    .update(whatsappMessages)
+    .set({ status: "pending", sendAfter: now, error: null, deliveryStatus: null, providerMessageId: null, sentAt: null, ...noLease, updatedAt: now })
+    .where(and(
+      eq(whatsappMessages.id, id),
+      or(eq(whatsappMessages.status, "failed"), and(inArray(whatsappMessages.status, ["sent", "pending"]), eq(whatsappMessages.deliveryStatus, "failed"))),
+    ))
+    .returning();
+  return updated ?? null;
+}
+
+/**
+ * Meta accepted this message, then reported a passing failure: queue it once more. Only on the
+ * first send (attempts below 2), so a failure that keeps coming back is left to the owner.
+ * A repeating ID reminder is already pending again; it just goes now instead of in 18 hours.
+ */
+export async function resendAfterTransientFailure(providerMessageId: string): Promise<string | null> {
+  const now = new Date();
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ status: "pending", sendAfter: now, providerMessageId: null, sentAt: null, deliveryStatus: null, error: null, ...noLease, updatedAt: now })
+    .where(and(
+      eq(whatsappMessages.providerMessageId, providerMessageId),
+      inArray(whatsappMessages.status, ["sent", "pending"]),
+      lt(whatsappMessages.attempts, 2),
+    ))
+    .returning({ id: whatsappMessages.id });
+  return row?.id ?? null;
+}
+
+export async function markSentManually(id: string, via: "web" | "app" | "telegram"): Promise<WhatsappMessage | null> {
   const [updated] = await db
     .update(whatsappMessages)
     .set({ status: "sent", providerMessageId: `manual:${via}`, sentAt: new Date(), error: null, updatedAt: new Date() })
     .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending", "failed"])))
     .returning();
   return updated ?? null;
+}
+
+/** Opens (or extends) a circuit. True only when it was closed before, so the owner is alerted once. */
+export async function openCircuit(scope: string, holdMs: number, reason: string, now = new Date()): Promise<boolean> {
+  const { rows } = await pool.query<{ was_open: boolean }>(
+    `WITH prev AS (SELECT open_until > $3 AS was_open FROM outbox_circuit WHERE scope = $1)
+     INSERT INTO outbox_circuit (scope, open_until, reason, updated_at) VALUES ($1, $3::timestamptz + $2 * interval '1 millisecond', $4, $3)
+     ON CONFLICT (scope) DO UPDATE SET open_until = EXCLUDED.open_until, reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at
+     RETURNING coalesce((SELECT was_open FROM prev), false) AS was_open`,
+    [scope, holdMs, now, reason.slice(0, 300)],
+  );
+  return !rows[0]?.was_open;
+}
+
+/** A review ask that no longer makes sense is cancelled, not "failed": no false failure alert. */
+export async function cancelWithReason(id: string, reason: string, claimToken?: string | null): Promise<void> {
+  await db
+    .update(whatsappMessages)
+    .set({ status: "cancelled", error: reason.slice(0, 500), updatedAt: new Date(), ...noLease })
+    .where(heldBy(id, claimToken));
+}
+
+/* ----- Owner controls: pause, reschedule, edit, per booking or per message ----- */
+
+const UNSENT = ["draft", "pending", "failed"] as const;
+
+export async function setPaused(id: string, paused: boolean): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ pausedAt: paused ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending"])))
+    .returning();
+  return row ?? null;
+}
+
+export async function rescheduleMessage(id: string, at: Date): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ sendAfter: at, ownerEditedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, UNSENT)))
+    .returning();
+  return row ?? null;
+}
+
+export async function editMessageParams(id: string, params: string[], preview: string): Promise<WhatsappMessage | null> {
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ templateParams: params, preview, ownerEditedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, UNSENT)))
+    .returning();
+  return row ?? null;
+}
+
+/** Pausing a booking holds every unsent message of its flow until resumed. */
+export async function setBookingPaused(bookingId: string, paused: boolean, reason?: string): Promise<void> {
+  if (paused) {
+    await pool.query(
+      `INSERT INTO booking_message_pauses (booking_id, reason) VALUES ($1, $2) ON CONFLICT (booking_id) DO UPDATE SET reason = EXCLUDED.reason`,
+      [bookingId, reason?.slice(0, 200) ?? null],
+    );
+  } else {
+    await pool.query(`DELETE FROM booking_message_pauses WHERE booking_id = $1`, [bookingId]);
+  }
+}
+
+export async function pausedBookingIds(): Promise<string[]> {
+  const { rows } = await pool.query<{ booking_id: string }>(`SELECT booking_id FROM booking_message_pauses`);
+  return rows.map((r) => r.booking_id);
+}
+
+/**
+ * After Claude turns down a guest's ID: the ID request (with a fresh upload
+ * link, added at send time) goes out again now. Draft instead of pending when
+ * the owner has unticked the ID reminder's auto-send. False when the stay has
+ * no ID reminder row yet, or it is paused.
+ */
+export async function rearmIdReminder(bookingId: string, auto: boolean, now = new Date()): Promise<boolean> {
+  const rows = await db
+    .update(whatsappMessages)
+    .set({ status: auto ? "pending" : "draft", sendAfter: now, error: null, updatedAt: now, ...noLease })
+    .where(and(
+      eq(whatsappMessages.bookingId, bookingId),
+      eq(whatsappMessages.kind, "verification_reminder"),
+      inArray(whatsappMessages.status, ["cancelled", "sent", "pending", "draft"]),
+      isNull(whatsappMessages.pausedAt),
+    ))
+    .returning({ id: whatsappMessages.id });
+  return rows.length > 0;
 }
