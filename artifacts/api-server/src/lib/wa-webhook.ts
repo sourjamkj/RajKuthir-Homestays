@@ -24,6 +24,8 @@ import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
 import { emitWaInboxEvent } from "./wa-events";
+import { resendAfterTransientFailure } from "./notifications-repo";
+import { autoRetryOn, isTransientDeliveryFailure } from "./outbox-rules";
 import { staffRole } from "./staff-wa";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
 import {
@@ -124,6 +126,25 @@ export async function ensureWaInboundTables(): Promise<void> {
   if (migrated) return;
   await pool.query(MIGRATION);
   migrated = true;
+  // Quotes sent before 14 Dec 2026 never reached the inbox; copy the recent ones in once per boot.
+  await pool
+    .query(
+      `INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload, created_at)
+       SELECT m.provider_message_id, m.to_phone, 'outbound', 'template', m.preview,
+              jsonb_build_object('source', 'outbox_backfill', 'kind', m.kind), COALESCE(m.sent_at, m.updated_at)
+         FROM whatsapp_messages m
+        WHERE m.status = 'sent' AND m.provider_message_id IS NOT NULL
+          AND m.provider_message_id NOT LIKE 'manual:%'
+          AND COALESCE(m.sent_at, m.updated_at) > now() - interval '30 days'
+       ON CONFLICT (wa_id) DO NOTHING`,
+    )
+    .then(() =>
+      pool.query(
+        `INSERT INTO wa_conversations (phone)
+         SELECT DISTINCT phone FROM wa_inbound_messages ON CONFLICT (phone) DO NOTHING`,
+      ),
+    )
+    .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Outbox-to-inbox backfill skipped"));
 }
 
 /* ------------------------------------------------------------------ *
@@ -191,7 +212,12 @@ export async function storeOutbound(input: {
             event.status, event.status_at, event.error_code, event.error_title
      FROM (SELECT 1) AS seed
      LEFT JOIN wa_message_status_events AS event ON event.wa_id = $1
-     ON CONFLICT (wa_id) DO NOTHING`,
+     ON CONFLICT (wa_id) DO UPDATE
+       -- sendTemplate/sendText store a plain copy first; the caller's own copy replaces it.
+       SET msg_type = EXCLUDED.msg_type,
+           body_text = COALESCE(EXCLUDED.body_text, wa_inbound_messages.body_text),
+           payload = EXCLUDED.payload
+       WHERE wa_inbound_messages.direction = 'outbound'`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
   emitWaInboxEvent("message", input.phone);
@@ -276,6 +302,11 @@ export async function updateMessageStatus(
        AND event.wa_id = $1`,
     [waId],
   );
+  // "Something went wrong" (131000) and the like after Meta took the message: one more try, behind the owner's auto-retry switch.
+  if (status === "failed" && autoRetryOn() && isTransientDeliveryFailure(errorCode)) {
+    const id = await resendAfterTransientFailure(waId).catch(() => null);
+    if (id) logger.info({ messageId: id, errorCode }, "WhatsApp delivery failed at Meta; sending it once more");
+  }
   emitWaInboxEvent("status");
 }
 

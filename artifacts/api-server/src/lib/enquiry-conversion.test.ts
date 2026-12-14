@@ -9,6 +9,8 @@ import {
   advanceIsPaid,
   draftBookingFromEnquiry,
   type ConvertibleEnquiry,
+  currentDeal,
+  receivedAmount,
 } from "./enquiry-conversion.ts";
 
 /**
@@ -36,6 +38,7 @@ function enquiryOf(over: Partial<ConvertibleEnquiry> = {}): ConvertibleEnquiry {
     quotedTotalPaise: 4_500_000,
     quotedAdvancePaise: 1_350_000,
     advancePaidAt: new Date("2026-11-01T10:00:00Z"),
+    advanceReceivedPaise: null,
     convertedBookingId: null,
     ...over,
   };
@@ -241,4 +244,42 @@ test("route · keeps guest name and phone out of the logs", () => {
       assert.ok(!line.includes(leak), `a log line carries ${leak}`);
     }
   }
+});
+
+// ============================================================ MONEY RECEIVED
+
+test("money · the booking records what the owner said arrived, not the quoted advance", () => {
+  // Sourav Das, 14 Dec 2026: quoted ₹1,518 advance, paid the full ₹3,036.
+  const draft = draftOf({ quotedTotalPaise: 303_600, quotedAdvancePaise: 151_800, advanceReceivedPaise: 303_600 });
+  assert.equal(draft.receivedPaise, 303_600);
+});
+
+test("money · a mark from before amounts were stored still reads as the quoted advance", () => {
+  assert.equal(draftOf({ advanceReceivedPaise: null }).receivedPaise, 1_350_000);
+});
+
+test("money · the owner's agreed deal beats the frozen quote; a rate-card change does not", () => {
+  const quoted = { quotedTotalPaise: 303_600, quotedAdvancePaise: 151_800 };
+  assert.deepEqual(currentDeal(quoted, { ok: true, totalPaise: 303_600, advancePaise: 303_600, agreed: true }), {
+    totalPaise: 303_600,
+    advancePaise: 303_600,
+  });
+  assert.deepEqual(currentDeal(quoted, { ok: true, totalPaise: 400_000, advancePaise: 200_000 }), {
+    totalPaise: 303_600,
+    advancePaise: 151_800,
+  });
+  assert.deepEqual(currentDeal({ quotedTotalPaise: null, quotedAdvancePaise: null }, { ok: false }), {
+    totalPaise: null,
+    advancePaise: null,
+  });
+});
+
+test("money · amount received defaults to the deal's advance and never exceeds the total", () => {
+  const deal = { totalPaise: 303_600, advancePaise: 151_800 };
+  assert.deepEqual(receivedAmount(undefined, deal), { ok: true, receivedPaise: 151_800 });
+  assert.deepEqual(receivedAmount("3036", deal), { ok: true, receivedPaise: 303_600 });
+  assert.equal(receivedAmount(3037, deal).ok, false);
+  assert.equal(receivedAmount("abc", deal).ok, false);
+  assert.equal(receivedAmount(0, deal).ok, false);
+  assert.equal(receivedAmount(undefined, { totalPaise: null, advancePaise: null }).ok, false);
 });

@@ -75,6 +75,12 @@ const GLOBAL_CODES = new Set([0, 190, 131005, 131031]);
 const RETRY_CODES = new Set([1, 2, 4, 130429, 131000, 131056, 80007]);
 const UNREACHABLE_CODES = new Set([131026, 131021, 131030]);
 
+/** Meta accepted the send, then reported a passing failure ("Something went wrong", throttling): worth one more try. */
+export function isTransientDeliveryFailure(errorCode: string | null | undefined): boolean {
+  const code = Number(errorCode);
+  return Number.isInteger(code) && code !== 131049 && RETRY_CODES.has(code);
+}
+
 export function classifyFailure(
   outcome: { error: string; retryable: boolean; unknownOutcome?: boolean; code?: number },
   attempts: number,

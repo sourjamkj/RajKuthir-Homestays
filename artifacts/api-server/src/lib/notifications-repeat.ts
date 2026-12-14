@@ -7,7 +7,13 @@ import { REVIEW_MAX_DAYS, addDays, istDateOf, istMoment } from "./review-rules.t
  * cancels the row.
  * Review request: at most ONE reminder, 6 pm IST two days after the first ask (not rebased on check-out, because the ask now waits for the deposit refund); never after a reminder, never beyond 10 days after check-out.
  */
-export function nextRepeat(kind: "verification_reminder" | "review_request", checkIn: string, checkOut: string, now: Date, reminderAlreadySent = false): Date | null {
+export function nextRepeat(kind: "verification_reminder" | "review_request" | "checkin_deposit", checkIn: string, checkOut: string, now: Date, reminderAlreadySent = false): Date | null {
+  if (kind === "checkin_deposit") {
+    // The deposit ask repeats every 3 hours on check-in day until it is paid (a paid deposit cancels the row);
+    // the approved template says "today", so it never runs into the next day (owner's rule, 14 Dec 2026).
+    const next = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+    return next.getTime() <= istMoment(checkIn, 21).getTime() ? next : null;
+  }
   if (kind === "verification_reminder") {
     const next = new Date(now.getTime() + 18 * 60 * 60 * 1000);
     const checkInAt = istMoment(checkIn, 0);

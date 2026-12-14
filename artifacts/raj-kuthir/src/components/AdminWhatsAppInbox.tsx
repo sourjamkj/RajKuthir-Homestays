@@ -206,7 +206,7 @@ const CANNED_SNIPPETS: Array<{ label: string; text: string }> = [
   },
   {
     label: 'Deposit ₹2,500',
-    text: 'Check-in is from 12 noon and check-out by 11 am. A refundable security deposit of ₹2,500 is paid at check-in and returned at check-out after checking the villa.',
+    text: 'Check-in is from 12 noon and check-out by 11 am. A refundable security deposit of ₹2,500 is paid online before check-in and refunded after check-out once the villa is checked.',
   },
   {
     label: 'Direct Site',
@@ -980,6 +980,29 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                                   }}
                                 >
                                   {busyOutboxId === item.outbox.id ? 'Sending…' : outbox.data?.mode === 'manual' ? 'Open in WhatsApp via Outbox' : 'Approve and send'}
+                                </button>
+                              )}
+
+                              {item.outbox && item.outbox.status === 'sent' && item.outbox.deliveryStatus === 'failed' && outbox.data?.mode !== 'manual' && (
+                                <button
+                                  type="button"
+                                  disabled={busyOutboxId !== null}
+                                  className="mt-2 cursor-pointer rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                                  onClick={async () => {
+                                    if (busyOutboxId !== null) return;
+                                    setBusyOutboxId(item.outbox!.id);
+                                    try {
+                                      await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' });
+                                      setNotice('Sent again.');
+                                      refresh();
+                                    } catch (e) {
+                                      setNotice(e instanceof Error ? e.message : 'Could not resend message.');
+                                    } finally {
+                                      setBusyOutboxId(null);
+                                    }
+                                  }}
+                                >
+                                  {busyOutboxId === item.outbox.id ? 'Sending…' : 'Resend'}
                                 </button>
                               )}
 

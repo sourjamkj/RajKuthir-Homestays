@@ -7,7 +7,7 @@ import { sendText } from "./whatsapp-client";
 import { logger } from "./logger";
 
 export const FLOW_CONFIRMATION =
-  "Thank you! 🌿 Your enquiry has been received. We're checking your dates and preparing your quotation. We'll contact you on WhatsApp shortly.\n\nRefundable security deposit: ₹2,500, paid at check-in and returned at check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro";
+  "Thank you! 🌿 Your enquiry has been received. We're checking your dates and preparing your quotation. We'll contact you on WhatsApp shortly.\n\nRefundable security deposit: ₹2,500, paid online before check-in and refunded after check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro";
 
 let migrated = false;
 /** Additive: run at startup (index.ts) and before the first Flow insert. */

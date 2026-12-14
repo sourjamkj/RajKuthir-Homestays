@@ -2,9 +2,12 @@ import type { Booking, Enquiry } from "@workspace/db";
 
 import {
   CONVERSION_MESSAGES,
+  currentDeal,
   draftBookingFromEnquiry,
   type ConversionRefusal,
 } from "./enquiry-conversion";
+import { termsOf } from "./enquiry-terms";
+import { loadPricer } from "./enquiry-view";
 import { linkEnquiryToBooking } from "./enquiries-repo";
 import { advanceIsPaid } from "./enquiry-conversion";
 import { bookingsOverlapping, releaseToEnquiry } from "./booking-dedupe";
@@ -55,8 +58,13 @@ export type ConvertOutcome =
 
 export async function convertEnquiry(
   enquiry: Enquiry,
-  options: { reference?: string | null } = {},
+  /** liveDeal: book the owner's agreed price as it stands now (console Book), not the figures frozen at the quote. */
+  options: { reference?: string | null; liveDeal?: boolean } = {},
 ): Promise<ConvertOutcome> {
+  if (options.liveDeal && !enquiry.convertedBookingId) {
+    const deal = currentDeal(enquiry, (await loadPricer())(enquiry, await termsOf(enquiry.id)));
+    enquiry = { ...enquiry, quotedTotalPaise: deal.totalPaise, quotedAdvancePaise: deal.advancePaise };
+  }
   const drafted = draftBookingFromEnquiry(enquiry);
 
   if (!drafted.ok) {
