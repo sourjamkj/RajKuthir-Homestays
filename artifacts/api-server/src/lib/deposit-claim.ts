@@ -4,10 +4,10 @@ import { depositCard, depositNote, depositPaymentProblem, screenshotAmountProble
 import { depositTokenFor, recordOutsideDepositPayment } from "./deposit-repo";
 import { DEPOSIT_PAISE, isRazorpayPaymentId } from "./deposit-rules";
 import { ensureGuestPaymentsTable } from "./guest-payments-repo";
-import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
 import type { MediaRead } from "./media-read-rules";
 import { notifyOwner } from "./owner-alerts";
+import { stayForPhone, type ChatStay } from "./wa-stay";
 import { getRazorpayPayment, listRazorpayPayments, razorpayConfig, RazorpayError } from "./razorpay";
 
 /**
@@ -48,24 +48,7 @@ export function ensureDepositClaimsTable(): Promise<void> {
   return ready;
 }
 
-type Stay = { bookingId: string; guestName: string | null; reference: string | null; checkIn: string; phone: string | null };
-
-/** The stay this WhatsApp number is paying a deposit for: the chat's linked booking, else its nearest current or upcoming one. */
-async function stayForPhone(phone: string): Promise<Stay | null> {
-  const tail = phone.replace(/\D/g, "").slice(-10);
-  if (tail.length !== 10) return null;
-  const { rows } = await pool.query<Stay>(
-    `SELECT b.id AS "bookingId", b.guest_name AS "guestName", b.reference, b.check_in::text AS "checkIn", b.guest_phone AS phone
-       FROM bookings b
-      WHERE b.status = 'confirmed' AND b.check_out >= $2::date AND b.check_in <= $2::date + 60
-        AND (b.id = (SELECT assigned_booking_id FROM wa_conversations WHERE phone = $1)
-             OR regexp_replace(COALESCE(b.guest_phone, ''), '\\D', '', 'g') LIKE '%' || $3)
-      ORDER BY (b.id = (SELECT assigned_booking_id FROM wa_conversations WHERE phone = $1)) DESC NULLS LAST, b.check_in
-      LIMIT 1`,
-    [phone, todayInIndia(), tail],
-  );
-  return rows[0] ?? null;
-}
+type Stay = ChatStay;
 
 /** The Razorpay payment the screenshot points to, or why it can't be confirmed. */
 async function checkWithRazorpay(reference: string | null, stay: Stay): Promise<ClaimOutcome> {

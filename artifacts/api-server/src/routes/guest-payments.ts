@@ -17,6 +17,7 @@ import { recordOwnerAudit } from "./wa-inbox";
 import { readNeedsYou } from "../lib/needs-you-repo";
 import { needsYouItems } from "../lib/needs-you-rules";
 import { confirmDepositClaim, dismissDepositClaim } from "../lib/deposit-claim";
+import { resolveChatId } from "../lib/wa-id-intake";
 
 const router: IRouter = Router();
 const isId = (raw: unknown): raw is string => typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
@@ -150,6 +151,16 @@ router.post("/admin/deposit-claims/:id/dismiss", requireAdmin, async (req, res) 
     return;
   }
   recordOwnerAudit(res, "deposit.claim.dismiss", { claimId: req.params.id });
+  res.json({ ok: true });
+});
+
+/** The owner has filed an ID a guest sent in the chat (or decided it needs nothing): it leaves the list. */
+router.post("/admin/chat-ids/:id/done", requireAdmin, async (req, res) => {
+  if (!(await resolveChatId(String(req.params.id)))) {
+    res.status(404).json({ error: "That item isn't open any more." });
+    return;
+  }
+  recordOwnerAudit(res, "chat_id.done", { id: req.params.id });
   res.json({ ok: true });
 });
 

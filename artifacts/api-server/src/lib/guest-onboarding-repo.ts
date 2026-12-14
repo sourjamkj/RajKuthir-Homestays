@@ -1057,10 +1057,11 @@ export async function adminUploadStack(input: {
   const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
   const assignments = read ?? sortStack(input.files, party);
   const fromEmail = input.uploadedBy.startsWith("email:");
-  // Nobody has looked at emailed IDs, so they always wait for management's Verify, like a guest's own upload.
+  const fromChat = input.uploadedBy.startsWith("whatsapp:");
+  // Nobody has looked at emailed or chat IDs, so they always wait for the check, like a guest's own upload.
   const held = (input.checkRules
     ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
-    : null) ?? (fromEmail ? "nobody has opened them yet." : null);
+    : null) ?? (fromEmail || fromChat ? "nobody has opened them yet." : null);
   const uploadedAt = new Date();
   const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
@@ -1122,7 +1123,7 @@ export async function adminUploadStack(input: {
   await notifyOwner({
     event: "documents_uploaded",
     title: held
-      ? `IDs from email held for review — ${filed.length} file${filed.length === 1 ? "" : "s"}`
+      ? `IDs from ${fromChat ? "WhatsApp" : "email"} held for review — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : fromEmail
       ? `IDs filed from email — ${filed.length} file${filed.length === 1 ? "" : "s"}`
       : `${filed.length} ID file${filed.length === 1 ? "" : "s"} uploaded`,

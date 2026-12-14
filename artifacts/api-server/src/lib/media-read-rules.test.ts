@@ -67,3 +67,9 @@ test("a payment reference is kept whole only when it is a Razorpay id or a 12-di
   const r = parseMediaRead({ ...pay, reference: "434512345678" })!;
   assert.doesNotMatch(summaryNote(r) + ownerCardFor(r)!.body, /434512345678/);
 });
+
+test("a document's caption gets its note too", () => {
+  const body = { entry: [{ changes: [{ value: { messages: [{ id: "w1", document: { caption: "my ID" } }] } }] }] };
+  const out = annotateImageCaptions(body, new Map([["w1", "[note]"]])) as typeof body;
+  assert.equal(out.entry[0]!.changes[0]!.value.messages[0]!.document.caption, "my ID\n[note]");
+});
