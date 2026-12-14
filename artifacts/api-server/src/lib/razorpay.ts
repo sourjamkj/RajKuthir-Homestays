@@ -103,3 +103,15 @@ export async function getRazorpayPaymentRefunds(config: RazorpayConfig, paymentI
   const body = await call<{ items?: RazorpayRefund[] }>(config, "GET", `/payments/${encodeURIComponent(paymentId)}/refunds`);
   return body.items ?? [];
 }
+
+/** Payments made on this account between two times (unix seconds), newest first, up to `pages` × 100. */
+export async function listRazorpayPayments(config: RazorpayConfig, from: number, to: number, pages = 3): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for (let page = 0; page < pages; page++) {
+    const body = await call<{ items?: unknown[] }>(config, "GET", `/payments?from=${Math.floor(from)}&to=${Math.floor(to)}&count=100&skip=${page * 100}`);
+    const items = body.items ?? [];
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}

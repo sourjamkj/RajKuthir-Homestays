@@ -265,14 +265,17 @@ export const ignorePayment = (paymentId: string) => adminFetch<{ ok: true }>(`/a
 
 export type NeedsYouItem = {
   key: string;
-  kind: 'failed_message' | 'unmatched_payment' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
+  kind: 'failed_message' | 'unmatched_payment' | 'deposit_claim' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
   phone: string | null;
   name: string | null;
   title: string;
   detail: string | null;
   due: string;
+  claimId?: string;
 };
 export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/admin/needs-you');
+export const confirmDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/confirm`, json('POST'));
+export const dismissDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/dismiss`, json('POST'));
 
 /* ------------------------------------------------ Instagram inbox */
 
