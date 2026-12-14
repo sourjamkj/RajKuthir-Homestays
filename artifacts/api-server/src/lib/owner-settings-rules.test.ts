@@ -16,6 +16,7 @@ import {
   resolveHermesAutoConvert,
   resolveHermesCollab,
   resolveHermesCollabOffer,
+  resolveWaTakeoverHold,
   resolveHermesNemotron,
   resolveInstagram,
   resolveHermesInstagram,
@@ -263,6 +264,16 @@ test("creator hosting offer switch starts off and can be switched", () => {
   assert.equal(on.ok, true);
   if (on.ok) {
     assert.equal(on.next.hermesCollabOffer, true);
+    assert.equal(on.sensitive, true);
+  }
+});
+
+test("WhatsApp takeover hold starts off and can be switched", () => {
+  assert.deepEqual(resolveWaTakeoverHold({}), { value: false, source: "default" });
+  const on = applySettingsPatch({}, { waTakeoverHold: true }, {});
+  assert.equal(on.ok, true);
+  if (on.ok) {
+    assert.equal(on.next.waTakeoverHold, true);
     assert.equal(on.sensitive, true);
   }
 });

@@ -157,6 +157,7 @@ export type SettingsView = {
     autoConvert: Resolved<boolean>;
     collab: Resolved<boolean>;
     collabOffer: Resolved<boolean>;
+    takeover: Resolved<boolean>;
     collabCeilings: Resolved<CollabCeilings>;
     nemotron: Resolved<boolean>;
     nvidiaKey: 'set' | 'missing' | 'unknown';
@@ -193,6 +194,7 @@ export type SettingsPatch = Partial<{
   hermesAutoConvert: boolean | null;
   hermesCollab: boolean | null;
   hermesCollabOffer: boolean | null;
+  waTakeoverHold: boolean | null;
   collabCeilings: Partial<CollabCeilings> | null;
   hermesNemotron: boolean | null;
   instagram: boolean | null;

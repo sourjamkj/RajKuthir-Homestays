@@ -240,6 +240,31 @@ router.post("/mcp/guest/routing", (req, res) => {
   res.json({ nemotron: hermesNemotronOn() });
 });
 
+/** Hermes tells the owner when Claude has been failing for 30 minutes (Nemotron takes plain enquiries) and when it recovers. */
+router.post("/mcp/guest/failover", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const state = req.body?.state;
+  if (state !== "started" && state !== "ended") {
+    res.status(400).json({ error: "state must be started or ended." });
+    return;
+  }
+  await notifyOwner({
+    event: "guest_wants_host",
+    title: state === "started" ? "Claude is down: Hermes is on Nemotron" : "Claude is back: Hermes is on Claude again",
+    body:
+      state === "started"
+        ? "Claude has failed for 30 minutes (check the Anthropic usage limit). Nemotron now answers plain enquiries only. Payments, refunds, IDs and guests with a quote or booking get the host hand-off instead."
+        : "Claude answers again. Nemotron failover is over.",
+    dedupeKey: `hermes-failover-${state}:${new Date().toISOString().slice(0, 13)}`,
+    href: "/admin/whatsapp",
+  });
+  res.json({ ok: true });
+});
+
 router.all(["/mcp", "/mcp/guest", "/mcp/collab"], (_req, res) => {
   res.setHeader("Allow", "POST");
   res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });

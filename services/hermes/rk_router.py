@@ -40,6 +40,11 @@ _probe_session: str = ""  # single session_id currently probing Nemotron after c
 _force_route: dict = {}  # session_id -> "claude" | "nemotron" for immediate same-turn rerun
 _turn_state: dict = {}  # session_id -> {"route", "hard_claude", "tried", "phone", "was_probe"}
 _carry_tried: dict = {}  # session_id -> set of routes already attempted this turn
+FAILOVER_PROBE = 10 * 60  # while Claude is down, let one turn per 10 minutes try Claude again
+_claude_fail_since: float = 0.0  # first failure of the current unbroken run of Claude failures (0 = none)
+_claude_last_fail: float = 0.0
+_claude_probe_at: float = 0.0
+_failover_on: bool = False  # Claude has been failing for COOLDOWN_SECONDS; owner told
 
 
 SWITCH_TTL = 30  # seconds the console's answer is reused
@@ -101,6 +106,36 @@ def enabled(env=os.environ, console=None) -> bool:
     if (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "off":
         return False
     return (console or _console)(env)
+
+
+def _tell_owner(state, post=None):
+    """Owner alert on failover start/end. Never raises. shortcut: blocking 3 s call, fine at this volume."""
+    try:
+        (post or guest_post)("/failover", {"state": state})
+    except Exception:
+        log.warning("RK_FAILOVER alert not sent (%s)", state)
+
+
+def claude_down(now, post=None) -> None:
+    """Claude failed a turn. After 30 minutes of unbroken failures the failover starts."""
+    global _claude_fail_since, _claude_last_fail, _failover_on
+    if not _failover_on and now - _claude_last_fail > COOLDOWN_SECONDS:
+        _claude_fail_since = 0.0  # stale run: Claude may have recovered unseen
+    _claude_last_fail = now
+    _claude_fail_since = _claude_fail_since or now
+    if not _failover_on and now - _claude_fail_since >= COOLDOWN_SECONDS:
+        _failover_on = True
+        log.warning("RK_FAILOVER started")
+        _tell_owner("started", post)
+
+
+def claude_up(post=None) -> None:
+    global _claude_fail_since, _failover_on
+    _claude_fail_since = 0.0
+    if _failover_on:
+        _failover_on = False
+        log.warning("RK_FAILOVER ended")
+        _tell_owner("ended", post)
 
 
 def mark_media(session_key) -> None:
@@ -293,6 +328,39 @@ def history_problem(history):
     return None
 
 
+def _failover_decide(session_key, session_id, phone, text, env, clock, lookup):
+    """Console switch OFF: Nemotron may still answer, but only while Claude is down (failover on) and only
+    for small talk and policy questions from guests with no quote/payment/booking yet. Everything else stays Claude, which
+    means the host hand-off if Claude is down. Returns (route, reason, hard_claude, is_probe)."""
+    global _claude_probe_at
+    forced = _force_route.pop(session_id, None)  # same-turn rerun after a failed attempt
+    if forced == "nemotron":
+        return ("nemotron", "claude_failover", False, False)
+    if forced == "claude":
+        return ("claude", "force_claude", False, False)
+    if (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "off" or not _failover_on:
+        return ("claude", "off", True, False)
+    now = clock()
+    if session_key and session_key in _media:
+        _media.discard(session_key)
+        return ("claude", "media", True, False)
+    if _claude_until.get(session_id, 0.0) > now:
+        return ("claude", "failover_pinned", True, False)  # a chat pinned to Claude gets the host hand-off
+    if classify(text) not in (None, "policy"):  # prices, dates and bookings stay Claude-only (HARD_CLAUDE)
+        return ("claude", "failover_risky", True, False)
+    try:
+        if (lookup or lookup_converted)(phone):
+            return ("claude", "failover_converted", True, False)
+    except Exception:
+        return ("claude", "failover_stage_unknown", True, False)  # fail closed
+    if now >= _claude_probe_at:
+        _claude_probe_at = now + FAILOVER_PROBE
+        return ("claude", "claude_probe", False, False)  # if Claude fails, this turn reruns on Nemotron
+    if _nemotron_down_until > now:
+        return ("claude", "nemotron_cooldown", True, False)
+    return ("nemotron", "claude_down_failover", False, False)
+
+
 def _prune_maps() -> None:
     if len(_claude_until) > 20000:
         _claude_until.clear()
@@ -375,17 +443,17 @@ def _log(phone, route, reason):
 def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic):
     """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
     global _nemotron_down_until, _probe_session
-    if not enabled(env, console):
-        _turn_state.pop(session_id, None)
-        _mark_answered(phone, "claude", clock)
-        return None
-    route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
+    if enabled(env, console):
+        route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
+    else:
+        route, reason, hard_claude, is_probe = _failover_decide(session_key, session_id, phone, message, env, clock, lookup)
     tried = set(_carry_tried.pop(session_id, ()))
     tried.add(route)
     if route != "nemotron":
         _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
         _mark_answered(phone, "claude", clock)
-        _log(phone, route, reason)
+        if reason != "off":
+            _log(phone, route, reason)
         return None
     try:
         rt = resolve_runtime("nvidia")
@@ -458,6 +526,7 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
             return True
         return False
     # Claude ran this turn.
+    claude_down(now) if failed else claude_up()
     if failed:
         if not turn["hard_claude"] and session_id not in _claude_until and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
             _force_route[session_id] = "nemotron"

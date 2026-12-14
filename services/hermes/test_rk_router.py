@@ -35,6 +35,8 @@ class Base(unittest.TestCase):
         r._force_route.clear()
         r._turn_state.clear()
         r._carry_tried.clear()
+        r._claude_fail_since = r._claude_last_fail = r._claude_probe_at = 0.0
+        r._failover_on = False
         r._answered.clear()
 
 
@@ -250,7 +252,89 @@ class RouteTurn(Base):
     def test_off_returns_none_without_state(self):
         self.assertIsNone(r.route_turn("k", "s12", "919876543220", "hi", [], None, Lookup(), {}, C_OFF))
         self.assertNotIn("s12", r._claude_until)
-        self.assertNotIn("s12", r._turn_state)
+        self.assertEqual(r._turn_state["s12"]["route"], "claude")  # tracked so Claude failures are counted
+
+
+class Failover(Base):
+    """Console switch OFF: Nemotron answers only after 30 min of Claude failures, only for plain unconverted enquiries."""
+
+    FAIL = {"final_response": "", "failed": True}
+
+    def fake(self, provider):
+        return {"api_key": "x", "base_url": "u", "provider": "nvidia", "api_mode": "chat", "command": None, "args": []}
+
+    def turn(self, clk, sid, text="Hello! Do you have parking?", lookup=None):
+        route = r.route_turn("k", sid, "919876543210", text, [], self.fake, lookup or Lookup(), ON, C_OFF, clock=clk)
+        return route["model"] if route else "claude"
+
+    def fail_claude(self, clk, sid="s0"):
+        self.assertEqual(self.turn(clk, sid), "claude")
+        return r.needs_rerun(sid, self.FAIL, clock=clk)
+
+    def start(self, clk):
+        self.fail_claude(clk)
+        clk.now += r.COOLDOWN_SECONDS
+        self.fail_claude(clk)
+        self.assertTrue(r._failover_on)
+
+    def test_not_before_30_minutes(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.fail_claude(clk)
+        clk.now += r.COOLDOWN_SECONDS - 1
+        self.fail_claude(clk)
+        self.assertFalse(r._failover_on)
+        self.assertEqual(self.turn(clk, "s1"), "claude")
+        self.assertEqual(sent, [])
+
+    def test_after_30_minutes_plain_enquiry_goes_to_nemotron_and_owner_told(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.start(clk)
+        clk.now += r.FAILOVER_PROBE
+        self.assertEqual(self.turn(clk, "s2"), "claude")  # first turn after the gap probes Claude
+        self.assertTrue(r.needs_rerun("s2", self.FAIL, clock=clk))  # probe failed: same turn reruns on Nemotron
+        self.assertEqual(self.turn(clk, "s2"), r.NEMOTRON_MODEL)
+        self.assertEqual(self.turn(clk, "s3"), r.NEMOTRON_MODEL)
+        self.assertEqual(sent, ["started"])
+
+    def test_prices_dates_and_bookings_stay_claude_during_failover(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        clk.now += r.FAILOVER_PROBE
+        self.assertEqual(self.turn(clk, "s5"), "claude")  # probe
+        r.needs_rerun("s5", self.FAIL, clock=clk)
+        for text in ("Is a room free this weekend?", "How much for 2 nights?", "Can I book for 4 people?"):
+            self.assertEqual(self.turn(clk, "s6", text=text), "claude", text)
+
+    def test_risky_converted_or_unknown_stage_stay_claude_with_handoff(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        r._claude_probe_at = clk.now + 999
+        self.assertEqual(self.turn(clk, "a", "I want a refund"), "claude")
+        self.assertEqual(self.turn(clk, "b", "UPI ref 1234567890"), "claude")
+        self.assertEqual(self.turn(clk, "c", lookup=Lookup(True)), "claude")
+        self.assertEqual(self.turn(clk, "d", lookup=Lookup(raises=True)), "claude")
+        for sid in "abcd":
+            self.assertFalse(r.needs_rerun(sid, self.FAIL, clock=clk))  # no silent Nemotron answer
+
+    def test_claude_success_ends_failover_and_tells_owner(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.start(clk)
+        self.assertEqual(self.turn(clk, "s4", "I want a refund"), "claude")
+        r.needs_rerun("s4", {"final_response": "Sure"}, clock=clk)
+        self.assertFalse(r._failover_on)
+        self.assertEqual(sent, ["started", "ended"])
+
+    def test_kill_switch_wins(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        route = r.route_turn("k", "s5", "919876543210", "hi", [], self.fake, Lookup(), {"HERMES_NEMOTRON_ROUTING": "off"}, C_OFF, clock=clk)
+        self.assertIsNone(route)
 
 
 class AnsweredBy(Base):

@@ -52,7 +52,7 @@ RK_METHODS = '''    def _rk_markup(self, rows):
             "rk": ("deposit", ("ask", "go", "no", "mx", "mgo", "ntf")),
             "kn": ("knowledge", ("a", "r", "y", "n")),
             "cl": ("collab", ("a", "r")),
-            "wm": ("outbox", ("r", "c", "m")),
+            "wm": ("outbox", ("r", "c", "m", "s", "h", "b")),
         }[parts[0]]
         if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")
