@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import type { IgEvent, IgGraphConversation, IgMediaAttachment } from "./ig-rules";
+import { IG_HUMAN_RETURN_HOURS, type IgEvent, type IgGraphConversation, type IgMediaAttachment } from "./ig-rules";
 
 /** Instagram DM tables, created at boot (additive, idempotent). Raw SQL like wa_* in wa-webhook.ts. */
 const IG_MIGRATION_SQL = `
@@ -30,6 +30,10 @@ ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS intro_sent_at timestamptz;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS category text;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS draft_reply text;
 ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS categorized_at timestamptz;
+-- When the owner last took the chat (his reply or Pause); it returns to Hermes IG_HUMAN_RETURN_HOURS later.
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS human_at timestamptz;
+-- Set while Hermes is sending: an echo that beats recordBotReplyIg is Hermes's own, not the owner's.
+ALTER TABLE ig_conversations ADD COLUMN IF NOT EXISTS bot_sending_until timestamptz;
 -- Who wrote an echo, for knowledge mining: 'hermes', 'owner', or NULL (the owner in the Instagram app).
 -- Echoes from when Hermes started on Instagram (8 Dec 2026) until this column existed can't be told apart: 'unknown', never mined as the owner's.
 DO $$ BEGIN
@@ -45,9 +49,16 @@ CREATE TABLE IF NOT EXISTS ig_token (
   expires_at   timestamptz NOT NULL,
   refreshed_at timestamptz NOT NULL DEFAULT now()
 );
+-- Chats held before human_at existed: count from the owner's last own echo (Hermes's are marked 'hermes'); none means expired.
+UPDATE ig_conversations c SET human_at = (
+  SELECT max(m.created_at) FROM ig_messages m WHERE m.igsid = c.igsid AND m.direction = 'echo' AND m.sent_by IS DISTINCT FROM 'hermes'
+) WHERE c.state = 'human' AND c.human_at IS NULL;
 `;
 
 let migrated = false;
+
+const OWNER_ECHO_SQL = `(ig_conversations.bot_sending_until IS NULL OR ig_conversations.bot_sending_until < now())`;
+const HUMAN_EXPIRED_SQL = `COALESCE(ig_conversations.human_at, '-infinity') < now() - interval '${IG_HUMAN_RETURN_HOURS} hours'`;
 
 export async function ensureIgTables(): Promise<void> {
   if (migrated) return;
@@ -76,17 +87,16 @@ export async function storeInboundIg(
          ON CONFLICT (mid) DO NOTHING
          RETURNING igsid, created_at
        ), conv AS (
-         INSERT INTO ig_conversations (igsid, last_inbound_at, state)
-         SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END, CASE WHEN $3 = 'in' THEN 'bot' ELSE 'human' END FROM inserted
+         INSERT INTO ig_conversations (igsid, last_inbound_at, state, human_at)
+         SELECT igsid, CASE WHEN $3 = 'in' THEN created_at END, CASE WHEN $3 = 'in' THEN 'bot' ELSE 'human' END, CASE WHEN $3 = 'in' THEN NULL ELSE now() END FROM inserted
          ON CONFLICT (igsid) DO UPDATE
            SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
-               -- a fresh echo is the owner typing in the Instagram app (our own sends are stored first): hand the chat to him
-               -- an owner chat goes back to Hermes when the guest writes again 24h after his last echo (the reply window), so one reply never silences it for good
-               state = CASE WHEN $3 = 'echo' THEN 'human'
-                            WHEN ig_conversations.state = 'human'
-                                 AND (SELECT max(m.created_at) FROM ig_messages m WHERE m.igsid = ig_conversations.igsid AND m.direction = 'echo') < now() - interval '24 hours'
-                            THEN 'bot'
+               -- a fresh echo is the owner typing in the Instagram app, unless Hermes is mid-send (its echo can arrive before recordBotReplyIg)
+               -- an owner chat goes back to Hermes when the guest writes IG_HUMAN_RETURN_HOURS after he took it, so one reply never silences it for long
+               state = CASE WHEN $3 = 'echo' AND ${OWNER_ECHO_SQL} THEN 'human'
+                            WHEN ig_conversations.state = 'human' AND ${HUMAN_EXPIRED_SQL} THEN 'bot'
                             ELSE ig_conversations.state END,
+               human_at = CASE WHEN $3 = 'echo' AND ${OWNER_ECHO_SQL} THEN now() ELSE ig_conversations.human_at END,
                updated_at = now()
          RETURNING 1
        )
@@ -225,12 +235,35 @@ export async function recordOutboundIg(igsid: string, mid: string, text: string)
      ON CONFLICT (mid) DO UPDATE SET sent_by = 'owner'`,
     [mid, igsid, text],
   );
-  await pool.query(`UPDATE ig_conversations SET state = 'human', updated_at = now() WHERE igsid = $1`, [igsid]);
+  await pool.query(`UPDATE ig_conversations SET state = 'human', human_at = now(), updated_at = now() WHERE igsid = $1`, [igsid]);
 }
 
 export async function setIgConversationState(igsid: string, state: "bot" | "human"): Promise<void> {
   await ensureIgTables();
-  await pool.query(`UPDATE ig_conversations SET state = $2, updated_at = now() WHERE igsid = $1`, [igsid, state]);
+  await pool.query(
+    `UPDATE ig_conversations SET state = $2, human_at = CASE WHEN $2 = 'human' THEN now() END, updated_at = now() WHERE igsid = $1`,
+    [igsid, state],
+  );
+}
+
+/** Marks Hermes as mid-send (or done), so the echoes of its own messages never hand the chat to the owner. */
+export async function markIgBotSending(igsid: string, sending: boolean): Promise<void> {
+  await ensureIgTables();
+  await pool.query(
+    `UPDATE ig_conversations SET bot_sending_until = CASE WHEN $2::boolean THEN now() + interval '2 minutes' END WHERE igsid = $1`,
+    [igsid, sending],
+  );
+}
+
+/** Hands back to Hermes every chat the owner took more than IG_HUMAN_RETURN_HOURS ago. Returns their ids. */
+export async function returnIdleIgChatsToBot(): Promise<string[]> {
+  await ensureIgTables();
+  const { rows } = await pool.query<{ igsid: string }>(
+    `UPDATE ig_conversations SET state = 'bot', human_at = NULL, updated_at = now()
+      WHERE state = 'human' AND ${HUMAN_EXPIRED_SQL}
+      RETURNING igsid`,
+  );
+  return rows.map((r) => r.igsid);
 }
 
 /** What the Hermes bridge needs: hand-off state, intro flag, the time of the message before the newest one, and recent sends. */

@@ -97,6 +97,8 @@ export function startAiRetryCron(): void {
   aiRetryStarted = true;
 
   const poll = () => {
+    // Owner-held Instagram chats go back to Hermes an hour later; dynamic import like ai-retry-queue (ig-bridge pulls in a lot).
+    void import("./ig-bridge").then((m) => m.returnIdleIgChats()).catch(() => undefined);
     drainAiRetryQueue()
       .then((result) => {
         jobOk("ai_retry_queue");

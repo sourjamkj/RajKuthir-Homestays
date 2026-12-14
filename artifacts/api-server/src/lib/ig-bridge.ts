@@ -26,7 +26,7 @@ import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
-import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
+import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
@@ -104,6 +104,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
   }
   if (busy.has(igsid)) return;
   busy.add(igsid);
+  let sending = false;
   try {
     const ctx = await getIgBotContext(igsid);
     if (!ctx) {
@@ -186,6 +187,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       if (reply) {
         const pieces = composeReply(reply, intro, COLLAB_INTRO);
         if (pieces.length) {
+          await markIgBotSending(igsid, (sending = true));
           for (const [i, piece] of pieces.entries()) {
             const sent = await sendIgText(igsid, piece);
             if (!sent.ok) {
@@ -256,6 +258,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       return;
     }
 
+    await markIgBotSending(igsid, (sending = true));
     for (const [i, piece] of pieces.entries()) {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
@@ -304,8 +307,40 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }).catch(() => undefined);
     await notifyIgHandoff(igsid, "error");
   } finally {
+    if (sending) await markIgBotSending(igsid, false).catch(() => undefined);
     busy.delete(igsid);
   }
+}
+
+/** Owner's Resume (console or Telegram): Hermes takes the chat back and answers a guest message left waiting. */
+export async function resumeIgChat(igsid: string): Promise<void> {
+  await setIgConversationState(igsid, "bot");
+  void maybeAutoReply(igsid);
+}
+
+let returning = false;
+
+/** Every chat the owner took over an hour ago goes back to Hermes, which answers anything left waiting. Never throws. */
+export async function returnIdleIgChats(): Promise<number> {
+  if (returning) return 0;
+  returning = true;
+  try {
+    return await returnIdleIgChatsOnce();
+  } finally {
+    returning = false;
+  }
+}
+
+async function returnIdleIgChatsOnce(): Promise<number> {
+  const ids = await returnIdleIgChatsToBot().catch((err) => {
+    logger.warn({ err: err instanceof Error ? err.message : "unknown" }, "Instagram idle-chat return failed");
+    return [] as string[];
+  });
+  for (const igsid of ids) {
+    logger.info({ who: tag(igsid) }, "Instagram chat returned to Hermes after owner hold expired");
+    await maybeAutoReply(igsid);
+  }
+  return ids.length;
 }
 
 /** Hands a media-bearing creator submission to the owner for collab review on Telegram. */
