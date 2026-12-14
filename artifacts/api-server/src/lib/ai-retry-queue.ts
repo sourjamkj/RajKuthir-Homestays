@@ -22,7 +22,8 @@ import {
 import { logger } from "./logger";
 import { missedMessageAlert } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
-import { hermesInstagramClaudeFailoverOn, hermesInstagramSharedOn, hermesNemotronOn } from "./owner-settings-state";
+import { hermesGuestThreadsOn, hermesInstagramClaudeFailoverOn, hermesInstagramSharedOn, hermesNemotronOn } from "./owner-settings-state";
+import { lastOwnerMessageSql } from "./wa-takeover-rules";
 import { emitWaInboxEvent } from "./wa-events";
 
 const MIGRATION_SQL = `
@@ -166,6 +167,33 @@ export async function queueWaResumeReply(phone: string): Promise<void> {
   const context = `[${HANDBACK_NOTE}]\n${formatCaseFile({ stay: null, lines, includeChat: true })}`;
   await queueWaErrorRetry(phone, "owner_resumed", { delayMs: 0, context });
   void drainAiRetryQueue().catch(() => undefined);
+}
+
+let returningWa = false;
+
+/**
+ * With guest threads on: a WhatsApp chat the owner stopped replying to goes back to Hermes an hour after his last
+ * message (Sourja, 14 Dec 2026: "I stop replying and AI should be taking over"), and Hermes answers what is still
+ * open, knowing what he said. Owner messages from the console, templates or the WhatsApp app all count.
+ */
+export async function returnIdleWaChats(): Promise<number> {
+  if (!hermesGuestThreadsOn() || returningWa) return 0;
+  returningWa = true;
+  try {
+    const { rows } = await pool.query<{ phone: string }>(
+      `UPDATE wa_conversations c SET state = 'bot', updated_at = now()
+        WHERE c.state = 'human' AND COALESCE(${lastOwnerMessageSql("c.phone")}, c.updated_at) < now() - interval '1 hour'
+        RETURNING c.phone`,
+    );
+    for (const { phone } of rows) {
+      emitWaInboxEvent("conversation", phone);
+      await queueWaResumeReply(phone).catch(() => undefined);
+    }
+    if (rows.length) logger.info({ count: rows.length }, "WhatsApp chats returned to Hermes after the owner's hour");
+    return rows.length;
+  } finally {
+    returningWa = false;
+  }
 }
 
 export async function queueWaErrorRetry(

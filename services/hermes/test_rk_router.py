@@ -468,17 +468,27 @@ class IgShared(Base):
 
 
 class CaseFile(Base):
-    def test_case_file_is_added_when_the_site_sends_one(self):
-        post = lambda path, body: {"text": "[Guest case file]\nStay: 20 Dec"}  # noqa: E731
-        self.assertEqual(r.with_case_file("Rules", "919800000000", post), "Rules\n\n[Guest case file]\nStay: 20 Dec")
+    def test_case_file_text_comes_from_the_site(self):
+        self.assertEqual(r.case_file_text("919800000000", lambda p, b: {"text": " [Guest case file]\nStay: 20 Dec "}), "[Guest case file]\nStay: 20 Dec")
 
-    def test_switch_off_or_lookup_failure_leaves_the_prompt_alone(self):
-        self.assertEqual(r.with_case_file("Rules", "1", lambda p, b: {"text": None}), "Rules")
+    def test_switch_off_or_lookup_failure_gives_nothing(self):
+        self.assertEqual(r.case_file_text("1", lambda p, b: {"text": None}), "")
 
         def broken(path, body):
             raise OSError("timeout")
 
-        self.assertEqual(r.with_case_file("Rules", "1", broken), "Rules")
+        self.assertEqual(r.case_file_text("1", broken), "")
+
+    def test_usage_is_logged_as_the_turn_delta(self):
+        class A:
+            session_input_tokens, session_output_tokens, session_cache_read_tokens, session_cache_write_tokens = 100, 10, 50, 0
+        before = r.usage_snapshot(A())
+        a = A()
+        a.session_input_tokens, a.session_output_tokens = 400, 60
+        with self.assertLogs(r.log, "WARNING") as cm:
+            r.log_usage("919800000000", "claude", before, r.usage_snapshot(a))
+        self.assertIn('"in": 300', cm.output[0])
+        self.assertIn('"out": 50', cm.output[0])
 
 if __name__ == "__main__":
     unittest.main()

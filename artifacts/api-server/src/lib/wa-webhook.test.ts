@@ -369,3 +369,23 @@ test("filterWebhookForHermes keeps only the allowed guest's message and drops st
   assert.deepEqual(value.statuses, []);
   assert.deepEqual((filterWebhookForHermes(body, new Set(["z"])) as typeof body).entry, []);
 });
+
+test("the owner's messages from the WhatsApp Business app (coexistence echoes) are picked up for the guest thread", () => {
+  const body = {
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "smb_message_echoes", value: {
+      messaging_product: "whatsapp",
+      message_echoes: [
+        { id: "wamid.E1", to: "919830012345", timestamp: "1797276000", type: "text", text: { body: "Yes, 9 am is fine" } },
+        { id: "wamid.E2", to: "919830012345", timestamp: "1797276001", type: "image" },
+        { id: "", to: "919830012345", timestamp: "1797276002", type: "text" },
+      ],
+    } }] }],
+  };
+  const parsed = parseWebhookPayload(body as never);
+  assert.equal(parsed.messages.length, 0);
+  assert.deepEqual(parsed.ownerEchoes?.map((e) => [e.waId, e.phone, e.text]), [
+    ["wamid.E1", "919830012345", "Yes, 9 am is fine"],
+    ["wamid.E2", "919830012345", "[image sent from the WhatsApp app]"],
+  ]);
+});

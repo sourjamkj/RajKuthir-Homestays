@@ -170,6 +170,7 @@ export type SettingsView = {
   hermesInstagramClaudeFailover: Resolved<boolean>;
   hermesInstagramShared: Resolved<boolean>;
   hermesCaseFile: Resolved<boolean>;
+  hermesGuestThreads: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -204,6 +205,7 @@ export type SettingsPatch = Partial<{
   hermesInstagramClaudeFailover: boolean | null;
   hermesInstagramShared: boolean | null;
   hermesCaseFile: boolean | null;
+  hermesGuestThreads: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;

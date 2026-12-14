@@ -30,7 +30,17 @@ With the console switch "Instagram on the WhatsApp engine" (`hermesInstagramShar
 
 ## Guest case files
 
-With the console switch "Guest case files for Hermes" (`hermesCaseFile`, off by default), every WhatsApp turn adds the guest's case file to the system prompt (`rk_router.with_case_file`, patched in by `patch_router.py`, from the website's `POST /mcp/guest/case-file`): the stay or enquiry, deposit, who replied last, how many guest messages are open, and the recent chat including the host's console replies, which Hermes otherwise never sees. The website answers `null` while the switch is off. A failed lookup leaves the prompt as it was. The prompt changes each turn, so the cached agent is rebuilt each turn while the switch is on.
+With the console switch "Guest case files for Hermes" (`hermesCaseFile`, off by default), every WhatsApp turn answered by Claude gets the guest's case file from the website's `POST /mcp/guest/case-file`: the stay or enquiry, deposit, who replied last, how many guest messages are open, and only the chat lines since the assistant's last reply (the host's console and phone-app replies included, which Hermes otherwise never sees). It rides in the turn's notes (`rk_router.case_file_text`, patched in by `patch_router.py` next to `_gateway_turn_context_notes`), not in the system prompt, so the system prompt stays byte-identical and Anthropic's prompt cache keeps working. NVIDIA turns (small talk) get no case file. The website answers `null` while the switch is off, and a failed lookup adds nothing.
+
+## Guest request threads (one brain, both channels)
+
+With "One thread per guest request" (`hermesGuestThreads`, off by default) the case file also lists the guest's open requests (booking, date change, early check-in, late checkout, deposit, refund, ID documents, pets, question, complaint, collab, other), each with its status (open, waiting on guest, waiting on host, done). Hermes keeps them current with the guest tool `track_guest_request`. A guest who gives their mobile number on Instagram is joined to their WhatsApp thread, so both channels share one case file and one set of requests, and Book and Pay resumes the same hold instead of starting a second one. The website's `GET /api/admin/guest-thread?phone=…|igsid=…` returns every WhatsApp and Instagram message for that guest, labelled by channel and sender (guest, owner, hermes, automatic), plus their requests, for the CRM.
+
+The same switch hands a WhatsApp chat back to Hermes one hour after the host's last reply, with the full open context, as Instagram already does.
+
+## Token use
+
+Every Hermes turn logs `RK_USAGE` (chat hash, route, input, output, cache read and cache write tokens), and the website logs `tokensIn`/`tokensOut` on each Instagram reply, so cost per reply can be read from Railway logs.
 
 ## How messages flow
 

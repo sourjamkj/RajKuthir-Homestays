@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatCaseFile, unansweredGuestCount, type CaseLine } from "./guest-case-file-rules.ts";
+import { formatCaseFile, sinceAssistant, unansweredGuestCount, type CaseLine } from "./guest-case-file-rules.ts";
 
 const chat: CaseLine[] = [
   { who: "guest", text: "Is 20-22 Dec free for 4 adults and a Labrador?" },
@@ -26,3 +26,16 @@ test("Instagram's case file leaves the chat out (the model already has it) and l
   const full = formatCaseFile({ stay: null, lines: [{ who: "guest", text: "x".repeat(400) }], includeChat: true });
   assert.ok(full.includes("…") && !full.includes("x".repeat(301)));
 });
+
+test("only what the assistant hasn't seen is resent: the messages after its own last reply", () => {
+  const lines: CaseLine[] = [
+    { who: "guest", text: "Hi" },
+    { who: "assistant", text: "Hello! Dates?" },
+    { who: "guest", text: "20-22 Dec" },
+    { who: "host", text: "Sent you the quote" },
+  ];
+  assert.deepEqual(sinceAssistant(lines).map((l) => l.who), ["guest", "host"]);
+  assert.equal(sinceAssistant([...lines, { who: "assistant", text: "ok" }]).length, 0);
+  assert.equal(sinceAssistant(chat).length, 4);
+});
+

@@ -96,6 +96,8 @@ export type StoredOwnerSettings = {
   hermesInstagramShared?: boolean | null;
   /** Hermes reads each guest's case file (stay, deposit, the chat with the host's replies) before every reply. Default OFF. */
   hermesCaseFile?: boolean | null;
+  /** One thread per guest request (booking, early check-in, refund...) across WhatsApp and Instagram. Default OFF. */
+  hermesGuestThreads?: boolean | null;
   whatsappMode?: WhatsappMode | null;
   /** Guest messages that go out by themselves; every other kind waits for approval. */
   whatsappAutoSend?: AutoSendKind[] | null;
@@ -306,6 +308,10 @@ export const resolveHermesInstagramShared = (stored: StoredOwnerSettings): Resol
 export const resolveHermesCaseFile = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.hermesCaseFile === "boolean" ? { value: stored.hermesCaseFile, source: "console" } : { value: false, source: "default" };
 
+/** Per-request guest threads are OFF until the owner switches them on (they ride on the case file). */
+export const resolveHermesGuestThreads = (stored: StoredOwnerSettings): Resolved<boolean> =>
+  typeof stored.hermesGuestThreads === "boolean" ? { value: stored.hermesGuestThreads, source: "console" } : { value: false, source: "default" };
+
 /** Instagram new-message alert is OFF unless the owner switched it on in the console. */
 export const resolveInstagram = (stored: StoredOwnerSettings): Resolved<boolean> =>
   typeof stored.instagram === "boolean" ? { value: stored.instagram, source: "console" } : { value: false, source: "default" };
@@ -450,6 +456,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
   if (typeof data.hermesInstagramClaudeFailover === "boolean") out.hermesInstagramClaudeFailover = data.hermesInstagramClaudeFailover;
   if (typeof data.hermesInstagramShared === "boolean") out.hermesInstagramShared = data.hermesInstagramShared;
   if (typeof data.hermesCaseFile === "boolean") out.hermesCaseFile = data.hermesCaseFile;
+  if (typeof data.hermesGuestThreads === "boolean") out.hermesGuestThreads = data.hermesGuestThreads;
   if (data.whatsappMode === "manual" || data.whatsappMode === "api") out.whatsappMode = data.whatsappMode;
   const autoSend = autoSendFrom(data.whatsappAutoSend);
   if (autoSend) out.whatsappAutoSend = autoSend;
@@ -463,7 +470,7 @@ export function parseStoredSettings(raw: string | null | undefined): StoredOwner
 }
 
 /** Fields whose change needs a fresh confirmation (fingerprint in the app, password on the web). */
-export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "hermesInstagramShared", "hermesCaseFile"] as const;
+export const SENSITIVE_FIELDS = ["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "whatsappMode", "whatsappAutoSend", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "hermesInstagramShared", "hermesCaseFile", "hermesGuestThreads"] as const;
 
 export type SettingsPatchResult =
   | { ok: true; next: StoredOwnerSettings; changed: string[]; sensitive: boolean }
@@ -480,7 +487,7 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
   }
   const input = { ...(body as Record<string, unknown>) };
   delete input.confirmPassword;
-  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "hermesInstagramShared", "hermesCaseFile", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
+  const allowed = new Set(["alertEmail", "ownerWhatsapp", "caretakerWhatsapp", "caretakerName", "ownerSignature", "quietHours", "whatsappAutoreply", "manualUpi", "hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "collabCeilings", "hermesNemotron", "instagram", "hermesInstagram", "hermesInstagramClaudeFailover", "hermesInstagramShared", "hermesCaseFile", "hermesGuestThreads", "whatsappMode", "whatsappAutoSend", "pushEvents", "emailEvents"]);
   const unknown = Object.keys(input).filter((k) => !allowed.has(k));
   if (unknown.length) return { ok: false, status: 400, error: `Unknown setting: ${unknown.join(", ")}.` };
 
@@ -554,6 +561,12 @@ export function applySettingsPatch(current: StoredOwnerSettings, body: unknown, 
     if (v === null) next.hermesCaseFile = null;
     else if (typeof v === "boolean") next.hermesCaseFile = v;
     else return { ok: false, status: 400, error: "Guest case files must be on or off." };
+  }
+  if ("hermesGuestThreads" in input) {
+    const v = input.hermesGuestThreads;
+    if (v === null) next.hermesGuestThreads = null;
+    else if (typeof v === "boolean") next.hermesGuestThreads = v;
+    else return { ok: false, status: 400, error: "Guest request threads must be on or off." };
   }
   for (const key of ["hermesHold", "hermesOffers", "hermesAutoConvert", "hermesCollab", "hermesCollabOffer", "waTakeoverHold", "hermesNemotron"] as const) {
     if (!(key in input)) continue;
@@ -701,6 +714,7 @@ export function settingsView(stored: StoredOwnerSettings, env: Env, nvidiaKey: N
     hermesInstagramClaudeFailover: resolveHermesInstagramClaudeFailover(stored),
     hermesInstagramShared: resolveHermesInstagramShared(stored),
     hermesCaseFile: resolveHermesCaseFile(stored),
+    hermesGuestThreads: resolveHermesGuestThreads(stored),
     alerts: {
       push: events(stored.pushEvents, "push"),
       email: events(stored.emailEvents, "email"),

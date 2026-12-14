@@ -627,19 +627,31 @@ def answered_by_route(route) -> str:
     return "nvidia" if is_nvidia_route(route) else "claude"
 
 
-CASE_FILE_MAX = 6000
+CASE_FILE_MAX = 4000
 
 
-def with_case_file(ephemeral, phone, post=None):
-    """The guest's case file from the website (stay, deposit, who wrote last, the chat with our host's replies),
-    added to this turn's system prompt. The website answers null while its console switch is off; any problem
-    leaves the prompt as it was, so a slow or broken lookup never blocks a reply."""
+def case_file_text(phone, post=None) -> str:
+    """The guest's case file from the website (stay, deposit, open request threads, what happened since our last reply).
+    It rides the current user message, like Hermes's own per-turn notes, so the system prompt stays byte-stable and
+    prompt caching keeps working. The website answers null while its console switch is off; any problem returns ""."""
     try:
         body = (post or guest_post)("/case-file", {"phone": str(phone or "")})
     except Exception:
-        return ephemeral
+        return ""
     text = body.get("text") if isinstance(body, dict) else None
-    if not isinstance(text, str) or not text.strip():
-        return ephemeral
-    base = str(ephemeral or "").strip()
-    return (base + "\n\n" if base else "") + text.strip()[:CASE_FILE_MAX]
+    return text.strip()[:CASE_FILE_MAX] if isinstance(text, str) else ""
+
+
+def log_usage(phone, route, before, after) -> None:
+    """Tokens one WhatsApp turn used (input, output, cache reads, cache writes), for cost checks. No guest text."""
+    delta = {k: max(0, int(after.get(k, 0)) - int(before.get(k, 0))) for k in ("in", "out", "cache_read", "cache_write")}
+    log.warning("RK_USAGE %s", json.dumps({"chat": hashlib.sha256(str(phone).encode()).hexdigest()[:12], "route": route, **delta}))
+
+
+def usage_snapshot(agent) -> dict:
+    return {
+        "in": getattr(agent, "session_input_tokens", 0) or 0,
+        "out": getattr(agent, "session_output_tokens", 0) or 0,
+        "cache_read": getattr(agent, "session_cache_read_tokens", 0) or 0,
+        "cache_write": getattr(agent, "session_cache_write_tokens", 0) or 0,
+    }

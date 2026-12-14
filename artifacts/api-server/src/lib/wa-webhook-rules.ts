@@ -121,6 +121,8 @@ type WaWebhookEntry = {
         timestamp?: string;
         errors?: Array<{ code?: number; title?: string }>;
       }>;
+      // smb_message_echoes: what the owner sends from the WhatsApp Business app on a coexistence number.
+      message_echoes?: Array<{ id?: string; to?: string; timestamp?: string; type?: string; text?: { body?: string } }>;
     };
   }>;
 };
@@ -129,6 +131,8 @@ export type ParsedInbound = {
   messages: InboundMessage[];
   statuses: Array<{ waId: string; status: string; timestamp: number; errorCode?: string; errorTitle?: string }>;
   flows: Array<{ waId: string; phone: string; timestamp: number; phoneNumberId: string | null; responseJson: unknown }>;
+  /** Messages the owner sent from the WhatsApp Business app (coexistence echoes): recorded, and they mean he took the chat. */
+  ownerEchoes?: Array<{ waId: string; phone: string; timestamp: number; type: string; text: string | null }>;
 };
 
 export function parseWebhookPayload(body: unknown): ParsedInbound {
@@ -200,6 +204,22 @@ if (msg.type === "reaction") continue;
           if (nfm?.name === "flow" && typeof nfm.response_json !== "undefined") {
             result.flows.push({ waId: msg.id, phone, timestamp, phoneNumberId: value.metadata?.phone_number_id ?? null, responseJson: nfm.response_json });
           }
+        }
+      }
+
+      // The owner's own messages from the phone app, so the thread misses nothing he said.
+      if (value.message_echoes) {
+        for (const echo of value.message_echoes) {
+          const phone = echo.to ? toWhatsappNumber(echo.to) : null;
+          const timestamp = Number(echo.timestamp);
+          if (!echo.id || !phone || !Number.isFinite(timestamp) || timestamp <= 0) continue;
+          (result.ownerEchoes ??= []).push({
+            waId: echo.id,
+            phone,
+            timestamp,
+            type: echo.type ?? "text",
+            text: echo.type === "text" || !echo.type ? echo.text?.body ?? null : `[${echo.type} sent from the WhatsApp app]`,
+          });
         }
       }
 

@@ -58,8 +58,8 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
 ];
 
 const INSTAGRAM_SWITCHES: Array<{
-  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile';
-  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile';
+  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads';
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads';
   label: string;
   note: string;
   showNvidiaKey?: boolean;
@@ -89,6 +89,12 @@ const INSTAGRAM_SWITCHES: Array<{
     field: 'hermesCaseFile',
     label: 'Guest case files for Hermes',
     note: 'On: before every WhatsApp and Instagram reply, Hermes reads the guest\'s case file: their stay or enquiry, deposit, who wrote last, what is still unanswered, and the recent chat including your own replies. Off (default): Hermes sees only its own chat history.',
+  },
+  {
+    key: 'hermesGuestThreads',
+    field: 'hermesGuestThreads',
+    label: 'One thread per guest request',
+    note: 'On (needs guest case files on): each thing a guest asks for, like a booking, early check-in or a refund, gets its own line in their case file with its status, and Hermes updates it after every reply. A guest who writes on both WhatsApp and Instagram shares one case file once they give their mobile number on Instagram. Off (default): no request threads.',
   },
 ];
 
@@ -122,9 +128,10 @@ export function AdminHermesPowers() {
   const hermesInstagramClaudeFailover = settings.data?.hermesInstagramClaudeFailover;
   const hermesInstagramShared = settings.data?.hermesInstagramShared;
   const hermesCaseFile = settings.data?.hermesCaseFile;
-  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined || hermesCaseFile === undefined) return null;
+  const hermesGuestThreads = settings.data?.hermesGuestThreads;
+  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined || hermesCaseFile === undefined || hermesGuestThreads === undefined) return null;
 
-  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared, hermesCaseFile };
+  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared, hermesCaseFile, hermesGuestThreads };
   const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
   const hasPendingChanges = Object.keys(pendingChanges).length > 0;
