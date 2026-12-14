@@ -17,6 +17,7 @@ import { syncInboxes } from '@workspace/admin-client';
 import { adminFetch } from '@/lib/admin-api';
 import { AdminWhatsAppOutbox, OUTBOX_KEY, OUTBOX_KIND_LABEL, dueSoon, idHeld } from '@/components/AdminWhatsAppOutbox';
 import { AdminGuestFile } from '@/components/AdminGuestFile';
+import { NEEDS_YOU_KEY, NeedsYou } from '@/components/NeedsYou';
 import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
 
 type CrmTab =
@@ -328,6 +329,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         }
         void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY });
         void queryClient.invalidateQueries({ queryKey: OUTBOX_KEY });
+        void queryClient.invalidateQueries({ queryKey: NEEDS_YOU_KEY });
         const cur = selectedPhoneRef.current;
         if (cur && (!data.phone || data.phone === cur)) {
           void queryClient.invalidateQueries({ queryKey: ['wa-inbox-messages', cur] });
@@ -366,6 +368,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     () => [...new Set([...staff.map((s) => s.phone), ...rows.map((r) => r.phone), ...outboxMessages.map((m) => m.toPhone)])],
     [staff, rows, outboxMessages],
   );
+
+  const knownPhones = useMemo(() => new Set(allPhones), [allPhones]);
 
   const counts = useMemo(() => {
     const c: Record<CrmTab, number> = {
@@ -488,6 +492,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
       void queryClient.invalidateQueries({ queryKey: ['wa-crm-templates', selectedPhone] });
     }
     void queryClient.invalidateQueries({ queryKey: OUTBOX_KEY });
+    void queryClient.invalidateQueries({ queryKey: NEEDS_YOU_KEY });
   };
 
   const reply = useMutation({
@@ -647,6 +652,20 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
           <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
         </p>
       )}
+
+      <div className="mt-4">
+        <NeedsYou
+          enabled={enabled}
+          knownPhones={knownPhones}
+          onOpen={(phone) => {
+            setView('conversations');
+            setFilter('all');
+            setSearch('');
+            setSelectedPhone(phone);
+            setShowCrmPanel(true);
+          }}
+        />
+      </div>
 
       <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/40 px-5 py-3">
