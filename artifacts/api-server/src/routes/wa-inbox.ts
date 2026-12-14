@@ -416,7 +416,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
         }
       }
     } catch (e) {
-      logger.warn({ err: e, phone }, "Failed to auto-generate verification token, sending without button");
+      logger.warn({ err: e, phoneEnd: phone.replace(/\D/g, "").slice(-4) }, "Failed to auto-generate verification token, sending without button");
     }
   }
 

@@ -100,6 +100,8 @@ type InboxMessage = {
   sentAt: string | null;
   deliveredAt: string | null;
   readAt: string | null;
+  /** Who wrote it; older servers send none. */
+  sentBy?: string;
 };
 
 type CrmContext = {
@@ -174,6 +176,7 @@ type TimelineItem = {
   status: string | null;
   receipt?: string;
   kind?: string;
+  sentBy?: string;
   scheduled?: boolean;
   outbox?: OutboxMessage;
 };
@@ -225,6 +228,16 @@ function receipt(m: InboxMessage): string {
   ].filter(Boolean);
   return parts.length ? ' · ' + parts.join(' · ') : '';
 }
+
+/** Who wrote an outbound message, as the bubble shows it. */
+const SENT_BY: Record<string, string> = {
+  claude: 'Claude',
+  nvidia: 'NVIDIA',
+  ai: 'AI',
+  owner: 'You',
+  automatic: 'Automatic',
+  staff_alert: 'Staff alert',
+};
 
 function preview(row: Conversation): string {
   if (row.lastMessageText) return row.lastMessageText;
@@ -830,6 +843,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                           status: m.status,
                           kind: m.type,
                           receipt: m.direction === 'outbound' ? receipt(m) : undefined,
+                          sentBy: m.direction === 'outbound' ? m.sentBy : undefined,
                         })),
                         ...outboxMessages
                           .filter((m) => m.toPhone === selectedPhone && m.status !== 'cancelled' && !(m.providerMessageId && (messages.data?.messages ?? []).some((wa) => wa.waId === m.providerMessageId)))
@@ -841,6 +855,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                             status: m.status,
                             kind: m.kind,
                             scheduled: m.status === 'pending',
+                            sentBy: 'automatic',
                             outbox: m,
                           })),
                       ].sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
@@ -915,6 +930,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                               {item.text && <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>}
                               <p className="mt-1 text-[10px] opacity-70">
                                 {time(item.at)}
+                                {item.sentBy && SENT_BY[item.sentBy] ? ' · ' + SENT_BY[item.sentBy] : ''}
                                 {item.receipt ?? (item.status ? ' · ' + item.status : '')}
                               </p>
                               {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}

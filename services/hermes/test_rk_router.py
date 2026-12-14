@@ -35,6 +35,7 @@ class Base(unittest.TestCase):
         r._force_route.clear()
         r._turn_state.clear()
         r._carry_tried.clear()
+        r._answered.clear()
 
 
 class Classify(Base):
@@ -250,6 +251,30 @@ class RouteTurn(Base):
         self.assertIsNone(r.route_turn("k", "s12", "919876543220", "hi", [], None, Lookup(), {}, C_OFF))
         self.assertNotIn("s12", r._claude_until)
         self.assertNotIn("s12", r._turn_state)
+
+
+class AnsweredBy(Base):
+    def fake_runtime(self, provider):
+        return {"api_key": "x", "base_url": "u", "provider": provider, "api_mode": "chat", "command": None, "args": []}
+
+    def test_reports_the_model_that_answered_each_chat(self):
+        clk = Clock()
+        r.route_turn("k", "s1", "+91 98765 43210", "hi", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "nvidia")
+        r.route_turn("k", "s2", "919876500000", "price for 2 nights?", [], self.fake_runtime, None, ON, C_ON, clock=clk)
+        self.assertEqual(r.answered_by("919876500000", clock=clk), "claude")
+
+    def test_switch_off_means_claude(self):
+        clk = Clock()
+        r.route_turn("k", "s1", "919876543210", "hi", [], self.fake_runtime, None, ON, C_OFF, clock=clk)
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "claude")
+
+    def test_unknown_or_old_chat_reports_nothing(self):
+        clk = Clock()
+        self.assertIsNone(r.answered_by("919876543210", clock=clk))
+        r.route_turn("k", "s1", "919876543210", "hi", [], self.fake_runtime, None, ON, C_OFF, clock=clk)
+        clk.now += r.ANSWERED_TTL + 1
+        self.assertIsNone(r.answered_by("919876543210", clock=clk))
 
 
 class Console(Base):

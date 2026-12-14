@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { phoneEnd } from "./wa-log-rules.ts";
 import { randomUUID } from "node:crypto";
 
 /**
@@ -144,7 +145,7 @@ async function postText(input: {
     if (!response.ok) {
       const message = body.error?.message ?? `HTTP ${response.status}`;
       const retryable = response.status === 429 || response.status >= 500;
-      logger.warn({ status: response.status, code: body.error?.code, message }, "WhatsApp text send rejected");
+      logger.warn({ area: "whatsapp", status: response.status, code: body.error?.code, message, phoneEnd: phoneEnd(input.to) }, "WhatsApp text send rejected");
       return { ok: false, error: message, retryable };
     }
 
@@ -232,7 +233,7 @@ export async function sendInteractive(input: {
     if (!response.ok) {
       const message = body.error?.message ?? `HTTP ${response.status}`;
       const retryable = response.status === 429 || response.status >= 500;
-      logger.warn({ status: response.status, code: body.error?.code, message }, "WhatsApp interactive send rejected");
+      logger.warn({ area: "whatsapp", status: response.status, code: body.error?.code, message, phoneEnd: phoneEnd(input.to) }, "WhatsApp interactive send rejected");
       return { ok: false, error: message, retryable };
     }
 
@@ -409,7 +410,7 @@ async function postTemplate(input: TemplateSend): Promise<SendResult> {
       const retryable = response.status === 429 || response.status >= 500;
 
       logger.warn(
-        { status: response.status, code: body.error?.code, message },
+        { area: "whatsapp", status: response.status, code: body.error?.code, message, template: input.templateName, phoneEnd: phoneEnd(input.to) },
         "WhatsApp send rejected",
       );
       return { ok: false, error: message, retryable, code: body.error?.code };

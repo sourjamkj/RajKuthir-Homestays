@@ -14,6 +14,7 @@ When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on
 - **Secured details stay Claude-only:** Refunds, cancellations/rescheduling, payment/UPI/deposit checks, ID/KYC, PII (emails/UPI/external links), complaints/host hand-offs, creator collabs, prompt-injection attempts, and media/non-text stay strictly on Claude (if Claude is down on these, Hermes hands off to Sourja via `_RK_HANDOFF`).
 - **PII scrubbing:** `redact_wa_text()` scrubs Aadhaar, PAN, IFSC, UPI IDs, card numbers, and unverified external links from payloads sent to NVIDIA, while keeping `[WhatsApp message id: ...]`, dates, pax, and `rajkuthirhomestays.casa` / `maps.app.goo.gl` intact for tools.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
+- Each reply mirrored to the console inbox carries `model` ("claude" or "nvidia"), the model that last answered that chat in the past 15 minutes (`answered_by`). The inbox shows it on the bubble and the API logs it as `sentBy` on its `wa_out` line.
 
 Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while the console switch is on. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
 
