@@ -24,6 +24,10 @@ Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignore
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
 
+## Instagram on the same engine
+
+With the console switch "Instagram on the WhatsApp engine" (`hermesInstagramShared`, off by default), the website asks the api_server for the alias `ig-hermes`. `patch_ig_router.py` then lets `rk_router.ig_auto_route` choose NVIDIA or Claude per turn with the WhatsApp rules (prices, dates, bookings, digits, links, media and hard topics go to Claude; a chat Claude answered stays on Claude for 24 hours; an NVIDIA failure cools NVIDIA down for 30 minutes). `ig_turn_done` keeps those pins, and the reply carries `X-RK-Answered-By` (`nvidia` or `claude`) for the website's logs. When NVIDIA gives nothing usable, the website asks `hermes-agent` (Claude). Persona, house rules and the knowledge tool are this service's own (SOUL.md + house-rules.txt); the website sends only Instagram's differences (no WhatsApp message id, `start_ig_stay_booking`, the guest id, permissions).
+
 ## How messages flow
 
 ```

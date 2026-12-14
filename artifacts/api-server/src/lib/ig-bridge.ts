@@ -3,6 +3,7 @@
  * switches (`instagram`, `hermesInstagram`) are on and HERMES_API_URL / HERMES_API_KEY are set.
  * Routes strictly to NVIDIA Nemotron (`ig-nemotron`) by default; calls Claude API (`hermes-agent`)
  * ONLY when the `hermesInstagramClaudeFailover` toggle is switched on and Nemotron fails.
+ * With `hermesInstagramShared` on, `ig-hermes` lets Hermes route each turn as on WhatsApp, with Claude as the backup.
  * Logs carry a short hash of the sender, never message text.
  */
 
@@ -14,6 +15,7 @@ import {
   COLLAB_INTRO,
   extractIgActionLink,
   igNeedsOwnerHandoff,
+  igSharedPrompt,
   igSystemPromptWithFacts,
   MAX_SENDS_PER_HOUR,
   needsIntro,
@@ -33,6 +35,7 @@ import { notifyOwner } from "./owner-alerts";
 import {
   hermesInstagramClaudeFailoverOn,
   hermesInstagramOn,
+  hermesInstagramSharedOn,
   hermesMay,
   instagramOn,
   recordNvidiaKeyReport,
@@ -55,24 +58,29 @@ function ownerIgIds(): Set<string> {
   return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
 }
 
+/** The reply, and which model wrote it ("nvidia" | "claude"; Hermes reports it for the shared engine, else the alias decides). */
 async function askHermes(
   chat: { role: string; content: string }[],
   systemPrompt: string,
   model: IgModelAlias,
-): Promise<string | null> {
+  chatKey: string,
+): Promise<{ text: string | null; answeredBy: "nvidia" | "claude" }> {
   const base = process.env["HERMES_API_URL"]?.trim();
   const key = process.env["HERMES_API_KEY"]?.trim();
-  if (!base || !key) return null;
+  const byAlias = model === "ig-nemotron" ? "nvidia" : "claude";
+  if (!base || !key) return { text: null, answeredBy: byAlias };
   const response = await fetch(`${base.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    // The session key lets Hermes keep a chat on Claude once it moved there, exactly as on WhatsApp.
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Hermes-Session-Key": `ig-${chatKey}` },
     body: JSON.stringify({ model, stream: false, messages: [{ role: "system", content: systemPrompt }, ...chat] }),
     signal: AbortSignal.timeout(HERMES_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Hermes HTTP ${response.status} (${model})`);
   const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
   const text = body.choices?.[0]?.message?.content;
-  return typeof text === "string" ? text : null;
+  const reported = response.headers.get("x-rk-answered-by");
+  return { text: typeof text === "string" ? text : null, answeredBy: reported === "nvidia" || reported === "claude" ? reported : byAlias };
 }
 
 async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Promise<void> {
@@ -217,25 +225,25 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     const mediaContext = mediaAnalysis
       ? `\n\n[Creator media analysis] ${mediaAnalysis.summary}`
       : "";
-    const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), {
-      igsid,
-      canHold: hermesMay("hold"),
-      canOffer: hermesMay("offers"),
-    }) + mediaContext;
-    const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn());
+    const shared = hermesInstagramSharedOn();
+    const permissions = { igsid, canHold: hermesMay("hold"), canOffer: hermesMay("offers") };
+    // Shared engine: Hermes's own persona, house rules and knowledge tool cover the rest, so only Instagram's differences go here.
+    const systemPrompt =
+      (shared ? igSharedPrompt(permissions) : igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), permissions)) + mediaContext;
+    const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn(), shared);
 
     let rawReply: string | null = null;
     let pieces: string[] = [];
-    let usedModel: IgModelAlias | null = null;
+    let answeredBy: "nvidia" | "claude" | null = null;
     for (const model of models) {
       try {
-        const candidate = await askHermes(chat, systemPrompt, model);
+        const { text: candidate, answeredBy: by } = await askHermes(chat, systemPrompt, model, who);
         const candidatePieces = candidate ? composeReply(candidate, intro) : [];
         if (candidatePieces.length) {
-          if (model === "ig-nemotron") recordNvidiaKeyReport(true);
+          if (by === "nvidia") recordNvidiaKeyReport(true);
           rawReply = candidate;
           pieces = candidatePieces;
-          usedModel = model;
+          answeredBy = by;
           break;
         }
         logger.warn({ who, model }, "Instagram auto-reply: model gave nothing usable");
@@ -245,7 +253,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
 
     if (!pieces.length) {
-      logger.warn({ who, claudeFailover: hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
+      logger.warn({ who, shared, claudeFailover: shared || hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
       await enqueueAiRetry({
         kind: "ig_reply",
         dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
@@ -290,7 +298,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         logger.warn({ who, error: btn.error }, "Instagram CTA button card skipped (text reply already sent)");
       }
     }
-    logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
+    logger.info({ who, route: answeredBy === "nvidia" ? "nemotron" : "claude", shared, pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
     void completeAiRetryByKey(aiRetryDedupeKey("ig_reply", igsid), true);
     if (igNeedsOwnerHandoff(guestTexts, rawReply)) {
       await notifyIgHandoff(igsid, "handoff");
