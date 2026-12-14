@@ -359,7 +359,9 @@ const RAZORPAY_MAIL_BACKFILL_KEY = "mail.backfill.razorpay.v1";
 /**
  * Reads the last two weeks of mail once for Razorpay payment and refund
  * emails (the sync had passed them over before it read them), four minutes
- * after boot. Recording is idempotent on Razorpay's ids, so a re-run is safe.
+ * after boot. It never leads to a guest message: deposit matches wait on the
+ * Needs you list instead of being recorded, refunds are recorded with no
+ * notice, and anything already recorded is skipped. Idempotent on Razorpay's ids.
  */
 export function scheduleRazorpayMailBackfill(): void {
   setTimeout(() => {
@@ -374,7 +376,7 @@ export function scheduleRazorpayMailBackfill(): void {
           try {
             const messages = await readSince(account, since);
             result.scanned += messages.length;
-            result.saved += await filePaymentEmails(messages);
+            result.saved += await filePaymentEmails(messages, { lookBack: true });
           } catch (error) {
             result.errors.push(`${account.label}: ${error instanceof Error ? error.message.slice(0, 200) : "could not read"}`);
           }

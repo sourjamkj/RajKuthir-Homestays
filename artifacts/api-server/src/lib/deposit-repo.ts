@@ -337,22 +337,40 @@ export async function pendingDepositRefunds(): Promise<{ id: string; refundId: s
 /**
  * Confirmed stays a Razorpay payment made on `paidOn` (YYYY-MM-DD, India)
  * could be the deposit for: the stay has not ended by then, checks in within
- * two weeks of it, falls under the deposit rule, and has no paid deposit yet.
+ * two weeks of it, and falls under the deposit rule. `paid` marks a stay
+ * whose deposit is already recorded, so the same money is never filed twice.
  * The caller picks the one whose guest mobile matches (depositStayFor).
  */
-export async function unpaidDepositStays(paidOn: string): Promise<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string }[]> {
+export async function depositStaysAround(paidOn: string): Promise<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string; paid: boolean }[]> {
   await ensureDepositsTable();
-  const { rows } = await pool.query<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string }>(
-    `SELECT b.id AS "bookingId", b.guest_phone AS phone, b.check_in::text AS "checkIn", b.check_out::text AS "checkOut"
+  const { rows } = await pool.query<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string; paid: boolean }>(
+    `SELECT b.id AS "bookingId", b.guest_phone AS phone, b.check_in::text AS "checkIn", b.check_out::text AS "checkOut",
+            EXISTS (SELECT 1 FROM booking_security_deposits d
+                      JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+                     WHERE d.booking_id = b.id) AS paid
        FROM bookings b
       WHERE b.status = 'confirmed' AND b.check_in::date >= DATE '2026-12-04'
-        AND b.check_out::date >= $1::date AND b.check_in::date <= $1::date + 14
-        AND NOT EXISTS (SELECT 1 FROM booking_security_deposits d
-                          JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
-                         WHERE d.booking_id = b.id)`,
+        AND b.check_out::date >= $1::date AND b.check_in::date <= $1::date + 14`,
     [paidOn],
   );
   return rows;
+}
+
+/**
+ * When the booking's deposit was first recorded as paid, with its check-out
+ * day, for the check-in welcome's last check. Null when it is not paid.
+ */
+export async function depositPaidAtFor(bookingId: string): Promise<{ paidAt: Date; checkOut: string } | null> {
+  const { rows } = await pool.query<{ paidAt: Date | null; checkOut: string }>(
+    `SELECT min(p.paid_at) AS "paidAt", b.check_out::text AS "checkOut"
+       FROM bookings b
+       JOIN booking_security_deposits d ON d.booking_id = b.id
+       JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+      WHERE b.id = $1
+      GROUP BY b.check_out`,
+    [bookingId],
+  );
+  return rows[0]?.paidAt ? { paidAt: rows[0].paidAt, checkOut: rows[0].checkOut } : null;
 }
 
 /** The deposit a Razorpay payment id was recorded against, with how many captured payments that deposit has. */

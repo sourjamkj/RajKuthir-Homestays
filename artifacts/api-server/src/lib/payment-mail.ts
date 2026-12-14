@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 
 import { DEPOSIT_PAISE } from "./deposit-rules";
-import { recordDashboardDepositRefund, recordOutsideDepositPayment, unpaidDepositStays } from "./deposit-repo";
+import { depositStaysAround, recordDashboardDepositRefund, recordOutsideDepositPayment } from "./deposit-repo";
 import { todayInIndia } from "./guest-lookup";
 import { ensureGuestPaymentsTable, fileWebhookPayment, isSiteOrder } from "./guest-payments-repo";
 import { logger } from "./logger";
@@ -27,8 +27,12 @@ import type { RazorpayConfig } from "./razorpay-rules";
  * with the site's own keys. Amount, payer and status come from that answer,
  * never from the email. Site checkouts (Book & Pay, the deposit page) are
  * skipped: they record themselves. Never throws.
+ *
+ * `lookBack` (the one-off read of old mail): a deposit match is not recorded
+ * but left on the Needs you list, because recording it could release the
+ * check-in welcome; the look-back must never lead to a guest message.
  */
-export async function filePaymentEmails(messages: MailMessage[]): Promise<number> {
+export async function filePaymentEmails(messages: MailMessage[], opts: { lookBack?: boolean } = {}): Promise<number> {
   let filed = 0;
   for (const message of messages) {
     const mail = parseRazorpayMail(message.subject, message.body);
@@ -41,7 +45,7 @@ export async function filePaymentEmails(messages: MailMessage[]): Promise<number
     if (!config) return filed;
     try {
       const outcome = mail.kind === "payment"
-        ? await filePayment(config, mail.paymentId)
+        ? await filePayment(config, mail.paymentId, opts.lookBack === true)
         : await fileRefund(config, mail.refundId, mail.paymentId);
       if (outcome === "deposit" || outcome === "recorded" || outcome === "unmatched" || outcome === "deposit refund") filed += 1;
       logger.info({ kind: mail.kind, outcome }, "Razorpay email read");
@@ -66,7 +70,7 @@ async function alreadyOnLedger(paymentId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-async function filePayment(config: RazorpayConfig, paymentId: string): Promise<string> {
+async function filePayment(config: RazorpayConfig, paymentId: string, lookBack: boolean): Promise<string> {
   const payment = await getRazorpayPayment(config, paymentId);
   if (payment.id !== paymentId || payment.currency !== "INR" || !["captured", "refunded"].includes(payment.status)) return "not captured";
   if (await isSiteOrder(payment.order_id ?? null, payment.id)) return "site";
@@ -79,8 +83,11 @@ async function filePayment(config: RazorpayConfig, paymentId: string): Promise<s
   const contact = typeof payment.contact === "string" ? payment.contact : null;
 
   if (payment.amount === DEPOSIT_PAISE) {
-    const bookingId = depositStayFor({ contact, paidOn }, await unpaidDepositStays(paidOn));
-    if (bookingId) {
+    const stays = await depositStaysAround(paidOn);
+    const bookingId = depositStayFor({ contact, paidOn }, stays);
+    // Already recorded (console, Ryan, or by another reference): leave it, never file the same money twice.
+    if (bookingId && stays.find((s) => s.bookingId === bookingId)?.paid) return "deposit already recorded";
+    if (bookingId && !lookBack) {
       const out = await recordOutsideDepositPayment(bookingId, payment.id, true);
       if (out.ok) {
         logger.info({ bookingId }, "Deposit recorded as paid from a Razorpay email");
