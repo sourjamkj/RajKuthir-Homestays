@@ -983,6 +983,29 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                                 </button>
                               )}
 
+                              {item.outbox && item.outbox.status === 'sent' && item.outbox.deliveryStatus === 'failed' && outbox.data?.mode !== 'manual' && (
+                                <button
+                                  type="button"
+                                  disabled={busyOutboxId !== null}
+                                  className="mt-2 cursor-pointer rounded-full bg-primary px-3 py-1.5 text-[10px] font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                                  onClick={async () => {
+                                    if (busyOutboxId !== null) return;
+                                    setBusyOutboxId(item.outbox!.id);
+                                    try {
+                                      await adminFetch('/api/notifications/' + item.outbox!.id + '/approve', { method: 'POST', body: '{}' });
+                                      setNotice('Sent again.');
+                                      refresh();
+                                    } catch (e) {
+                                      setNotice(e instanceof Error ? e.message : 'Could not resend message.');
+                                    } finally {
+                                      setBusyOutboxId(null);
+                                    }
+                                  }}
+                                >
+                                  {busyOutboxId === item.outbox.id ? 'Sending…' : 'Resend'}
+                                </button>
+                              )}
+
                               {item.outbox && item.outbox.status === 'pending' && (
                                 <div className="mt-2 flex flex-wrap gap-2">
                                   {outbox.data?.mode !== 'manual' && !idHeld(item.outbox) && (

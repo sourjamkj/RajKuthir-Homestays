@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryOn, backoffMs, classifyFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, validateParams, validateReschedule } from "./outbox-rules.ts";
+import { autoRetryOn, backoffMs, classifyFailure, isTransientDeliveryFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, validateParams, validateReschedule } from "./outbox-rules.ts";
 
 const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
 
@@ -82,4 +82,13 @@ test("edited variables keep their count, take no links or line breaks", () => {
   assert.equal(validateParams(["Asha", "a\nb"], cur).ok, false);
   assert.equal(validateParams(["Asha", " "], cur).ok, false);
   assert.equal(previewWith("Hi Asha, arriving 14 Dec", cur, ["Asha", "15 Dec"]), "Hi Asha, arriving 15 Dec");
+});
+
+test("a delivery failure is resent once only for passing Meta errors", () => {
+  assert.equal(isTransientDeliveryFailure("131000"), true);
+  assert.equal(isTransientDeliveryFailure("130429"), true);
+  assert.equal(isTransientDeliveryFailure("131026"), false, "not on WhatsApp: resending cannot help");
+  assert.equal(isTransientDeliveryFailure("132000"), false, "template problem");
+  assert.equal(isTransientDeliveryFailure(undefined), false);
+  assert.equal(isTransientDeliveryFailure("abc"), false);
 });
