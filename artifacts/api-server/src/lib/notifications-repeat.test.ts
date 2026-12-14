@@ -17,3 +17,11 @@ test("review: one reminder, 6 pm two days after the first ask, never a second", 
   assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-28T12:30:00Z"), true), null, "the reminder itself does not repeat");
   assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2027-01-04T05:30:00Z")), null, "no reminder beyond 10 days after check-out");
 });
+
+test("a booking made on its own check-in day keeps its ID request (Sourav Das, 14 Dec 2026)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const source = readFileSync(fileURLToPath(new URL("./notifications.ts", import.meta.url)), "utf8");
+  const expiry = source.slice(source.indexOf("Not needed: ID uploaded"), source.indexOf("Not needed: ID uploaded") + 600);
+  assert.match(expiry, /b\.check_in < \(\$1::timestamptz AT TIME ZONE 'Asia\/Kolkata'\)::date/, "ID reminders must not be cancelled on check-in day itself");
+});

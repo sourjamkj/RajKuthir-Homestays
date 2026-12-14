@@ -119,7 +119,17 @@ export type StayRules = {
   minimumStay?: (nights: string[]) => { minNights: number; label: string } | null;
   /** Share of the total asked up front. Defaults to ADVANCE_PERCENT. */
   advancePercent?: number;
+  /** The moment the price is asked for; a last-minute stay is paid in full (owner's rule, 14 Dec 2026). */
+  now?: Date;
 };
+
+/** Hours before the 12 noon check-in inside which a booking is last-minute and paid in full up front. */
+export const LAST_MINUTE_HOURS = 48;
+
+/** A stay whose check-in (12 noon IST) is within LAST_MINUTE_HOURS of now, or already begun. */
+export function isLastMinute(checkIn: string, now: Date): boolean {
+  return Date.parse(`${checkIn}T12:00:00+05:30`) - now.getTime() <= LAST_MINUTE_HOURS * 60 * 60 * 1000;
+}
 
 export function quoteForEnquiry(
   input: QuoteInput,
@@ -176,7 +186,8 @@ export function quoteForEnquiry(
 
   const totalPaise =
     roomPaise + surchargePerNight(breakdown) * nights.length + petCharge(breakdown, nights.length);
-  const advancePercent = minimum ? PEAK_ADVANCE_PERCENT : (rules.advancePercent ?? ADVANCE_PERCENT);
+  const lastMinute = rules.now ? isLastMinute(checkIn, rules.now) : false;
+  const advancePercent = minimum || lastMinute ? PEAK_ADVANCE_PERCENT : (rules.advancePercent ?? ADVANCE_PERCENT);
   const advancePaise = advanceOf(totalPaise, advancePercent);
 
   return {
