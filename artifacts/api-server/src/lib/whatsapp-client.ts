@@ -84,7 +84,30 @@ export type SendResult =
  * window (the guest messaged us within the last 24 hours).
  * ------------------------------------------------------------------ */
 
-export async function sendText(input: {
+export async function sendText(input: { to: string; text: string }): Promise<SendResult> {
+  const result = await postText(input);
+  if (result.ok) await mirrorToInbox(input.to, result.providerMessageId, "text", input.text, { source: "send_text" });
+  return result;
+}
+
+/**
+ * Every message the business sends shows in the console's WhatsApp inbox,
+ * whichever code path sent it (quotes, confirmations, Book & Pay, invoices).
+ * Callers that store their own richer copy still do; theirs replaces this one.
+ * Never fails the send: the guest already has the message.
+ */
+async function mirrorToInbox(to: string, waId: string, type: string, text: string, payload: unknown): Promise<void> {
+  try {
+    const inbox = await import("./wa-webhook");
+    const phone = toWhatsappNumber(to) ?? to;
+    await inbox.getOrCreateConversation(phone);
+    await inbox.storeOutbound({ waId, phone, type, text, payload });
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Sent WhatsApp message not mirrored to the inbox");
+  }
+}
+
+async function postText(input: {
   to: string;
   text: string;
 }): Promise<SendResult> {
@@ -285,7 +308,7 @@ export async function markRead(messageId: string): Promise<void> {
  * Templates — business-initiated, outside the 24-hour window.
  * ------------------------------------------------------------------ */
 
-export async function sendTemplate(input: {
+type TemplateSend = {
   to: string;
   templateName: string;
   languageCode?: string;
@@ -294,7 +317,24 @@ export async function sendTemplate(input: {
   headerDocument?: { mediaId: string; filename: string };
   /** The variable end of the template's first (dynamic) URL button, e.g. an offer token. */
   urlButtonParam?: string;
-}): Promise<SendResult> {
+};
+
+export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
+  const result = await postTemplate(input);
+  if (result.ok) {
+    const { renderTemplatePreview } = await import("./whatsapp-templates");
+    await mirrorToInbox(
+      input.to,
+      result.providerMessageId,
+      "template",
+      renderTemplatePreview(input.templateName, input.params, input.headerDocument?.filename),
+      { source: "send_template", templateName: input.templateName, params: input.params },
+    );
+  }
+  return result;
+}
+
+async function postTemplate(input: TemplateSend): Promise<SendResult> {
   if (!isWhatsappEnabled()) {
     return {
       ok: false,
