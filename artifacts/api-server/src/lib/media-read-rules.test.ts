@@ -57,3 +57,13 @@ test("Instagram: private documents are never described; Insights map to the coll
   assert.equal(ins.avgViews, 40000);
   assert.equal(ins.contentTheme, "insights_screenshot");
 });
+
+test("a payment reference is kept whole only when it is a Razorpay id or a 12-digit UPI reference", () => {
+  assert.equal(parseMediaRead({ ...pay, reference: "pay_Nx81KdP0aZbQ1c" })!.reference, "pay_Nx81KdP0aZbQ1c");
+  assert.equal(parseMediaRead({ ...pay, reference: "4345 1234 5678" })!.reference, "434512345678");
+  assert.equal(parseMediaRead({ ...pay, reference: "T2412141234" })!.reference, null);
+  assert.equal(parseMediaRead({ ...pay, klass: "other", reference: "434512345678" })!.reference, null);
+  // The whole reference never reaches Hermes or the owner card.
+  const r = parseMediaRead({ ...pay, reference: "434512345678" })!;
+  assert.doesNotMatch(summaryNote(r) + ownerCardFor(r)!.body, /434512345678/);
+});

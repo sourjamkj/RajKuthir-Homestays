@@ -4,7 +4,7 @@
  * reads; no DB, no network.
  */
 
-export type NeedsYouKind = "failed_message" | "unmatched_payment" | "ids" | "deposit" | "balance" | "refund" | "quote";
+export type NeedsYouKind = "failed_message" | "unmatched_payment" | "deposit_claim" | "ids" | "deposit" | "balance" | "refund" | "quote";
 
 export type NeedsYouItem = {
   key: string;
@@ -15,6 +15,8 @@ export type NeedsYouItem = {
   detail: string | null;
   /** YYYY-MM-DD the item matters by; today for anything already due. */
   due: string;
+  /** A deposit claim the owner can confirm or dismiss from the list. */
+  claimId?: string;
 };
 
 export type UpcomingStay = {
@@ -37,6 +39,8 @@ export type NeedsYouInput = {
   upcoming: UpcomingStay[];
   refundsDue: { bookingId: string; reference: string | null; name: string | null; phone: string | null; checkOut: string }[];
   lapsingQuotes: { enquiryId: string; name: string | null; phone: string | null; holdExpiresAt: string }[];
+  /** Deposit screenshots the site couldn't confirm with Razorpay. */
+  depositClaims?: { id: string; bookingId: string; phone: string; name: string | null; reference: string | null; amountPaise: number | null; createdAt: string }[];
 };
 
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString("en-IN")}`;
@@ -50,13 +54,27 @@ export function inboxPhone(raw: string | null | undefined): string | null {
   return digits.length >= 10 ? digits : null;
 }
 
-const KIND_ORDER: NeedsYouKind[] = ["failed_message", "unmatched_payment", "refund", "quote", "ids", "deposit", "balance"];
+const KIND_ORDER: NeedsYouKind[] = ["failed_message", "deposit_claim", "unmatched_payment", "refund", "quote", "ids", "deposit", "balance"];
 
 export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
   const { today } = input;
   const items: NeedsYouItem[] = [];
   for (const f of input.failed) {
     items.push({ key: `failed:${f.id}`, kind: "failed_message", phone: inboxPhone(f.phone), name: f.name, title: `${f.label} didn't go out`, detail: null, due: today });
+  }
+  const claimed = new Set<string>();
+  for (const c of input.depositClaims ?? []) {
+    claimed.add(c.bookingId);
+    items.push({
+      key: `claim:${c.id}`,
+      kind: "deposit_claim",
+      phone: inboxPhone(c.phone),
+      name: c.name,
+      title: "Deposit claimed, not yet confirmed",
+      detail: [c.amountPaise != null ? rupees(c.amountPaise) : null, c.reference ? `ref ending ${c.reference}` : null, "Wi-Fi and contacts held"].filter(Boolean).join(" · "),
+      due: today,
+      claimId: c.id,
+    });
   }
   for (const p of input.unmatched) {
     items.push({
@@ -99,7 +117,7 @@ export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
     if (s.verifiedDocs < needed) {
       items.push({ ...base, key: `ids:${s.id}`, kind: "ids", title: `IDs ${s.verifiedDocs} of ${needed} verified`, detail: arrives });
     }
-    if (!s.depositPaid) {
+    if (!s.depositPaid && !claimed.has(s.id)) {
       items.push({ ...base, key: `deposit:${s.id}`, kind: "deposit", title: "₹2,500 deposit not paid", detail: arrives });
     }
     const balance = (s.grossPaise ?? 0) - (s.receivedPaise ?? 0);

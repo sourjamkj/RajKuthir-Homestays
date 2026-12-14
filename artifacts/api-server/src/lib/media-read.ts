@@ -3,6 +3,7 @@ import { askAboutFiles } from "./id-reader";
 import { logger } from "./logger";
 import { downloadWhatsappMedia } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
+import { handleDepositScreenshot } from "./deposit-claim";
 import { allowMediaRead, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
 
 /**
@@ -51,8 +52,12 @@ export async function noteWhatsappImages(messages: WaImageMsg[]): Promise<Map<st
     } catch (error) {
       logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
     }
-    notes.set(msg.waId, summaryNote(read));
-    const card = ownerCardFor(read);
+    // A deposit screenshot for a stay waiting on its deposit is checked with Razorpay instead of going to the owner.
+    const depositNote = read?.klass === "payment_proof" && read.confidence >= 0.5
+      ? await handleDepositScreenshot({ phone: msg.phone, waId: msg.waId, read })
+      : null;
+    notes.set(msg.waId, depositNote ?? summaryNote(read));
+    const card = depositNote ? null : ownerCardFor(read);
     if (card) {
       void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${msg.waId}` }).catch(() => undefined);
     }
