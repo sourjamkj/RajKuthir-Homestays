@@ -559,24 +559,33 @@ test("issue · the grace window never runs past check-out", () => {
   assert.equal(issued.toISOString(), new Date(`2026-10-18T${CHECK_OUT_LOCAL}`).toISOString());
 });
 
-test("submit · a completed upload is recorded as verified, and says who by", () => {
-  // The owner asked for the status to read verified as soon as the guest has
-  // uploaded, rather than waiting on a click. That is a real change in what
-  // the word means, so the row records that nobody looked.
+test("submit · a guest's upload waits for management's Verify, it is never auto-verified", () => {
+  // 13 Dec 2026: a photo of a bed went up through the guest link and read as
+  // verified, because every completed upload was. Only a person's check counts.
   const submit = ONBOARDING_REPO_TS.slice(
     ONBOARDING_REPO_TS.indexOf("export async function submitGuestOnboarding"),
+    ONBOARDING_REPO_TS.indexOf("export async function listAdminGuestStays"),
   );
 
-  assert.match(submit, /status: "verified"/, "a completed upload is not marked verified");
-  assert.match(
-    submit,
-    /verifiedBy: VERIFIED_ON_UPLOAD/,
-    "an automatic verification is indistinguishable from one an owner made",
-  );
-  assert.match(
-    ONBOARDING_REPO_TS,
-    /export const VERIFIED_ON_UPLOAD = "auto:on-upload"/,
-    "the automatic verifier has no stable name to check against",
+  assert.doesNotMatch(submit, /status: "verified"/, "a guest's upload is marked verified without anyone looking");
+  assert.doesNotMatch(submit, /verifiedBy: VERIFIED_ON_UPLOAD/, "a guest's upload is still auto-verified");
+  assert.match(submit, /status: "submitted"/, "a guest's upload does not wait for management");
+});
+
+test("mail · emailed IDs are held for management, never auto-verified", () => {
+  const stack = ONBOARDING_REPO_TS.slice(ONBOARDING_REPO_TS.indexOf("const fromEmail = input.uploadedBy.startsWith(\"email:\")"));
+  assert.match(stack, /\?\? \(fromEmail \? "nobody has opened them yet\." : null\)/, "emailed IDs can still be auto-verified");
+});
+
+test("readiness · uploaded in time and waiting on management is not a missed deadline", () => {
+  assert.equal(
+    readinessOf({
+      onboardingStatus: "submitted",
+      verificationDeadline: verificationDeadline("2026-09-17"),
+      documents: { count: 2, submitted: 2, verified: 0, rejected: 0 },
+      now: new Date("2026-09-16T12:00:00Z"), // after the deadline
+    }),
+    "documents_submitted",
   );
 });
 

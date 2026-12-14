@@ -137,9 +137,26 @@ export function nightsBetween(checkIn: string, checkOut: string): number {
   return Math.max(0, Math.round((end - start) / 86_400_000));
 }
 
-/** The last moment a review request may go out: 3 days after the 11 am check-out. */
-export function reviewCutoff(checkOut: string): Date {
-  return istMoment(addDays(checkOut, 3), 11);
+/** Stays older than this are never asked, however long the refund took. */
+export const REVIEW_MAX_DAYS = 10;
+/** The review ask follows the refund notice by this long, so it reads as the next message, not the same one. */
+export const REVIEW_GAP_AFTER_REFUND_MS = 2 * 3_600_000;
+/** A manual refund's guest notice is the owner's separate tap; wait this long for it before asking anyway. */
+export const MANUAL_NOTICE_GRACE_MS = 24 * 3_600_000;
+
+/** The last moment a review request may go out: 3 days after the 11 am check-out (or after the refund, when that came later). */
+export function reviewCutoff(checkOut: string, readyAt?: Date | null): Date {
+  const start = istMoment(checkOut, 14);
+  const from = readyAt && readyAt.getTime() > start.getTime() ? readyAt : start;
+  return istMoment(addDays(istDateOf(from), 3), 11);
+}
+
+/** A marketing ask never lands in the night: 21:00-09:00 IST moves to 09:00. */
+export function inAskHours(at: Date): Date {
+  const hour = new Date(at.getTime() + IST_OFFSET_MS).getUTCHours();
+  if (hour >= 9 && hour < 21) return at;
+  const day = istDateOf(at);
+  return istMoment(hour >= 21 ? addDays(day, 1) : day, 9);
 }
 
 /**
@@ -147,9 +164,16 @@ export function reviewCutoff(checkOut: string): Date {
  * If that has passed by the time the booking is first scheduled, the next
  * 11:00 IST instead — unless that falls after the 3-day cut-off, in which
  * case null: too late to ask.
+ *
+ * `readyAt` (a paid deposit's refund notice plus a gap) holds the ask back
+ * until then, and sends it as soon as the scheduler sees it is due.
  */
-export function reviewSendTime(checkOut: string, now: Date): Date | null {
+export function reviewSendTime(checkOut: string, now: Date, readyAt?: Date | null): Date | null {
   const target = istMoment(checkOut, 14);
+  if (readyAt) {
+    const at = inAskHours(new Date(Math.max(target.getTime(), readyAt.getTime(), now.getTime())));
+    return at.getTime() <= reviewCutoff(checkOut, readyAt).getTime() ? at : null;
+  }
   if (now.getTime() <= target.getTime()) return target;
 
   const today = istDateOf(now);
@@ -157,6 +181,41 @@ export function reviewSendTime(checkOut: string, now: Date): Date | null {
   const next11 = now.getTime() < todayAt11.getTime() ? todayAt11 : istMoment(addDays(today, 1), 11);
 
   return next11.getTime() <= reviewCutoff(checkOut).getTime() ? next11 : null;
+}
+
+export type DepositGate = { ok: true; readyAt: Date | null } | { ok: false; reason: string };
+
+/**
+ * The review ask goes only once the deposit refund is done (and its notice
+ * sent), or when no deposit was paid. Pure: the repo hands over the facts.
+ */
+export function depositGate(input: {
+  /** WHATSAPP_DEPOSIT_TEMPLATES is on: the refund flow exists. */
+  flowOn: boolean;
+  paid: boolean;
+  refund: { processedAt: Date; manual: boolean; notifyGuest: boolean } | null;
+  /** The deposit_refunded message for this booking, if one was queued. */
+  notice: { status: string; sentAt: Date | null } | null;
+}): DepositGate {
+  if (!input.flowOn || !input.paid) return { ok: true, readyAt: null };
+  if (!input.refund) return { ok: false, reason: "Deposit refund not done yet — the review ask follows the refund notice" };
+  const { processedAt } = input.refund;
+  if (input.notice && input.notice.status !== "cancelled") {
+    if (input.notice.status === "sent" && input.notice.sentAt) {
+      return { ok: true, readyAt: new Date(input.notice.sentAt.getTime() + REVIEW_GAP_AFTER_REFUND_MS) };
+    }
+    return { ok: false, reason: "Refund notice not sent to the guest yet" };
+  }
+  const wait = input.refund.manual && !input.refund.notifyGuest ? MANUAL_NOTICE_GRACE_MS : REVIEW_GAP_AFTER_REFUND_MS;
+  return { ok: true, readyAt: new Date(processedAt.getTime() + wait) };
+}
+
+/** Why the review reminder must not go, or null. The ask itself is checked by stillSendable. */
+export function reminderBlock(input: { optedOut: boolean; repliedSinceAsk: boolean; reviewed: boolean }): string | null {
+  if (input.optedOut) return "Guest opted out of marketing messages";
+  if (input.reviewed) return "Guest has already left a Google review";
+  if (input.repliedSinceAsk) return "Guest replied after the first ask — the owner handles it from here";
+  return null;
 }
 
 /* ---------------------------- eligibility ------------------------------ */
@@ -192,6 +251,10 @@ export function decideReviewRequest(input: {
   lastSentToNumberAt: Date | null;
   /** Another booking for this number already has an unsent draft or pending ask. */
   openRequestForNumber: boolean;
+  /** depositGate() said hold: why, or null. */
+  depositHold?: string | null;
+  /** depositGate() readyAt: the ask goes no earlier than this. */
+  readyAt?: Date | null;
   now: Date;
 }): ReviewDecision {
   if (input.status !== "confirmed") {
@@ -214,6 +277,12 @@ export function decideReviewRequest(input: {
   if (input.optedOut) {
     return { ok: false, reason: "Guest opted out of marketing messages", persist: true };
   }
+  if (input.depositHold) {
+    const tooOld = istDateOf(input.now) > addDays(input.checkOut, REVIEW_MAX_DAYS);
+    return tooOld
+      ? { ok: false, reason: `${input.depositHold}; ${REVIEW_MAX_DAYS} days after check-out, too late to ask`, persist: true }
+      : { ok: false, reason: input.depositHold, persist: false };
+  }
   if (
     input.lastSentToNumberAt &&
     input.now.getTime() - input.lastSentToNumberAt.getTime() < SUPPRESSION_DAYS * 86_400_000
@@ -228,7 +297,7 @@ export function decideReviewRequest(input: {
     return { ok: false, reason: "Another stay for this number already has a review request waiting", persist: true };
   }
 
-  const sendAfter = reviewSendTime(input.checkOut, input.now);
+  const sendAfter = reviewSendTime(input.checkOut, input.now, input.readyAt);
   if (!sendAfter) {
     return { ok: false, reason: "More than 3 days after check-out — too late to ask", persist: true };
   }
@@ -250,13 +319,16 @@ export function stillSendable(input: {
   bookingStatus: string | null;
   checkOut: string | null;
   issueOpen: boolean;
+  /** When the ask was meant to go (first ask) or went (reminder); the 3 days run from here. */
+  anchor?: Date | null;
   now: Date;
 }): { ok: true } | { ok: false; reason: string } {
   if (input.bookingStatus !== "confirmed" || !input.checkOut) {
     return { ok: false, reason: "Booking is no longer confirmed" };
   }
   if (input.issueOpen) return { ok: false, reason: "Issue during stay flagged after queueing" };
-  if (input.now.getTime() > reviewCutoff(input.checkOut).getTime()) {
+  const cutoff = input.anchor ? istMoment(addDays(istDateOf(input.anchor), 3), 11) : reviewCutoff(input.checkOut);
+  if (input.now.getTime() > cutoff.getTime()) {
     return { ok: false, reason: "Past the 3-day window after check-out" };
   }
   return { ok: true };

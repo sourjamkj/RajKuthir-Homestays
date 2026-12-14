@@ -14,6 +14,7 @@ When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on
 - **Secured details stay Claude-only:** Refunds, cancellations/rescheduling, payment/UPI/deposit checks, ID/KYC, PII (emails/UPI/external links), complaints/host hand-offs, creator collabs, prompt-injection attempts, and media/non-text stay strictly on Claude (if Claude is down on these, Hermes hands off to Sourja via `_RK_HANDOFF`).
 - **PII scrubbing:** `redact_wa_text()` scrubs Aadhaar, PAN, IFSC, UPI IDs, card numbers, and unverified external links from payloads sent to NVIDIA, while keeping `[WhatsApp message id: ...]`, dates, pax, and `rajkuthirhomestays.casa` / `maps.app.goo.gl` intact for tools.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
+- Each reply mirrored to the console inbox carries `model` ("claude" or "nvidia"), the model that last answered that chat in the past 15 minutes (`answered_by`). The inbox shows it on the bubble and the API logs it as `sentBy` on its `wa_out` line.
 
 Both NVIDIA and Anthropic keys are Railway secrets on the **hermes** service. `NVIDIA_API_KEY` is only needed while the console switch is on. Never commit keys, put them in YAML, or paste them into chat. Any key previously exposed in chat must be revoked and replaced before deployment.
 
@@ -47,6 +48,7 @@ Templates (confirmations, reminders) stay with the api-server outbox; Hermes can
 ## Safety
 
 - `config.yaml` gives WhatsApp only `clarify` + `raj-kuthir-guest` and disables terminal, files, code, browser, web, memory and skills everywhere. Hermes's default for WhatsApp includes the terminal and code execution — never use the default.
+- Hermes reads the `/mcp/guest` tool list once, at start (the api-server's MCP is stateless, so nothing tells Hermes it changed). After a merge that adds or changes guest tools, restart the `hermes` service once the api-server deploy is live; until then Hermes uses the old tool list.
 - `/mcp/guest` exposes only guest-safe tools: `quote_stay` (live availability/rates) and `start_stay_booking` (creates the existing temporary Book & Pay hold after an exact accepted-quote match). The owner's connector (`/mcp`) is never given to Hermes.
 - `start_stay_booking` rechecks dates, party, total and advance against the guest's accepted quote, then uses the existing advisory-lock hold service and pay page. It cannot create a confirmed booking directly.
 - Cashfree/Razorpay auto-confirm only after the provider is independently verified by the existing payment pipeline. UPI QR + UTR/screenshot stays pending for the owner to verify. The bot must not treat guest proof or claims as verified money.

@@ -31,7 +31,7 @@ export async function loadPricer(): Promise<Pricer> {
     nightPrices: (nights: string[], guests: number) => stayNightPrices(plan, nights, guests),
     minimumStay: (nights: string[]) => minimumStay(plan, nights),
   };
-  return (row, terms) => withAgreedPrice(row, quoteForEnquiry(row, nightlyRate, rules), terms);
+  return (row, terms) => withAgreedPrice(row, quoteForEnquiry(row, nightlyRate, { ...rules, now: new Date() }), terms);
 }
 
 export async function enquiryViews(rows: Enquiry[], now = new Date()) {
@@ -65,7 +65,7 @@ export async function enquiryViews(rows: Enquiry[], now = new Date()) {
       ...row,
       ...rowTerms,
       quote,
-      hold: holdStateOf({ ...row, holdExpiresAt: deadlines.get(row.id) ?? null }, now),
+      hold: holdStateOf({ ...row, holdExpiresAt: deadlines.get(row.id) ?? row.holdExpiresAt }, now),
       datesTaken,
       returningGuest,
       /** The WhatsApp reply the console and the app open; written here once. */

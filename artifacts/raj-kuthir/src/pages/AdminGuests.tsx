@@ -372,7 +372,7 @@ function buildEnquiryFollowUp(row: Enquiry): string {
       ? `${format(parseISO(row.checkIn), 'd MMM')} – ${format(parseISO(row.checkOut), 'd MMM')}`
       : null;
   // Every reply states the refundable deposit (owner's rule), as the server's reply does.
-  const sign = '\n\nRefundable security deposit: ₹2,500, paid at check-in and returned at check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro';
+  const sign = '\n\nRefundable security deposit: ₹2,500, paid online before check-in and refunded after check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro';
 
   // The nights they asked for are already blocked or booked: say so plainly,
   // whatever the status, instead of asking them to confirm dates we cannot give.
@@ -552,18 +552,33 @@ export default function AdminGuests() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
   });
 
+  // A deposit paid outside the deposit page: UPI to you (its reference), or a Razorpay link or QR (its pay_ id).
   const markDepositPaidViaUpi = useMutation({
-    mutationFn: async ({ bookingId, upiRef }: { bookingId: string; upiRef?: string }) => {
-      const result = await adminFetch<{ ok: boolean; reference: string }>(
-        '/api/ops/deposits/paid-via-upi',
-        {
-          method: 'POST',
-          body: JSON.stringify({ bookingId, upiRef, amountPaise: 250_000 }),
-        },
-      );
-      return result;
-    },
+    mutationFn: async ({ bookingId, upiRef }: { bookingId: string; upiRef?: string }) =>
+      adminFetch<{ ok: boolean; amountPaise: number }>(`/api/admin/deposits/${bookingId}/paid`, {
+        method: 'POST',
+        body: JSON.stringify({ reference: upiRef }),
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not record the deposit.'),
+  });
+
+  // Refund from the 11 am check-out, after the caretaker's check; damages come off at the house-rules amounts.
+  const refundDeposit = useMutation({
+    mutationFn: async (input: { bookingId: string; deductRupees: number; deductReason: string; upiRef?: string }) =>
+      adminFetch<{ ok: boolean; refundPaise: number; recordedUpi: number }>(`/api/admin/deposits/${input.bookingId}/refund`, {
+        method: 'POST',
+        body: JSON.stringify({ ...input, caretakerChecked: true }),
+      }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+      window.alert(
+        result.recordedUpi
+          ? `Recorded: ₹${(result.refundPaise / 100).toLocaleString('en-IN')} paid back by UPI. The guest gets the refund message.`
+          : `Refund of ₹${(result.refundPaise / 100).toLocaleString('en-IN')} started in Razorpay (5 to 7 working days). The guest gets the refund message once Razorpay processes it.`,
+      );
+    },
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not refund the deposit.'),
   });
 
   /**
@@ -1076,7 +1091,7 @@ export default function AdminGuests() {
    * The manual path has to assume the owner pressed send in WhatsApp, because
    * nothing here can see that. This is the escape hatch that makes the
    * assumption safe — without it an abandoned send would hold the dates
-   * against nobody for 24 hours.
+   * against nobody until the hold ends.
    */
   const withdrawQuote = useMutation({
     mutationFn: (id: string) =>
@@ -1094,12 +1109,13 @@ export default function AdminGuests() {
   });
 
   const setAdvancePaid = useMutation({
-    mutationFn: ({ id, paid }: { id: string; paid: boolean }) =>
+    mutationFn: ({ id, paid, amountRupees }: { id: string; paid: boolean; amountRupees?: number }) =>
       adminFetch(`/api/enquiries/${id}/advance-received`, {
         method: 'POST',
-        body: JSON.stringify({ paid }),
+        body: JSON.stringify({ paid, amountRupees }),
       }),
     onSuccess: refresh,
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not record the payment.'),
   });
 
   const removeEnquiry = useMutation({
@@ -1399,7 +1415,23 @@ export default function AdminGuests() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setAdvancePaid.mutate({ id: row.id, paid: row.hold.state !== 'paid' })}
+                                  onClick={() => {
+                                    if (row.hold.state === 'paid') {
+                                      setAdvancePaid.mutate({ id: row.id, paid: false });
+                                      return;
+                                    }
+                                    // The booking records exactly this as received, so ask what actually arrived.
+                                    const advance = row.quote.ok ? Math.round(row.quote.advancePaise / 100) : '';
+                                    const total = row.quote.ok ? ` (the stay total is ₹${Math.round(row.quote.totalPaise / 100)})` : '';
+                                    const answer = window.prompt(`Amount received from ${row.name}, in rupees${total}:`, String(advance));
+                                    if (answer === null) return;
+                                    const amountRupees = Number(answer.replace(/[₹,\s]/g, ''));
+                                    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+                                      window.alert('Enter the amount in rupees, like 3036.');
+                                      return;
+                                    }
+                                    setAdvancePaid.mutate({ id: row.id, paid: true, amountRupees });
+                                  }}
                                   disabled={setAdvancePaid.isPending}
                                   className={row.hold.state === 'paid' ? ACT_BTN : ACT_PRIMARY}
                                   data-testid={`button-advance-${row.id}`}
@@ -1748,20 +1780,41 @@ export default function AdminGuests() {
                           <button type="button" onClick={() => setManualUploadOpen(manualUploadOpen === stay.bookingId ? null : stay.bookingId)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary" data-testid={`button-manual-upload-${stay.bookingId}`} aria-expanded={manualUploadOpen === stay.bookingId} title="Upload ID documents on behalf of the guest">
                             <Upload size={12} /> Upload ID
                           </button>
-                          {stay.depositStatus === 'pending' && (
+                          {(stay.depositStatus === 'pending' || stay.depositStatus === 'none' || !stay.depositStatus) && stay.status !== 'cancelled' && (
                             <button
                               type="button"
                               onClick={() => {
-                                const upiRef = window.prompt('Enter UPI reference (optional, e.g. UPI/DR/123456789012):');
+                                const upiRef = window.prompt('Deposit paid outside the deposit page. Enter the UPI reference, or the Razorpay payment id (pay_…) if it came by a Razorpay link or QR:');
                                 if (upiRef !== null) {
-                                  markDepositPaidViaUpi.mutate({ bookingId: stay.bookingId, upiRef: upiRef || undefined });
+                                  markDepositPaidViaUpi.mutate({ bookingId: stay.bookingId, upiRef: upiRef.trim() || undefined });
                                 }
                               }}
                               className="flex items-center gap-1.5 rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-emerald hover:border-emerald"
                               data-testid={`button-mark-deposit-upi-${stay.bookingId}`}
-                              title="Mark deposit as paid via UPI (guest paid to your QR)"
+                              title="Record a ₹2,500 deposit paid by UPI to you or by a Razorpay link or QR"
                             >
-                              <CreditCard size={12} /> Mark UPI Paid
+                              <CreditCard size={12} /> Deposit paid
+                            </button>
+                          )}
+                          {stay.depositStatus === 'paid' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!window.confirm(`Refund ${stay.guestName ?? 'the guest'}'s ₹2,500 deposit? Only after the 11 am check-out and once the caretaker has checked the villa.`)) return;
+                                const deduct = window.prompt('Deduction for damages, in rupees, at the house-rules amounts (0 for none):', '0');
+                                if (deduct === null) return;
+                                const deductRupees = Number(deduct.replace(/[₹,\s]/g, '') || 0);
+                                const deductReason = deductRupees > 0 ? window.prompt('What is the deduction for?') ?? '' : '';
+                                if (deductRupees > 0 && !deductReason.trim()) return;
+                                const upiRef = window.prompt('If the guest paid by UPI to you, pay it back by UPI and enter that UPI reference. Leave empty if they paid online (Razorpay refunds it).') ?? '';
+                                refundDeposit.mutate({ bookingId: stay.bookingId, deductRupees, deductReason, upiRef: upiRef.trim() || undefined });
+                              }}
+                              disabled={refundDeposit.isPending}
+                              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40"
+                              data-testid={`button-refund-deposit-${stay.bookingId}`}
+                              title="Refund the deposit after check-out and the caretaker's check"
+                            >
+                              <CreditCard size={12} /> Refund deposit
                             </button>
                           )}
                           {canAskForReview(stay) && (
@@ -2566,7 +2619,7 @@ function buildGuestWhatsAppMessage(stay: GuestStay, verificationUrl: string): st
   const paymentLines = PREPAID_CHANNELS.has(stay.source)
     ? `- Paid in full via ${SOURCE_LABELS[stay.source] ?? stay.source} ✅\n- Nothing further is due for the booking`
     : `- Total Booking Amount: ₹${total}\n- Advance Received: ₹${advance} ✅\n- Balance Amount Due: ₹${balance} (Payable at the property during check-in)`;
-  return `Greetings from Raj Kuthir Homestays – Sobuj Potro, Shantiniketan! 🌿\n\nDear ${stay.guestName ?? 'Guest'},\n\nThank you for choosing Raj Kuthir Homestays – Sobuj Potro. We are pleased to confirm your booking.\n\n🔴 IMPORTANT – ACTION REQUIRED BEFORE ARRIVAL\n\n📄 Document Verification / Pre-Arrival Check-in:\n${verificationUrl}\n\nPlease complete the mandatory guest information and ID document verification at least 48 hours before your scheduled check-in time.\n\n⚠️ Failure to complete the mandatory verification within this timeframe may result in check-in being denied without refund, in accordance with the booking terms.\n\n📅 Check-in: ${prettyGuestDate(stay.checkIn)} – ${CHECK_IN_TIME} onwards\n📅 Check-out: ${prettyGuestDate(stay.checkOut)} – ${CHECK_OUT_TIME}\n👥 Guests: ${stay.guests ?? 'As booked'}\n🏡 Accommodation: Entire Two-Bedroom Villa${nights ? ` (${nights} Nights)` : ''}${stay.pets ? `\n🐾 Pets: ${stay.pets}` : ''}\n\n💰 Booking Details\n\n${paymentLines}\n- Refundable security deposit: ₹2,500, paid at check-in and returned at check-out\n\n📍 Google Maps: https://maps.app.goo.gl/aEdaJaaeEy1DZ8Ps8?g_st=ac\n\n📞 Contact Numbers\n- Host: +91 62903 99165\n- Designated Caretaker: +91 78726 85558\n\nAdditional Information\n\n- High-speed Wi-Fi is available and suitable for work/staycations.\n- Cafe Soi, located within the premises, serves snacks and beverages.\n- Home-cooked meals can also be arranged after discussing the menu and charges directly with the caretaker.\n- Zomato is available in the area with multiple restaurant options. Delivery availability and timings may vary depending on weather and local conditions.\n- Basic cooking utensils are available for simple meals. Additional utensils for elaborate cooking can be arranged subject to availability. Guests are also welcome to bring their own induction/microwave-compatible cookware if required.\n\nWe look forward to hosting you and wish you a wonderful stay at Raj Kuthir Homestays – Sobuj Potro.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro`;
+  return `Greetings from Raj Kuthir Homestays – Sobuj Potro, Shantiniketan! 🌿\n\nDear ${stay.guestName ?? 'Guest'},\n\nThank you for choosing Raj Kuthir Homestays – Sobuj Potro. We are pleased to confirm your booking.\n\n🔴 IMPORTANT – ACTION REQUIRED BEFORE ARRIVAL\n\n📄 Document Verification / Pre-Arrival Check-in:\n${verificationUrl}\n\nPlease complete the mandatory guest information and ID document verification at least 48 hours before your scheduled check-in time.\n\n⚠️ Failure to complete the mandatory verification within this timeframe may result in check-in being denied without refund, in accordance with the booking terms.\n\n📅 Check-in: ${prettyGuestDate(stay.checkIn)} – ${CHECK_IN_TIME} onwards\n📅 Check-out: ${prettyGuestDate(stay.checkOut)} – ${CHECK_OUT_TIME}\n👥 Guests: ${stay.guests ?? 'As booked'}\n🏡 Accommodation: Entire Two-Bedroom Villa${nights ? ` (${nights} Nights)` : ''}${stay.pets ? `\n🐾 Pets: ${stay.pets}` : ''}\n\n💰 Booking Details\n\n${paymentLines}\n- Refundable security deposit: ₹2,500, paid online before check-in and refunded after check-out\n\n📍 Google Maps: https://maps.app.goo.gl/aEdaJaaeEy1DZ8Ps8?g_st=ac\n\n📞 Contact Numbers\n- Host: +91 62903 99165\n- Designated Caretaker: +91 78726 85558\n\nAdditional Information\n\n- High-speed Wi-Fi is available and suitable for work/staycations.\n- Cafe Soi, located within the premises, serves snacks and beverages.\n- Home-cooked meals can also be arranged after discussing the menu and charges directly with the caretaker.\n- Zomato is available in the area with multiple restaurant options. Delivery availability and timings may vary depending on weather and local conditions.\n- Basic cooking utensils are available for simple meals. Additional utensils for elaborate cooking can be arranged subject to availability. Guests are also welcome to bring their own induction/microwave-compatible cookware if required.\n\nWe look forward to hosting you and wish you a wonderful stay at Raj Kuthir Homestays – Sobuj Potro.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro`;
 }
 
 /**
@@ -2638,7 +2691,7 @@ function buildCheckinWhatsAppMessage(stay: GuestStay, info: ArrivalInfo | null):
       ? ['', `💰 Balance payable at check-in: ₹${money(balancePaise)}`]
       : []),
     '',
-    `🔐 Refundable security deposit: ₹2,500, paid at check-in and returned at check-out`,
+    `🔐 Refundable security deposit: ₹2,500, paid online before check-in and refunded after check-out`,
     '',
     `📞 Who to call`,
     ...contacts,

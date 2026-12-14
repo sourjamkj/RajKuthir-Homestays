@@ -50,6 +50,8 @@ CREATE INDEX IF NOT EXISTS security_deposit_refund_payment_idx
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS method text NOT NULL DEFAULT 'razorpay';
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS manual_ref text;
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS notify_guest boolean NOT NULL DEFAULT false;
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS deduction_paise integer NOT NULL DEFAULT 0;
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS deduction_note text;
 -- At most one live (pending or processed) refund per payment: this is what makes a refund claimable once.
 CREATE UNIQUE INDEX IF NOT EXISTS security_deposit_refund_live_idx
   ON security_deposit_refunds (payment_id) WHERE status IN ('pending', 'processed');
@@ -225,22 +227,53 @@ export async function dueDeposits(): Promise<DueDeposit[]> {
 
 export type RefundClaim = { id: string; rzpPaymentId: string; amountPaise: number };
 
-/** Claims a pending refund row for every unrefunded captured payment of the booking. Two racing calls cannot both claim the same payment. */
-export async function claimDepositRefunds(bookingId: string): Promise<RefundClaim[]> {
+/**
+ * Claims a pending refund row for every unrefunded captured payment of the booking. Two racing calls cannot both claim the same payment.
+ * A deduction (damages) applies only to a booking with one payment; the caller checks that.
+ */
+export async function claimDepositRefunds(
+  bookingId: string,
+  deduction: { paise: number; note: string | null } = { paise: 0, note: null },
+): Promise<RefundClaim[]> {
   await ensureDepositsTable();
   const { rows } = await pool.query<RefundClaim>(
     `WITH c AS (
-       INSERT INTO security_deposit_refunds (payment_id, amount_paise, status)
-       SELECT p.id, p.amount_paise, 'pending'
+       INSERT INTO security_deposit_refunds (payment_id, amount_paise, status, deduction_paise, deduction_note)
+       SELECT p.id, p.amount_paise - $2, 'pending', $2, $3
          FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
         WHERE d.booking_id = $1 AND p.status = 'captured' AND p.payment_id IS NOT NULL
        ON CONFLICT (payment_id) WHERE status IN ('pending', 'processed') DO NOTHING
        RETURNING id, payment_id, amount_paise)
      SELECT c.id, p.payment_id AS "rzpPaymentId", c.amount_paise AS "amountPaise"
        FROM c JOIN security_deposit_payments p ON p.id = c.payment_id`,
-    [bookingId],
+    [bookingId, deduction.paise, deduction.note],
   );
   return rows;
+}
+
+/**
+ * Records a deposit the guest paid outside the deposit page: to the owner's
+ * UPI, or by a Razorpay link or QR. A Razorpay payment id (pay_…) is kept as
+ * is, so a later refund goes back through Razorpay; a UPI payment keeps its
+ * reference. Creates the booking's deposit first if it has none yet.
+ */
+export async function recordOutsideDepositPayment(
+  bookingId: string,
+  reference: string | null,
+  razorpay: boolean,
+): Promise<{ ok: true; amountPaise: number } | { ok: false; status: number; error: string }> {
+  const deposit = await depositTokenFor(bookingId);
+  if (!deposit) return { ok: false, status: 404, error: "No deposit can be kept for that booking." };
+  if (deposit.paid) return { ok: false, status: 409, error: "The deposit is already recorded as paid." };
+  const orderId = `outside_${Date.now()}_${bookingId.slice(0, 8)}`;
+  const paymentId = razorpay && reference ? reference : `upi_${(reference ?? "").replace(/[^A-Za-z0-9/_-]/g, "").slice(0, 60) || Date.now()}`;
+  await recordDepositOrder(deposit.token, orderId);
+  await pool.query("UPDATE security_deposit_payments SET provider = $2 WHERE order_id = $1", [orderId, razorpay ? "razorpay" : "upi"]);
+  if (!(await markDepositPaid(deposit.token, orderId, paymentId))) {
+    return { ok: false, status: 409, error: "Could not record it: that payment reference is already used, or the deposit changed meanwhile." };
+  }
+  const { rows } = await pool.query<{ amount: number }>("SELECT amount_paise AS amount FROM booking_security_deposits WHERE token = $1", [deposit.token]);
+  return { ok: true, amountPaise: rows[0]?.amount ?? DEPOSIT_PAISE };
 }
 
 /** Records where a claimed refund ended up. A failed row frees the payment to be claimed again. */

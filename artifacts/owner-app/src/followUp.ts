@@ -11,7 +11,7 @@ export function buildEnquiryFollowUp(row: Enquiry, now = Date.now()): string {
   const first = row.name.trim().split(/\s+/)[0] || 'there';
   const dates = row.checkIn && row.checkOut ? `${shortDate(row.checkIn)} – ${shortDate(row.checkOut)}` : null;
   // Every reply states the refundable deposit (owner's rule), as the server's reply does.
-  const sign = '\n\nRefundable security deposit: ₹2,500, paid at check-in and returned at check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro';
+  const sign = '\n\nRefundable security deposit: ₹2,500, paid online before check-in and refunded after check-out.\n\nWarm regards,\nTeam Raj Kuthir Homestays – Sobuj Potro';
 
   if (row.datesTaken && dates) {
     return (

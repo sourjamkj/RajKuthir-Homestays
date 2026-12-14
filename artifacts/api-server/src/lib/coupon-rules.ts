@@ -69,7 +69,8 @@ export type CouponContext = {
 export function couponProblem(coupon: Coupon, ctx: CouponContext): string | null {
   if (!coupon.active || (coupon.expiresOn && ctx.today > coupon.expiresOn)) return "This code has expired.";
   if (ctx.usesLeft <= 0) return "This code has already been used.";
-  if (ctx.channel === "hermes" && !coupon.hermesAllowed) return "This code can only be used on our website.";
+  // A free stay confirms at once with nothing paid; only the website flow does that.
+  if (ctx.channel === "hermes" && (!coupon.hermesAllowed || coupon.kind === "free")) return "This code can only be used on our website.";
   if (ctx.touchesPeak) return "This code is not valid on peak dates.";
   const nights = nightsOf(ctx.checkIn, ctx.checkOut);
   if (nights.length < coupon.minNights) return `This code needs at least ${coupon.minNights} night${coupon.minNights === 1 ? "" : "s"}.`;
@@ -100,6 +101,22 @@ export function applyCoupon(quote: Quote, coupon: Coupon) {
   total = Math.min(total, quote.totalPaise);
   const advancePaise = advanceOf(total, quote.advancePercent);
   return { totalPaise: total, advancePaise, balancePaise: total - advancePaise, discountPaise: quote.totalPaise - total };
+}
+
+/** Why a code cannot be added to a hold the guest already has (the pay page), or null. */
+export function holdCouponProblem(h: {
+  awaitingPayment: boolean;
+  utrSubmitted: boolean;
+  alreadyCoded: boolean;
+  currentTotalPaise: number;
+  newTotalPaise: number;
+}): string | null {
+  if (!h.awaitingPayment) return "This booking is no longer waiting for payment.";
+  if (h.utrSubmitted) return "A payment is already being checked for this booking, so a code can't be added now. Please WhatsApp us.";
+  if (h.alreadyCoded) return "A code is already applied to this booking.";
+  // Codes never stack with an offer the guest already has; they only ever lower the price.
+  if (h.newTotalPaise >= h.currentTotalPaise) return "Your booking already has a price as good as this code.";
+  return null;
 }
 
 /** Admin input check: what is wrong with a code about to be created, or null. */

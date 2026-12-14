@@ -117,7 +117,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   checkin_welcome: { label: "Check-in welcome", description: "Check-in day at 12 noon, with the Wi-Fi poster PDF (Wi-Fi QR code, contact numbers) and the house rules. Waits for ID verification." },
   checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
   booking_received: { label: "Booking received", description: "The moment an OTA booking with a guest phone is recorded: confirmation with the refundable ₹2,500 deposit in bold, then the ID upload request a minute later. Needs the Meta template rk_booking_received approved first." },
-  checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500. The Wi-Fi and house-rules welcome then waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
+  checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500, repeated every 3 hours that day until it is paid. The Wi-Fi and contacts welcome waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
   deposit_refunded: { label: "Deposit refunded", description: "After you approve the refund in Ryan and Razorpay has processed it: tells the guest the refundable ₹2,500 is on its way back to their original payment method. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_deposit_refunded approved." },
   verification_reminder: {
     label: "ID verification reminder",
@@ -125,7 +125,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   enquiry_quote: {
     label: "Enquiry quote",
-    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 24 hours. Agreed prices and discounts still come from you.",
+    description: "The moment a website enquiry arrives with dates and party size: the rate-card price, the booking link and UPI, and the dates held 2 hours. Agreed prices and discounts still come from you.",
   },
   review_request: {
     label: "Google review request",
@@ -133,7 +133,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   dates_available: {
     label: "Dates free again",
-    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 24 hours.",
+    description: "When dates an enquiry asked for come free (a cancellation, a released block), the first guest who asked gets the price and a Book button, and the dates are held 2 hours.",
   },
 };
 

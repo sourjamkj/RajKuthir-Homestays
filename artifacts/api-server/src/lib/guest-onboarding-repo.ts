@@ -49,14 +49,10 @@ const OTA_SOURCES = new Set(["bookingCom", "airbnb", "makeMyTrip"]);
 
 
 /**
- * Recorded in guest_documents.verified_by when a document was accepted simply
- * because it arrived, rather than because a person looked at it.
- *
- * Worth keeping distinct. "verified" now means two different things depending
- * on this column — the upload completed, or the owner opened the file and was
- * satisfied — and only one of those is a human judgement. Anything that ever
- * needs to know the difference (an audit, a dispute at the door) can read it
- * here instead of having to guess.
+ * Recorded in guest_documents.verified_by on documents that were accepted
+ * simply because they arrived (before 13 Dec 2026). New uploads are no longer
+ * auto-verified: a photo of a bed passed that way. Kept so the console can
+ * still mark those older rows "not opened yet".
  */
 export const VERIFIED_ON_UPLOAD = "auto:on-upload";
 
@@ -508,15 +504,11 @@ export async function submitGuestOnboarding(input: {
         mimeType,
         sizeBytes: bytes.length,
         fileData: sealFile(bytes),
-        // A completed upload lands as verified rather than waiting for the
-        // owner to click Verify on every stay. The owner's role here is the
-        // veto: they open the documents and reject the ones that will not do,
-        // which un-verifies them and asks the guest again. VERIFIED_ON_UPLOAD
-        // is recorded as the verifier so a row that nobody actually looked at
-        // is never mistaken for one an owner signed off by hand.
-        status: "verified",
-        verifiedAt: uploadedAt,
-        verifiedBy: VERIFIED_ON_UPLOAD,
+        // Waits for management's Verify in the console (owner's rule, 13 Dec 2026):
+        // an upload proves only that a file arrived, not that it is an ID.
+        status: "submitted",
+        verifiedAt: null,
+        verifiedBy: null,
       }).returning({ id: guestDocuments.id });
       const slot = meta[index];
       if (slot && inserted) {
@@ -532,7 +524,7 @@ export async function submitGuestOnboarding(input: {
     }
 
     await tx.update(guestOnboarding).set({
-      status: "verified",
+      status: "submitted",
       completedAt: uploadedAt,
     }).where(eq(guestOnboarding.id, found.onboarding.id));
 
@@ -550,7 +542,7 @@ export async function submitGuestOnboarding(input: {
     return guest;
   });
 
-  return { ok: true as const, guest: result };
+  return { ok: true as const, guest: result, bookingId: found.booking.id, slots: [...new Set(meta.map((m) => m.slot))] };
 }
 
 export async function listAdminGuestStays() {
@@ -1064,10 +1056,11 @@ export async function adminUploadStack(input: {
 
   const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
   const assignments = read ?? sortStack(input.files, party);
-  // Nobody has looked at emailed IDs, so they are verified only when they meet the same rule as a guest's own upload.
-  const held = input.checkRules
+  const fromEmail = input.uploadedBy.startsWith("email:");
+  // Nobody has looked at emailed IDs, so they always wait for management's Verify, like a guest's own upload.
+  const held = (input.checkRules
     ? stackProblem(assignments, booking.guests ?? party.length, [...seen])
-    : null;
+    : null) ?? (fromEmail ? "nobody has opened them yet." : null);
   const uploadedAt = new Date();
   const filed: Array<{ documentId: string; filename: string; slot: number; side: string; guestName: string; documentType: string }> = [];
 
@@ -1112,15 +1105,18 @@ export async function adminUploadStack(input: {
     });
   }
 
-  const fromEmail = input.uploadedBy.startsWith("email:");
   const emailFrom = fromEmail ? input.uploadedBy.slice("email:".length) : null;
 
-  // Same reasoning as the single upload: every file here is verified, so the
-  // stay is verified as soon as the last guest's ID is in.
+  // The owner's own upload is a person's check, so the stay is verified once the last guest's ID is in.
   if (!held) {
     await markStayVerifiedFromDocuments(input.bookingId, input.uploadedBy).catch((err) => {
       logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay verified after a stack upload");
     });
+  } else {
+    // Held files show the console's Verify button, which reads the onboarding row.
+    await db.update(guestOnboarding).set({ status: "submitted", completedAt: uploadedAt })
+      .where(and(eq(guestOnboarding.bookingId, input.bookingId), inArray(guestOnboarding.status, ["pending", "expired"])))
+      .catch((err) => logger.warn({ err, bookingId: input.bookingId }, "Could not mark the stay submitted after a held upload"));
   }
 
   await notifyOwner({

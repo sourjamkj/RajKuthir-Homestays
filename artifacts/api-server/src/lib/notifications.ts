@@ -155,15 +155,18 @@ export async function scheduleForBooking(
   let queued = (await queueOwnerAlert(booking, now)) ? 1 : 0;
   const to = toWhatsappNumber(booking.guestPhone);
 
-  // A verified guest never gets an ID reminder; the next steps follow on their own.
+  // A guest who has uploaded (waiting on management) or been verified never gets an ID reminder.
   const verified = (
-    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status = 'verified'", [booking.id])
+    await pool.query("SELECT 1 FROM guest_onboarding WHERE booking_id = $1 AND status IN ('verified', 'submitted')", [booking.id])
   ).rowCount;
 
   // AUTO-CREATE ONBOARDING + VERIFICATION REMINDER for ALL confirmed bookings
   // (fixes leakage where owner had to manually click "Send verification link")
   // Create only: refreshing here rotated the link token on every sweep, so links guests had been sent stopped working.
   if (!verified) await ensureOnboarding(booking);
+  // Every guest owes the refundable deposit, OTA guests and collaborators included (owner's rule, 14 Dec 2026):
+  // the obligation exists from booking, so the console and the deposit page see it long before check-in.
+  if (booking.status !== "cancelled") await depositTokenFor(booking.id).catch((error) => logger.warn({ err: error, bookingId: booking.id }, "Could not create the booking's deposit"));
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
@@ -275,13 +278,14 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
          OR (m.kind IN ('booking_confirmed', 'checkin_welcome') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
-  // ID reminders that no longer have a job: the ID is verified, or check-in day has come.
+  // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
+  // Strictly before today: a booking made on its own check-in day still needs its ID request (Sourav Das, 14 Dec 2026).
   await pool.query(
-    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID verified or check-in reached', updated_at = now()
+    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID uploaded or check-in day over', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending', 'failed')
-       AND (b.check_in <= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status = 'verified'))`,
+       AND (b.check_in < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+         OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status IN ('verified', 'submitted')))`,
     [now],
   );
 }
@@ -296,7 +300,7 @@ async function issueIdLinkIfUnverified(bookingId: string): Promise<string | null
     "SELECT status FROM guest_onboarding WHERE booking_id = $1",
     [bookingId],
   );
-  if (rows[0]?.status === "verified") return null;
+  if (rows[0]?.status === "verified" || rows[0]?.status === "submitted") return null;
   return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
 }
 
@@ -321,16 +325,16 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  * When a message that repeats goes out again, or null when it is done.
  *  - ID reminder: every 18 hours, the last one on the day before check-in.
  *    (Verification stops it sooner: the send is cancelled once verified.)
- *  - Review request: one reminder at 6 pm the day after check-out, only
- *    after the first ask on check-out day.
+ *  - Review request: at most one reminder, 6 pm two days after the first
+ *    ask (a row that has already been sent once is the reminder).
  */
-async function nextSendOf(message: { kind: string; bookingId: string | null }, now: Date): Promise<Date | null> {
-  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request")) return null;
+async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
+  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request" && message.kind !== "checkin_deposit")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
   );
-  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now) : null;
+  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
 }
 
 /** Sweeps recent and upcoming bookings, queueing anything still missing. */
@@ -395,9 +399,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   const unknown = await failUnknownOutcomes(now);
   if (unknown) logger.warn({ unknown }, "WhatsApp sends with unknown outcome need a human check");
 
-  const depositsOn = depositTemplatesOn(process.env);
-  if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn, waTakeoverHoldOn());
+  // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
+  await ensureDepositsTable(); // the welcome's gate queries these tables
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -445,7 +449,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     let sendName = checkinTemplate;
     let sendParams = message.templateParams;
     if (message.kind === "review_request") {
-      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true));
+      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true, true));
     } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }

@@ -103,7 +103,8 @@ app.use((_req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader(
     "Permissions-Policy",
-    "geolocation=(), microphone=(), camera=(), payment=()",
+    // camera=(self): the pre-arrival page lets guests photograph their ID in the page.
+    "geolocation=(), microphone=(), camera=(self), payment=()",
   );
   next();
 });
@@ -124,6 +125,10 @@ app.use(
       }
       // Cashfree's payment webhook: base64 HMAC over timestamp + raw body.
       if (req.url === "/api/book/cashfree/webhook" || req.url?.startsWith("/api/book/cashfree/webhook?")) {
+        (req as unknown as { rawBody: Buffer }).rawBody = buf;
+      }
+      // Razorpay's payment webhook: hex HMAC over the raw body.
+      if (req.url === "/api/razorpay/webhook" || req.url?.startsWith("/api/razorpay/webhook?")) {
         (req as unknown as { rawBody: Buffer }).rawBody = buf;
       }
     },

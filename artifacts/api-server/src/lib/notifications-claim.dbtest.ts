@@ -19,6 +19,10 @@ if (!url) {
   }
   // claimDueMessages gates on the ID check; an empty table is enough for these tests.
   await pool.query("CREATE TABLE IF NOT EXISTS guest_onboarding (booking_id uuid, status text)");
+  // The welcome waits for a paid deposit, so the claim and overdue queries read the deposit tables
+  // (which reference bookings; a bare table is enough here).
+  await pool.query("CREATE TABLE IF NOT EXISTS bookings (id uuid PRIMARY KEY DEFAULT gen_random_uuid())");
+  assert.ok(await (await import("./deposit-repo")).ensureDepositsTable());
   after(() => pool.end());
 
   const queue = async (to = "919999900001", kind = "checkout_today") => {

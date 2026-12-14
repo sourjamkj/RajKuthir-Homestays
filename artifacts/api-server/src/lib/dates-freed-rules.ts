@@ -9,7 +9,7 @@ import { holdStateOf } from "./enquiry-hold.ts";
  *
  * - An enquiry is remembered the first time its dates are seen taken.
  * - When they are free again it is told once, oldest enquiry first. Telling
- *   it holds the dates for 24 hours (the quote hold), so a later enquiry for
+ *   it holds the dates for 2 hours (the quote hold), so a later enquiry for
  *   the same nights waits; if the hold runs out unpaid, it is told next.
  * - Only future stays, and only enquiries from the last 60 days.
  */
@@ -26,6 +26,7 @@ export type FreedCandidate = {
   createdAt: Date | string;
   quoteSentAt: Date | string | null;
   advancePaidAt: Date | string | null;
+  holdExpiresAt?: Date | string | null;
 };
 
 export type WaitlistRow = { notifiedAt: Date | string | null };

@@ -136,14 +136,15 @@ export function readinessOf(input: {
 
   if (input.onboardingStatus === "blocked") return "blocked";
 
-  // Every live document verified means ready. Since documents are marked
-  // verified the moment a guest completes an upload, this is normally reached
-  // without the owner doing anything — the owner's part is the veto, not the
-  // gate. A rejection un-verifies the documents and puts the stay back to
-  // awaiting_documents, which is the truthful state: new ones are wanted.
+  // Every live document verified means ready. Only management's Verify (or the
+  // owner's own upload) marks a document verified; a guest's upload waits.
   if (input.documents.count > 0 && input.documents.verified === input.documents.count) {
     return "ready";
   }
+
+  // Uploaded in time and waiting on management: the guest complied, so a clock
+  // passing while it waits is not their miss.
+  if (input.documents.submitted > 0 && input.documents.rejected === 0) return "documents_submitted";
 
   if (input.verificationDeadline && deadlinePassed(input.verificationDeadline, now)) {
     return "deadline_passed";

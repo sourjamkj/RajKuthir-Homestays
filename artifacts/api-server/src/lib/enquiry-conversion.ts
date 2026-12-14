@@ -1,8 +1,8 @@
 /**
  * Turning a won enquiry into a booking.
  *
- * This is the step that was missing. An enquiry could be quoted, held for 24
- * hours and marked paid, and then nothing happened — the owner re-typed the
+ * This is the step that was missing. An enquiry could be quoted, held for a
+ * while and marked paid, and then nothing happened — the owner re-typed the
  * whole thing into the ledger by hand. Until a bookings row existed there was
  * no RK- reference, so no arrival pack at /welcome and no guest verification
  * either, because both key off that row.
@@ -26,6 +26,8 @@ export type ConvertibleEnquiry = {
   quotedTotalPaise: number | null;
   quotedAdvancePaise: number | null;
   advancePaidAt: Date | string | null;
+  /** What the owner said actually arrived; null on marks made before 14 Dec 2026. */
+  advanceReceivedPaise: number | null;
   convertedBookingId: string | null;
 };
 
@@ -153,8 +155,9 @@ export function draftBookingFromEnquiry(enquiry: ConvertibleEnquiry): DraftResul
       // Genuinely unknown at this point, so it stays unknown.
       taxPaise: null,
 
-      // Only the advance has arrived, and only if it was marked received.
-      receivedPaise: paid ? enquiry.quotedAdvancePaise : null,
+      // What the owner said arrived (a guest may pay in full), never assumed
+      // to be the quoted advance unless the mark predates the amount.
+      receivedPaise: paid ? (enquiry.advanceReceivedPaise ?? enquiry.quotedAdvancePaise) : null,
 
       note: noteFor(enquiry),
     },
@@ -185,3 +188,53 @@ export const CONVERSION_MESSAGES: Record<ConversionRefusal, string> = {
   no_guest_count:
     "This enquiry has no guest count, and a booking needs one to be priced.",
 };
+
+/** The price as it stands now: the owner's agreed deal when he set one, else the rate card. */
+export type LivePrice = { ok: true; totalPaise: number; advancePaise: number; agreed?: boolean } | { ok: false };
+
+/**
+ * The deal a conversion should book. A quote freezes the figures it was sent
+ * with, but the owner can change the agreed total or "advance to confirm"
+ * afterwards (Sourav Das, 14 Dec 2026: advance moved to the full ₹3,036 after
+ * the quote went at ₹1,518). The owner's agreed figures win; a rate-card
+ * change after the quote does not, because the guest was promised the quote.
+ */
+export function currentDeal(
+  enquiry: Pick<ConvertibleEnquiry, "quotedTotalPaise" | "quotedAdvancePaise">,
+  live: LivePrice,
+): { totalPaise: number | null; advancePaise: number | null } {
+  if (live.ok && (live.agreed || enquiry.quotedTotalPaise === null)) {
+    return { totalPaise: live.totalPaise, advancePaise: live.advancePaise };
+  }
+  return { totalPaise: enquiry.quotedTotalPaise, advancePaise: enquiry.quotedAdvancePaise };
+}
+
+export type ReceivedAmount = { ok: true; receivedPaise: number } | { ok: false; error: string };
+
+/**
+ * What the owner says arrived when he marks the payment received. Left out,
+ * it is the advance of the current deal. Never more than the total.
+ */
+export function receivedAmount(
+  amountRupees: unknown,
+  deal: { totalPaise: number | null; advancePaise: number | null },
+): ReceivedAmount {
+  let paise: number | null;
+  if (amountRupees === undefined || amountRupees === null || amountRupees === "") {
+    paise = deal.advancePaise;
+    if (paise === null) return { ok: false, error: "Enter the amount received, in rupees." };
+  } else {
+    const n = Number(amountRupees);
+    if (!Number.isFinite(n) || n <= 0 || Math.round(n * 100) !== n * 100) {
+      return { ok: false, error: "Enter the amount received in rupees, like 3036." };
+    }
+    paise = Math.round(n * 100);
+  }
+  if (deal.totalPaise !== null && paise > deal.totalPaise) {
+    return {
+      ok: false,
+      error: `₹${(paise / 100).toLocaleString("en-IN")} is more than the stay total of ₹${(deal.totalPaise / 100).toLocaleString("en-IN")}. Change the agreed total first if the price went up.`,
+    };
+  }
+  return { ok: true, receivedPaise: paise };
+}

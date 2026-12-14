@@ -24,10 +24,14 @@ import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
 import { emitWaInboxEvent } from "./wa-events";
+import { resendAfterTransientFailure } from "./notifications-repo";
+import { autoRetryOn, isTransientDeliveryFailure } from "./outbox-rules";
 import { staffRole } from "./staff-wa";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
 import { waTakeoverHoldOn } from "./owner-settings-state";
 import { RETURN_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
+import { logStatus, logStoredMessage, waLog } from "./wa-log";
+import { senderOf, type WaSender } from "./wa-log-rules.ts";
 import {
   computeThreadFlags,
   extractWaLocation,
@@ -126,6 +130,25 @@ export async function ensureWaInboundTables(): Promise<void> {
   if (migrated) return;
   await pool.query(MIGRATION);
   migrated = true;
+  // Quotes sent before 14 Dec 2026 never reached the inbox; copy the recent ones in once per boot.
+  await pool
+    .query(
+      `INSERT INTO wa_inbound_messages (wa_id, phone, direction, msg_type, body_text, payload, created_at)
+       SELECT m.provider_message_id, m.to_phone, 'outbound', 'template', m.preview,
+              jsonb_build_object('source', 'outbox_backfill', 'kind', m.kind), COALESCE(m.sent_at, m.updated_at)
+         FROM whatsapp_messages m
+        WHERE m.status = 'sent' AND m.provider_message_id IS NOT NULL
+          AND m.provider_message_id NOT LIKE 'manual:%'
+          AND COALESCE(m.sent_at, m.updated_at) > now() - interval '30 days'
+       ON CONFLICT (wa_id) DO NOTHING`,
+    )
+    .then(() =>
+      pool.query(
+        `INSERT INTO wa_conversations (phone)
+         SELECT DISTINCT phone FROM wa_inbound_messages ON CONFLICT (phone) DO NOTHING`,
+      ),
+    )
+    .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Outbox-to-inbox backfill skipped"));
 }
 
 /* ------------------------------------------------------------------ *
@@ -173,7 +196,10 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
     [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName, waTakeoverHoldOn()],
   );
   const inserted = (result.rowCount ?? 0) > 0;
-  if (inserted) emitWaInboxEvent("message", msg.phone);
+  if (inserted) {
+    emitWaInboxEvent("message", msg.phone);
+    logStoredMessage({ direction: "inbound", waId: msg.waId, phone: msg.phone, type: msg.type });
+  }
   return inserted;
 }
 
@@ -197,10 +223,16 @@ export async function storeOutbound(input: {
             event.status, event.status_at, event.error_code, event.error_title
      FROM (SELECT 1) AS seed
      LEFT JOIN wa_message_status_events AS event ON event.wa_id = $1
-     ON CONFLICT (wa_id) DO NOTHING`,
+     ON CONFLICT (wa_id) DO UPDATE
+       -- sendTemplate/sendText store a plain copy first; the caller's own copy replaces it.
+       SET msg_type = EXCLUDED.msg_type,
+           body_text = COALESCE(EXCLUDED.body_text, wa_inbound_messages.body_text),
+           payload = EXCLUDED.payload
+       WHERE wa_inbound_messages.direction = 'outbound'`,
     [input.waId, input.phone, input.type, input.text, JSON.stringify(input.payload ?? null)],
   );
   emitWaInboxEvent("message", input.phone);
+  logStoredMessage({ direction: "outbound", waId: input.waId, phone: input.phone, type: input.type, payload: input.payload });
 }
 
 /* ------------------------------------------------------------------ *
@@ -270,6 +302,16 @@ export async function updateMessageStatus(
        AND (message.status_at IS NULL OR latest.status_at >= message.status_at)`,
     [waId, status, timestamp, errorCode ?? null, errorTitle ?? null],
   );
+  if (status === "failed" || waLog.isLevelEnabled("debug")) {
+    const found = await pool
+      .query<{ phone: string; direction: string; payload: unknown }>(
+        "SELECT phone, direction, payload FROM wa_inbound_messages WHERE wa_id = $1",
+        [waId],
+      )
+      .catch(() => ({ rows: [] as { phone: string; direction: string; payload: unknown }[] }));
+    const row = found.rows[0];
+    logStatus({ waId, status, errorCode, errorTitle, phone: row?.phone, direction: row?.direction, payload: row?.payload });
+  }
   // The Outbox keeps provider acceptance separate from delivery. Meta may
   // report callbacks out of order; copy only the monotonic latest event.
   await pool.query(
@@ -282,6 +324,11 @@ export async function updateMessageStatus(
        AND event.wa_id = $1`,
     [waId],
   );
+  // "Something went wrong" (131000) and the like after Meta took the message: one more try, behind the owner's auto-retry switch.
+  if (status === "failed" && autoRetryOn() && isTransientDeliveryFailure(errorCode)) {
+    const id = await resendAfterTransientFailure(waId).catch(() => null);
+    if (id) logger.info({ messageId: id, errorCode }, "WhatsApp delivery failed at Meta; sending it once more");
+  }
   emitWaInboxEvent("status");
 }
 
@@ -677,6 +724,8 @@ export type WaInboxMessage = {
   sentAt: Date | null;
   deliveredAt: Date | null;
   readAt: Date | null;
+  /** Who wrote it: claude, nvidia, ai, owner, automatic, staff_alert or guest. */
+  sentBy: WaSender;
 };
 
 export async function listWaMessages(phone: string, limit = 150): Promise<WaInboxMessage[]> {
@@ -729,6 +778,7 @@ export async function listWaMessages(phone: string, limit = 150): Promise<WaInbo
     sentAt: row.sent_at,
     deliveredAt: row.delivered_at,
     readAt: row.read_at,
+    sentBy: senderOf(row.direction, row.payload),
   }));
 }
 
@@ -891,7 +941,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
       };
     }
   } catch (error) {
-    logger.warn({ err: error, phone }, "Could not load booking context for WhatsApp CRM");
+    logger.warn({ err: error, phoneEnd: phone.replace(/\D/g, "").slice(-4) }, "Could not load booking context for WhatsApp CRM");
   }
 
   let latestEnquiry: WaCrmContext["latestEnquiry"] = null;

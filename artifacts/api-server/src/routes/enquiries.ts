@@ -18,7 +18,7 @@ import {
   updateEnquiryFields,
 } from "../lib/enquiries-repo";
 import { enquiryViews } from "../lib/enquiry-view";
-import { bookEnquiryWithDetails, confirmManualEnquiryQuote, sendEnquiryQuote } from "../lib/enquiry-actions";
+import { bookEnquiryWithDetails, confirmManualEnquiryQuote, markAdvanceReceived, sendEnquiryQuote } from "../lib/enquiry-actions";
 import { saveTerms, termsOf } from "../lib/enquiry-terms";
 import { datesProblem, parseEnquiryEdit, termsProblem, type EnquiryTerms } from "../lib/enquiry-terms-rules";
 import { convertEnquiry } from "../lib/enquiry-convert-service";
@@ -374,7 +374,7 @@ router.post("/enquiries/:id/convert", requireAdmin, async (req, res) => {
   // A Book & Pay enquiry already has its RK- reference: it went to the guest
   // as the UPI transaction note, so the booking must keep it.
   const paymentRequest = await findByEnquiryId(id);
-  const outcome = await convertEnquiry(enquiry, { reference: paymentRequest?.reference ?? null });
+  const outcome = await convertEnquiry(enquiry, { reference: paymentRequest?.reference ?? null, liveDeal: true });
 
   if (!outcome.ok) {
     const { ok: _ok, status, ...body } = outcome;
@@ -465,7 +465,7 @@ router.delete("/enquiries/:id/quote", requireAdmin, async (req, res) => {
 
 /**
  * Records that the advance arrived — which is what stops these dates being
- * released when the 24 hours are up.
+ * released when the hold ends.
  *
  * Deliberately a human decision rather than anything automatic: the money
  * lands in a bank account this server cannot see, so somebody has to look at
@@ -480,14 +480,14 @@ router.post("/enquiries/:id/advance-received", requireAdmin, async (req, res) =>
   }
 
   const paid = req.body?.paid !== false;
-  const updated = await setAdvancePaid(id, paid);
-
-  if (!updated) {
-    res.status(404).json({ error: "That enquiry no longer exists." });
+  const marked = await markAdvanceReceived(id, paid, req.body?.amountRupees);
+  if (!marked.ok) {
+    res.status(marked.status).json(marked.body);
     return;
   }
+  const updated = marked.body;
 
-  logger.info({ enquiryId: id, paid }, "Advance payment mark changed");
+  logger.info({ enquiryId: id, paid, receivedPaise: updated.advanceReceivedPaise }, "Advance payment mark changed");
 
   res.json({ enquiry: updated, hold: holdStateOf(updated, new Date()) });
 });

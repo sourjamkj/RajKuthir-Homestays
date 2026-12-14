@@ -43,6 +43,8 @@ _carry_tried: dict = {}  # session_id -> set of routes already attempted this tu
 
 
 SWITCH_TTL = 30  # seconds the console's answer is reused
+ANSWERED_TTL = 15 * 60  # how long a chat's last model is reported on the replies it sends
+_answered: dict = {}  # last 10 digits of the chat -> ("claude" | "nvidia", monotonic time)
 
 
 def guest_post(path, body, env=os.environ):
@@ -344,6 +346,24 @@ def decide(session_key, session_id, phone, text, history_len, lookup=None, env=o
     return (route, reason)
 
 
+def _mark_answered(phone, route, clock=time.monotonic) -> None:
+    """Remember which model is answering this chat, so the inbox can show who wrote each reply."""
+    key = _last10(phone)
+    if not key:
+        return
+    if len(_answered) > 20000:
+        _answered.clear()
+    _answered[key] = ("nvidia" if route == "nemotron" else "claude", clock())
+
+
+def answered_by(phone, clock=time.monotonic):
+    """"claude" or "nvidia" for the model that last answered this chat in the past 15 minutes, else None."""
+    hit = _answered.get(_last10(phone))
+    if not hit or clock() - hit[1] > ANSWERED_TTL:
+        return None
+    return hit[0]
+
+
 def _log(phone, route, reason):
     log.warning("RK_ROUTE %s", json.dumps({  # warning: Hermes prints only warnings; no guest text in it
         "chat": hashlib.sha256(str(phone).encode()).hexdigest()[:12],
@@ -357,12 +377,14 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     global _nemotron_down_until, _probe_session
     if not enabled(env, console):
         _turn_state.pop(session_id, None)
+        _mark_answered(phone, "claude", clock)
         return None
     route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
     tried = set(_carry_tried.pop(session_id, ()))
     tried.add(route)
     if route != "nemotron":
         _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
+        _mark_answered(phone, "claude", clock)
         _log(phone, route, reason)
         return None
     try:
@@ -373,6 +395,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
             _probe_session = ""
         tried.add("claude")
         _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": False}
+        _mark_answered(phone, "claude", clock)
         _log(phone, "claude", "nemotron_unavailable")
         return None
     runtime = {
@@ -386,6 +409,7 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "max_tokens": None,
     }
     _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
+    _mark_answered(phone, "nemotron", clock)
     _log(phone, route, reason)
     return {
         "model": NEMOTRON_MODEL,

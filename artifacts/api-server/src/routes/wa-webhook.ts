@@ -33,6 +33,10 @@ import { staffRole } from "../lib/staff-wa";
 import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
 import { aiRetryDedupeKey, allowAiForward } from "../lib/ai-retry-rules";
 import { notifyOwner } from "../lib/owner-alerts";
+import { noteWhatsappImages } from "../lib/media-read";
+import { annotateImageCaptions } from "../lib/media-read-rules";
+import { waLog } from "../lib/wa-log";
+import { phoneEnd } from "../lib/wa-log-rules.ts";
 
 const router: IRouter = Router();
 
@@ -102,7 +106,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
   try {
     for (const msg of parsed.messages) {
       if (!expectedPhoneNumberIdMatches(msg.phoneNumberId)) {
-        logger.warn({ waId: msg.waId }, "WhatsApp event did not match configured business phone number");
+        waLog.warn({ waId: msg.waId }, "WhatsApp event did not match configured business phone number");
         continue;
       }
       const isNew = await storeInbound(msg);
@@ -184,18 +188,24 @@ async function dispatchNewMessages(
     try {
       // Skip reaction messages (emoji reactions) - they are not conversation messages
       if (msg.type === "reaction") {
-        logger.debug({ waId: msg.waId }, "Skipping reaction message");
+        waLog.debug({ event: "wa_route", waId: msg.waId, route: "none", reason: "reaction" }, "WhatsApp reaction not sent to the AI");
         continue;
       }
-      if (staffRole(msg.phone)) continue;
+      if (staffRole(msg.phone)) {
+        waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "staff" }, "WhatsApp message from staff not sent to the AI");
+        continue;
+      }
       const conversation = await getOrCreateConversation(msg.phone);
       if (conversation.state === "human") {
-        logger.info({ phone: msg.phone }, "WhatsApp AI dispatch skipped: conversation is human-owned");
+        waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "owner", reason: "human_owned" }, "WhatsApp AI dispatch skipped: conversation is human-owned");
         continue;
       }
-      if (!shouldAutoReply(msg.phone)) continue;
+      if (!shouldAutoReply(msg.phone)) {
+        waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "auto_reply_off" }, "WhatsApp auto-reply is off for this number");
+        continue;
+      }
       if (!allowAiForward(msg.phone)) {
-        logger.warn({ phone: msg.phone }, "WhatsApp AI dispatch skipped: hourly message cap reached");
+        waLog.warn({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "hourly_cap" }, "WhatsApp AI dispatch skipped: hourly message cap reached");
         void notifyOwner({
           event: "guest_wants_host",
           title: "Many messages from one number",
@@ -213,18 +223,33 @@ async function dispatchNewMessages(
         /^(enquiry|booking enquiry|check dates|availability|plan (my|a) stay)$/i.test(msg.text?.trim() ?? "")
       ) {
         const result = await sendBookingEnquiryFlow({ to: msg.phone });
-        if (result.ok) continue;
-        logger.warn({ retryable: result.retryable }, "Could not launch the WhatsApp booking Flow; passing the message on");
+        if (result.ok) {
+          waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "flow", reason: "flow_keyword" }, "WhatsApp booking Flow sent instead of an AI reply");
+          continue;
+        }
+        waLog.warn({ retryable: result.retryable }, "Could not launch the WhatsApp booking Flow; passing the message on");
       }
       eligible.push(msg);
     } catch (error) {
-      logger.error({ err: error, phone: msg.phone }, "Could not check WhatsApp conversation ownership");
+      waLog.error({ err: error, waId: msg.waId, phoneEnd: phoneEnd(msg.phone) }, "Could not check WhatsApp conversation ownership");
     }
   }
 
   if (!eligible.length) return;
+  for (const msg of eligible) {
+    waLog.debug(
+      { event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: hermesUrl ? "hermes" : "site_bot" },
+      hermesUrl ? "WhatsApp message passed to Hermes" : "WhatsApp message passed to the site's own bot",
+    );
+  }
 
   if (hermesUrl) {
+    // Screenshots: Claude reads each image and Hermes gets a short note in its caption (off unless MEDIA_READER=on).
+    const notes = await noteWhatsappImages(eligible);
+    if (notes.size) {
+      body = annotateImageCaptions(body, notes);
+      rawBody = Buffer.alloc(0);
+    }
     const keys: string[] = [];
     for (const msg of eligible) {
       const dedupeKey = aiRetryDedupeKey("wa_forward", msg.waId);
@@ -237,7 +262,7 @@ async function dispatchNewMessages(
         status: "inflight",
       }).catch(() => undefined);
     }
-    if (eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
+    if (rawBody.length && eligible.length === payloadMessageCount && messages.length === payloadMessageCount) {
       await forwardToHermes(hermesUrl, rawBody, signature, keys);
       return;
     }
@@ -251,10 +276,10 @@ async function dispatchNewMessages(
     try {
       const { handleInbound } = await import("../lib/wa-bot");
       void handleInbound(msg).catch((error) => {
-        logger.error({ err: error, phone: msg.phone }, "WhatsApp bot handler failed");
+        waLog.error({ err: error, waId: msg.waId, phoneEnd: phoneEnd(msg.phone) }, "WhatsApp bot handler failed");
       });
     } catch (error) {
-      logger.error({ err: error, phone: msg.phone }, "Failed to dispatch to WhatsApp bot");
+      waLog.error({ err: error, waId: msg.waId, phoneEnd: phoneEnd(msg.phone) }, "Failed to dispatch to WhatsApp bot");
     }
   }
 }
@@ -279,12 +304,13 @@ async function forwardToHermes(
       body: rawBody,
       signal: AbortSignal.timeout(10_000),
     });
+    if (response.ok) waLog.debug({ event: "wa_hermes", status: response.status, count: queueKeys.length }, "Hermes took the forwarded WhatsApp message");
     if (!response.ok) {
-      logger.warn({ status: response.status }, "Hermes agent refused a forwarded WhatsApp message");
+      waLog.warn({ event: "wa_hermes", status: response.status, count: queueKeys.length }, "Hermes agent refused a forwarded WhatsApp message");
       for (const k of queueKeys) void demoteInflightToPending(k, `hermes_http_${response.status}`).catch(() => undefined);
     }
   } catch (error) {
-    logger.error({ err: error }, "Could not reach the Hermes agent");
+    waLog.error({ event: "wa_hermes", err: error, count: queueKeys.length }, "Could not reach the Hermes agent");
     const msg = error instanceof Error ? error.message : "hermes_unreachable";
     for (const k of queueKeys) void demoteInflightToPending(k, msg).catch(() => undefined);
   }

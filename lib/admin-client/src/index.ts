@@ -243,6 +243,37 @@ export function manualWhatsappLink(toPhone: string, text: string): string {
   return `https://wa.me/${toPhone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 }
 
+/* ------------------------------------------------ Guest payments ledger */
+
+export type PaymentMethod = 'upi' | 'razorpay' | 'bank' | 'cash' | 'ota';
+export type LedgerRow = { id: string; amountPaise: number; method: PaymentMethod; reference: string | null; paidOn: string; source: 'owner' | 'razorpay' };
+export type BookingLedger = { rows: LedgerRow[]; earlierPaise: number; receivedPaise: number };
+export type UnmatchedPayment = { id: string; amountPaise: number; phone: string | null; paidOn: string; reference: string | null; note: string | null };
+
+export const getBookingPayments = (bookingId: string) => adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments`);
+export const recordBookingPayment = (
+  bookingId: string,
+  input: { amountRupees: number; method: PaymentMethod; reference?: string; paidOn?: string },
+) => adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments`, json('POST', input));
+export const getUnmatchedPayments = (phone?: string) =>
+  adminFetch<{ payments: UnmatchedPayment[] }>('/api/admin/payments/unmatched' + (phone ? `?phone=${encodeURIComponent(phone)}` : ''));
+export const attachPayment = (paymentId: string, bookingId: string) =>
+  adminFetch<{ ok: true }>(`/api/admin/payments/${paymentId}/attach`, json('POST', { bookingId }));
+export const ignorePayment = (paymentId: string) => adminFetch<{ ok: true }>(`/api/admin/payments/${paymentId}/ignore`, json('POST'));
+
+/* ------------------------------------------------ Needs you */
+
+export type NeedsYouItem = {
+  key: string;
+  kind: 'failed_message' | 'unmatched_payment' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
+  phone: string | null;
+  name: string | null;
+  title: string;
+  detail: string | null;
+  due: string;
+};
+export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/admin/needs-you');
+
 /* ------------------------------------------------ Instagram inbox */
 
 export type IgConversation = {

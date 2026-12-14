@@ -25,7 +25,9 @@ import {
 } from "./book-pay-rules";
 import type { HoldRecord, StartStore } from "./book-pay-start";
 import type { OwnHold } from "./booking-dedupe-rules";
-import { findCouponById, recordRedemption, usesLeft } from "./coupons-repo";
+import { findCouponById, recordRedemption, redemptionFor, usesLeft } from "./coupons-repo";
+import { holdCouponProblem } from "./coupon-rules";
+import { holdExpiryOf } from "./enquiry-hold";
 import { logger } from "./logger";
 
 /**
@@ -155,6 +157,8 @@ export const pgStartStore: StartStore<Tx> = {
         quotedTotalPaise: record.totalPaise,
         quotedAdvancePaise: record.advancePaise,
         quoteSentAt: record.quoteSentAt,
+        // The enquiry's own hold, as before: HOLD_HOURS from the quote (the pay page's deadline is on the request).
+        holdExpiresAt: holdExpiryOf(record.quoteSentAt),
       })
       .returning({ id: enquiries.id });
 
@@ -272,6 +276,7 @@ export function offerStartStore(enquiryId: string): StartStore<Tx> {
           quotedTotalPaise: record.totalPaise,
           quotedAdvancePaise: record.advancePaise,
           quoteSentAt: record.quoteSentAt,
+          holdExpiresAt: holdExpiryOf(record.quoteSentAt),
         })
         .where(eq(enquiries.id, enquiryId));
 
@@ -358,6 +363,84 @@ export async function findByToken(token: string): Promise<RequestWithEnquiry | n
     .where(eq(paymentRequests.tokenHash, hashPayToken(token)))
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * A code added on the pay page to a hold the guest already has: the new total and advance
+ * replace the old ones and the use is recorded, under the same lock every /book/start takes,
+ * so two guests cannot both take a code's last use. Every condition is checked again inside it.
+ */
+export async function applyCouponToHold(input: {
+  paymentRequestId: string;
+  coupon: { id: string; code: string; label: string; listTotalPaise: number };
+  totalPaise: number;
+  advancePaise: number;
+  now?: Date;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${START_LOCK_KEY})`);
+    const [row] = await tx
+      .select({ request: paymentRequests, enquiry: enquiries })
+      .from(paymentRequests)
+      .innerJoin(enquiries, eq(enquiries.id, paymentRequests.enquiryId))
+      .where(eq(paymentRequests.id, input.paymentRequestId))
+      .limit(1);
+    if (!row) return { ok: false as const, error: "This payment link is not valid." };
+    const { request, enquiry } = row;
+    const problem = holdCouponProblem({
+      awaitingPayment: request.status === "awaiting_payment" && request.holdExpiresAt > now,
+      utrSubmitted: Boolean(request.utr),
+      alreadyCoded: (await redemptionFor(tx, request.id)) !== null,
+      currentTotalPaise: request.totalPaise,
+      newTotalPaise: input.totalPaise,
+    });
+    if (problem) return { ok: false as const, error: problem };
+    const coupon = await findCouponById(tx, input.coupon.id);
+    if (!coupon || (await usesLeft(tx, coupon)) <= 0) return { ok: false as const, error: "This code has already been used." };
+
+    await tx
+      .update(paymentRequests)
+      .set({ totalPaise: input.totalPaise, advancePaise: input.advancePaise, updatedAt: now })
+      .where(eq(paymentRequests.id, request.id));
+    await tx
+      .update(enquiries)
+      .set({
+        quotedTotalPaise: input.totalPaise,
+        quotedAdvancePaise: input.advancePaise,
+        requests: [enquiry.requests, `Code ${input.coupon.code} (${input.coupon.label}) added on the pay page`].filter(Boolean).join(" · ").slice(0, 2000),
+      })
+      .where(eq(enquiries.id, enquiry.id));
+    await recordRedemption(tx, { paymentRequestId: request.id, couponId: coupon.id, listTotalPaise: input.coupon.listTotalPaise });
+    await tx.insert(paymentEvents).values({
+      paymentRequestId: request.id,
+      kind: "coupon",
+      detail: `Code ${input.coupon.code} (${input.coupon.label}): total ₹${request.totalPaise / 100} → ₹${input.totalPaise / 100}, advance ₹${input.advancePaise / 100}`,
+    });
+    return { ok: true as const };
+  });
+}
+
+/**
+ * Takes a code back off a hold that is still waiting for payment, with its old price: used when a
+ * free-stay code was added on the pay page but the stay could not be confirmed, so the guest keeps
+ * their hold at the price they had rather than being left with a ₹0 hold.
+ */
+export async function undoCouponOnHold(input: { paymentRequestId: string; totalPaise: number; advancePaise: number; reason: string }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [request] = await tx
+      .update(paymentRequests)
+      .set({ totalPaise: input.totalPaise, advancePaise: input.advancePaise, updatedAt: new Date() })
+      .where(and(eq(paymentRequests.id, input.paymentRequestId), eq(paymentRequests.status, "awaiting_payment")))
+      .returning({ id: paymentRequests.id, enquiryId: paymentRequests.enquiryId });
+    if (!request) return;
+    await tx
+      .update(enquiries)
+      .set({ quotedTotalPaise: input.totalPaise, quotedAdvancePaise: input.advancePaise })
+      .where(eq(enquiries.id, request.enquiryId));
+    await tx.execute(sql`DELETE FROM coupon_redemptions WHERE payment_request_id = ${request.id}`);
+    await tx.insert(paymentEvents).values({ paymentRequestId: request.id, kind: "coupon_undone", detail: input.reason });
+  });
 }
 
 export async function findById(id: string): Promise<RequestWithEnquiry | null> {
