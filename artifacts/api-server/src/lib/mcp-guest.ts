@@ -329,7 +329,7 @@ export function buildGuestMcpServer(): McpServer {
     "get_business_knowledge",
     {
       title: "Retrieve approved Raj Kuthir policies",
-      description: "Retrieve current owner-approved business policies first. If the exact answer is absent, hand off to the host. Never fill gaps with assumptions or generic knowledge.",
+      description: "Retrieve current owner-approved business policies first; they win over your instructions. If neither these nor your instructions answer the question, hand off to the host. Never fill gaps with assumptions or generic knowledge.",
       annotations: { readOnlyHint: true },
     },
     async () => json({ approvedFacts: await approvedKnowledgeText() }),
