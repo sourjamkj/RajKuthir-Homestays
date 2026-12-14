@@ -207,7 +207,7 @@ if (!url) {
   test("the stuck-outbox alert counts only messages the drain would send", async () => {
     await reset();
     await pool.query("DELETE FROM booking_message_pauses");
-    const overdue = async () => Number((await pool.query<{ n: string }>(repo.OVERDUE_OUTBOX_SQL)).rows[0]!.n);
+    const overdue = async () => Number((await pool.query<{ n: string }>(repo.overdueOutboxSql())).rows[0]!.n);
     const due = (to: string, kind = "checkout_today") => pool.query<{ id: string }>(
       `INSERT INTO whatsapp_messages (booking_id, kind, status, to_phone, template_name, template_params, preview, send_after)
        VALUES (gen_random_uuid(), $1, 'pending', $2, 't', '[]', 'p', now() - interval '20 minutes') RETURNING id`,
@@ -220,5 +220,36 @@ if (!url) {
     assert.equal(await overdue(), 1);
     await pool.query("UPDATE whatsapp_messages SET paused_at = now() WHERE id = $1", [rows[0]!.id]);
     assert.equal(await overdue(), 0);
+  });
+  test("takeover hold: waits while the owner writes, goes 1 hour after his last message", async () => {
+    await reset();
+    // Minimal shapes of the inbox tables (wa-webhook.ts owns the real ones).
+    await pool.query("CREATE TABLE IF NOT EXISTS wa_conversations (phone text PRIMARY KEY, state text NOT NULL DEFAULT 'bot')");
+    await pool.query("CREATE TABLE IF NOT EXISTS wa_inbound_messages (phone text, direction text, payload jsonb, created_at timestamptz)");
+    await pool.query("DELETE FROM wa_conversations; DELETE FROM wa_inbound_messages");
+    const phone = "919999900020";
+    const id = await queue(phone);
+    await pool.query("INSERT INTO wa_conversations (phone, state) VALUES ($1, 'human')", [phone]);
+    const ownerWrote = (ago: string) => pool.query(
+      `INSERT INTO wa_inbound_messages (phone, direction, payload, created_at) VALUES ($1, 'outbound', '{"source":"owner_inbox"}', now() - $2::interval)`,
+      [phone, ago],
+    );
+    const overdueHeld = async () => Number((await pool.query<{ n: string }>(repo.overdueOutboxSql(true))).rows[0]!.n);
+
+    await ownerWrote("10 minutes");
+    assert.equal((await repo.claimDueMessages(5, new Date(), false, false)).length, 1, "switch off: no hold");
+    await expireLease(id);
+    await pool.query("UPDATE whatsapp_messages SET send_after = now() - interval '20 minutes' WHERE id = $1", [id]);
+    assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 0, "held while he writes");
+    assert.equal(await overdueHeld(), 0, "a held message is not a stuck outbox");
+
+    await pool.query("UPDATE whatsapp_messages SET owner_edited_at = now() WHERE id = $1", [id]);
+    assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "Send now overrides the hold");
+    await expireLease(id);
+    await pool.query("UPDATE whatsapp_messages SET owner_edited_at = null WHERE id = $1", [id]);
+
+    await pool.query("DELETE FROM wa_inbound_messages");
+    await ownerWrote("2 hours");
+    assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "released 1 hour after his last message");
   });
 }

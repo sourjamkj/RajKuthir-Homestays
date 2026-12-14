@@ -28,6 +28,8 @@ import { resendAfterTransientFailure } from "./notifications-repo";
 import { autoRetryOn, isTransientDeliveryFailure } from "./outbox-rules";
 import { staffRole } from "./staff-wa";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
+import { waTakeoverHoldOn } from "./owner-settings-state";
+import { RETURN_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
 import { logStatus, logStoredMessage, waLog } from "./wa-log";
 import { senderOf, type WaSender } from "./wa-log-rules.ts";
 import {
@@ -183,11 +185,15 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
            EXCLUDED.last_inbound_at
          ),
          contact_name = COALESCE(NULLIF(wa_conversations.contact_name, ''), EXCLUDED.contact_name),
+         -- switch waTakeoverHold: an owner chat goes back to Hermes when the guest writes RETURN_HOURS after his last message
+         state = CASE WHEN $8::boolean AND wa_conversations.state = 'human'
+                           AND ${lastOwnerMessageSql("wa_conversations.phone")} < now() - interval '${RETURN_HOURS} hours'
+                      THEN 'bot' ELSE wa_conversations.state END,
          updated_at = now()
        RETURNING phone
      )
      SELECT inserted.phone FROM inserted JOIN conversation USING (phone)`,
-    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName],
+    [msg.waId, msg.phone, msg.type, msg.text, JSON.stringify(msg.payload), msg.timestamp, profileName, waTakeoverHoldOn()],
   );
   const inserted = (result.rowCount ?? 0) > 0;
   if (inserted) {
