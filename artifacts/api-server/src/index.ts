@@ -38,6 +38,7 @@ import { startOwnerAlertWatch } from "./lib/owner-alerts-watch";
 import { startOwnerSettingsRefresh } from "./lib/owner-settings";
 import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
+import { ensureGuestConsentColumns } from "./lib/guest-consent";
 
 const rawPort = process.env["PORT"];
 
@@ -121,6 +122,7 @@ app.listen(port, (err) => {
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
+    .then(ensureGuestConsentColumns)
     .catch(() => false);
   startBookPayCron();
 

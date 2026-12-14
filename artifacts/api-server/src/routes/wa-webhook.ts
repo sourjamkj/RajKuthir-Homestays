@@ -13,6 +13,7 @@
  * retries failures. Bot/agent dispatch happens after the 200 response.
  */
 
+import { optOutOnStop } from "../lib/guest-consent";
 import { Router, type IRouter } from "express";
 import { createHmac } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -115,6 +116,8 @@ router.post("/webhooks/whatsapp", async (req, res) => {
       // cannot be permanently lost.
       // Staff are not guests: no prospect, and (below) never the guest AI.
       if (!staffRole(msg.phone)) await captureWhatsappProspect(msg.phone);
+      // STOP opts the guest out of offers; idempotent, so Meta retries are safe.
+      await optOutOnStop(msg.phone, msg.text);
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);

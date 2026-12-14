@@ -277,6 +277,8 @@ export type Contact = {
   lastEnquiry: string | null;
   totalSpentPaise: number;
   marketingOptOut: boolean;
+  marketingConsentAt?: string | null;
+  marketingConsentSource?: string | null;
   note: string | null;
   tags: string | null;
 };
