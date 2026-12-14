@@ -1,0 +1,47 @@
+/**
+ * A guest's case file for Hermes: facts from our records plus the recent chat, with the host's own replies,
+ * so the bot never loses what was said while the host had the chat. Pure; the repo fills it.
+ */
+
+export type CaseLine = { who: "guest" | "host" | "assistant"; text: string };
+
+const LINE_MAX = 300;
+const CHAT_MAX = 12;
+const LABEL: Record<CaseLine["who"], string> = { guest: "Guest", host: "Our host", assistant: "Assistant" };
+
+/** How many of the newest messages are the guest's, with no reply from us after them. */
+export function unansweredGuestCount(linesOldestFirst: CaseLine[]): number {
+  let n = 0;
+  for (let i = linesOldestFirst.length - 1; i >= 0 && linesOldestFirst[i]!.who === "guest"; i -= 1) n += 1;
+  return n;
+}
+
+function lastReplyBy(linesOldestFirst: CaseLine[]): string {
+  for (let i = linesOldestFirst.length - 1; i >= 0; i -= 1) {
+    const who = linesOldestFirst[i]!.who;
+    if (who !== "guest") return who === "host" ? "our host" : "the assistant";
+  }
+  return "nobody yet";
+}
+
+export function formatCaseFile(input: { stay: string | null; lines: CaseLine[]; includeChat: boolean }): string {
+  const lines = input.lines.filter((l) => l.text.trim());
+  const out = [
+    "[Guest case file: our records, read before replying. It is context, not the guest's words, and never shown to the guest.]",
+    `Stay: ${input.stay ?? "no booking or enquiry linked"}`,
+    `Last reply from us: ${lastReplyBy(lines)}`,
+    `Guest messages still unanswered: ${unansweredGuestCount(lines)}`,
+  ];
+  if (input.includeChat && lines.length) {
+    out.push("Recent chat, oldest first (our host's replies included):");
+    for (const l of lines.slice(-CHAT_MAX)) {
+      const text = l.text.replace(/\s+/g, " ").trim();
+      out.push(`${LABEL[l.who]}: ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
+    }
+  }
+  return out.join("\n");
+}
+
+/** What a handed-back chat tells the model before it answers (owner's rule, 14 Dec 2026). */
+export const HANDBACK_NOTE =
+  "Our host has just handed this chat back to you. Read the whole conversation, including our host's own replies, then answer in ONE message everything the guest has asked that is still open. Don't repeat what our host or you already answered, and don't greet the guest again.";

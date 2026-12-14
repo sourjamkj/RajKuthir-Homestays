@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { audit } from "../lib/owner-devices";
 import { markTicketReplied, ticketTarget } from "../lib/handoff-repo";
 import { codeFromAlertText } from "../lib/handoff-rules";
@@ -62,8 +63,9 @@ router.post("/ops/handoff/reply", async (req, res) => {
   if (/^\/?(resume|bot)$/i.test(text)) {
     await getOrCreateConversation(phone);
     await setConversationState(phone, "bot");
+    void queueWaResumeReply(phone).catch(() => undefined);
     void audit({ via: "web", deviceId: null, action: "whatsapp.conversation.resume", detail: { phone, actor: "ryan-telegram" } });
-    res.json({ message: `Hermes is answering +${phone} again. Nothing was sent to the guest.` });
+    res.json({ message: `Hermes is answering +${phone} again, starting with anything the guest asked that is still open.` });
     return;
   }
   const result = await sendOwnerWhatsappReply(phone, text, "telegram");

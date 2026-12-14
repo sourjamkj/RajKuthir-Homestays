@@ -466,5 +466,19 @@ class IgShared(Base):
         self.assertEqual(r.answered_by_route(None), "claude")
         self.assertEqual(r.answered_by_route({"provider": "nvidia"}), "nvidia")
 
+
+class CaseFile(Base):
+    def test_case_file_is_added_when_the_site_sends_one(self):
+        post = lambda path, body: {"text": "[Guest case file]\nStay: 20 Dec"}  # noqa: E731
+        self.assertEqual(r.with_case_file("Rules", "919800000000", post), "Rules\n\n[Guest case file]\nStay: 20 Dec")
+
+    def test_switch_off_or_lookup_failure_leaves_the_prompt_alone(self):
+        self.assertEqual(r.with_case_file("Rules", "1", lambda p, b: {"text": None}), "Rules")
+
+        def broken(path, body):
+            raise OSError("timeout")
+
+        self.assertEqual(r.with_case_file("Rules", "1", broken), "Rules")
+
 if __name__ == "__main__":
     unittest.main()

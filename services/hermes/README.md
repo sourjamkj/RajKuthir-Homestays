@@ -28,6 +28,10 @@ The NVIDIA sample's `enable_thinking` request option is not forced in this confi
 
 With the console switch "Instagram on the WhatsApp engine" (`hermesInstagramShared`, off by default), the website asks the api_server for the alias `ig-hermes`. `patch_ig_router.py` then lets `rk_router.ig_auto_route` choose NVIDIA or Claude per turn with the WhatsApp rules (prices, dates, bookings, digits, links, media and hard topics go to Claude; a chat Claude answered stays on Claude for 24 hours; an NVIDIA failure cools NVIDIA down for 30 minutes). `ig_turn_done` keeps those pins, and the reply carries `X-RK-Answered-By` (`nvidia` or `claude`) for the website's logs. When NVIDIA gives nothing usable, the website asks `hermes-agent` (Claude). Persona, house rules and the knowledge tool are this service's own (SOUL.md + house-rules.txt); the website sends only Instagram's differences (no WhatsApp message id, `start_ig_stay_booking`, the guest id, permissions).
 
+## Guest case files
+
+With the console switch "Guest case files for Hermes" (`hermesCaseFile`, off by default), every WhatsApp turn adds the guest's case file to the system prompt (`rk_router.with_case_file`, patched in by `patch_router.py`, from the website's `POST /mcp/guest/case-file`): the stay or enquiry, deposit, who replied last, how many guest messages are open, and the recent chat including the host's console replies, which Hermes otherwise never sees. The website answers `null` while the switch is off. A failed lookup leaves the prompt as it was. The prompt changes each turn, so the cached agent is rebuilt each turn while the switch is on.
+
 ## How messages flow
 
 ```

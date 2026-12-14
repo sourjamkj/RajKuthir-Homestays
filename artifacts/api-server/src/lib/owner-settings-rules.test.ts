@@ -22,6 +22,7 @@ import {
   resolveHermesInstagram,
   resolveHermesInstagramClaudeFailover,
   resolveHermesInstagramShared,
+  resolveHermesCaseFile,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -245,6 +246,10 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   const shared = applySettingsPatch({}, { hermesInstagramShared: true }, {});
   assert.ok(shared.ok && shared.next.hermesInstagramShared === true && shared.sensitive);
   assert.equal(settingsView({ hermesInstagramShared: true }, {}).hermesInstagramShared.value, true);
+  // Guest case files for Hermes start off and are a password-protected switch.
+  assert.deepEqual(resolveHermesCaseFile({}), { value: false, source: "default" });
+  const caseFile = applySettingsPatch({}, { hermesCaseFile: true }, {});
+  assert.ok(caseFile.ok && caseFile.next.hermesCaseFile === true && caseFile.sensitive);
 });
 
 test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {

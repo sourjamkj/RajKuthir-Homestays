@@ -341,16 +341,18 @@ export async function planInboxConvert(options: { fetchIgGraph?: boolean } = {})
       skipped = "already_replied";
     } else if (item.channel !== "enquiry" && item.state !== "bot") {
       skipped = "owner_handled";
-    } else if (item.channel === "instagram" && hermesInstagramOn()) {
-      // Hermes reads the whole chat and answers it; this fixed text once asked a guest for dates they had just given (14 Dec 2026).
-      skipped = "hermes_answers";
     } else if (item.category === "collab" && item.collabSubmissionReady) {
       skipped = "collab_ready_for_owner_review";
     } else if (item.category === "collab" && item.alreadyAskedCollab) {
       skipped = "collab_already_asked";
     } else {
       wouldSend = item.draftReply;
-      skipped = item.channel === "instagram" && !item.windowOpen ? "reply_window_closed" : null;
+      // Hermes reads the whole chat and answers it; this fixed text once asked a guest for dates they had just given (14 Dec 2026).
+      // A closed window still goes to the owner with the draft, as before.
+      skipped =
+        item.channel === "instagram" && !item.windowOpen ? "reply_window_closed"
+        : item.channel === "instagram" && hermesInstagramOn() ? "hermes_answers"
+        : null;
     }
     return { item, wouldSend, skipped };
   });
