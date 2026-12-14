@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { llmLogFields } from "./llm-cost-rules.ts";
 import { parseRead, readPrompt, READ_SCHEMA, type FileRead } from "./id-read-rules.ts";
 import { CHECK_SCHEMA, checkPrompt, expectedLine, parseCheck, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
 
@@ -50,6 +51,8 @@ export async function askAboutFiles(files: IdFile[], labels: string[], prompt: s
   }
   content.push({ type: "text", text: prompt });
 
+  const requestedModel = model ?? (process.env["ID_READER_MODEL"]?.trim() || DEFAULT_MODEL);
+  const started = Date.now();
   try {
     const response = await fetch(API_URL, {
       method: "POST",
@@ -61,7 +64,7 @@ export async function askAboutFiles(files: IdFile[], labels: string[], prompt: s
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: model ?? (process.env["ID_READER_MODEL"]?.trim() || DEFAULT_MODEL),
+        model: requestedModel,
         max_tokens: 16000,
         fallbacks: "default",
         output_config: { ...(model ? {} : { effort: "medium" }), format: { type: "json_schema", schema } },
@@ -70,11 +73,17 @@ export async function askAboutFiles(files: IdFile[], labels: string[], prompt: s
       signal: AbortSignal.timeout(120_000),
     });
     const body = (await response.json().catch(() => ({}))) as {
+      model?: string;
       stop_reason?: string;
+      usage?: unknown;
       content?: Array<{ type?: string; text?: string }>;
       error?: { message?: string };
     };
     if (!response.ok) throw new Error(body.error?.message ?? `HTTP ${response.status}`);
+    logger.info(
+      llmLogFields({ feature: what, requestedModel, usedModel: body.model, usage: body.usage, ms: Date.now() - started, stopReason: body.stop_reason, env: process.env }),
+      "LLM call",
+    );
     if (body.stop_reason === "refusal") throw new Error("The model declined to read the files.");
     const text = body.content?.filter((part) => part.type === "text").map((part) => part.text ?? "").join("").trim();
     if (!text) throw new Error("The model returned no text.");

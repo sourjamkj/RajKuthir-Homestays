@@ -12,6 +12,10 @@ fallback_providers:
   - provider: anthropic
     model: claude-sonnet-5-5
 
+# Guests often reply more than 5 minutes apart; a 1-hour cache keeps the shared prompt warm (patch_cache.py).
+prompt_caching:
+  cache_ttl: "1h"
+
 # Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
   whatsapp_cloud: [clarify, raj-kuthir-guest]

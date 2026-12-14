@@ -24,6 +24,22 @@ Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignore
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
 
+## Prompt caching
+
+Hermes marks Claude calls for Anthropic prompt caching (system prompt + last 3 messages). `patch_cache.py` moves the system mark to the end of the shared part (SOUL.md, house rules, tool guidance), before the per-session lines (`Conversation started`, model, the guest's own context), so all guests share one cache entry for it instead of each writing their own (`rk_cache.split_system`). `config.yaml` sets a 1-hour cache life (`prompt_caching.cache_ttl`), since guests often reply more than 5 minutes apart.
+
+## Model call logs and cost
+
+Every model call (Claude, NVIDIA, Gemini) logs one line to Railway: `RK_LLM {"model","channel","in","cache_read","cache_write","out","sec","usd","inr"}`: token counts, seconds and cost only, never guest text. Prices are in `rk_cache.PRICES`. Nemotron runs on NVIDIA's free developer endpoint (`integrate.api.nvidia.com`, 40 requests a minute), so it logs `usd: 0` unless `RK_NVIDIA_PRICE` is set. The day's totals per model and channel (IST) are kept in `$HERMES_HOME/rk_llm_cost.json` on the volume and logged as `RK_LLM_DAY` lines, plus a total line, with the first call of the next day. The website's own Claude calls (ID reader, image reader, review drafts) log `"LLM call"` lines with `area: "llm"` and the same fields (`lib/llm-cost-rules.ts`).
+
+| Variable | Effect |
+|---|---|
+| `LLM_DEBUG_LOGS` | on unless `off`/`false`/`0`/`no` (same rule as `WHATSAPP_DEBUG_LOGS`): adds provider, a hashed session id, the call number and the running day total (Hermes), or the requested model and stop reason (website). Set it on both `hermes` and the api-server. |
+| `RK_USD_INR` | rupees per dollar for the `inr` fields; 88 when unset |
+| `RK_NVIDIA_PRICE` | `"in,out"` USD per 1M tokens for Nemotron, e.g. `"0.25,2"` (its paid per-token rate on OpenRouter, Dec 2026); 0 when unset |
+
+Errors and fallbacks keep their existing lines: Hermes's own API error warnings, `RK_ROUTE`/`RK_IG_ROUTE` reasons (`nemotron_failed`, `claude_failed`, `cooldown`, …) and the website's "failed" warnings. Possibly not counted: the Opus advisor's own tokens (not checked against a live response yet) and any side calls Hermes makes outside a reply.
+
 ## Instagram on the same engine
 
 With the console switch "Instagram on the WhatsApp engine" (`hermesInstagramShared`, off by default), the website asks the api_server for the alias `ig-hermes`. `patch_ig_router.py` then lets `rk_router.ig_auto_route` choose NVIDIA or Claude per turn with the WhatsApp rules (prices, dates, bookings, digits, links, media and hard topics go to Claude; a chat Claude answered stays on Claude for 24 hours; an NVIDIA failure cools NVIDIA down for 30 minutes). `ig_turn_done` keeps those pins, and the reply carries `X-RK-Answered-By` (`nvidia` or `claude`) for the website's logs. When NVIDIA gives nothing usable, the website asks `hermes-agent` (Claude). Persona, house rules and the knowledge tool are this service's own (SOUL.md + house-rules.txt); the website sends only Instagram's differences (no WhatsApp message id, `start_ig_stay_booking`, the guest id, permissions).
