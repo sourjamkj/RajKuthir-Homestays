@@ -24,6 +24,8 @@ import {
   updateMessageStatus,
   shouldAutoReply,
   getOrCreateConversation,
+  setConversationState,
+  storeOutbound,
 } from "../lib/wa-webhook";
 import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
 import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow-rules.ts";
@@ -123,6 +125,12 @@ router.post("/webhooks/whatsapp", async (req, res) => {
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
+    }
+    // The owner wrote from the WhatsApp Business app: record it in the thread and hand him the chat, as a console reply does.
+    for (const echo of parsed.ownerEchoes ?? []) {
+      await storeOutbound({ waId: echo.waId, phone: echo.phone, type: echo.type, text: echo.text, payload: { source: "owner_app" } });
+      await getOrCreateConversation(echo.phone);
+      await setConversationState(echo.phone, "human");
     }
     // Booking Flow submissions: sender from Meta, never a Flow field. Retries re-enter the
     // idempotent enquiry service, so a failure here returns 503 and Meta tries again.

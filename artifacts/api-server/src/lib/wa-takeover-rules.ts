@@ -12,7 +12,7 @@ export const RETURN_HOURS = 24;
 /** SQL for the owner's last message to the phone held in `phoneSql` (a column or parameter). Null when he never wrote. */
 export function lastOwnerMessageSql(phoneSql: string): string {
   return `(SELECT max(o.created_at) FROM wa_inbound_messages o
-     WHERE o.phone = ${phoneSql} AND o.direction = 'outbound' AND o.payload->>'source' IN ('owner_inbox', 'admin_template'))`;
+     WHERE o.phone = ${phoneSql} AND o.direction = 'outbound' AND o.payload->>'source' IN ('owner_inbox', 'admin_template', 'owner_app'))`;
 }
 
 /**

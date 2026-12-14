@@ -10,7 +10,9 @@ import { looksLikeCollab } from "./handoff-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const HISTORY_MAX = 40;
+export const HISTORY_MAX = 20;
+/** A handed-back chat reads further back, once (Sourja's resume rule); everyday turns stay at HISTORY_MAX for cost. */
+export const HANDBACK_HISTORY_MAX = 40;
 export const MAX_PIECES = 3;
 const MAX_FACTS_CHARS = 2500;
 /** Loop guard: more bot-account messages than this in an hour in one chat and we stop replying. */
@@ -104,13 +106,13 @@ function chatContentOf(row: IgChatRow): string | null {
  * The history sent to the model, oldest first, merged so roles alternate. Accepts text,
  * story replies and attachments (e.g. Reels/images) from the guest; null when already answered.
  */
-export function buildChat(rowsOldestFirstAll: IgChatRow[]): ChatMessage[] | null {
+export function buildChat(rowsOldestFirstAll: IgChatRow[], historyMax: number = HISTORY_MAX): ChatMessage[] | null {
   // An unsent message is gone for the guest too, so it is neither history nor an answer.
   const rowsOldestFirst = rowsOldestFirstAll.filter((r) => r.msgType !== "deleted");
   const last = rowsOldestFirst[rowsOldestFirst.length - 1];
   if (!last || last.direction !== "in" || !chatContentOf(last)) return null;
   const chat: ChatMessage[] = [];
-  for (const r of rowsOldestFirst.slice(-HISTORY_MAX)) {
+  for (const r of rowsOldestFirst.slice(-historyMax)) {
     const text = chatContentOf(r);
     if (!text) continue;
     const role = r.direction === "in" ? "user" : "assistant";

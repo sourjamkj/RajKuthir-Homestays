@@ -9,6 +9,17 @@ const LINE_MAX = 300;
 const CHAT_MAX = 12;
 const LABEL: Record<CaseLine["who"], string> = { guest: "Guest", host: "Our host", assistant: "Assistant" };
 
+/**
+ * The part of the chat the assistant has not seen: everything after its own last reply (our host's replies and the
+ * guest's messages while the host had the chat). The assistant's own session already holds the rest, so resending
+ * it would only cost tokens. At most `max` lines.
+ */
+export function sinceAssistant(linesOldestFirst: CaseLine[], max = 8): CaseLine[] {
+  let i = linesOldestFirst.length - 1;
+  while (i >= 0 && linesOldestFirst[i]!.who !== "assistant") i -= 1;
+  return linesOldestFirst.slice(i + 1).slice(-max);
+}
+
 /** How many of the newest messages are the guest's, with no reply from us after them. */
 export function unansweredGuestCount(linesOldestFirst: CaseLine[]): number {
   let n = 0;
@@ -32,12 +43,16 @@ export function formatCaseFile(input: { stay: string | null; lines: CaseLine[]; 
     `Last reply from us: ${lastReplyBy(lines)}`,
     `Guest messages still unanswered: ${unansweredGuestCount(lines)}`,
   ];
-  if (input.includeChat && lines.length) {
-    out.push("Recent chat, oldest first (our host's replies included):");
-    for (const l of lines.slice(-CHAT_MAX)) {
-      const text = l.text.replace(/\s+/g, " ").trim();
-      out.push(`${LABEL[l.who]}: ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
-    }
+  if (input.includeChat && lines.length) out.push(formatChatLines(lines, "Recent chat, oldest first (our host's replies included):"));
+  return out.join("\n");
+}
+
+/** Chat lines labelled by who wrote them, each cut to LINE_MAX characters, the last CHAT_MAX only. */
+export function formatChatLines(lines: CaseLine[], heading: string): string {
+  const out = [heading];
+  for (const l of lines.filter((x) => x.text.trim()).slice(-CHAT_MAX)) {
+    const text = l.text.replace(/\s+/g, " ").trim();
+    out.push(`${LABEL[l.who]}: ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
   }
   return out.join("\n");
 }

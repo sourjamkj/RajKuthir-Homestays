@@ -23,6 +23,7 @@ import {
   resolveHermesInstagramClaudeFailover,
   resolveHermesInstagramShared,
   resolveHermesCaseFile,
+  resolveHermesGuestThreads,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -250,6 +251,9 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   assert.deepEqual(resolveHermesCaseFile({}), { value: false, source: "default" });
   const caseFile = applySettingsPatch({}, { hermesCaseFile: true }, {});
   assert.ok(caseFile.ok && caseFile.next.hermesCaseFile === true && caseFile.sensitive);
+  assert.deepEqual(resolveHermesGuestThreads({}), { value: false, source: "default" });
+  const threads = applySettingsPatch({}, { hermesGuestThreads: true }, {});
+  assert.ok(threads.ok && threads.next.hermesGuestThreads === true && threads.sensitive);
 });
 
 test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {
