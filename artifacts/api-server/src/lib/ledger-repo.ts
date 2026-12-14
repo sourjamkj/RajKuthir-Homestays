@@ -651,6 +651,52 @@ export async function applyChannelDetails(input: {
 }
 
 /**
+ * A Booking.com reservation PDF fills what is still empty on the booking its
+ * number names. Never creates a booking or changes its status: the PDF can
+ * come from anyone, so it must match a stay Booking.com's own notice made,
+ * on the same check-in. The check-out moves only when it was assumed.
+ */
+export async function fillChannelBookingFromPdf(input: {
+  source: ChannelSource;
+  externalRef: string;
+  guestName: string | null;
+  checkIn: string;
+  checkOut: string;
+  guests: number | null;
+  grossPaise: number | null;
+  commissionPaise: number | null;
+}): Promise<"filled" | "no_booking"> {
+  const [existing] = await db
+    .select({ id: bookings.id, note: bookings.note })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.source, input.source),
+        eq(bookings.externalRef, input.externalRef),
+        eq(bookings.checkIn, input.checkIn),
+        sql`${bookings.status} <> 'cancelled'`,
+      ),
+    )
+    .limit(1);
+  if (!existing) return "no_booking";
+
+  const assumed = existing.note === ASSUMED_CHECKOUT_NOTE;
+  await db
+    .update(bookings)
+    .set({
+      ...(assumed ? { checkOut: input.checkOut, note: null } : {}),
+      guestName: sql`coalesce(${bookings.guestName}, ${input.guestName})`,
+      guests: sql`coalesce(${bookings.guests}, ${input.guests})`,
+      grossPaise: sql`coalesce(${bookings.grossPaise}, ${input.grossPaise})`,
+      commissionPaise: sql`coalesce(${bookings.commissionPaise}, ${input.commissionPaise})`,
+      updatedAt: new Date(),
+    })
+    .where(eq(bookings.id, existing.id));
+  scheduleMessagesNow();
+  return "filled";
+}
+
+/**
  * After a calendar sync: any Booking.com booking whose check-out was assumed
  * takes the real one from a feed event starting the same day. Returns how
  * many were corrected.

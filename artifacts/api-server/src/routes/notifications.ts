@@ -7,6 +7,7 @@ import {
   listRecentMessages,
   markSentManually,
   pausedBookingIds,
+  retryMessage,
   rescheduleMessage,
   setBookingPaused,
   setMessageStatus,
@@ -80,7 +81,9 @@ router.post("/notifications/:id/approve", async (req, res) => {
     res.status(404).json({ error: "That message no longer exists." });
     return;
   }
-  if (existing.sentAt && Date.now() - existing.sentAt.getTime() < SEND_DEDUPE_WINDOW_MS) {
+  // Meta took it but could not deliver it: resending cannot duplicate anything, so no wait.
+  const undelivered = existing.deliveryStatus === "failed";
+  if (!undelivered && existing.sentAt && Date.now() - existing.sentAt.getTime() < SEND_DEDUPE_WINDOW_MS) {
     res.status(409).json({ error: "This message was just sent. Wait a few minutes before sending again." });
     return;
   }
@@ -95,7 +98,7 @@ router.post("/notifications/:id/approve", async (req, res) => {
     return;
   }
 
-  const updated = await setMessageStatus(id, "pending", true);
+  const updated = undelivered ? await retryMessage(id) : await setMessageStatus(id, "pending", true);
 
   if (!updated) {
     res.status(404).json({ error: "That message no longer exists." });

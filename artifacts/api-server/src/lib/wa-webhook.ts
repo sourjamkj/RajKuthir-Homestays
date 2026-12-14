@@ -24,6 +24,8 @@ import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { toWhatsappNumber } from "./whatsapp-client";
 import { emitWaInboxEvent } from "./wa-events";
+import { resendAfterTransientFailure } from "./notifications-repo";
+import { autoRetryOn, isTransientDeliveryFailure } from "./outbox-rules";
 import { staffRole } from "./staff-wa";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
 import {
@@ -300,6 +302,11 @@ export async function updateMessageStatus(
        AND event.wa_id = $1`,
     [waId],
   );
+  // "Something went wrong" (131000) and the like after Meta took the message: one more try, behind the owner's auto-retry switch.
+  if (status === "failed" && autoRetryOn() && isTransientDeliveryFailure(errorCode)) {
+    const id = await resendAfterTransientFailure(waId).catch(() => null);
+    if (id) logger.info({ messageId: id, errorCode }, "WhatsApp delivery failed at Meta; sending it once more");
+  }
   emitWaInboxEvent("status");
 }
 
