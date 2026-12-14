@@ -193,7 +193,7 @@ export default function HouseRules() {
               The house is checked before check-out. These are the repair and replacement costs, published so a
               deduction is never a shock, not because we expect to use them.
               <strong className="mt-3 block text-primary" data-testid="text-house-rules-deposit">
-                Refundable security deposit: ₹2,500, paid at check-in and returned at check-out after the check, less any
+                Refundable security deposit: ₹2,500, paid online before check-in and refunded after check-out and the villa check, less any
                 damage charges.
               </strong>
             </p>

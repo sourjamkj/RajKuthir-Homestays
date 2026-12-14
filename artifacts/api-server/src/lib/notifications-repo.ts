@@ -77,7 +77,10 @@ export const OVERDUE_OUTBOX_SQL = `SELECT count(*)::text AS n FROM whatsapp_mess
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
     AND (m.kind <> 'booking_confirmed' OR EXISTS (
-      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))`;
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
+    AND (m.kind <> 'checkin_welcome' OR EXISTS (
+      SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.booking_id = m.booking_id AND p.status = 'captured'))`;
 
 /**
  * Messages that are ready to go out right now, oldest first. The arrival

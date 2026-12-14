@@ -52,7 +52,7 @@ export type RateExtras = {
   /** Per pet per night once the stay reaches petNightlyFromNights. */
   petNightlyPaise?: number;
   petNightlyFromNights?: number;
-  /** Refundable security deposit, paid at check-in and returned at check-out. */
+  /** Refundable security deposit, paid online before check-in and refunded after check-out. */
   securityDepositPaise?: number;
 };
 
@@ -156,7 +156,7 @@ export function petCharge(
 
 /** The security deposit in words — the same sentence as the server's securityDepositNote. */
 export function securityDepositText(extras: RateExtras | undefined, format: (paise: number) => string): string | null {
-  return extras?.securityDepositPaise ? `Refundable security deposit: ${format(extras.securityDepositPaise)}, paid at check-in and returned at check-out.` : null;
+  return extras?.securityDepositPaise ? `Refundable security deposit: ${format(extras.securityDepositPaise)}, paid online before check-in and refunded after check-out.` : null;
 }
 
 /** The pet charge in words, from the plan — the same sentence as the server's chargesNote. */

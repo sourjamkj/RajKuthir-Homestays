@@ -164,6 +164,9 @@ export async function scheduleForBooking(
   // (fixes leakage where owner had to manually click "Send verification link")
   // Create only: refreshing here rotated the link token on every sweep, so links guests had been sent stopped working.
   if (!verified) await ensureOnboarding(booking);
+  // Every guest owes the refundable deposit, OTA guests and collaborators included (owner's rule, 14 Dec 2026):
+  // the obligation exists from booking, so the console and the deposit page see it long before check-in.
+  if (booking.status !== "cancelled") await depositTokenFor(booking.id).catch((error) => logger.warn({ err: error, bookingId: booking.id }, "Could not create the booking's deposit"));
 
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
@@ -326,7 +329,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  *    ask (a row that has already been sent once is the reminder).
  */
 async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
-  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request")) return null;
+  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request" && message.kind !== "checkin_deposit")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
@@ -396,9 +399,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   const unknown = await failUnknownOutcomes(now);
   if (unknown) logger.warn({ unknown }, "WhatsApp sends with unknown outcome need a human check");
 
-  const depositsOn = depositTemplatesOn(process.env);
-  if (depositsOn) await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, depositsOn);
+  // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
+  await ensureDepositsTable(); // the welcome's gate queries these tables
+  const due = await claimDueMessages(BATCH_SIZE, now, true);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the

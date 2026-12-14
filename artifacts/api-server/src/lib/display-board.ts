@@ -77,7 +77,7 @@ export function boardSections(input: BoardInput): Array<{ title: string; lines: 
   tariff.push(
     `Above ${RATE_CARD_MAX_GUESTS} guests: ${money(EXTRA_ADULT_PAISE)} per extra adult, ${money(EXTRA_CHILD_PAISE)} per child under ${CHILD_UNDER_AGE}, per night (extra bedding included).`,
     petChargeNote(),
-    `Refundable security deposit: ${money(SECURITY_DEPOSIT_PAISE)}, paid at check-in, returned at check-out.`,
+    `Refundable security deposit: ${money(SECURITY_DEPOSIT_PAISE)}, paid online before check-in, refunded after check-out.`,
     "Not registered under GST: no GST is charged on direct bookings.",
   );
   if (input.peaks.length) {
