@@ -1,11 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
-import { getNeedsYou, type NeedsYouItem } from '@workspace/admin-client';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { confirmDepositClaim, dismissDepositClaim, getNeedsYou, type NeedsYouItem } from '@workspace/admin-client';
 
 export const NEEDS_YOU_KEY = ['needs-you'];
 
 const TONE: Record<NeedsYouItem['kind'], string> = {
   failed_message: 'text-terracotta',
   unmatched_payment: 'text-amber',
+  deposit_claim: 'text-terracotta',
   refund: 'text-amber',
   quote: 'text-amber',
   ids: 'text-foreground',
@@ -28,6 +30,21 @@ export function NeedsYou(props: { enabled: boolean; knownPhones: Set<string>; on
     retry: false,
   });
   const items = needs.data?.items ?? [];
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const settle = async (claimId: string, act: (id: string) => Promise<unknown>) => {
+    setBusy(claimId);
+    setProblem(null);
+    try {
+      await act(claimId);
+      await queryClient.invalidateQueries({ queryKey: NEEDS_YOU_KEY });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : 'That did not go through. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   if (needs.isLoading) return <div className="h-10 rounded-lg bg-muted" aria-label="Loading what needs you" />;
   if (needs.isError) return <p className="text-sm text-terracotta">Couldn't load what needs you. It will try again in a minute.</p>;
@@ -37,6 +54,7 @@ export function NeedsYou(props: { enabled: boolean; knownPhones: Set<string>; on
       <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
         {items.length ? `Needs you · ${items.length}` : 'Nothing needs you right now'}
       </summary>
+      {problem && <p className="px-4 pb-2 text-sm text-terracotta">{problem}</p>}
       {items.length > 0 && (
         <ul className="max-h-72 overflow-y-auto px-4 pb-2">
           {items.map((item) => {
@@ -51,6 +69,26 @@ export function NeedsYou(props: { enabled: boolean; knownPhones: Set<string>; on
                     {item.detail ? ` · ${item.detail}` : ''}
                   </span>
                 </span>
+                {item.claimId && (
+                  <span className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void settle(item.claimId!, confirmDepositClaim)}
+                      className="min-h-11 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      Confirm paid
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void settle(item.claimId!, dismissDepositClaim)}
+                      className="min-h-11 rounded-lg border border-border px-3 text-sm font-semibold disabled:opacity-50 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      Not paid
+                    </button>
+                  </span>
+                )}
                 {canOpen ? (
                   <button
                     type="button"

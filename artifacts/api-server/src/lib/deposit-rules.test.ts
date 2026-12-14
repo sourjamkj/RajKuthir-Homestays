@@ -88,3 +88,12 @@ test("outsidePaymentProblem: a pay_ id counts only for a captured ₹2,500 INR p
   assert.match(outsidePaymentProblem({ amount: 250_000, currency: "INR", status: "failed" }, 250_000) ?? "", /failed/);
   assert.match(outsidePaymentProblem({ amount: 303_600, currency: "INR", status: "captured" }, 250_000) ?? "", /3,036/);
 });
+
+test("the check-in welcome goes only for a deposit recorded as paid before check-out day (India)", async () => {
+  const { welcomeAllowedForDeposit } = await import("./deposit-rules.ts");
+  assert.equal(welcomeAllowedForDeposit(new Date("2026-12-12T09:20:00Z"), "2026-12-14"), true, "paid on check-in day");
+  assert.equal(welcomeAllowedForDeposit(new Date("2026-12-13T18:29:00Z"), "2026-12-14"), true, "11:59 PM IST the night before");
+  assert.equal(welcomeAllowedForDeposit(new Date("2026-12-13T18:31:00Z"), "2026-12-14"), false, "12:01 AM IST on check-out day");
+  assert.equal(welcomeAllowedForDeposit(new Date("2026-12-14T12:26:00Z"), "2026-12-14"), false, "recorded late on check-out day, as Arpita's was");
+  assert.equal(welcomeAllowedForDeposit(new Date("2026-12-20T10:00:00Z"), "2026-12-14"), false, "a payment email read after the stay");
+});

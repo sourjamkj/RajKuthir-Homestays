@@ -14,8 +14,8 @@ import {
   type SendResult,
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
-import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
+import { checkinTemplateFor, depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
+import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -423,6 +423,15 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         continue;
       }
       idLinkToken = issued;
+    }
+
+    // Wi-Fi and contacts only for a deposit recorded as paid before check-out day: one recorded late (a payment email read afterwards) sends nothing.
+    if (message.kind === "checkin_welcome" && message.bookingId) {
+      const deposit = await depositPaidAtFor(message.bookingId);
+      if (deposit && !welcomeAllowedForDeposit(deposit.paidAt, deposit.checkOut)) {
+        await cancelWithReason(message.id, "Not sent: deposit recorded on or after check-out day", message.claimToken);
+        continue;
+      }
     }
 
     // Check-in day welcome with the Pay button; an already-paid deposit needs no ask.

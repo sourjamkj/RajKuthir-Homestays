@@ -38,3 +38,12 @@ test("things already due come before arrivals, failed messages first", () => {
   assert.deepEqual(items.slice(0, 3).map((i) => i.kind), ["failed_message", "unmatched_payment", "refund"]);
   assert.equal(items[1]!.title, "₹2,500 on Razorpay isn't on a booking");
 });
+
+test("a deposit screenshot that couldn't be checked replaces the plain deposit line and can be confirmed", () => {
+  const claim = { id: "c1", bookingId: "b1", phone: "919051000237", name: "Ritika", reference: "5678", amountPaise: 250_000, createdAt: "2026-12-14T10:00:00Z" };
+  const items = needsYouItems({ ...empty, upcoming: [stay], depositClaims: [claim] });
+  assert.deepEqual(items.map((i) => i.kind), ["deposit_claim", "ids", "balance"]);
+  assert.equal(items[0]!.claimId, "c1");
+  assert.equal(items[0]!.title, "Deposit claimed, not yet confirmed");
+  assert.match(items[0]!.detail!, /ref ending 5678 · Wi-Fi and contacts held/);
+});

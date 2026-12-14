@@ -6,7 +6,7 @@ import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
-import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
+import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill, scheduleRazorpayMailBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
@@ -109,6 +109,10 @@ app.listen(port, (err) => {
   // One-off: file guest ID emails the sync read while it was dropping Gmail
   // attachments. Deduplicated by file hash; skips itself once done.
   scheduleGuestIdBackfill();
+
+  // One-off: read the last two weeks of Razorpay payment and refund emails,
+  // each checked with Razorpay's API. Skips itself once done.
+  scheduleRazorpayMailBackfill();
 
   // Releases unpaid Book & Pay holds and tells the guest. The dates free
   // themselves without it (holds are derived); this tidies and notifies.
