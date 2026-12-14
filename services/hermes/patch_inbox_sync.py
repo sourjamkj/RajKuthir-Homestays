@@ -54,6 +54,14 @@ async def _rk_mirror_outbound(adapter, chat_id, wamid, text):
         "text": str(text),
         "timestamp": time.time(),
     }
+    # Which model wrote this reply (claude or nvidia), so the inbox and logs show it.
+    try:
+        from gateway import rk_router as _rk_r
+        _model = _rk_r.answered_by(chat_id)
+    except Exception:
+        _model = None
+    if _model:
+        payload["model"] = _model
     for attempt in range(4):
         try:
             client = adapter._http_client
