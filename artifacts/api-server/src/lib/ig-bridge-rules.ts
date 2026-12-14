@@ -104,7 +104,9 @@ function chatContentOf(row: IgChatRow): string | null {
  * The history sent to the model, oldest first, merged so roles alternate. Accepts text,
  * story replies and attachments (e.g. Reels/images) from the guest; null when already answered.
  */
-export function buildChat(rowsOldestFirst: IgChatRow[]): ChatMessage[] | null {
+export function buildChat(rowsOldestFirstAll: IgChatRow[]): ChatMessage[] | null {
+  // An unsent message is gone for the guest too, so it is neither history nor an answer.
+  const rowsOldestFirst = rowsOldestFirstAll.filter((r) => r.msgType !== "deleted");
   const last = rowsOldestFirst[rowsOldestFirst.length - 1];
   if (!last || last.direction !== "in" || !chatContentOf(last)) return null;
   const chat: ChatMessage[] = [];

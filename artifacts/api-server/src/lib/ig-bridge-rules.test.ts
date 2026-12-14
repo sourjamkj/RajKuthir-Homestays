@@ -122,3 +122,13 @@ test("Instagram on the WhatsApp engine: Hermes routes each turn, Claude backs it
   // Rates, deposit and house rules come from Hermes's own rules, never a second copy here.
   assert.ok(!/2,500|deposit|check-in/i.test(p));
 });
+
+test("an unsent message is neither history nor an answer, so the guest's message waits again", () => {
+  const at = (m: number) => new Date(now.getTime() + m * 60_000);
+  const rows = [
+    { direction: "in", msgType: "text", bodyText: "Lemme know for 20-22 Dec", media: null, createdAt: at(0) },
+    { direction: "echo", msgType: "deleted", bodyText: null, media: null, createdAt: at(1) },
+  ];
+  assert.deepEqual(buildChat(rows), [{ role: "user", content: "Lemme know for 20-22 Dec" }]);
+});
+

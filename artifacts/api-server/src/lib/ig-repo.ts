@@ -109,6 +109,26 @@ export async function storeInboundIg(
   return fresh;
 }
 
+/**
+ * Meta's unsend event carries the original mid with is_deleted; the stored row would otherwise stay as sent
+ * (the insert below is ON CONFLICT DO NOTHING). Marks it deleted and returns the chats where Hermes's own reply
+ * was unsent, so the guest's message counts as unanswered again.
+ */
+export async function markIgMessagesDeleted(events: IgEvent[]): Promise<string[]> {
+  await ensureIgTables();
+  const hermesUnsent = new Set<string>();
+  for (const ev of events) {
+    if (ev.msgType !== "deleted") continue;
+    const { rows } = await pool.query<{ igsid: string; sentBy: string | null }>(
+      `UPDATE ig_messages SET msg_type = 'deleted', body_text = NULL, media_json = '[]'::jsonb
+        WHERE mid = $1 AND msg_type <> 'deleted' RETURNING igsid, sent_by AS "sentBy"`,
+      [ev.mid],
+    );
+    for (const r of rows) if (r.sentBy === "hermes") hermesUnsent.add(r.igsid);
+  }
+  return [...hermesUnsent];
+}
+
 /** Owner console list: newest activity first. Previews are left out on purpose. */
 export async function listIgConversations(limit: number) {
   await ensureIgTables();
