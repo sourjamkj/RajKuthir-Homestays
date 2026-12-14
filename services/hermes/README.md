@@ -24,6 +24,10 @@ Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignore
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
 
+## Model tiers
+
+Sonnet 5.5 answers guests at `medium` effort (`agent.reasoning_overrides` in `config.yaml`; its default is `high`), with Opus as advisor on hard turns. Hermes's side jobs used to run on the main model: chat titles are off (`auxiliary.title_generation.enabled: false`) and long-chat summaries run on Haiku 5.5 (`auxiliary.compression`). On the website, review drafts use Haiku 5.5 (`REVIEW_DRAFT_MODEL` overrides), the screenshot reader Haiku 5.5 (`MEDIA_READER_MODEL`), and the ID reader Opus 5.5 (`ID_READER_MODEL`, e.g. `claude-sonnet-5-5` at half the price once tested on real IDs).
+
 ## Prompt caching
 
 Hermes marks Claude calls for Anthropic prompt caching (system prompt + last 3 messages). `patch_cache.py` moves the system mark to the end of the shared part (SOUL.md, house rules, tool guidance), before the per-session lines (`Conversation started`, model, the guest's own context), so all guests share one cache entry for it instead of each writing their own (`rk_cache.split_system`). `config.yaml` sets a 1-hour cache life (`prompt_caching.cache_ttl`), since guests often reply more than 5 minutes apart.

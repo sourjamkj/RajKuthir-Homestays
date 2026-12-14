@@ -18,7 +18,7 @@ import {
  */
 
 const API_URL = "https://api.anthropic.com/v1/messages";
-const DEFAULT_MODEL = "claude-haiku-4-5";
+const DEFAULT_MODEL = "claude-haiku-5-5";
 
 export function isDrafterConfigured(): boolean {
   return Boolean(process.env["ANTHROPIC_API_KEY"]?.trim());
@@ -38,7 +38,8 @@ async function callModel(system: string, user: string): Promise<string> {
     body: JSON.stringify({
       model: requestedModel,
       max_tokens: 400,
-      temperature: 0.2,
+      // Haiku 5.5 thinks by default and rejects a custom temperature; a short draft needs neither.
+      thinking: { type: "disabled" },
       system,
       messages: [{ role: "user", content: user }],
     }),

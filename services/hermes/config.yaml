@@ -40,6 +40,9 @@ session_reset:
   notify: false
 
 agent:
+  # Sonnet 5.5 defaults to high effort; medium suits guest chat with tools, and the Opus advisor takes hard turns.
+  reasoning_overrides:
+    claude-sonnet-5-5: medium
   disabled_toolsets:
     - terminal
     - file
@@ -62,6 +65,14 @@ agent:
     - tts
     - vision
     - homeassistant
+
+# Hermes's side jobs ran on the main model (Sonnet): no chat titles (nobody reads them), long-chat summaries on Haiku.
+auxiliary:
+  title_generation:
+    enabled: false
+  compression:
+    provider: anthropic
+    model: claude-haiku-5-5
 
 mcp_servers:
   raj-kuthir-guest:
