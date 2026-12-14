@@ -82,3 +82,16 @@ test("an answer that misses or repeats a file is not used", () => {
   assert.equal(parseRead({ files: [{ ...family[0], idType: "pan" }] }, 1), null);
   assert.equal(parseRead(null, 1), null);
 });
+
+test("an ID sent later for a new person goes to the next guest with no ID, never onto a guest who has one", () => {
+  // Pramit's stay: 2 guests, his own ID on file; the second guest's ID arrives in the chat.
+  const party: StackGuest[] = [
+    { slot: 1, name: "Pramit Basak", age: "adult", filled: true },
+    { slot: 2, name: "Guest 2", age: "adult" },
+  ];
+  const out = assignmentsFromRead([read(1, 1, "Riya Sen", "aadhaar", "front")], files(1), party, "Pramit Basak");
+  assert.deepEqual(out?.map((a) => a.slot), [2]);
+  // The same guest resending their own ID still lands on their own place.
+  const again = assignmentsFromRead([read(1, 1, "Pramit Basak", "aadhaar", "front")], files(1), party, "Pramit Basak");
+  assert.deepEqual(again?.map((a) => a.slot), [1]);
+});

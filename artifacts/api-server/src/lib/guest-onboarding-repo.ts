@@ -1181,10 +1181,19 @@ export async function adminUploadStack(input: {
   const existing = await slotsForBooking(input.bookingId);
   const party: StackGuest[] = [];
   const seen = new Set<number>();
+  const filledSlots = new Set(existing.filter((row) => row.status !== "rejected").map((row) => row.slot));
   for (const row of existing) {
     if (seen.has(row.slot)) continue;
     seen.add(row.slot);
-    party.push({ slot: row.slot, name: row.guestName, age: row.guestAge === "child" ? "child" : "adult" });
+    party.push({ slot: row.slot, name: row.guestName, age: row.guestAge === "child" ? "child" : "adult", filled: filledSlots.has(row.slot) });
+  }
+  // Guests the booking lists who have no ID on file yet are open places for the next ID (sent later, by link or in the chat).
+  if (party.length) {
+    const booked = Math.min(8, Math.max(1, booking.guests ?? 1));
+    for (let slot = 1; slot <= booked; slot += 1) {
+      if (!seen.has(slot)) party.push({ slot, name: `Guest ${slot}`, age: "adult" });
+    }
+    party.sort((a, b) => a.slot - b.slot);
   }
   if (!party.length) {
     const count = Math.min(8, Math.max(1, booking.guests ?? 1));
