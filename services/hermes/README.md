@@ -30,12 +30,13 @@ Hermes marks Claude calls for Anthropic prompt caching (system prompt + last 3 m
 
 ## Model call logs and cost
 
-Every model call (Claude, NVIDIA, Gemini) logs one line to Railway: `RK_LLM {"model","channel","in","cache_read","cache_write","out","sec","usd","inr"}`: token counts, seconds and cost only, never guest text. Prices are in `rk_cache.PRICES` (NVIDIA has no published price, so its `usd` is null). The day's totals per model and channel (IST) are kept in `$HERMES_HOME/rk_llm_cost.json` on the volume and logged as `RK_LLM_DAY` lines, plus a total line, with the first call of the next day. The website's own Claude calls (ID reader, image reader, review drafts) log `"LLM call"` lines with `area: "llm"` and the same fields (`lib/llm-cost-rules.ts`).
+Every model call (Claude, NVIDIA, Gemini) logs one line to Railway: `RK_LLM {"model","channel","in","cache_read","cache_write","out","sec","usd","inr"}`: token counts, seconds and cost only, never guest text. Prices are in `rk_cache.PRICES`. Nemotron runs on NVIDIA's free developer endpoint (`integrate.api.nvidia.com`, 40 requests a minute), so it logs `usd: 0` unless `RK_NVIDIA_PRICE` is set. The day's totals per model and channel (IST) are kept in `$HERMES_HOME/rk_llm_cost.json` on the volume and logged as `RK_LLM_DAY` lines, plus a total line, with the first call of the next day. The website's own Claude calls (ID reader, image reader, review drafts) log `"LLM call"` lines with `area: "llm"` and the same fields (`lib/llm-cost-rules.ts`).
 
 | Variable | Effect |
 |---|---|
 | `LLM_DEBUG_LOGS` | on unless `off`/`false`/`0`/`no` (same rule as `WHATSAPP_DEBUG_LOGS`): adds provider, a hashed session id, the call number and the running day total (Hermes), or the requested model and stop reason (website). Set it on both `hermes` and the api-server. |
 | `RK_USD_INR` | rupees per dollar for the `inr` fields; 88 when unset |
+| `RK_NVIDIA_PRICE` | `"in,out"` USD per 1M tokens for Nemotron, e.g. `"0.25,2"` (its paid per-token rate on OpenRouter, Dec 2026); 0 when unset |
 
 Errors and fallbacks keep their existing lines: Hermes's own API error warnings, `RK_ROUTE`/`RK_IG_ROUTE` reasons (`nemotron_failed`, `claude_failed`, `cooldown`, …) and the website's "failed" warnings. Possibly not counted: the Opus advisor's own tokens (not checked against a live response yet) and any side calls Hermes makes outside a reply.
 

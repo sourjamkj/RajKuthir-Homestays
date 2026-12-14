@@ -43,7 +43,13 @@ class Cost(unittest.TestCase):
         k = c.counts(usage(1_000_000))
         self.assertAlmostEqual(c.cost_usd("claude-haiku-5-5-20261101", k), 0.10)
         self.assertAlmostEqual(c.cost_usd("models/gemini-3.5-flash-lite", k), 0.30)
-        self.assertIsNone(c.cost_usd("nvidia/nemotron-3-ultra-550b-a55b", k))
+        self.assertIsNone(c.cost_usd("some-other-model", k))
+
+    def test_nvidia_free_by_default_and_priced_by_env(self):
+        k = c.counts(usage(1_000_000, 0, 0, 1_000_000))
+        self.assertEqual(c.cost_usd("nvidia/nemotron-3-ultra-550b-a55b", k, {}), 0.0)
+        self.assertAlmostEqual(c.cost_usd("nvidia/nemotron-3-ultra-550b-a55b", k, {"RK_NVIDIA_PRICE": "0.25,2"}), 2.25)
+        self.assertEqual(c.cost_usd("nemotron-x", k, {"RK_NVIDIA_PRICE": "bad"}), 0.0)
 
     def test_inr_rate_and_debug_switch(self):
         self.assertEqual(c.usd_inr({"RK_USD_INR": "90"}), 90.0)

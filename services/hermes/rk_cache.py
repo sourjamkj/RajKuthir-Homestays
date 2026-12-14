@@ -19,7 +19,7 @@ SPLIT = "\n\nConversation started: "
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 # USD per 1M tokens: input, output, cache read, cache write (1-hour, as config.yaml sets). Update with price changes.
-# shortcut: Haiku 5.5's >100K-token rate and NVIDIA (no published price) are not priced; usd is null for unknown models.
+# shortcut: Haiku 5.5's >100K-token rate is not priced; usd is null for unknown models.
 PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 4.00),
     "claude-opus-5-5": (4.00, 20.00, 0.20, 8.00),
@@ -67,10 +67,21 @@ def counts(usage) -> dict:
             "cache_write": n("cache_write_tokens"), "out": n("output_tokens")}
 
 
-def cost_usd(model, c):
+def nvidia_price(env=os.environ):
+    """Nemotron runs on NVIDIA's free developer endpoint (integrate.api.nvidia.com), so 0 by default.
+    RK_NVIDIA_PRICE="in,out" (USD per 1M) prices it, e.g. "0.25,2" for the paid per-token rate elsewhere."""
+    try:
+        i, o = (float(x) for x in (env.get("RK_NVIDIA_PRICE") or "0,0").split(","))
+        return (i, o, i, i)
+    except ValueError:
+        return (0.0, 0.0, 0.0, 0.0)
+
+
+def cost_usd(model, c, env=os.environ):
     """USD for one call's counts, or None when the model has no known price."""
     name = str(model or "").split("/")[-1]
-    price = next((p for k, p in PRICES.items() if name == k or name.startswith(k + "-")), None)
+    price = nvidia_price(env) if name.startswith("nemotron") else next(
+        (p for k, p in PRICES.items() if name == k or name.startswith(k + "-")), None)
     if not price:
         return None
     return (c["in"] * price[0] + c["out"] * price[1] + c["cache_read"] * price[2] + c["cache_write"] * price[3]) / 1e6
@@ -106,7 +117,7 @@ def record(model, provider, platform, usage, seconds, session_id=None, call_no=N
     """The RK_LLM line for one model call; also adds it to the day's totals. Never raises."""
     try:
         c = counts(usage)
-        usd = cost_usd(model, c)
+        usd = cost_usd(model, c, env)
         rate = usd_inr(env)
         channel = CHANNELS.get(str(platform or ""), str(platform or "other"))
         line = {"model": str(model or ""), "channel": channel, **c, "sec": round(float(seconds or 0), 1),
