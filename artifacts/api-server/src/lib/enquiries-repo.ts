@@ -255,6 +255,9 @@ export type Contact = {
   lastEnquiry: string | null;
   totalSpentPaise: number;
   marketingOptOut: boolean;
+  /** When and how the marketing choice was recorded; null if never. */
+  marketingConsentAt?: string | null;
+  marketingConsentSource?: string | null;
   note: string | null;
   tags: string | null;
   category?: GuestCrmCategory;
@@ -366,6 +369,8 @@ export async function listContacts(): Promise<Contact[]> {
   for (const row of contactRows) {
     const contact = ensure(row.phone);
     contact.marketingOptOut = row.marketingOptOut;
+    contact.marketingConsentAt = row.marketingConsentAt ? row.marketingConsentAt.toISOString() : null;
+    contact.marketingConsentSource = row.marketingConsentSource;
     contact.note = row.note;
     contact.tags = row.tags;
   }
@@ -400,6 +405,7 @@ export async function updateContact(
     note?: string | null;
     tags?: string | null;
   },
+  consentSource: "owner" | "whatsapp_stop" = "owner",
 ): Promise<void> {
   const normalised = normalisePhone(phone);
   if (!normalised) return;
@@ -410,6 +416,10 @@ export async function updateContact(
       phone: normalised,
       // New contacts are not marketing-eligible until explicit consent is recorded.
       marketingOptOut: patch.marketingOptOut ?? true,
+      // A marketing choice is recorded with when and how it was made.
+      ...(patch.marketingOptOut !== undefined
+        ? { marketingConsentAt: new Date(), marketingConsentSource: consentSource }
+        : {}),
       note: patch.note ?? null,
       tags: patch.tags ?? null,
       updatedAt: new Date(),
@@ -418,7 +428,11 @@ export async function updateContact(
       target: guestContacts.phone,
       set: {
         ...(patch.marketingOptOut !== undefined
-          ? { marketingOptOut: patch.marketingOptOut }
+          ? {
+              marketingOptOut: patch.marketingOptOut,
+              marketingConsentAt: new Date(),
+              marketingConsentSource: consentSource,
+            }
           : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),
         ...(patch.tags !== undefined ? { tags: patch.tags } : {}),

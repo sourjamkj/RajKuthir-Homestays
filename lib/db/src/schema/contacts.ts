@@ -32,6 +32,14 @@ export const guestContacts = pgTable(
      */
     marketingOptOut: boolean("marketing_opt_out").notNull().default(false),
 
+    /**
+     * When the marketing choice above was last recorded, and how: "owner"
+     * (the owner marked it in the console) or "whatsapp_stop" (the guest sent
+     * STOP). Null means nobody has recorded a choice yet.
+     */
+    marketingConsentAt: timestamp("marketing_consent_at", { withTimezone: true }),
+    marketingConsentSource: text("marketing_consent_source"),
+
     /** Owner's own notes — dietary needs, who they came with, what they liked. */
     note: text("note"),
 

@@ -58,14 +58,14 @@ export function ContactsSection({
 
   return (
     <>
-      <Heading>Guest list · {reachable} reachable</Heading>
+      <Heading>Guest list · {reachable} agreed to offers</Heading>
       <Body muted style={{ marginBottom: space(3) }}>
         Built automatically from bookings and enquiries, matched on phone number. Use it for follow-ups and offers.
       </Body>
       <Card>
         <Small>
-          🔕 Mark anyone who asks as opted out and they'll be excluded from the reachable count. Worth honouring properly — unsolicited marketing messages are
-          regulated in India, and one complaint is more expensive than a hundred sends are worth.
+          🔕 Offers go only to guests marked as agreed. Mark a guest agreed only after they have said yes to hearing from you. A guest who sends STOP on
+          WhatsApp is opted out at once, and nothing is sent back.
         </Small>
       </Card>
 
@@ -86,7 +86,15 @@ export function ContactsSection({
                 <Small>{contact.phone}</Small>
               </View>
               <SmallButton
-                label={contact.marketingOptOut ? 'Opted out' : 'Reachable'}
+                label={
+                  !contact.marketingOptOut
+                    ? 'Agreed to offers'
+                    : contact.marketingConsentSource === 'whatsapp_stop'
+                      ? 'Sent STOP'
+                      : contact.marketingConsentAt
+                        ? 'Opted out'
+                        : 'No yes yet'
+                }
                 tone={contact.marketingOptOut ? 'danger' : 'plain'}
                 disabled={busy === `optout:${contact.phone}`}
                 onPress={() =>
