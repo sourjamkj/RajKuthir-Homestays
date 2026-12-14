@@ -39,6 +39,7 @@ import { startOwnerSettingsRefresh } from "./lib/owner-settings";
 import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 import { ensureGuestConsentColumns } from "./lib/guest-consent";
+import { ensureCampaignTables, startCampaignCron } from "./lib/campaign-repo";
 
 const rawPort = process.env["PORT"];
 
@@ -123,8 +124,11 @@ app.listen(port, (err) => {
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
     .then(ensureGuestConsentColumns)
+    .then(ensureCampaignTables)
     .catch(() => false);
   startBookPayCron();
+  // WhatsApp campaigns the owner started; idle unless WHATSAPP_CAMPAIGNS=on.
+  void tablesReady.then(() => startCampaignCron());
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.

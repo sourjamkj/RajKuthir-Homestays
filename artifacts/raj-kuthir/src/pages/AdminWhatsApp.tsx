@@ -7,6 +7,7 @@ import { adminFetch, useAdminSession } from '@/lib/admin-api';
 import { AdminHeader } from '@/components/AdminHeader';
 import { AdminWhatsAppInbox } from '@/components/AdminWhatsAppInbox';
 import { AdminAutoSend } from '@/components/AdminAutoSend';
+import { AdminCampaigns } from '@/components/AdminCampaigns';
 import { type OutboxMessage, type SettingsView, type WhatsappMode } from '@workspace/admin-client';
 import { OUTBOX_KEY } from '@/components/AdminWhatsAppOutbox';
 
@@ -95,6 +96,10 @@ export default function AdminWhatsApp() {
         </Section>
 
         <AdminWhatsAppInbox enabled={signedIn} />
+
+        <Section title="Offers" description="Send an offer with a Meta-approved marketing template, only to guests who agreed to hear from you. Nothing goes out until you press Send and confirm.">
+          <AdminCampaigns enabled={signedIn} />
+        </Section>
 
         <Section title="Messages that send themselves" description="Ticked kinds go out without waiting for you. Changing this asks for your admin password.">
           <AdminAutoSend />

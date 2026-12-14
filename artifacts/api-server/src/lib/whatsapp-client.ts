@@ -318,6 +318,8 @@ type TemplateSend = {
   headerDocument?: { mediaId: string; filename: string };
   /** The variable end of the template's first (dynamic) URL button, e.g. an offer token. */
   urlButtonParam?: string;
+  /** The text the guest reads, for the inbox copy, when the template is not one of ours (campaigns). */
+  preview?: string;
 };
 
 export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
@@ -328,7 +330,7 @@ export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
       input.to,
       result.providerMessageId,
       "template",
-      renderTemplatePreview(input.templateName, input.params, input.headerDocument?.filename),
+      input.preview ?? renderTemplatePreview(input.templateName, input.params, input.headerDocument?.filename),
       { source: "send_template", templateName: input.templateName, params: input.params },
     );
   }

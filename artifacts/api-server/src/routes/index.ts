@@ -29,6 +29,7 @@ import collabRouter from "./collab";
 import opsOutboxRouter from "./ops-outbox";
 import inboxConvertRouter from "./inbox-convert";
 import guestPaymentsRouter from "./guest-payments";
+import campaignsRouter from "./campaigns";
 
 const router: IRouter = Router();
 
@@ -51,6 +52,7 @@ router.use(activityRouter);
 router.use(bookRouter);
 router.use(depositRouter);
 router.use(guestPaymentsRouter);
+router.use(campaignsRouter);
 router.use(opsGuestPhoneRouter);
 router.use(couponsRouter);
 router.use(collabRouter);
