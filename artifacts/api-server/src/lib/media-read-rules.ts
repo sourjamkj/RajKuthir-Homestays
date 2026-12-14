@@ -133,12 +133,13 @@ export function summaryNote(read: MediaRead | null): string {
 /** Adds each note to its image's caption in a WhatsApp webhook body (pure; the input is not changed). */
 export function annotateImageCaptions(body: unknown, notes: ReadonlyMap<string, string>): unknown {
   if (!notes.size) return body;
-  const copy = structuredClone(body) as { entry?: Array<{ changes?: Array<{ value?: { messages?: Array<{ id?: string; image?: { caption?: string } }> } }> }> };
+  const copy = structuredClone(body) as { entry?: Array<{ changes?: Array<{ value?: { messages?: Array<{ id?: string; image?: { caption?: string }; document?: { caption?: string } }> } }> }> };
   for (const entry of copy.entry ?? []) {
     for (const change of entry.changes ?? []) {
       for (const msg of change.value?.messages ?? []) {
         const note = msg.id ? notes.get(msg.id) : undefined;
-        if (note && msg.image) msg.image.caption = msg.image.caption ? `${msg.image.caption}\n${note}` : note;
+        const media = msg.image ?? msg.document;
+        if (note && media) media.caption = media.caption ? `${media.caption}\n${note}` : note;
       }
     }
   }

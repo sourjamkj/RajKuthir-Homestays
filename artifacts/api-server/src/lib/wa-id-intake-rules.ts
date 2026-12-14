@@ -1,0 +1,51 @@
+/**
+ * Pure rules for an ID a guest sends in the WhatsApp chat (photo or PDF).
+ * The file is filed to the guest's stay and checked like an upload; Hermes is
+ * told only that it was received, never what is on it. No DB, network or logger.
+ */
+
+export type ChatIdOutcome = "filed" | "duplicate" | "complete" | "unmatched" | "failed";
+
+/** Mime types the stay's ID store takes, from what WhatsApp reports; null for anything else. */
+export function idMime(mime: string | null | undefined): "image/jpeg" | "image/png" | "application/pdf" | null {
+  const m = (mime ?? "").split(";")[0]!.trim().toLowerCase();
+  if (m === "image/jpeg" || m === "image/jpg") return "image/jpeg";
+  if (m === "image/png") return "image/png";
+  if (m === "application/pdf") return "application/pdf";
+  return null;
+}
+
+/** A file name for the stored copy: the guest's own name for a PDF when it is plain, else a neutral one. */
+export function chatIdFilename(mime: "image/jpeg" | "image/png" | "application/pdf", sent: string | null | undefined, waId: string): string {
+  const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
+  const plain = (sent ?? "").trim().replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 80);
+  if (plain && plain.toLowerCase().endsWith("." + ext)) return plain;
+  return `whatsapp-id-${waId.replace(/[^A-Za-z0-9]/g, "").slice(-8)}.${ext}`;
+}
+
+/** The note Hermes gets in place of the file. Never the contents; never a hand-off; never "send it again". */
+export function chatIdNote(outcome: ChatIdOutcome): string {
+  switch (outcome) {
+    case "filed":
+      return "[Image note: the guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
+    case "duplicate":
+      return "[Image note: the guest sent an ID document that is already on their stay. Thank them and say it is already received. Do not discuss what is on it and do not hand off.]";
+    case "complete":
+      return "[Image note: the guest sent an ID document, but every ID for their stay is already verified. Thank them and say their IDs are already done. Do not discuss what is on it and do not hand off.]";
+    case "unmatched":
+      return "[Image note: the guest sent an ID document in the chat, but no booking was found for this number yet. Thank them, say it is received, and ask for their booking reference or the name the booking is under so it can be matched. Do not discuss what is on it and do not hand off.]";
+    case "failed":
+      return "[Image note: the guest sent an ID document in the chat. It is received and the host will file it. Thank them and say it is received. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
+  }
+}
+
+/** The owner's card for an ID the site could not file by itself. Null when nothing needs the owner. */
+export function chatIdCard(outcome: ChatIdOutcome, reason: string | null): { title: string; body: string } | null {
+  if (outcome === "unmatched") {
+    return { title: "ID sent on WhatsApp, no booking found", body: "A guest sent an ID in the WhatsApp chat, but their number matches no current or upcoming stay. It is on your Needs you list: link the chat to the booking, then upload the ID from the console." };
+  }
+  if (outcome === "failed") {
+    return { title: "ID sent on WhatsApp could not be filed", body: `A guest sent an ID in the WhatsApp chat and it matched their stay, but it could not be filed${reason ? `: ${reason}` : ""}. It is on your Needs you list.` };
+  }
+  return null;
+}

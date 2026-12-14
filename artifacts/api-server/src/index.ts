@@ -40,6 +40,7 @@ import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 import { ensureGuestConsentColumns } from "./lib/guest-consent";
 import { ensureCampaignTables, startCampaignCron } from "./lib/campaign-repo";
+import { backfillChatIdsOnce } from "./lib/media-read";
 
 const rawPort = process.env["PORT"];
 
@@ -137,6 +138,8 @@ app.listen(port, (err) => {
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.
   void ensureWaInboundTables();
+  // IDs guests sent in the chat before chat ID filing existed: filed and checked once, a minute after start.
+  setTimeout(() => void backfillChatIdsOnce(), 60_000);
   // Categorize all historical guests across bookings, enquiries, KYC, WhatsApp & IG into the CRM.
   setTimeout(() => {
     void scrapeAndCategorizeGuestsToCrm().catch((error) => logger.warn({ err: error }, "Initial CRM guest scrape failed"));
