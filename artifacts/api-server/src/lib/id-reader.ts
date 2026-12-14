@@ -193,7 +193,9 @@ export async function readIdFiles(files: IdFile[], now = new Date()): Promise<Fi
     void askAboutFiles(files, labels, prompt, READ_SCHEMA, "Reading emailed IDs (comparison)", shadow)
       .then((other) => {
         const otherReads = other ? parseRead(other, files.length) : null;
-        logger.info({ feature: "read", shadow, ...(otherReads ? compareReads(reads, otherReads) : { files: files.length, failed: true }) }, "ID model comparison");
+        // Counts only: how many files the two models read the same way.
+        const agreement = otherReads ? compareReads(reads, otherReads) : { files: files.length, failed: true };
+        logger.info({ feature: "read", shadow, ...agreement }, "ID model comparison");
       })
       .catch(() => undefined);
   }
@@ -213,7 +215,8 @@ export async function checkIdFiles(files: Array<IdFile & { expected: ExpectedFil
       .then((other) => {
         const otherChecks = other ? parseCheck(other, files.length) : null;
         const expected = files.map((f) => f.expected);
-        logger.info({ feature: "check", shadow, ...(otherChecks ? compareChecks(expected, checks, otherChecks) : { files: files.length, failed: true }) }, "ID model comparison");
+        const agreement = otherChecks ? compareChecks(expected, checks, otherChecks) : { files: files.length, failed: true };
+        logger.info({ feature: "check", shadow, ...agreement }, "ID model comparison");
       })
       .catch(() => undefined);
   }
