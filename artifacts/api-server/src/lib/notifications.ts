@@ -329,7 +329,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  *    ask (a row that has already been sent once is the reminder).
  */
 async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
-  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request")) return null;
+  if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request" && message.kind !== "checkin_deposit")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
