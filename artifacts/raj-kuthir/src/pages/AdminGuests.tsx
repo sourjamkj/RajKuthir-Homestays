@@ -35,6 +35,7 @@ import { whatsappSendDecision } from '@/lib/whatsapp-send-mode';
 import { getSettings } from '@workspace/admin-client';
 import { SOURCE_LABELS, formatRupees, type BookingSource } from '@/lib/ledger-api';
 import { CONFIG, asset } from '@/lib/site';
+import { consentView } from '@/lib/marketing-consent';
 import { useFocusTarget } from '@/hooks/use-focus-target';
 import { AdminBookPay } from '@/components/AdminBookPay';
 import { EnquiryBookForm } from '@/components/EnquiryBookForm';
@@ -226,6 +227,8 @@ type Contact = {
   lastEnquiry: string | null;
   totalSpentPaise: number;
   marketingOptOut: boolean;
+  marketingConsentAt?: string | null;
+  marketingConsentSource?: string | null;
   note: string | null;
   tags: string | null;
   category?: string;
@@ -2151,7 +2154,7 @@ export default function AdminGuests() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <Heading
               icon={<Users size={15} />}
-              title={`Guest CRM · ${list.length} guests · ${reachable} reachable`}
+              title={`Guest CRM · ${list.length} guests · ${reachable} agreed to offers`}
               description="Categorized automatically across bookings, enquiries, KYC IDs, deposits, reviews, WhatsApp, and Instagram."
             />
             <button
@@ -2210,10 +2213,9 @@ export default function AdminGuests() {
           <div className="mt-3 flex items-start gap-2 rounded-xl border border-border bg-card p-4">
             <BellOff size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
             <p className="text-xs leading-5 text-muted-foreground">
-              Mark anyone who asks as opted out and they'll be excluded from the
-              reachable count. Worth honouring properly — unsolicited marketing
-              messages are regulated in India, and one complaint is more
-              expensive than a hundred sends are worth.
+              Offers go only to guests marked as agreed. Mark a guest agreed only
+              after they have said yes to hearing from you. A guest who sends
+              STOP on WhatsApp is opted out at once, and nothing is sent back.
             </p>
           </div>
 
@@ -2323,19 +2325,38 @@ export default function AdminGuests() {
                             : '—'}
                       </td>
                       <td className="px-5 py-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOptOut.mutate({
-                              phone: contact.phone,
-                              optOut: !contact.marketingOptOut,
-                            })
-                          }
-                          className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-[.07em] transition-colors ${contact.marketingOptOut ? 'border-[#A65E45]/40 bg-[#A65E45]/10 text-[#A65E45]' : 'border-border text-muted-foreground hover:border-primary hover:text-primary'}`}
-                          data-testid={`button-optout-${contact.phone}`}
-                        >
-                          {contact.marketingOptOut ? 'Opted out' : 'Reachable'}
-                        </button>
+                        {(() => {
+                          const consent = consentView(contact);
+                          return (
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`text-xs font-semibold ${
+                                  consent.state === 'agreed'
+                                    ? 'text-primary'
+                                    : consent.state === 'opted_out'
+                                      ? 'text-[#A65E45]'
+                                      : 'text-muted-foreground'
+                                }`}
+                              >
+                                {consent.label}
+                              </span>
+                              {consent.detail && (
+                                <span className="text-[11px] text-muted-foreground">{consent.detail}</span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOptOut.mutate({ phone: contact.phone, optOut: consent.nextOptOut })
+                                }
+                                disabled={setOptOut.isPending}
+                                className="min-h-8 rounded-full border border-border px-3 text-[11px] font-semibold text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                                data-testid={`button-optout-${contact.phone}`}
+                              >
+                                {consent.action}
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-3 text-right">
                         {renderWhatsAppButton(

@@ -68,6 +68,9 @@ approvals:
     # A guest's phone only through the owner's typed /phone (patch_phone.py), never by the AI.
     - "*bookings/phone*"
     - "*guestphone.py*"
+    # A deposit marked paid only through the owner's typed /depositpaid (patch_depositpaid.py), never by the AI.
+    - "*deposits/paid*"
+    - "*depositpaid.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"

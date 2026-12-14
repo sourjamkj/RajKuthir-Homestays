@@ -6,7 +6,7 @@ import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
-import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
+import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill, scheduleRazorpayMailBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
@@ -38,6 +38,7 @@ import { startOwnerAlertWatch } from "./lib/owner-alerts-watch";
 import { startOwnerSettingsRefresh } from "./lib/owner-settings";
 import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
+import { ensureGuestConsentColumns } from "./lib/guest-consent";
 
 const rawPort = process.env["PORT"];
 
@@ -108,6 +109,10 @@ app.listen(port, (err) => {
   // attachments. Deduplicated by file hash; skips itself once done.
   scheduleGuestIdBackfill();
 
+  // One-off: read the last two weeks of Razorpay payment and refund emails,
+  // each checked with Razorpay's API. Skips itself once done.
+  scheduleRazorpayMailBackfill();
+
   // Releases unpaid Book & Pay holds and tells the guest. The dates free
   // themselves without it (holds are derived); this tidies and notifies.
   // Creates the Book & Pay tables if they are missing (additive, idempotent),
@@ -121,6 +126,7 @@ app.listen(port, (err) => {
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
+    .then(ensureGuestConsentColumns)
     .catch(() => false);
   startBookPayCron();
 

@@ -617,6 +617,12 @@ router.patch("/contacts/:phone", requireAdmin, async (req, res) => {
   if (body.tags !== undefined) patch.tags = text(body.tags, 200);
 
   await updateContact(phone, patch);
+  if (patch.marketingOptOut !== undefined) {
+    recordOwnerAudit(res, "contact.marketing_choice", {
+      phoneLast4: phone.slice(-4),
+      optedOut: patch.marketingOptOut,
+    });
+  }
   res.json({ saved: true });
 });
 

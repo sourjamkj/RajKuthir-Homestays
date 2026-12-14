@@ -44,6 +44,12 @@ export type RazorpayPayment = {
   amount: number;
   currency: string;
   status: string;
+  /** Also returned by GET /payments/:id; read by the mail sync's payment filing. */
+  contact?: string | null;
+  description?: string | null;
+  notes?: Record<string, unknown> | unknown[] | null;
+  created_at?: number;
+  amount_refunded?: number;
 };
 
 export function createRazorpayOrder(
@@ -70,7 +76,7 @@ export async function getRazorpayOrderPayments(config: RazorpayConfig, id: strin
   return body.items ?? [];
 }
 
-export type RazorpayRefund = { id: string; amount: number; status: string; receipt?: string | null };
+export type RazorpayRefund = { id: string; amount: number; status: string; receipt?: string | null; payment_id?: string };
 
 export function createRazorpayRefund(
   config: RazorpayConfig,
