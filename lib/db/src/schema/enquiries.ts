@@ -72,6 +72,8 @@ export const enquiries = pgTable(
      * behind by a job that failed to run. See lib/enquiry-hold.ts.
      */
     advancePaidAt: timestamp("advance_paid_at", { withTimezone: true }),
+    /** What actually arrived with that mark, in paise (a guest may pay the whole stay up front). Null on marks from before 14 Dec 2026: read as the quoted advance. */
+    advanceReceivedPaise: integer("advance_received_paise"),
 
     /**
      * The booking this enquiry became, once it has become one.
