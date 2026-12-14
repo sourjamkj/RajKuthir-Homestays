@@ -4,6 +4,7 @@ import { storeOutbound } from "../lib/wa-webhook";
 import { completeAiRetriesForTarget } from "../lib/ai-retry-queue";
 import { isSubstantiveOutboundReply } from "../lib/ai-retry-rules";
 import { logger } from "../lib/logger";
+import { hermesSender } from "../lib/wa-log-rules.ts";
 
 const router: IRouter = Router();
 
@@ -36,6 +37,8 @@ router.post("/internal/whatsapp/hermes-outbound", async (req, res) => {
   const phone = normalizePhone(body?.phone);
   const text = typeof body?.text === "string" ? body.text : null;
   const timestamp = typeof body?.timestamp === "number" ? body.timestamp : undefined;
+  // Which model wrote the reply ("claude" or "nvidia"); older Hermes builds send none.
+  const sender = hermesSender(body?.model);
 
   if (
     !/^wamid\.[A-Za-z0-9._=-]{8,512}$/.test(waId) ||
@@ -55,7 +58,7 @@ router.post("/internal/whatsapp/hermes-outbound", async (req, res) => {
       phone,
       type: "text",
       text,
-      payload: { source: "hermes", ...(timestamp ? { providerTimestamp: timestamp } : {}) },
+      payload: { source: "hermes", ...(sender !== "ai" ? { model: sender } : {}), ...(timestamp ? { providerTimestamp: timestamp } : {}) },
     });
     if (isSubstantiveOutboundReply(text)) {
       void completeAiRetriesForTarget(phone, true);

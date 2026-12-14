@@ -15,6 +15,7 @@ import {
 import { parseMessage, type ParsedVoucher } from "./mail-parsers/index";
 import { backfillOtaDocuments, saveOtaDocuments } from "./ota-documents";
 import { backfillGuestIdEmails, fileGuestIdEmails } from "./guest-id-mail";
+import { fillBookingsFromPdfMail } from "./booking-pdf-mail";
 import { appSettings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
@@ -73,6 +74,8 @@ async function readMailbox(
   // Guest IDs sent to the same mailbox are filed against their stay, sorted
   // into guests, verified, and deduplicated by file hash. Also never throws.
   await fileGuestIdEmails(read.messages);
+  // Booking.com reservation PDFs (often forwarded by the owner) fill in their booking. Never throws.
+  await fillBookingsFromPdfMail(read.messages);
   return read;
 }
 

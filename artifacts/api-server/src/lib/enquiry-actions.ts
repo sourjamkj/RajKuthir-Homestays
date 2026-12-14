@@ -7,7 +7,8 @@ import { offerUrl } from "./enquiry-offer-rules";
 import { offerTokenFor } from "./enquiry-offers";
 import { termsOf } from "./enquiry-terms";
 import { loadPricer } from "./enquiry-view";
-import { getEnquiry, markQuoteSent, setBookingDetails } from "./enquiries-repo";
+import { getEnquiry, markQuoteSent, setAdvancePaid, setBookingDetails } from "./enquiries-repo";
+import { currentDeal, receivedAmount } from "./enquiry-conversion";
 import { sendConfirmation } from "./invoices";
 import { logger } from "./logger";
 import { sendTemplate, toWhatsappNumber } from "./whatsapp-client";
@@ -177,6 +178,25 @@ export async function confirmManualEnquiryQuote(id: string) {
   );
   logger.info({ enquiryId: id, resend: Boolean(enquiry.quoteSentAt) }, "Owner confirmed manual enquiry quote was sent");
   return { ok: true as const, body: { enquiry: updated, quoteState: "sent", alreadyConfirmed: Boolean(enquiry.quoteSentAt) } };
+}
+
+/**
+ * Marks the money received (with what actually arrived: a guest may pay the
+ * whole stay) or takes the mark off. One place for the console, the phone app
+ * and the Claude connector. Left out, the amount is the current deal's advance.
+ */
+export async function markAdvanceReceived(id: string, paid: boolean, amountRupees?: unknown) {
+  const enquiry = await getEnquiry(id);
+  if (!enquiry) return refuse(404, "That enquiry no longer exists.");
+  if (!paid) {
+    const cleared = await setAdvancePaid(id, false);
+    return cleared ? { ok: true as const, body: cleared } : refuse(404, "That enquiry no longer exists.");
+  }
+  const deal = currentDeal(enquiry, (await loadPricer())(enquiry, await termsOf(id)));
+  const amount = receivedAmount(amountRupees, deal);
+  if (!amount.ok) return refuse(400, amount.error);
+  const updated = await setAdvancePaid(id, true, amount.receivedPaise);
+  return updated ? { ok: true as const, body: updated } : refuse(404, "That enquiry no longer exists.");
 }
 
 /**

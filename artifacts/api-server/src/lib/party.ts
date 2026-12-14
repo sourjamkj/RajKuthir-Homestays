@@ -41,7 +41,7 @@ export const SECURITY_DEPOSIT_PAISE = 250_000; // ₹2,500
 
 /** The deposit in words — the same sentence everywhere it is stated. */
 export function securityDepositNote(): string {
-  return `Refundable security deposit: ₹${(SECURITY_DEPOSIT_PAISE / 100).toLocaleString("en-IN")}, paid at check-in and returned at check-out`;
+  return `Refundable security deposit: ₹${(SECURITY_DEPOSIT_PAISE / 100).toLocaleString("en-IN")}, paid online before check-in and refunded after check-out`;
 }
 
 /** Per extra head per night, in paise. */

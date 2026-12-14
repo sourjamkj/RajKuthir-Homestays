@@ -76,9 +76,10 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
   }
 
   // Meta accepted these but could not deliver them; the 'sent' status alone would hide that.
+  // 'pending' too: an ID reminder is queued for its next repeat as soon as it goes, before Meta reports back.
   const undelivered = await pool
     .query<{ id: string; kind: string; to_phone: string; error: string | null }>(
-      `SELECT id, kind::text, to_phone, error FROM whatsapp_messages WHERE status = 'sent' AND delivery_status = 'failed' AND updated_at > $1 ORDER BY updated_at LIMIT 20`,
+      `SELECT id, kind::text, to_phone, error FROM whatsapp_messages WHERE status IN ('sent', 'pending') AND delivery_status = 'failed' AND updated_at > $1 ORDER BY updated_at LIMIT 20`,
       [cursor],
     )
     .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; error: string | null }> }));
