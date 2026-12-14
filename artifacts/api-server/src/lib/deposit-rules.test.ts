@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -40,9 +40,10 @@ test("settlingPayment: only an exact captured INR payment on the order settles i
 });
 
 test("refundDue: after check-out or cancellation, never before", () => {
-  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-04"), false);
-  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, "2026-12-05"), true, "check-out day counts");
-  assert.equal(refundDue({ status: "cancelled", checkOut: "2026-12-20" }, "2026-12-04"), true);
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, new Date("2026-12-04T12:00:00+05:30")), false);
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, new Date("2026-12-05T10:59:00+05:30")), false, "not before the 11 am check-out");
+  assert.equal(refundDue({ status: "confirmed", checkOut: "2026-12-05" }, new Date("2026-12-05T11:00:00+05:30")), true, "from 11 am on check-out day");
+  assert.equal(refundDue({ status: "cancelled", checkOut: "2026-12-20" }, new Date("2026-12-04T09:00:00+05:30")), true);
 });
 
 test("refundRowStatus: only processed and failed are final", () => {
@@ -65,4 +66,18 @@ test("refundNoticeRef: a manual refund tells the guest only once the owner allow
   assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: null }), "");
   assert.equal(refundNoticeRef({ method: "manual", notifyGuest: false, providerRefundId: null }), null);
   assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null }), "");
+});
+
+test("refundSplit: damages come off at the house-rules amount, with a reason", () => {
+  assert.deepEqual(refundSplit(250_000, undefined, ""), { ok: true, refundPaise: 250_000, deductionPaise: 0, note: null });
+  assert.deepEqual(refundSplit(250_000, 500, "Broken ashtray"), { ok: true, refundPaise: 200_000, deductionPaise: 50_000, note: "Broken ashtray" });
+  assert.equal(refundSplit(250_000, 500, " ").ok, false, "a deduction needs a reason");
+  assert.equal(refundSplit(250_000, 2500, "x").ok, false, "the whole deposit is not a refund");
+  assert.equal(refundSplit(250_000, 10.5, "x").ok, false);
+});
+
+test("isRazorpayPaymentId: only real Razorpay payments refund through Razorpay", () => {
+  assert.equal(isRazorpayPaymentId("pay_Nx81KdP0aZbQ1c"), true);
+  assert.equal(isRazorpayPaymentId("upi_1797247224141"), false);
+  assert.equal(isRazorpayPaymentId(null), false);
 });

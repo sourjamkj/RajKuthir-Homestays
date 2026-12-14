@@ -552,18 +552,33 @@ export default function AdminGuests() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
   });
 
+  // A deposit paid outside the deposit page: UPI to you (its reference), or a Razorpay link or QR (its pay_ id).
   const markDepositPaidViaUpi = useMutation({
-    mutationFn: async ({ bookingId, upiRef }: { bookingId: string; upiRef?: string }) => {
-      const result = await adminFetch<{ ok: boolean; reference: string }>(
-        '/api/ops/deposits/paid-via-upi',
-        {
-          method: 'POST',
-          body: JSON.stringify({ bookingId, upiRef, amountPaise: 250_000 }),
-        },
-      );
-      return result;
-    },
+    mutationFn: async ({ bookingId, upiRef }: { bookingId: string; upiRef?: string }) =>
+      adminFetch<{ ok: boolean; amountPaise: number }>(`/api/admin/deposits/${bookingId}/paid`, {
+        method: 'POST',
+        body: JSON.stringify({ reference: upiRef }),
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY }),
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not record the deposit.'),
+  });
+
+  // Refund from the 11 am check-out, after the caretaker's check; damages come off at the house-rules amounts.
+  const refundDeposit = useMutation({
+    mutationFn: async (input: { bookingId: string; deductRupees: number; deductReason: string; upiRef?: string }) =>
+      adminFetch<{ ok: boolean; refundPaise: number; recordedUpi: number }>(`/api/admin/deposits/${input.bookingId}/refund`, {
+        method: 'POST',
+        body: JSON.stringify({ ...input, caretakerChecked: true }),
+      }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+      window.alert(
+        result.recordedUpi
+          ? `Recorded: ₹${(result.refundPaise / 100).toLocaleString('en-IN')} paid back by UPI. The guest gets the refund message.`
+          : `Refund of ₹${(result.refundPaise / 100).toLocaleString('en-IN')} started in Razorpay (5 to 7 working days). The guest gets the refund message once Razorpay processes it.`,
+      );
+    },
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not refund the deposit.'),
   });
 
   /**
@@ -1765,20 +1780,41 @@ export default function AdminGuests() {
                           <button type="button" onClick={() => setManualUploadOpen(manualUploadOpen === stay.bookingId ? null : stay.bookingId)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary" data-testid={`button-manual-upload-${stay.bookingId}`} aria-expanded={manualUploadOpen === stay.bookingId} title="Upload ID documents on behalf of the guest">
                             <Upload size={12} /> Upload ID
                           </button>
-                          {stay.depositStatus === 'pending' && (
+                          {(stay.depositStatus === 'pending' || stay.depositStatus === 'none' || !stay.depositStatus) && stay.status !== 'cancelled' && (
                             <button
                               type="button"
                               onClick={() => {
-                                const upiRef = window.prompt('Enter UPI reference (optional, e.g. UPI/DR/123456789012):');
+                                const upiRef = window.prompt('Deposit paid outside the deposit page. Enter the UPI reference, or the Razorpay payment id (pay_…) if it came by a Razorpay link or QR:');
                                 if (upiRef !== null) {
-                                  markDepositPaidViaUpi.mutate({ bookingId: stay.bookingId, upiRef: upiRef || undefined });
+                                  markDepositPaidViaUpi.mutate({ bookingId: stay.bookingId, upiRef: upiRef.trim() || undefined });
                                 }
                               }}
                               className="flex items-center gap-1.5 rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-emerald hover:border-emerald"
                               data-testid={`button-mark-deposit-upi-${stay.bookingId}`}
-                              title="Mark deposit as paid via UPI (guest paid to your QR)"
+                              title="Record a ₹2,500 deposit paid by UPI to you or by a Razorpay link or QR"
                             >
-                              <CreditCard size={12} /> Mark UPI Paid
+                              <CreditCard size={12} /> Deposit paid
+                            </button>
+                          )}
+                          {stay.depositStatus === 'paid' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!window.confirm(`Refund ${stay.guestName ?? 'the guest'}'s ₹2,500 deposit? Only after the 11 am check-out and once the caretaker has checked the villa.`)) return;
+                                const deduct = window.prompt('Deduction for damages, in rupees, at the house-rules amounts (0 for none):', '0');
+                                if (deduct === null) return;
+                                const deductRupees = Number(deduct.replace(/[₹,\s]/g, '') || 0);
+                                const deductReason = deductRupees > 0 ? window.prompt('What is the deduction for?') ?? '' : '';
+                                if (deductRupees > 0 && !deductReason.trim()) return;
+                                const upiRef = window.prompt('If the guest paid by UPI to you, pay it back by UPI and enter that UPI reference. Leave empty if they paid online (Razorpay refunds it).') ?? '';
+                                refundDeposit.mutate({ bookingId: stay.bookingId, deductRupees, deductReason, upiRef: upiRef.trim() || undefined });
+                              }}
+                              disabled={refundDeposit.isPending}
+                              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40"
+                              data-testid={`button-refund-deposit-${stay.bookingId}`}
+                              title="Refund the deposit after check-out and the caretaker's check"
+                            >
+                              <CreditCard size={12} /> Refund deposit
                             </button>
                           )}
                           {canAskForReview(stay) && (
