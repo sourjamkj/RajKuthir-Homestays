@@ -94,7 +94,7 @@ export function parseRead(raw: unknown, fileCount: number): FileRead[] | null {
 }
 
 /** The site's ID type and side for one reading; null when the form has no place for it. */
-function placeOf(read: FileRead): { idType: IdTypeKey; side: string; foreign: boolean } | null {
+export function placeOf(read: FileRead): { idType: IdTypeKey; side: string; foreign: boolean } | null {
   switch (read.idType) {
     case "aadhaar":
     case "dl":

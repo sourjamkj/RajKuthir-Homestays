@@ -1155,6 +1155,8 @@ export async function adminUploadStack(input: {
   checkRules?: boolean;
   /** Sorts the files from what is on them (emailed IDs); null falls back to the file names. */
   sortWith?: (party: StackGuest[], leadName: string | null) => Promise<StackAssignment[] | null>;
+  /** When sortWith can't tell whose a file is, file nothing (reason "unsorted") instead of sorting by file name. */
+  holdUnsorted?: boolean;
 }) {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1))[0];
   if (!booking) return { ok: false as const, reason: "Booking not found" as const };
@@ -1204,6 +1206,7 @@ export async function adminUploadStack(input: {
   }
 
   const read = input.sortWith ? await input.sortWith(party, booking.guestName ?? null) : null;
+  if (!read && input.holdUnsorted) return { ok: false as const, reason: "unsorted" as const };
   const assignments = read ?? sortStack(input.files, party);
   const fromEmail = input.uploadedBy.startsWith("email:");
   const fromChat = input.uploadedBy.startsWith("whatsapp:");
