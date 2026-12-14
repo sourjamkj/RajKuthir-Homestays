@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
   db,
   pool,
@@ -353,10 +353,29 @@ export async function retryMessage(id: string): Promise<WhatsappMessage | null> 
     .set({ status: "pending", sendAfter: now, error: null, deliveryStatus: null, providerMessageId: null, sentAt: null, ...noLease, updatedAt: now })
     .where(and(
       eq(whatsappMessages.id, id),
-      or(eq(whatsappMessages.status, "failed"), and(eq(whatsappMessages.status, "sent"), eq(whatsappMessages.deliveryStatus, "failed"))),
+      or(eq(whatsappMessages.status, "failed"), and(inArray(whatsappMessages.status, ["sent", "pending"]), eq(whatsappMessages.deliveryStatus, "failed"))),
     ))
     .returning();
   return updated ?? null;
+}
+
+/**
+ * Meta accepted this message, then reported a passing failure: queue it once more. Only on the
+ * first send (attempts below 2), so a failure that keeps coming back is left to the owner.
+ * A repeating ID reminder is already pending again; it just goes now instead of in 18 hours.
+ */
+export async function resendAfterTransientFailure(providerMessageId: string): Promise<string | null> {
+  const now = new Date();
+  const [row] = await db
+    .update(whatsappMessages)
+    .set({ status: "pending", sendAfter: now, providerMessageId: null, sentAt: null, deliveryStatus: null, error: null, ...noLease, updatedAt: now })
+    .where(and(
+      eq(whatsappMessages.providerMessageId, providerMessageId),
+      inArray(whatsappMessages.status, ["sent", "pending"]),
+      lt(whatsappMessages.attempts, 2),
+    ))
+    .returning({ id: whatsappMessages.id });
+  return row?.id ?? null;
 }
 
 export async function markSentManually(id: string, via: "web" | "app" | "telegram"): Promise<WhatsappMessage | null> {
