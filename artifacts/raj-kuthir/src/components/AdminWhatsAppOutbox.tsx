@@ -14,7 +14,7 @@ import { manualWhatsappLink, type OutboxMessage, type WhatsappMode } from '@work
 type Outbox = { configured: boolean; enabled: boolean; mode: WhatsappMode; messages: OutboxMessage[]; pausedBookingIds?: string[] };
 export const OUTBOX_KEY = ['/api/notifications'];
 
-const KIND: Record<OutboxMessage['kind'], string> = {
+export const OUTBOX_KIND_LABEL: Record<OutboxMessage['kind'], string> = {
   booking_confirmed: 'Confirmation PDF',
   checkin_reminder: 'Arrival reminder',
   checkin_welcome: 'Check-in welcome',
@@ -175,7 +175,7 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                     {t.next ? (
                       <>
                         <Clock3 size={12} aria-hidden />{' '}
-                        {KIND[t.next.kind]} · {idHeld(t.next) ? 'Held for ID check' : dueSoon(t.next) ? 'Due now' : `${dayLabel(dayKey(t.next.sendAfter))} ${clock(t.next.sendAfter)}`}
+                        {OUTBOX_KIND_LABEL[t.next.kind]} · {idHeld(t.next) ? 'Held for ID check' : dueSoon(t.next) ? 'Due now' : `${dayLabel(dayKey(t.next.sendAfter))} ${clock(t.next.sendAfter)}`}
                       </>
                     ) : (
                       'Nothing scheduled'
@@ -287,7 +287,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }:
   return (
     <div className="flex justify-end">
       <div className={`max-w-[88%] rounded-2xl rounded-br-md px-3.5 py-2.5 ${tone}`}>
-        <p className={`text-[10px] font-bold uppercase tracking-[.08em] ${meta}`}>{KIND[m.kind]}</p>
+        <p className={`text-[10px] font-bold uppercase tracking-[.08em] ${meta}`}>{OUTBOX_KIND_LABEL[m.kind]}</p>
         <p className={`mt-1 whitespace-pre-wrap break-words text-sm ${m.status === 'cancelled' ? 'line-through' : ''}`}>{m.preview}</p>
         {m.error && m.status !== 'sent' && <p className="mt-1 text-[11px] text-terracotta">{m.error}</p>}
         <p className={`mt-1.5 flex items-center justify-end gap-1 text-[10px] ${meta}`}>{status}</p>

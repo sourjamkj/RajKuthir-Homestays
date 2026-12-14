@@ -2,26 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
-  CalendarCheck,
   Clock3,
   FileText,
-  Link2,
   MapPin,
-  MessageSquare,
   PanelRight,
-  Plus,
   RefreshCw,
   Search,
   Send,
-  Tag,
   UserRound,
-  X,
 } from 'lucide-react';
 import type { ConversationCategory, OutboxMessage, WhatsappMode } from '@workspace/admin-client';
 import { syncInboxes } from '@workspace/admin-client';
 
 import { adminFetch } from '@/lib/admin-api';
-import { AdminWhatsAppOutbox, OUTBOX_KEY, dueSoon, idHeld } from '@/components/AdminWhatsAppOutbox';
+import { AdminWhatsAppOutbox, OUTBOX_KEY, OUTBOX_KIND_LABEL, dueSoon, idHeld } from '@/components/AdminWhatsAppOutbox';
+import { AdminGuestFile } from '@/components/AdminGuestFile';
 import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
 
 type CrmTab =
@@ -163,16 +158,6 @@ type TemplateOption = {
   defaultParams: string[];
 };
 
-type BookingSearchRow = {
-  id: string;
-  reference: string | null;
-  guestName: string | null;
-  guestPhone: string | null;
-  source: string;
-  checkIn: string;
-  checkOut: string;
-  status: string;
-};
 
 type ConversationsResponse = { conversations: Conversation[]; staff?: { role: 'caretaker' | 'management'; phone: string }[] };
 const ROLE_LABEL = { caretaker: 'Caretaker', management: 'Sobuj Potro management' } as const;
@@ -218,7 +203,6 @@ const CANNED_SNIPPETS: Array<{ label: string; text: string }> = [
   },
 ];
 
-const PRESET_TAGS = ['VIP', 'Pet guest', 'Repeat', 'Creator', 'Follow up'];
 
 function time(value: string | null): string {
   if (!value) return '—';
@@ -231,10 +215,6 @@ function time(value: string | null): string {
   }).format(new Date(value));
 }
 
-function rupees(paise: number | null | undefined): string {
-  if (typeof paise !== 'number') return '—';
-  return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
-}
 
 function receipt(m: InboxMessage): string {
   if (m.status === 'failed') return ' · Failed' + (m.errorTitle ? ': ' + m.errorTitle : '');
@@ -305,14 +285,6 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [liveConnected, setLiveConnected] = useState(false);
   const [showCrmPanel, setShowCrmPanel] = useState(true);
 
-  // CRM editable state synced when selected conversation context loads.
-  const [crmName, setCrmName] = useState('');
-  const [crmNotes, setCrmNotes] = useState('');
-  const [crmTags, setCrmTags] = useState<string[]>([]);
-  const [newTag, setNewTag] = useState('');
-  const [bookingQuery, setBookingQuery] = useState('');
-  const [showBookingSearch, setShowBookingSearch] = useState(false);
-
   // Template & PDF Composer state (works both within and beyond 24h).
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState('');
@@ -324,14 +296,6 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [sendToNumberTemplate, setSendToNumberTemplate] = useState('');
   const [sendToNumberParams, setSendToNumberParams] = useState<string[]>([]);
 
-  // Quick Quote Builder state.
-  const [showQuoteBox, setShowQuoteBox] = useState(false);
-  const [quoteIn, setQuoteIn] = useState('');
-  const [quoteOut, setQuoteOut] = useState('');
-  const [quoteAdults, setQuoteAdults] = useState(2);
-  const [quoteChildren, setQuoteChildren] = useState(0);
-  const [quotePets, setQuotePets] = useState(0);
-  const [quotePreview, setQuotePreview] = useState<{ replyText: string; bookUrl: string } | null>(null);
 
   const selectedPhoneRef = useRef(selectedPhone);
   selectedPhoneRef.current = selectedPhone;
@@ -481,27 +445,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
     retry: false,
   });
 
-  const bookingSearch = useQuery({
-    queryKey: ['wa-crm-booking-search', bookingQuery],
-    queryFn: () => adminFetch<{ bookings: BookingSearchRow[] }>('/api/admin/whatsapp/bookings/search?q=' + encodeURIComponent(bookingQuery)),
-    enabled: enabled && showBookingSearch,
-    retry: false,
-  });
 
-  // Sync CRM form fields when selected guest changes.
-  useEffect(() => {
-    const ctx = crmContext.data;
-    if (!ctx || ctx.phone !== selectedPhone) return;
-    setCrmName(ctx.contactName ?? ctx.booking?.guestName ?? '');
-    setCrmNotes(ctx.hostNotes ?? '');
-    setCrmTags(ctx.tags ?? []);
-    if (ctx.latestEnquiry?.checkIn) setQuoteIn(ctx.latestEnquiry.checkIn);
-    if (ctx.latestEnquiry?.checkOut) setQuoteOut(ctx.latestEnquiry.checkOut);
-    if (ctx.latestEnquiry?.adults) setQuoteAdults(ctx.latestEnquiry.adults);
-    if (ctx.latestEnquiry?.children != null) setQuoteChildren(ctx.latestEnquiry.children);
-    if (ctx.latestEnquiry?.pets != null) setQuotePets(ctx.latestEnquiry.pets);
-    setQuotePreview(null);
-  }, [crmContext.data, selectedPhone]);
 
   // Preselect first template cleanly when template list refreshes for selected guest.
   useEffect(() => {
@@ -606,31 +550,46 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
       }),
     onSuccess: () => {
       setNotice('Guest CRM details saved.');
-      setShowBookingSearch(false);
       refresh();
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : 'Could not save CRM details.'),
   });
 
-  const calcQuote = useMutation({
-    mutationFn: () =>
-      adminFetch<{ available: boolean; reason?: string; replyText?: string; bookUrl?: string }>(
-        '/api/admin/whatsapp/conversations/' + encodeURIComponent(selectedPhone) + '/quote',
-        {
-          method: 'POST',
-          body: JSON.stringify({ checkIn: quoteIn, checkOut: quoteOut, adults: quoteAdults, children: quoteChildren, pets: quotePets }),
-        },
-      ),
-    onSuccess: (res) => {
-      if (!res.available) {
-        setQuotePreview(null);
-        setNotice(res.reason || 'Dates unavailable.');
-        return;
-      }
-      if (res.replyText && res.bookUrl) setQuotePreview({ replyText: res.replyText, bookUrl: res.bookUrl });
-    },
-    onError: (error) => setNotice(error instanceof Error ? error.message : 'Could not compute quote.'),
-  });
+
+  const failedForGuest = useMemo(
+    () =>
+      outboxMessages
+        // Failed to send, or sent but WhatsApp could not deliver it: both resend the same way.
+        .filter((m) => m.toPhone === selectedPhone && (m.status === 'failed' || (m.status === 'sent' && m.deliveryStatus === 'failed')))
+        .map((m) => ({ id: m.id, label: OUTBOX_KIND_LABEL[m.kind] })),
+    [outboxMessages, selectedPhone],
+  );
+
+  async function resendOutbox(id: string) {
+    if (busyOutboxId !== null) return;
+    setBusyOutboxId(id);
+    try {
+      await adminFetch('/api/notifications/' + id + '/approve', { method: 'POST', body: '{}' });
+      setNotice('Message sent again.');
+      refresh();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Could not resend the message.');
+    } finally {
+      setBusyOutboxId(null);
+    }
+  }
+
+  // Opens the chat's template composer on the ID upload or deposit link template, for the owner to check and send.
+  function openTemplateFor(kind: 'verification' | 'deposit') {
+    const tpl = (templateList.data?.templates ?? []).find((t) => t.requiresUrlToken === kind && t.ready !== false);
+    if (!tpl) {
+      setNotice(kind === 'deposit' ? 'No approved deposit link template is ready yet.' : 'No approved ID upload template is ready yet.');
+      return;
+    }
+    setSelectedTemplate(tpl.name);
+    setTemplateParams(tpl.defaultParams);
+    setShowTemplatesDrawer(true);
+  }
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -657,7 +616,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setShowCrmPanel((v) => !v)} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary xl:hidden">
             <PanelRight size={14} />
-            {showCrmPanel ? 'Hide CRM' : 'Guest CRM'}
+            {showCrmPanel ? 'Hide guest file' : 'Guest file'}
           </button>
           <button type="button" onClick={() => sync.mutate()} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={sync.isPending}>
             Sync &amp; categorize
@@ -1314,243 +1273,31 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
             </div>
 
             {/* RIGHT PANE: Guest 360 CRM Inspector */}
-            <aside className={(showCrmPanel ? 'flex' : 'hidden xl:flex') + ' min-h-0 min-w-0 flex-col overflow-y-auto bg-secondary/15 p-4'} aria-label="Guest CRM details">
+            <aside className={(showCrmPanel ? 'flex' : 'hidden xl:flex') + ' min-h-0 min-w-0 flex-col overflow-y-auto bg-card p-6'} aria-label="Guest file">
               {!selectedPhone ? (
-                <p className="text-xs text-muted-foreground">Select a conversation to view CRM details.</p>
+                <p className="text-sm text-muted-foreground">Pick a chat to see the guest's file.</p>
               ) : (
-                <div className="space-y-4">
-                  {/* AI Queue alert if active */}
+                <>
                   {crmContext.data?.aiQueue && (
-                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                      <p className="font-bold text-amber-800">AI Recovery Queued ({crmContext.data.aiQueue.status})</p>
-                      <p className="mt-0.5 text-muted-foreground">
-                        Attempts: {crmContext.data.aiQueue.attempts} · Next check: {time(crmContext.data.aiQueue.nextRetryAt)}
-                      </p>
-                      {crmContext.data.aiQueue.lastError && <p className="mt-0.5 truncate text-[11px] text-amber-700">{crmContext.data.aiQueue.lastError}</p>}
-                    </div>
+                    <p className="mb-4 text-sm text-amber">
+                      Hermes will retry this reply ({crmContext.data.aiQueue.attempts} tries so far, next at {time(crmContext.data.aiQueue.nextRetryAt)}).
+                    </p>
                   )}
-
-                  {/* Contact Profile & Notes */}
-                  <div className="rounded-xl border border-border bg-card p-3 space-y-2.5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary">Guest Profile</p>
-                    <div>
-                      <label className="text-[10px] font-semibold text-muted-foreground">Display Name</label>
-                      <input
-                        type="text"
-                        value={crmName}
-                        onChange={(e) => setCrmName(e.target.value)}
-                        placeholder="Guest name…"
-                        className="mt-0.5 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center gap-1 text-[10px] font-semibold text-muted-foreground">
-                        <Tag size={10} /> CRM Tags
-                      </label>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {crmTags.map((t) => (
-                          <span key={t} className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-primary">
-                            {t}
-                            <button type="button" onClick={() => setCrmTags((prev) => prev.filter((x) => x !== t))} aria-label={`Remove ${t}`}>
-                              <X size={10} />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="mt-1.5 flex gap-1">
-                        <input
-                          type="text"
-                          value={newTag}
-                          onChange={(e) => setNewTag(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && newTag.trim()) {
-                              e.preventDefault();
-                              if (!crmTags.some((x) => x.toLowerCase() === newTag.trim().toLowerCase())) {
-                                setCrmTags((prev) => [...prev, newTag.trim()]);
-                              }
-                              setNewTag('');
-                            }
-                          }}
-                          placeholder="Add tag…"
-                          className="flex-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (newTag.trim() && !crmTags.some((x) => x.toLowerCase() === newTag.trim().toLowerCase())) {
-                              setCrmTags((prev) => [...prev, newTag.trim()]);
-                            }
-                            setNewTag('');
-                          }}
-                          className="rounded-lg border border-border px-2 py-1 text-[11px] font-bold text-primary"
-                        >
-                          <Plus size={12} />
-                        </button>
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {PRESET_TAGS.filter((t) => !crmTags.includes(t)).map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setCrmTags((prev) => [...prev, t])}
-                            className="rounded-full border border-dashed border-border px-1.5 py-0.5 text-[9px] text-muted-foreground hover:text-primary"
-                          >
-                            + {t}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-semibold text-muted-foreground">Private Host Notes (internal only)</label>
-                      <textarea
-                        value={crmNotes}
-                        onChange={(e) => setCrmNotes(e.target.value)}
-                        rows={3}
-                        placeholder="Preferences, custom requests, pet details…"
-                        className="mt-0.5 w-full resize-y rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={saveCrm.isPending}
-                      onClick={() => saveCrm.mutate({ contactName: crmName, tags: crmTags, hostNotes: crmNotes })}
-                      className="w-full rounded-full bg-primary py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-50"
-                    >
-                      {saveCrm.isPending ? 'Saving…' : 'Save CRM profile'}
-                    </button>
-                  </div>
-
-                  {/* Linked Booking & Stay Snapshot */}
-                  <div className="rounded-xl border border-border bg-card p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-primary">
-                        <CalendarCheck size={12} /> Stay &amp; Deposit
-                      </p>
-                      <button type="button" onClick={() => setShowBookingSearch((v) => !v)} className="inline-flex items-center gap-1 text-[10px] font-bold text-primary underline">
-                        <Link2 size={11} />
-                        {crmContext.data?.booking ? 'Change' : 'Link booking'}
-                      </button>
-                    </div>
-
-                    {showBookingSearch && (
-                      <div className="space-y-1.5 rounded-lg border border-border bg-background p-2">
-                        <input
-                          type="search"
-                          value={bookingQuery}
-                          onChange={(e) => setBookingQuery(e.target.value)}
-                          placeholder="Search ref, guest, phone…"
-                          className="w-full rounded border border-border px-2 py-1 text-xs outline-none"
-                        />
-                        <ul className="max-h-36 divide-y divide-border overflow-y-auto text-[11px]">
-                          {(bookingSearch.data?.bookings ?? []).map((b) => (
-                            <li key={b.id} className="py-1">
-                              <button
-                                type="button"
-                                onClick={() => saveCrm.mutate({ assignedBookingId: b.id })}
-                                className="w-full text-left hover:text-primary"
-                              >
-                                <span className="font-bold">{b.reference ?? 'No ref'}</span> · {b.guestName ?? 'Guest'} ({b.checkIn} → {b.checkOut})
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {crmContext.data?.booking ? (
-                      <div className="space-y-1 text-xs">
-                        <p className="font-semibold text-primary">
-                          {crmContext.data.booking.reference ?? 'Booked'} · {crmContext.data.booking.status} ({crmContext.data.booking.source})
-                        </p>
-                        <p className="text-muted-foreground">
-                          {crmContext.data.booking.checkIn} → {crmContext.data.booking.checkOut} · {crmContext.data.booking.guests ?? '?'} guests
-                          {crmContext.data.booking.pets ? ` · ${crmContext.data.booking.pets} pet(s)` : ''}
-                        </p>
-                        <p className="text-muted-foreground">
-                          Stay: {rupees(crmContext.data.booking.receivedPaise)} / {rupees(crmContext.data.booking.grossPaise)}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (crmContext.data.booking.depositStatus === 'paid' ? 'bg-emerald-500/15 text-emerald-700' : crmContext.data.booking.depositStatus === 'refunded' ? 'bg-sky-500/15 text-sky-700' : 'bg-amber-500/15 text-amber-700')}>
-                            Deposit: {crmContext.data.booking.depositStatus}
-                          </span>
-                          <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (crmContext.data.booking.onboardingStatus === 'verified' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-secondary text-primary')}>
-                            IDs: {crmContext.data.booking.verifiedDocs}/{crmContext.data.booking.totalDocs} ({crmContext.data.booking.onboardingStatus ?? 'pending'})
-                          </span>
-                        </div>
-                      </div>
-                    ) : crmContext.data?.latestEnquiry ? (
-                      <div className="space-y-1 text-xs">
-                        <p className="font-semibold text-primary">Enquiry ({crmContext.data.latestEnquiry.status})</p>
-                        <p className="text-muted-foreground">
-                          {crmContext.data.latestEnquiry.checkIn ?? '?'} → {crmContext.data.latestEnquiry.checkOut ?? '?'}
-                        </p>
-                        {crmContext.data.latestEnquiry.quotedTotalPaise && (
-                          <p className="text-muted-foreground">
-                            Quoted: {rupees(crmContext.data.latestEnquiry.quotedTotalPaise)} (Adv {rupees(crmContext.data.latestEnquiry.quotedAdvancePaise)})
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">No booking or enquiry linked yet.</p>
-                    )}
-                  </div>
-
-                  {/* Quick Quote Builder */}
-                  <div className="rounded-xl border border-border bg-card p-3 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowQuoteBox((v) => !v)}
-                      className="flex w-full items-center justify-between text-[11px] font-bold uppercase tracking-wider text-primary"
-                    >
-                      <span>Quick Quote &amp; Book Link</span>
-                      <span>{showQuoteBox ? '−' : '+'}</span>
-                    </button>
-                    {showQuoteBox && (
-                      <div className="space-y-2 pt-1 text-xs">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input type="date" value={quoteIn} onChange={(e) => setQuoteIn(e.target.value)} className="rounded-lg border border-border bg-background px-2 py-1 text-[11px]" />
-                          <input type="date" value={quoteOut} onChange={(e) => setQuoteOut(e.target.value)} className="rounded-lg border border-border bg-background px-2 py-1 text-[11px]" />
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <label className="text-[10px] text-muted-foreground">
-                            Adults
-                            <input type="number" min={1} max={5} value={quoteAdults} onChange={(e) => setQuoteAdults(Number(e.target.value))} className="mt-0.5 w-full rounded border border-border bg-background px-2 py-1 text-xs" />
-                          </label>
-                          <label className="text-[10px] text-muted-foreground">
-                            Children
-                            <input type="number" min={0} max={4} value={quoteChildren} onChange={(e) => setQuoteChildren(Number(e.target.value))} className="mt-0.5 w-full rounded border border-border bg-background px-2 py-1 text-xs" />
-                          </label>
-                          <label className="text-[10px] text-muted-foreground">
-                            Pets
-                            <input type="number" min={0} max={4} value={quotePets} onChange={(e) => setQuotePets(Number(e.target.value))} className="mt-0.5 w-full rounded border border-border bg-background px-2 py-1 text-xs" />
-                          </label>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!quoteIn || !quoteOut || calcQuote.isPending}
-                          onClick={() => calcQuote.mutate()}
-                          className="w-full rounded-full border border-border py-1.5 text-xs font-bold text-primary disabled:opacity-40"
-                        >
-                          {calcQuote.isPending ? 'Checking rates…' : 'Calculate live quote'}
-                        </button>
-                        {quotePreview && (
-                          <div className="space-y-1.5 rounded-lg bg-secondary/50 p-2 text-[11px]">
-                            <p className="whitespace-pre-wrap text-muted-foreground">{quotePreview.replyText}</p>
-                            {selected?.replyWindowOpen && (
-                              <button
-                                type="button"
-                                onClick={() => setDraft(quotePreview.replyText)}
-                                className="w-full rounded-full bg-primary py-1 text-[10px] font-bold text-primary-foreground"
-                              >
-                                Insert quote into reply
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
+                  <AdminGuestFile
+                    phone={selectedPhone}
+                    ctx={crmContext.data}
+                    loading={crmContext.isLoading}
+                    failed={failedForGuest}
+                    busyMessageId={busyOutboxId}
+                    replyWindowOpen={Boolean(selected?.replyWindowOpen)}
+                    saving={saveCrm.isPending}
+                    onResend={(id) => void resendOutbox(id)}
+                    onOpenTemplate={openTemplateFor}
+                    onSave={(patch) => saveCrm.mutateAsync(patch)}
+                    onInsertDraft={setDraft}
+                    onNotice={setNotice}
+                  />
+                </>
               )}
             </aside>
           </div>
