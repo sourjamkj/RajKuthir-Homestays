@@ -94,7 +94,7 @@ export function parseRead(raw: unknown, fileCount: number): FileRead[] | null {
 }
 
 /** The site's ID type and side for one reading; null when the form has no place for it. */
-function placeOf(read: FileRead): { idType: IdTypeKey; side: string; foreign: boolean } | null {
+export function placeOf(read: FileRead): { idType: IdTypeKey; side: string; foreign: boolean } | null {
   switch (read.idType) {
     case "aadhaar":
     case "dl":
@@ -197,10 +197,13 @@ export function assignmentsFromRead(
       taken.add(1);
     }
   }
+  // A person whose name matches nobody on the stay goes to the first guest with no ID on file yet,
+  // never onto a guest who already has one (an ID sent later in the chat is the next guest's).
+  const filled = new Set(party.filter((guest) => guest.filled).map((guest) => guest.slot));
   let next = 1;
   for (const person of [...people.values()].sort((a, b) => a.person - b.person)) {
     if (slotOf.has(person.person)) continue;
-    while (taken.has(next)) next += 1;
+    while (taken.has(next) || filled.has(next)) next += 1;
     slotOf.set(person.person, next);
     taken.add(next);
   }

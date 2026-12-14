@@ -13,7 +13,13 @@ import { ID_TYPES, PASSPORT_EXTRA_PAGE, PDF_BOTH_SIDES, type GuestAge, type Gues
  * Pure: used by the admin route and by its tests, no imports with side effects.
  */
 
-export type StackGuest = { slot: number; name: string; age: GuestAge };
+export type StackGuest = {
+  slot: number;
+  name: string;
+  age: GuestAge;
+  /** The guest already has an ID on file that isn't rejected: a new person's file goes to an open guest first. */
+  filled?: boolean;
+};
 
 export type StackFile = { filename: string };
 
@@ -85,7 +91,8 @@ function guestByWord(filename: string, guests: StackGuest[]): StackGuest | null 
 /** The guest who still needs this side, else the one with the fewest files. */
 function nextGuest(guests: StackGuest[], side: string, sidesOf: Map<number, Set<string>>): StackGuest {
   const needs = guests.filter((guest) => !sidesOf.get(guest.slot)?.has(side));
-  if (needs.length) return needs[0];
+  // An open guest before one who already has an ID on file: an ID sent later is usually the next guest's.
+  if (needs.length) return needs.find((guest) => !guest.filled) ?? needs[0];
   return guests.reduce((fewest, guest) =>
     (sidesOf.get(guest.slot)?.size ?? 0) < (sidesOf.get(fewest.slot)?.size ?? 0) ? guest : fewest,
   );

@@ -4,7 +4,7 @@
  * told only that it was received, never what is on it. No DB, network or logger.
  */
 
-export type ChatIdOutcome = "filed" | "duplicate" | "complete" | "unmatched" | "failed";
+export type ChatIdOutcome = "filed" | "duplicate" | "complete" | "unmatched" | "failed" | "unclear";
 
 /** Mime types the stay's ID store takes, from what WhatsApp reports; null for anything else. */
 export function idMime(mime: string | null | undefined): "image/jpeg" | "image/png" | "application/pdf" | null {
@@ -36,7 +36,29 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
       return "[Image note: the guest sent an ID document in the chat, but no booking was found for this number yet. Thank them, say it is received, and ask for their booking reference or the name the booking is under so it can be matched. Do not discuss what is on it and do not hand off.]";
     case "failed":
       return "[Image note: the guest sent an ID document in the chat. It is received and the host will file it. Thank them and say it is received. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
+    // The one case where the guest is asked to send again (owner's rule, 14 Dec 2026): nothing on the
+    // file says whose it is, so it is neither filed nor rejected.
+    case "unclear":
+      return "[Image note: the guest sent one side of an ID in the chat, and it could not be matched to a guest on the booking (no name on that side). It has not been filed and it is not rejected. Thank them, and politely ask them to send the front and the back of that ID together, one right after the other, or as one photo or PDF showing both sides, so it can be matched to the right guest. Do not discuss what is on it and do not hand off.]";
   }
+}
+
+/**
+ * The guest place a nameless side belongs to: the latest place filed from this
+ * chat in the last few minutes with the same ID type, which has the other side
+ * but not this one. Null when no place fits, so the file is held, not guessed.
+ */
+export function pairSlot(
+  lone: { idType: string; side: string },
+  recent: ReadonlyArray<{ slot: number; idType: string }>,
+  sidesBySlot: ReadonlyMap<number, ReadonlySet<string>>,
+): number | null {
+  for (const filed of recent) {
+    if (filed.idType !== lone.idType) continue;
+    const sides = sidesBySlot.get(filed.slot);
+    if (sides && sides.size > 0 && !sides.has(lone.side)) return filed.slot;
+  }
+  return null;
 }
 
 /** The owner's card for an ID the site could not file by itself. Null when nothing needs the owner. */

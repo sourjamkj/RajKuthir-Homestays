@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bookings, db, guestDocuments } from "@workspace/db";
 
-import { getAdminDocument, markStayVerifiedFromDocuments, rejectGuestDocuments } from "./guest-onboarding-repo";
+import { getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
 import { slotReasons, type ExpectedFile } from "./id-check-rules.ts";
@@ -79,21 +79,25 @@ export async function checkUploadedIds(bookingId: string, slots: number[]): Prom
   }
 
   let stayVerified = false;
-  if (rejected.length) {
+  let missingGuests = false;
+  if (!rejected.length) stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
+  // Every listed guest needs an ID: when some of the group has none yet, the ID request goes out again for the rest.
+  if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId));
+  // The stay waits on the guest again, so the reminder goes out with the link they already have.
+  if (missingGuests) await markStayAwaitingGuests(bookingId);
+  if (rejected.length || missingGuests) {
     const auto = autoSendKinds().includes("verification_reminder");
     if (!(await rearmIdReminder(bookingId, auto))) await scheduleForBooking(booking);
-  } else {
-    stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
   }
   if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
 
-  logger.info({ bookingId, files: rows.length, rejectedGuests: rejected.length, verifiedFiles: cleanIds.length, stayVerified }, "Claude checked guest IDs");
+  logger.info({ bookingId, files: rows.length, rejectedGuests: rejected.length, verifiedFiles: cleanIds.length, stayVerified, missingGuests }, "Claude checked guest IDs");
   await notifyOwner({
     event: "documents_uploaded",
     title: rejected.length ? `Claude turned down ${rejected.length} guest ID${rejected.length === 1 ? "" : "s"}` : "Claude verified the IDs",
     body: rejected.length
       ? `${stay}: ${rejected.map((r) => `Guest ${r.slot}: ${r.reason}`).join(" ")} The upload link went back to the guest.`
-      : `${stay}: ${cleanIds.length} ID file${cleanIds.length === 1 ? "" : "s"} verified${stayVerified ? "; every guest is verified" : ""}.`,
+      : `${stay}: ${cleanIds.length} ID file${cleanIds.length === 1 ? "" : "s"} verified${stayVerified ? "; every guest is verified" : missingGuests ? `; ${booking.guests ?? "the"} guests are booked, so the upload link went back for the rest of the group` : ""}.`,
     href: `/admin/guests#stay-${bookingId}`,
     dedupeKey: `id-check:${bookingId}:${Date.now()}`,
   }).catch(() => undefined);
