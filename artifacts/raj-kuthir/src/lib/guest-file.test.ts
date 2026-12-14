@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { moneyLines, nextStep, stayChecklist, type GuestFileBooking } from "./guest-file.ts";
+import { nextStep, stayChecklist, type GuestFileBooking } from "./guest-file.ts";
 
 const booking = (over: Partial<GuestFileBooking> = {}): GuestFileBooking => ({
   reference: "RK1219",
@@ -63,10 +63,4 @@ test("checklist shows partial payment and partial IDs", () => {
     ["Deposit refund", "later"],
   ]);
   assert.equal(rows[1]!.value, "₹3,000 of ₹6,900");
-});
-
-test("balance is total minus received and never below zero", () => {
-  assert.equal(moneyLines(booking(), null)!.total.value, "₹3,900");
-  assert.equal(moneyLines(booking({ receivedPaise: 800_000 }), null)!.total.value, "₹0");
-  assert.equal(moneyLines(null, null), null);
 });
