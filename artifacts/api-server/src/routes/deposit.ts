@@ -395,30 +395,6 @@ router.post("/ops/deposits/paid", async (req, res) => {
     checkOut: stay.check_out,
   });
 });
-      return;
-    }
-    try {
-      const problem = outsidePaymentProblem(await getRazorpayPayment(config, reference!), DEPOSIT_PAISE);
-      if (problem) {
-        res.status(409).json({ error: problem });
-        return;
-      }
-    } catch (error) {
-      const missing = error instanceof RazorpayError && error.status >= 400 && error.status < 500;
-      res.status(missing ? 404 : 502).json({ error: missing ? "Razorpay has no payment with that id on this account." : "Couldn't reach Razorpay to check that payment. Try again in a minute." });
-      return;
-    }
-  }
-  const out = await recordOutsideDepositPayment(bookingId, reference, isRazorpayPaymentId(reference));
-  if (!out.ok) {
-    res.status(out.status).json({ error: out.error });
-    return;
-  }
-  logger.info({ bookingId, razorpay: isRazorpayPaymentId(reference) }, "Deposit recorded as paid outside the deposit page");
-  // Releases the Wi-Fi and contacts welcome that waits for the deposit.
-  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed"));
-  res.json({ ok: true, amountPaise: out.amountPaise });
-});
 
 /**
  * The owner already paid this deposit back outside Razorpay (e.g. PhonePe). Records it as refunded
