@@ -579,3 +579,49 @@ def redact_ig_chat(user_message, history):
 
 def log_ig_route(route_name: str, reason: str = "ok") -> None:
     log.warning("RK_IG_ROUTE %s", json.dumps({"route": route_name, "reason": reason}))
+
+
+IG_AUTO_ALIAS = "ig-hermes"
+
+
+def ig_auto_route(session_key, user_message, env=os.environ, console=None, clock=time.monotonic):
+    """Instagram on the WhatsApp engine: the same per-turn choice as WhatsApp (prices, dates, bookings,
+    digits, links, media and hard topics go to Claude; a chat that moved to Claude stays there).
+    Returns the NVIDIA route for an api_server agent, or None for the normal Claude route (with its fallback)."""
+    sid = "ig:" + str(session_key or "")
+    if not isinstance(user_message, str):
+        _claude_until[sid] = clock() + CHAT_PIN_SECONDS
+        log_ig_route("claude", "media")
+        return None
+    route, reason, _, _ = _decide_turn(None, sid, user_message, env, console, clock)
+    log_ig_route(route, reason)
+    if route != "nemotron":
+        return None
+    return {"model": NEMOTRON_MODEL, "provider": "nvidia"}
+
+
+def ig_turn_done(session_key, route, result, clock=time.monotonic) -> None:
+    """After an Instagram turn on the shared engine, keep the WhatsApp rules: a chat Claude answered stays on Claude,
+    an NVIDIA ESCALATE pins it to Claude, and an NVIDIA failure also cools NVIDIA down for every chat.
+    The website then asks Claude (hermes-agent) for any turn NVIDIA could not answer."""
+    global _nemotron_down_until
+    sid = "ig:" + str(session_key or "")
+    now = clock()
+    nvidia = is_nvidia_route(route)
+    failed, kind = _is_failure(result, allow_escalate=nvidia)
+    if nvidia:
+        if not failed:
+            if _nemotron_down_until and now >= _nemotron_down_until:
+                _nemotron_down_until = 0.0
+            return
+        _claude_until[sid] = now + CHAT_PIN_SECONDS
+        if kind != "escalate":
+            _nemotron_down_until = now + COOLDOWN_SECONDS
+        return
+    if not failed:
+        _claude_until[sid] = now + CHAT_PIN_SECONDS
+
+
+def answered_by_route(route) -> str:
+    """"nvidia" or "claude": who wrote an api_server reply, for the website's who-replied logging."""
+    return "nvidia" if is_nvidia_route(route) else "claude"

@@ -16,7 +16,7 @@ const MAX_FACTS_CHARS = 2500;
 /** Loop guard: more bot-account messages than this in an hour in one chat and we stop replying. */
 export const MAX_SENDS_PER_HOUR = 10;
 
-export type IgModelAlias = "ig-nemotron" | "hermes-agent";
+export type IgModelAlias = "ig-nemotron" | "hermes-agent" | "ig-hermes";
 
 export const INTRO =
   "Hi, this is the Raj Kuthir team 🙂 Thanks for messaging us! We're a private villa with an attached café on campus in Santiniketan, and you can book directly at rajkuthirhomestays.casa";
@@ -56,8 +56,32 @@ export function igSystemPromptWithFacts(
   return parts.join("\n\n");
 }
 
-export function selectIgModelOrder(claudeFailover: boolean): readonly IgModelAlias[] {
+export function selectIgModelOrder(claudeFailover: boolean, shared = false): readonly IgModelAlias[] {
+  // Shared engine: Hermes picks NVIDIA or Claude per turn as on WhatsApp; Claude always backs a failed turn up.
+  if (shared) return ["ig-hermes", "hermes-agent"];
   return claudeFailover ? ["ig-nemotron", "hermes-agent"] : ["ig-nemotron"];
+}
+
+/**
+ * Instagram-only differences, layered on Hermes's own persona and house rules (the WhatsApp engine).
+ * Everything else (rates, quotes, deposit, ID, house rules, collabs, who you are) comes from there, so it is kept in one place.
+ */
+export const IG_SHARED_PROMPT = [
+  "This conversation is an Instagram direct message, not WhatsApp. Your usual rules apply, with these differences:",
+  "- Instagram messages have no '[WhatsApp message id: ...]' line. Where a tool asks for a WhatsApp message id, use the Instagram tool instead.",
+  "- To hold dates, call `start_ig_stay_booking` (never `start_stay_booking` or `create_guest_enquiry`), copying `acceptedQuote` verbatim and passing `igsid` from '[Instagram guest id: ...]' below. Instagram gives us no phone number, so ask once for the guest's full name and 10-digit Indian mobile number (email optional) before the hold.",
+  "- Never show '[Instagram guest id: ...]' or '[Instagram permissions: ...]' to the guest.",
+  "- Plain text only, no markdown, under 900 characters. The only links you may write are the rajkuthirhomestays.casa links your tools return.",
+  "- Do not introduce yourself again once the chat has begun; the first greeting is added for you.",
+  "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
+].join("\n");
+
+export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOffer: boolean }): string {
+  return [
+    IG_SHARED_PROMPT,
+    `[Instagram guest id: ${options.igsid}]`,
+    `[Instagram permissions: directOffers=${options.canOffer ? "on" : "off"}, bookingHold=${options.canHold ? "on" : "off"}]`,
+  ].join("\n\n");
 }
 
 export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date };

@@ -22,7 +22,7 @@ import {
 import { logger } from "./logger";
 import { missedMessageAlert } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
-import { hermesInstagramClaudeFailoverOn, hermesNemotronOn } from "./owner-settings-state";
+import { hermesInstagramClaudeFailoverOn, hermesInstagramSharedOn, hermesNemotronOn } from "./owner-settings-state";
 import { emitWaInboxEvent } from "./wa-events";
 
 const MIGRATION_SQL = `
@@ -427,7 +427,7 @@ async function processIgQueueItem(row: QueueRow, getProbe: () => Promise<AiEngin
   }
 
   const probe = await getProbe();
-  const igEngineUp = !probe.configured || probe.nemotronUp || (hermesInstagramClaudeFailoverOn() && probe.claudeUp);
+  const igEngineUp = !probe.configured || probe.nemotronUp || ((hermesInstagramClaudeFailoverOn() || hermesInstagramSharedOn()) && probe.claudeUp);
   if (!igEngineUp) {
     await deferQueueItem(row, "ig_ai_engines_still_unavailable");
     return "deferred";

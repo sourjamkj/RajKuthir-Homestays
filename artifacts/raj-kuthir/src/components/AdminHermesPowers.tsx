@@ -58,8 +58,8 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
 ];
 
 const INSTAGRAM_SWITCHES: Array<{
-  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
-  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
+  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared';
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared';
   label: string;
   note: string;
   showNvidiaKey?: boolean;
@@ -77,6 +77,12 @@ const INSTAGRAM_SWITCHES: Array<{
     label: 'Fail over Instagram replies to Claude API',
     note: 'Off (default): Instagram runs strictly on NVIDIA Nemotron — zero Claude calls; if Nemotron is unavailable, hands to you on Telegram. On: uses Claude API only when Nemotron fails.',
     showNvidiaKey: true,
+  },
+  {
+    key: 'hermesInstagramShared',
+    field: 'hermesInstagramShared',
+    label: 'Instagram on the WhatsApp engine',
+    note: 'On: Instagram DMs are answered like WhatsApp, with the same house rules, rates, deposit and ID steps. NVIDIA only answers small talk when the Nemotron switch is on, and Claude answers prices, dates and bookings and backs NVIDIA up. Off (default): the older Instagram setup above.',
   },
 ];
 
@@ -108,9 +114,10 @@ export function AdminHermesPowers() {
   const instagram = settings.data?.instagram;
   const hermesInstagram = settings.data?.hermesInstagram;
   const hermesInstagramClaudeFailover = settings.data?.hermesInstagramClaudeFailover;
-  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined) return null;
+  const hermesInstagramShared = settings.data?.hermesInstagramShared;
+  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined) return null;
 
-  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover };
+  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared };
   const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
   const hasPendingChanges = Object.keys(pendingChanges).length > 0;

@@ -428,5 +428,43 @@ class IgRouter(Base):
         self.assertNotIn("ABCDE1234F", hist[1]["content"])
 
 
+
+
+class IgShared(Base):
+    """Instagram on the WhatsApp engine: same per-turn choice and pins as WhatsApp."""
+
+    def test_prices_dates_and_bookings_go_to_claude(self):
+        for text in ("How much for 2 nights?", "Is 24 Dec free?", "I want to book"):
+            self.assertIsNone(r.ig_auto_route("a", text, ON, C_ON, Clock()))
+
+    def test_small_talk_goes_to_nemotron_only_when_the_console_switch_is_on(self):
+        self.assertEqual(r.ig_auto_route("a", "Hi, is the villa pet friendly?", ON, C_ON, Clock())["provider"], "nvidia")
+        self.assertIsNone(r.ig_auto_route("b", "Hi, is the villa pet friendly?", ON, C_OFF, Clock()))
+
+    def test_media_goes_to_claude_and_pins_the_chat(self):
+        clock = Clock()
+        self.assertIsNone(r.ig_auto_route("a", [{"type": "image_url"}], ON, C_ON, clock))
+        self.assertIsNone(r.ig_auto_route("a", "Hi there", ON, C_ON, clock))
+
+    def test_escalate_pins_chat_to_claude_without_global_cooldown(self):
+        clock = Clock()
+        route = r.ig_auto_route("a", "Hi there", ON, C_ON, clock)
+        r.ig_turn_done("a", route, {"final_response": "ESCALATE"}, clock)
+        self.assertIsNone(r.ig_auto_route("a", "Hello again", ON, C_ON, clock))
+        self.assertEqual(r.ig_auto_route("b", "Hello", ON, C_ON, clock)["provider"], "nvidia")
+
+    def test_nemotron_failure_cools_nemotron_down_for_every_chat(self):
+        clock = Clock()
+        route = r.ig_auto_route("a", "Hi there", ON, C_ON, clock)
+        r.ig_turn_done("a", route, {"final_response": "", "failed": True}, clock)
+        self.assertIsNone(r.ig_auto_route("b", "Hello", ON, C_ON, clock))
+
+    def test_a_chat_claude_answered_stays_on_claude(self):
+        clock = Clock()
+        r.ig_turn_done("a", None, {"final_response": "Here is your quote"}, clock)
+        self.assertIsNone(r.ig_auto_route("a", "Thanks!", ON, C_ON, clock))
+        self.assertEqual(r.answered_by_route(None), "claude")
+        self.assertEqual(r.answered_by_route({"provider": "nvidia"}), "nvidia")
+
 if __name__ == "__main__":
     unittest.main()

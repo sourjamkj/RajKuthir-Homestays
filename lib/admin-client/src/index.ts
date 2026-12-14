@@ -168,6 +168,7 @@ export type SettingsView = {
   hermesInstagram: Resolved<boolean>;
   /** Fail over Instagram DMs from Nemotron to Claude API on error/escalate. Default off (Nemotron-only). */
   hermesInstagramClaudeFailover: Resolved<boolean>;
+  hermesInstagramShared: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -200,6 +201,7 @@ export type SettingsPatch = Partial<{
   instagram: boolean | null;
   hermesInstagram: boolean | null;
   hermesInstagramClaudeFailover: boolean | null;
+  hermesInstagramShared: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;

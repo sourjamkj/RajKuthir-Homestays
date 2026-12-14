@@ -21,6 +21,7 @@ import {
   resolveInstagram,
   resolveHermesInstagram,
   resolveHermesInstagramClaudeFailover,
+  resolveHermesInstagramShared,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -239,6 +240,11 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   const on = applySettingsPatch({}, { hermesInstagramClaudeFailover: true }, {});
   assert.ok(on.ok && on.next.hermesInstagramClaudeFailover === true && on.sensitive);
   assert.equal(applySettingsPatch({}, { hermesInstagramClaudeFailover: "yes" }, {}).ok, false);
+  // Instagram on the WhatsApp engine starts off and is a password-protected switch.
+  assert.deepEqual(resolveHermesInstagramShared({}), { value: false, source: "default" });
+  const shared = applySettingsPatch({}, { hermesInstagramShared: true }, {});
+  assert.ok(shared.ok && shared.next.hermesInstagramShared === true && shared.sensitive);
+  assert.equal(settingsView({ hermesInstagramShared: true }, {}).hermesInstagramShared.value, true);
 });
 
 test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {

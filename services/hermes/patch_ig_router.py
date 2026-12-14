@@ -5,6 +5,8 @@
    - keep configured platform tools (raj-kuthir-guest) enabled, but set fallback_model = None
      so Claude is NEVER called unless the owner failover toggle calls hermes-agent explicitly
    - strip sensitive IDs (cards, Aadhaar, PAN, IFSC, UPI, external links) via rk_router.redact_ig_chat
+2. The "ig-hermes" alias (Instagram on the WhatsApp engine): rk_router chooses NVIDIA or Claude per turn,
+   keeps WhatsApp's pins and cooldown, and the reply carries X-RK-Answered-By (nvidia|claude).
 Fails the Docker build if any upstream anchor in gateway.platforms.api_server moves.
 """
 import importlib.util
@@ -67,6 +69,33 @@ sub(
     "                    result = agent.run_conversation(\n"
     "                        user_message=_rk_msg,\n"
     "                        conversation_history=_rk_hist,\n",
+)
+
+# Instagram on the WhatsApp engine (website switch hermesInstagramShared): the "ig-hermes" alias lets rk_router pick
+# NVIDIA or Claude per turn with the same rules and pins as WhatsApp, and reports who answered.
+sub(
+    "        route = self._resolve_route(model_name)\n",
+    "        route = self._resolve_route(model_name)\n"
+    "        from gateway import rk_router as _rk\n"
+    "        if model_name == _rk.IG_AUTO_ALIAS:\n"
+    "            route = _rk.ig_auto_route(gateway_session_key or session_id, user_message)\n"
+    "            if route:\n"
+    "                system_prompt = _rk.nemotron_system(system_prompt)\n",
+)
+
+sub(
+    "        final_response = _resolve_media_to_data_urls(result.get(\"final_response\") or \"\")\n",
+    "        if model_name == _rk.IG_AUTO_ALIAS:\n"
+    "            _rk.ig_turn_done(gateway_session_key or session_id, route, result)\n"
+    "        final_response = _resolve_media_to_data_urls(result.get(\"final_response\") or \"\")\n",
+)
+
+sub(
+    "            \"X-Hermes-Session-Id\": result.get(\"session_id\", session_id),\n"
+    "        }\n",
+    "            \"X-Hermes-Session-Id\": result.get(\"session_id\", session_id),\n"
+    "            \"X-RK-Answered-By\": _rk.answered_by_route(route),\n"
+    "        }\n",
 )
 
 path.write_text(src)
