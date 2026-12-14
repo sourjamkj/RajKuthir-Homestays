@@ -106,3 +106,12 @@ export function refundNoticeRef(row: { method: string; notifyGuest: boolean; pro
   if (row.method === "manual") return row.notifyGuest ? "" : null;
   return row.providerRefundId ?? "";
 }
+
+/** Why a Razorpay payment the owner names can't be recorded as this deposit, or null when it can. */
+export function outsidePaymentProblem(payment: { amount: number; currency: string; status: string }, depositPaise: number): string | null {
+  if (payment.status !== "captured" && payment.status !== "refunded") return `Razorpay shows that payment as ${payment.status}, not captured.`;
+  if (payment.currency !== "INR" || payment.amount !== depositPaise) {
+    return `That payment is ₹${(payment.amount / 100).toLocaleString("en-IN")}, not the ₹${(depositPaise / 100).toLocaleString("en-IN")} deposit.`;
+  }
+  return null;
+}

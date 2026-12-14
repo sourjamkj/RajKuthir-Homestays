@@ -24,6 +24,7 @@ test("a booking made on its own check-in day keeps its ID request (Sourav Das, 1
   const source = readFileSync(fileURLToPath(new URL("./notifications.ts", import.meta.url)), "utf8");
   const expiry = source.slice(source.indexOf("Not needed: ID uploaded"), source.indexOf("Not needed: ID uploaded") + 600);
   assert.match(expiry, /b\.check_in < \(\$1::timestamptz AT TIME ZONE 'Asia\/Kolkata'\)::date/, "ID reminders must not be cancelled on check-in day itself");
+});
 
 test("checkin_deposit repeats every 3 hours on check-in day, never into the next day", () => {
   const next = nextRepeat("checkin_deposit", "2026-12-20", "2026-12-21", at("2026-12-20T09:00:00+05:30"));

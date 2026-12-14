@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { pool } from "@workspace/db";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { depositPageOpen, existingRefund, isRazorpayPaymentId, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
+import { DEPOSIT_PAISE, depositPageOpen, existingRefund, isRazorpayPaymentId, outsidePaymentProblem, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
 import {
   allowManualRefundNotice,
   claimDepositRefunds,
@@ -29,6 +29,7 @@ import {
   getRazorpayOrder,
   getRazorpayOrderPayments,
   getRazorpayPaymentRefunds,
+  getRazorpayPayment,
   getRazorpayRefund,
   razorpayConfig,
 } from "../lib/razorpay";
@@ -268,7 +269,6 @@ async function refundBooking(
           amountPaise: claim.amountPaise,
           receipt: claim.id,
           note: `Security deposit refund ${deposit.reference ?? ""}${split.note ? ` (less ₹${split.deductionPaise / 100}: ${split.note})` : ""}`.trim(),
-          speed: "optimum",
         }));
       await finishDepositRefund(claim.id, refund.id, refundRowStatus(refund.status));
       if (found) adopted += 1;
@@ -311,6 +311,25 @@ router.post("/admin/deposits/:bookingId/refund", requireAdmin, async (req, res) 
 router.post("/admin/deposits/:bookingId/paid", requireAdmin, async (req, res) => {
   const bookingId = typeof req.params.bookingId === "string" ? req.params.bookingId : "";
   const reference = typeof req.body?.reference === "string" ? req.body.reference.trim().slice(0, 80) || null : null;
+  if (isRazorpayPaymentId(reference)) {
+    // A Razorpay payment is believed only on Razorpay's word: it must exist on this account, be captured, and be ₹2,500.
+    const config = razorpayConfig();
+    if (!config) {
+      res.status(503).json({ error: "Razorpay isn't set up on the site, so a pay_ id can't be checked. Enter the UPI reference instead." });
+      return;
+    }
+    try {
+      const problem = outsidePaymentProblem(await getRazorpayPayment(config, reference!), DEPOSIT_PAISE);
+      if (problem) {
+        res.status(409).json({ error: problem });
+        return;
+      }
+    } catch (error) {
+      const missing = error instanceof RazorpayError && error.status >= 400 && error.status < 500;
+      res.status(missing ? 404 : 502).json({ error: missing ? "Razorpay has no payment with that id on this account." : "Couldn't reach Razorpay to check that payment. Try again in a minute." });
+      return;
+    }
+  }
   const out = await recordOutsideDepositPayment(bookingId, reference, isRazorpayPaymentId(reference));
   if (!out.ok) {
     res.status(out.status).json({ error: out.error });

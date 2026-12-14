@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, outsidePaymentProblem, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -80,4 +80,11 @@ test("isRazorpayPaymentId: only real Razorpay payments refund through Razorpay",
   assert.equal(isRazorpayPaymentId("pay_Nx81KdP0aZbQ1c"), true);
   assert.equal(isRazorpayPaymentId("upi_1797247224141"), false);
   assert.equal(isRazorpayPaymentId(null), false);
+});
+
+test("outsidePaymentProblem: a pay_ id counts only for a captured ₹2,500 INR payment", () => {
+  assert.equal(outsidePaymentProblem({ amount: 250_000, currency: "INR", status: "captured" }, 250_000), null);
+  assert.equal(outsidePaymentProblem({ amount: 250_000, currency: "INR", status: "refunded" }, 250_000), null, "already refunded in the dashboard still records, then adopts");
+  assert.match(outsidePaymentProblem({ amount: 250_000, currency: "INR", status: "failed" }, 250_000) ?? "", /failed/);
+  assert.match(outsidePaymentProblem({ amount: 303_600, currency: "INR", status: "captured" }, 250_000) ?? "", /3,036/);
 });
