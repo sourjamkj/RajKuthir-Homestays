@@ -10,7 +10,7 @@ import { looksLikeCollab } from "./handoff-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const HISTORY_MAX = 20;
+export const HISTORY_MAX = 40;
 export const MAX_PIECES = 3;
 const MAX_FACTS_CHARS = 2500;
 /** Loop guard: more bot-account messages than this in an hour in one chat and we stop replying. */

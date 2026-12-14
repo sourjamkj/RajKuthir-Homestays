@@ -625,3 +625,21 @@ def ig_turn_done(session_key, route, result, clock=time.monotonic) -> None:
 def answered_by_route(route) -> str:
     """"nvidia" or "claude": who wrote an api_server reply, for the website's who-replied logging."""
     return "nvidia" if is_nvidia_route(route) else "claude"
+
+
+CASE_FILE_MAX = 6000
+
+
+def with_case_file(ephemeral, phone, post=None):
+    """The guest's case file from the website (stay, deposit, who wrote last, the chat with our host's replies),
+    added to this turn's system prompt. The website answers null while its console switch is off; any problem
+    leaves the prompt as it was, so a slow or broken lookup never blocks a reply."""
+    try:
+        body = (post or guest_post)("/case-file", {"phone": str(phone or "")})
+    except Exception:
+        return ephemeral
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return ephemeral
+    base = str(ephemeral or "").strip()
+    return (base + "\n\n" if base else "") + text.strip()[:CASE_FILE_MAX]

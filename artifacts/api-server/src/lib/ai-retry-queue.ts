@@ -155,7 +155,24 @@ export async function completeAiRetryByKey(dedupeKey: string, triggerDrain = tru
 }
 
 /** Queues all unanswered inbound WhatsApp messages for a phone when Hermes reported an AI error handoff. */
-export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_error"): Promise<void> {
+/**
+ * Owner's Resume (console, Telegram or a held-message card): Hermes answers everything the guest asked that is still open,
+ * in one message, knowing what our host said meanwhile (Hermes never saw the host's replies).
+ */
+export async function queueWaResumeReply(phone: string): Promise<void> {
+  const { waCaseLines } = await import("./guest-case-file");
+  const { formatCaseFile, HANDBACK_NOTE } = await import("./guest-case-file-rules");
+  const lines = await waCaseLines(phone).catch(() => []);
+  const context = `[${HANDBACK_NOTE}]\n${formatCaseFile({ stay: null, lines, includeChat: true })}`;
+  await queueWaErrorRetry(phone, "owner_resumed", { delayMs: 0, context });
+  void drainAiRetryQueue().catch(() => undefined);
+}
+
+export async function queueWaErrorRetry(
+  phone: string,
+  lastError = "hermes_ai_error",
+  options: { delayMs?: number; context?: string } = {},
+): Promise<void> {
   await ensureAiRetryQueueTable();
   const { rows } = await pool.query<{
     wa_id: string;
@@ -196,15 +213,16 @@ export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_er
   const phoneNumberId = process.env["WHATSAPP_PHONE_NUMBER_ID"]?.trim() ?? "";
   if (!phoneNumberId) return;
   const rawPayload =
-    unanswered.length === 1
+    unanswered.length === 1 && !options.context
       ? latest.payload
       : undefined;
+  const replayText = combinedText || (latest.body_text ?? "");
   const body = buildWaReplayWebhookBody({
     phoneNumberId,
     phone,
     waId: latest.wa_id,
     timestampSec: Math.floor(latest.created_at.getTime() / 1000),
-    bodyText: combinedText || (latest.body_text ?? ""),
+    bodyText: options.context ? `${options.context}\n\nThe guest's open messages:\n${replayText}` : replayText,
     rawPayload,
   });
 
@@ -214,7 +232,7 @@ export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_er
     targetKey: phone,
     payload: { phone, waId: latest.wa_id, body },
     status: "pending",
-    delayMs: 2 * 60_000,
+    delayMs: options.delayMs ?? 2 * 60_000,
     lastError,
   });
 }

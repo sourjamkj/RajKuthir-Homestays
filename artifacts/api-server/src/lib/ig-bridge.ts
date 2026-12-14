@@ -36,6 +36,7 @@ import {
   hermesInstagramClaudeFailoverOn,
   hermesInstagramOn,
   hermesInstagramSharedOn,
+  hermesCaseFileOn,
   hermesMay,
   instagramOn,
   recordNvidiaKeyReport,
@@ -43,6 +44,8 @@ import {
 import { addKnowledgeCandidate, approvedKnowledgeText } from "./whatsapp-knowledge";
 import { completeAiRetryByKey, enqueueAiRetry } from "./ai-retry-queue";
 import { aiRetryDedupeKey } from "./ai-retry-rules";
+import { igCaseFile } from "./guest-case-file";
+import { HANDBACK_NOTE } from "./guest-case-file-rules";
 
 const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
@@ -100,7 +103,7 @@ async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Prom
 }
 
 /** Answers the guest's newest inbound DM (text, story reply, or attachment), once. Never throws. */
-export async function maybeAutoReply(igsid: string): Promise<void> {
+export async function maybeAutoReply(igsid: string, options: { handBack?: boolean } = {}): Promise<void> {
   const who = tag(igsid);
   if (!instagramOn() || !hermesInstagramOn()) {
     logger.info({ who, instagramOn: instagramOn(), hermesInstagramOn: hermesInstagramOn() }, "Instagram auto-reply skipped: console switch off");
@@ -123,7 +126,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       logger.info({ who, state: ctx.state }, "Instagram auto-reply skipped: conversation handled by host");
       return;
     }
-    const rows = await listIgMessages(igsid, 30).catch(() => [] as IgChatRow[]);
+    const rows = await listIgMessages(igsid, 60).catch(() => [] as IgChatRow[]);
     const ownerCaption = ownerReelInsight(igsid, [...ownerIgIds()], rows);
     if (ownerCaption !== null) {
       await addKnowledgeCandidate({ topic: "Owner Reel strategy", fact: ownerCaption, source: "Owner Reel (Instagram)", scope: "owner_strategy" }).catch(() => undefined);
@@ -230,6 +233,9 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     // Shared engine: Hermes's own persona, house rules and knowledge tool cover the rest, so only Instagram's differences go here.
     const systemPrompt =
       (shared ? igSharedPrompt(permissions) : igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), permissions)) + mediaContext;
+    const caseFile = hermesCaseFileOn() ? await igCaseFile(igsid).catch(() => null) : null;
+    // A handed-back chat gets the owner's rule: read it all, answer everything still open in one message.
+    const fullPrompt = [systemPrompt, options.handBack ? HANDBACK_NOTE : null, caseFile].filter(Boolean).join("\n\n");
     const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn(), shared);
 
     let rawReply: string | null = null;
@@ -237,7 +243,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     let answeredBy: "nvidia" | "claude" | null = null;
     for (const model of models) {
       try {
-        const { text: candidate, answeredBy: by } = await askHermes(chat, systemPrompt, model, who);
+        const { text: candidate, answeredBy: by } = await askHermes(chat, fullPrompt, model, who);
         const candidatePieces = candidate ? composeReply(candidate, intro) : [];
         if (candidatePieces.length) {
           if (by === "nvidia") recordNvidiaKeyReport(true);
@@ -323,7 +329,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
 /** Owner's Resume (console or Telegram): Hermes takes the chat back and answers a guest message left waiting. */
 export async function resumeIgChat(igsid: string): Promise<void> {
   await setIgConversationState(igsid, "bot");
-  void maybeAutoReply(igsid);
+  void maybeAutoReply(igsid, { handBack: true });
 }
 
 let returning = false;
@@ -346,7 +352,7 @@ async function returnIdleIgChatsOnce(): Promise<number> {
   });
   for (const igsid of ids) {
     logger.info({ who: tag(igsid) }, "Instagram chat returned to Hermes after owner hold expired");
-    await maybeAutoReply(igsid);
+    await maybeAutoReply(igsid, { handBack: true });
   }
   return ids.length;
 }

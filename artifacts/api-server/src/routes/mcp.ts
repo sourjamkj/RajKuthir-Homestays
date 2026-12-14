@@ -9,7 +9,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { clearAttempts, recordFailedAttempt, requireAdmin, tooManyAttempts, verifyAdminPassword } from "../lib/admin-auth";
 import { logger } from "../lib/logger";
 import { buildMcpServer } from "../lib/mcp-tools";
-import { hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
+import { hermesCaseFileOn, hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
+import { waCaseFile } from "../lib/guest-case-file";
 import {
   CONSENT_SECRET,
   connectorStatus,
@@ -222,6 +223,30 @@ router.post("/mcp/guest/stage", async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Guest stage lookup failed");
     res.status(500).json({ error: "lookup failed" });
+  }
+});
+
+/** Hermes asks for the guest's case file before every WhatsApp turn; null while the console switch is off. Never logged. */
+router.post("/mcp/guest/case-file", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const phone = String(req.body?.phone ?? "").replace(/\D/g, "");
+  if (!/^\d{8,15}$/.test(phone)) {
+    res.status(400).json({ error: "phone must be 8 to 15 digits." });
+    return;
+  }
+  if (!hermesCaseFileOn()) {
+    res.json({ text: null });
+    return;
+  }
+  try {
+    res.json({ text: await waCaseFile(phone) });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Guest case file lookup failed");
+    res.json({ text: null });
   }
 });
 

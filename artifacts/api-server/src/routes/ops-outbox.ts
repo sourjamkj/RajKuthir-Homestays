@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { getMessageById, markSentManually, rescheduleMessage, retryMessage, setMessageStatus } from "../lib/notifications-repo";
 import { setConversationState } from "../lib/wa-webhook";
@@ -38,7 +39,7 @@ router.post("/ops/outbox/:id/:action", async (req, res) => {
     : action === "cancel" ? await setMessageStatus(id, "cancelled")
     : action === "send" ? (unsent ? await setMessageStatus(id, "pending", true) : null)
     : action === "hold" ? (unsent ? await rescheduleMessage(id, new Date(Date.now() + 3_600_000)) : null)
-    : action === "handback" ? (unsent && before.toPhone ? (await setConversationState(before.toPhone, "bot"), before) : null)
+    : action === "handback" ? (unsent && before.toPhone ? (await setConversationState(before.toPhone, "bot"), void queueWaResumeReply(before.toPhone).catch(() => undefined), before) : null)
     : await markSentManually(id, "telegram");
   recordOwnerAudit(res, `outbox.${action}`, { messageId: id, changed: Boolean(done) });
   if (!done) {

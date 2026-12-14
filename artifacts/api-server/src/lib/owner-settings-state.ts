@@ -14,6 +14,7 @@ import {
   resolveHermesInstagram,
   resolveHermesInstagramClaudeFailover,
   resolveHermesInstagramShared,
+  resolveHermesCaseFile,
   resolveHermesPower,
   resolveCaretakerName,
   resolveCaretakerWhatsapp,
@@ -69,6 +70,7 @@ export const instagramOn = (): boolean => resolveInstagram(current).value;
 export const hermesInstagramOn = (): boolean => resolveHermesInstagram(current).value;
 export const hermesInstagramClaudeFailoverOn = (): boolean => resolveHermesInstagramClaudeFailover(current).value;
 export const hermesInstagramSharedOn = (): boolean => resolveHermesInstagramShared(current).value;
+export const hermesCaseFileOn = (): boolean => resolveHermesCaseFile(current).value;
 
 /** shortcut: in memory, lost on restart; hermes re-reports on its next guest message, so the console shows "unknown" until then. */
 let nvidiaReport: { set: boolean; at: number } | null = null;

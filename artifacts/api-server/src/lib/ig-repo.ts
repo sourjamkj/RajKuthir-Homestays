@@ -229,12 +229,12 @@ export async function upsertBackfilledIgConversation(
 export async function listIgMessages(igsid: string, limit: number) {
   await ensureIgTables();
   const { rows } = await pool.query(
-    `SELECT direction, msg_type AS "msgType", body_text AS "bodyText", COALESCE(media_json, '[]'::jsonb) AS "media", created_at AS "createdAt"
+    `SELECT direction, msg_type AS "msgType", body_text AS "bodyText", COALESCE(media_json, '[]'::jsonb) AS "media", created_at AS "createdAt", sent_by AS "sentBy"
        FROM (SELECT * FROM ig_messages WHERE igsid = $1 ORDER BY created_at DESC LIMIT $2) recent
       ORDER BY "createdAt" ASC`,
     [igsid, limit],
   );
-  return rows as { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[]; createdAt: Date }[];
+  return rows as { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[]; createdAt: Date; sentBy: string | null }[];
 }
 
 /** The guest's last inbound message time, or null if we have never heard from them (window closed). */

@@ -77,7 +77,7 @@ async function depositState(bookingId: string): Promise<string | null> {
  * What the owner needs next to the guest's words: the booking (or enquiry) behind this number.
  * First name, dates, party size, source, status and deposit state only: no IDs, no payment numbers.
  */
-async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null }> {
+export async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null }> {
   const { rows } = await pool.query<Row>(
     `SELECT b.id, b.guest_name, b.reference, b.check_in::text AS ci, b.check_out::text AS co, b.guests, b.source::text AS source, b.status::text AS status
        FROM bookings b

@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
 import { audit } from "../lib/owner-devices";
 import { logger } from "../lib/logger";
@@ -304,6 +305,8 @@ router.post("/admin/whatsapp/conversations/:phone/resume", async (req, res) => {
   }
   await getOrCreateConversation(phone);
   await setConversationState(phone, "bot");
+  // Hermes answers what the guest asked meanwhile, in one message, with the host's replies as context.
+  void queueWaResumeReply(phone).catch(() => undefined);
   recordOwnerAudit(res, "whatsapp.conversation.resume", { phone });
   res.json({ phone, state: "bot" });
 });

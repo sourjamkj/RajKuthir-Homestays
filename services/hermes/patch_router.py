@@ -29,6 +29,7 @@ sub(
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n",
     "            turn_route = self._resolve_turn_agent_config(message, model, runtime_kwargs)\n"
     "            from gateway import rk_router as _rk\n"
+    "            combined_ephemeral = _rk.with_case_file(combined_ephemeral, source.chat_id)\n"
     "            _rk_nemo = _rk.route_turn(session_key, session_id, source.chat_id, message, history, _resolve_runtime_agent_kwargs_for_provider)\n"
     "            if _rk_nemo:\n"
     "                turn_route = _rk_nemo\n"
