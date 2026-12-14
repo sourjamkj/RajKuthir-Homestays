@@ -14,6 +14,8 @@ import {
 } from "../lib/guest-payments-repo";
 import { capturedFromWebhook, ledgerView, parseRecordInput, razorpayWebhookValid } from "../lib/guest-payments-rules";
 import { recordOwnerAudit } from "./wa-inbox";
+import { readNeedsYou } from "../lib/needs-you-repo";
+import { needsYouItems } from "../lib/needs-you-rules";
 
 const router: IRouter = Router();
 const isId = (raw: unknown): raw is string => typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
@@ -127,6 +129,12 @@ router.post("/admin/payments/:id/ignore", requireAdmin, async (req, res) => {
   }
   recordOwnerAudit(res, "payment.ignore", { paymentId: req.params.id });
   res.json({ ok: true });
+});
+
+/** Everything across all guests that waits on the owner, soonest first. */
+router.get("/admin/needs-you", requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: needsYouItems(await readNeedsYou(todayInIndia())) });
 });
 
 export default router;
