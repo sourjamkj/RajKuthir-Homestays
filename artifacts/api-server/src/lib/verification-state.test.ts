@@ -39,3 +39,10 @@ test("a stay is verified only when every listed guest has a verified ID", () => 
   assert.equal(idsCoverParty({ verifiedGuests: 0, slotted: true, partySize: null }), true);
   assert.equal(idsCoverParty({ verifiedGuests: 0, slotted: false, partySize: 3 }), true);
 });
+
+test("a stay missing a listed guest's ID never reads as verified, whatever its row or files say", () => {
+  assert.equal(effectiveOnboardingStatus("verified", docs("verified"), false), "pending");
+  assert.equal(effectiveOnboardingStatus("pending", docs("verified"), false), "pending");
+  assert.equal(effectiveOnboardingStatus("submitted", docs("submitted"), false), "submitted");
+  assert.equal(effectiveOnboardingStatus("verified", docs("verified"), true), "verified");
+});

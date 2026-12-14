@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bookings, db, guestDocuments } from "@workspace/db";
 
-import { getAdminDocument, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
+import { getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
 import { slotReasons, type ExpectedFile } from "./id-check-rules.ts";
@@ -83,6 +83,8 @@ export async function checkUploadedIds(bookingId: string, slots: number[]): Prom
   if (!rejected.length) stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
   // Every listed guest needs an ID: when some of the group has none yet, the ID request goes out again for the rest.
   if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId));
+  // The stay waits on the guest again, so the reminder goes out with the link they already have.
+  if (missingGuests) await markStayAwaitingGuests(bookingId);
   if (rejected.length || missingGuests) {
     const auto = autoSendKinds().includes("verification_reminder");
     if (!(await rearmIdReminder(bookingId, auto))) await scheduleForBooking(booking);

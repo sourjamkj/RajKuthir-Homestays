@@ -9,7 +9,7 @@ import { ensureAlertsTable } from "./caretaker-alerts";
 import { logStaffSend } from "./staff-wa";
 import { istDate, toE164 } from "./caretaker-rules";
 import { bytesMatchMime } from "./document-security";
-import { getAdminDocument, listAdminDocuments, stayIdsVerified } from "./guest-onboarding-repo";
+import { getAdminDocument, listAdminDocuments, partyCoverageLookup, stayIdsVerified } from "./guest-onboarding-repo";
 import { documentsSayVerified, effectiveOnboardingStatus } from "./verification-state";
 import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules";
 
@@ -177,6 +177,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
         checkOut: bookings.checkOut,
         guestName: bookings.guestName,
         guestPhone: bookings.guestPhone,
+        guests: bookings.guests,
         onboarding: guestOnboarding.status,
       })
       .from(bookings)
@@ -196,8 +197,9 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
       list.push({ status: document.status });
       byBooking.set(document.bookingId, list);
     }
+    const covered = await partyCoverageLookup();
     const isVerified = (b: (typeof rows)[number]) =>
-      effectiveOnboardingStatus(b.onboarding, byBooking.get(b.id) ?? []) === "verified";
+      effectiveOnboardingStatus(b.onboarding, byBooking.get(b.id) ?? [], covered(b.id, b.guests)) === "verified";
 
     const records = new Map(
       (await pool.query<{ booking_id: string; status: string; attempts: number }>(

@@ -40,6 +40,7 @@ import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 import { ensureGuestConsentColumns } from "./lib/guest-consent";
 import { backfillChatIdsOnce } from "./lib/media-read";
+import { recheckPartyCoverageOnce } from "./lib/guest-onboarding-repo";
 
 const rawPort = process.env["PORT"];
 
@@ -136,6 +137,8 @@ app.listen(port, (err) => {
   void ensureWaInboundTables();
   // IDs guests sent in the chat before chat ID filing existed: filed and checked once, a minute after start.
   setTimeout(() => void backfillChatIdsOnce(), 60_000);
+  // Stays marked verified with a guest's ID still missing wait on the guest again; once, and it sends nothing.
+  setTimeout(() => void recheckPartyCoverageOnce(), 30_000);
   // Categorize all historical guests across bookings, enquiries, KYC, WhatsApp & IG into the CRM.
   setTimeout(() => {
     void scrapeAndCategorizeGuestsToCrm().catch((error) => logger.warn({ err: error }, "Initial CRM guest scrape failed"));

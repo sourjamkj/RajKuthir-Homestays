@@ -48,7 +48,10 @@ export function idsCoverParty(coverage: { verifiedGuests: number; slotted: boole
 export function effectiveOnboardingStatus<T extends string>(
   rowStatus: T | null | undefined,
   documents: ReadonlyArray<{ status: DocumentStatus }>,
-): T | "verified" | null {
+  /** False when a guest the booking lists has no verified ID yet (idsCoverParty): never verified then. */
+  covered = true,
+): T | "verified" | "pending" | null {
+  if (!covered) return rowStatus === "verified" ? "pending" : (rowStatus ?? null);
   if (rowStatus === "verified") return "verified";
   if (documentsSayVerified(documents)) return "verified";
   return rowStatus ?? null;

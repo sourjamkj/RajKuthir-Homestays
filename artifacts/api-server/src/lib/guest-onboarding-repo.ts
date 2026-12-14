@@ -5,6 +5,7 @@ import {
   bookings,
   bookingSecurityDeposits,
   db,
+  pool,
   guestDocuments,
   guestOnboarding,
   guestManagementAccess,
@@ -32,11 +33,13 @@ import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
-import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage } from "./guest-id-slots.ts";
+import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
+import { encryptionAvailable, open as openSecret, seal as sealSecret } from "./secret-box.ts";
 import { notifyOwner } from "./owner-alerts";
 import { effectiveOnboardingStatus, documentsSayVerified, idsCoverParty } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
+import { nextRepeat } from "./notifications-repeat";
 import { ensureDocumentHashes, hashesOnStay, rememberHash } from "./document-hashes.ts";
 
 const TOKEN_BYTES = 32;
@@ -111,7 +114,70 @@ export async function createOrRefreshOnboarding(bookingId: string) {
     });
   }
 
+  await rememberLinkToken(bookingId, token);
   return { token, verificationDeadline: verification, expiresAt: expires, booking };
+}
+
+/*
+ * The guest keeps one ID link until it runs out (owner's rule, 14 Dec 2026): a
+ * reminder resends the link the guest already has, and only a link that has
+ * expired, or whose upload deadline has passed, is replaced. The token itself
+ * is kept sealed with the server key; the row still stores only its hash, so a
+ * database read alone opens nothing.
+ */
+let linkTokensReady: Promise<boolean> | null = null;
+function ensureLinkTokens(): Promise<boolean> {
+  linkTokensReady ??= pool.query(
+    `CREATE TABLE IF NOT EXISTS guest_link_tokens (
+       booking_id uuid PRIMARY KEY,
+       sealed text NOT NULL,
+       updated_at timestamptz NOT NULL DEFAULT now()
+     )`,
+  ).then(() => true, (error) => {
+    linkTokensReady = null;
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Could not create guest_link_tokens");
+    return false;
+  });
+  return linkTokensReady;
+}
+
+async function rememberLinkToken(bookingId: string, token: string): Promise<void> {
+  if (!encryptionAvailable() || !(await ensureLinkTokens())) return;
+  await pool.query(
+    `INSERT INTO guest_link_tokens (booking_id, sealed) VALUES ($1, $2)
+     ON CONFLICT (booking_id) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = now()`,
+    [bookingId, sealSecret(token)],
+  ).catch((error) => logger.warn({ bookingId, err: error instanceof Error ? error.message : "unknown" }, "Could not keep the ID link token"));
+}
+
+/** Margin before expiry inside which a reminder issues a new link rather than one about to stop working. */
+const LINK_REUSE_MARGIN_MS = 60 * 60 * 1000;
+
+/**
+ * The ID link for a reminder: the one the guest already has while it still
+ * works, otherwise a fresh one (createOrRefreshOnboarding).
+ */
+export async function idLinkForReminder(bookingId: string, now = new Date()): Promise<string | null> {
+  const row = (
+    await db.select({ tokenHash: guestOnboarding.tokenHash, expiresAt: guestOnboarding.expiresAt, deadline: guestOnboarding.verificationDeadline, status: guestOnboarding.status })
+      .from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1)
+  )[0];
+  const stillWorks = row && row.status === "pending"
+    && row.expiresAt.getTime() > now.getTime() + LINK_REUSE_MARGIN_MS
+    && row.deadline.getTime() > now.getTime() + LINK_REUSE_MARGIN_MS;
+  if (stillWorks && encryptionAvailable() && (await ensureLinkTokens())) {
+    const { rows } = await pool.query<{ sealed: string }>("SELECT sealed FROM guest_link_tokens WHERE booking_id = $1", [bookingId]);
+    try {
+      const token = rows[0] ? openSecret(rows[0].sealed) : null;
+      if (token && hashToken(token) === row.tokenHash) {
+        await db.update(guestOnboarding).set({ lastSentAt: now }).where(eq(guestOnboarding.bookingId, bookingId));
+        return token;
+      }
+    } catch {
+      // A token that no longer opens is replaced below.
+    }
+  }
+  return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
 }
 
 /**
@@ -626,17 +692,14 @@ export async function listAdminGuestStays() {
   }
   // Guests named on the uploaded IDs, to set against the booked count.
   const listed = await listedGuestCounts();
+  const covered = await partyCoverageLookup();
   return rows.map((row) => ({
     ...row,
     // The documents are the source of truth: an admin upload is the owner's
     // own acceptance, so a stay whose every ID he uploaded reads as verified
     // even though no onboarding row was ever created or touched. Files alone
     // never make a stay verified while a listed guest has no ID on file.
-    onboardingStatus:
-      row.onboardingStatus !== "verified" &&
-      !idsCoverParty({ verifiedGuests: listed.get(row.bookingId) ?? 0, slotted: listed.has(row.bookingId), partySize: row.guests ?? null })
-        ? row.onboardingStatus
-        : effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? []),
+    onboardingStatus: effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? [], covered(row.bookingId, row.guests)),
     guestsListed: listed.get(row.bookingId) ?? null,
     documents: counts.get(row.bookingId) ?? { pending: 0, submitted: 0, verified: 0, rejected: 0 },
     depositStatus: depositStatusByBooking.get(row.bookingId) ?? "none",
@@ -658,13 +721,75 @@ export async function stayIdsVerified(bookingId: string): Promise<boolean> {
       .where(eq(guestOnboarding.bookingId, bookingId))
       .limit(1)
   )[0];
+  // Every guest the booking lists needs a verified ID, whatever the row says (owner's rule, 14 Dec 2026).
+  if (!(await partyCovered(bookingId))) return false;
   if (row?.status === "verified") return true;
 
   const documents = await db
     .select({ status: guestDocuments.status })
     .from(guestDocuments)
     .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
-  return documentsSayVerified(documents) && (await partyCovered(bookingId));
+  return documentsSayVerified(documents);
+}
+
+/**
+ * A stay with some guests' IDs still missing waits on the guest again: the
+ * row goes back to pending, so the ID reminder (with the same link) carries on.
+ */
+export async function markStayAwaitingGuests(bookingId: string): Promise<void> {
+  await db.update(guestOnboarding)
+    .set({ status: "pending", completedAt: null })
+    .where(and(eq(guestOnboarding.bookingId, bookingId), inArray(guestOnboarding.status, ["verified", "submitted"])));
+}
+
+const PARTY_RECHECK_KEY = "ids.recheck.partyCoverage.v1";
+
+/**
+ * Once, on the first start with the every-guest rule: stays already marked
+ * verified while a listed guest has no verified ID go back to waiting on the
+ * guest. Sends nothing. The ID reminder is put back on its usual schedule (the
+ * next one 18 hours on), so the guest hears at the normal time, with their link.
+ */
+export async function recheckPartyCoverageOnce(now = new Date()): Promise<void> {
+  try {
+    const done = await pool.query("SELECT 1 FROM app_settings WHERE key = $1", [PARTY_RECHECK_KEY]);
+    if (done.rowCount) return;
+    const { rows } = await pool.query<{ booking_id: string; check_in: string; check_out: string }>(
+      `SELECT o.booking_id, b.check_in::text, b.check_out::text
+         FROM guest_onboarding o JOIN bookings b ON b.id = o.booking_id
+        WHERE o.status = 'verified' AND b.status = 'confirmed'
+          AND b.check_out >= (now() AT TIME ZONE 'Asia/Kolkata')::date`,
+    );
+    const reopened: string[] = [];
+    for (const row of rows) {
+      if (await partyCovered(row.booking_id)) continue;
+      await markStayAwaitingGuests(row.booking_id);
+      const next = nextRepeat("verification_reminder", row.check_in, row.check_out, now, true);
+      if (next) {
+        await pool.query(
+          `UPDATE whatsapp_messages SET status = 'pending', send_after = $2, error = NULL, updated_at = now()
+            WHERE booking_id = $1 AND kind = 'verification_reminder' AND status = 'cancelled' AND paused_at IS NULL`,
+          [row.booking_id, next],
+        );
+      }
+      reopened.push(row.booking_id);
+    }
+    await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [PARTY_RECHECK_KEY, JSON.stringify({ at: now.toISOString(), checked: rows.length, reopened: reopened.length })],
+    );
+    logger.info({ checked: rows.length, reopened: reopened.length, bookingIds: reopened }, "Party ID re-check done: stays missing a guest's ID wait on the guest again");
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Party ID re-check failed; it will try again on the next start");
+  }
+}
+
+/** For lists of stays: whether each guest a booking lists has a verified ID, from one read. */
+export async function partyCoverageLookup(): Promise<(bookingId: string, guests: number | null | undefined) => boolean> {
+  const coverage = await verifiedGuestCoverageAll();
+  return (bookingId, guests) =>
+    idsCoverParty({ ...(coverage.get(bookingId) ?? { verifiedGuests: 0, slotted: false }), partySize: guests ?? null });
 }
 
 /** Whether each guest the booking lists has a verified ID (see idsCoverParty). */
@@ -880,8 +1005,10 @@ export async function verifyGuestDocuments(bookingId: string, verified: boolean,
     verifiedBy: admin,
   }).where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
 
+  // Verifying the files on hand doesn't verify the stay while a listed guest has no ID yet: it waits on the guest.
+  const stayStatus = !verified ? "blocked" : (await partyCovered(bookingId)) ? "verified" : "pending";
   await db.update(guestOnboarding).set({
-    status: verified ? "verified" : "blocked",
+    status: stayStatus,
   }).where(eq(guestOnboarding.bookingId, bookingId));
 }
 

@@ -97,6 +97,19 @@ export async function verifiedGuestCoverage(bookingId: string): Promise<{ verifi
   return { verifiedGuests: rows[0]?.verified ?? 0, slotted: (rows[0]?.slotted ?? 0) > 0 };
 }
 
+/** verifiedGuestCoverage for every booking that has slotted files, in one read. */
+export async function verifiedGuestCoverageAll(): Promise<Map<string, { verifiedGuests: number; slotted: boolean }>> {
+  const out = new Map<string, { verifiedGuests: number; slotted: boolean }>();
+  if (!(await ensureGuestDocumentSlots())) return out;
+  const { rows } = await pool.query<{ booking_id: string; verified: number }>(
+    `SELECT s.booking_id, count(DISTINCT s.slot) FILTER (WHERE d.status = 'verified')::int AS verified
+       FROM guest_document_slots s JOIN guest_documents d ON d.id = s.document_id
+      WHERE d.deleted_at IS NULL GROUP BY s.booking_id`,
+  );
+  for (const r of rows) out.set(r.booking_id, { verifiedGuests: r.verified, slotted: true });
+  return out;
+}
+
 /** Live document ids for one guest of a booking. */
 export async function documentIdsForSlot(bookingId: string, slot: number): Promise<string[]> {
   if (!(await ensureGuestDocumentSlots())) return [];

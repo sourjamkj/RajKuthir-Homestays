@@ -34,3 +34,27 @@ test("ensureOnboarding never replaces an existing link, and only moves a pending
   assert.match(onConflict, /setWhere: eq\(guestOnboarding\.status, "pending"\)/);
   assert.doesNotMatch(ensure, /\.update\(/);
 });
+
+/**
+ * The guest keeps one ID link until it runs out (owner's rule, 14 Dec 2026):
+ * the reminder resends the same link, and only an expired one is replaced.
+ */
+test("the ID reminder reuses the guest's link until it expires, and waits for every guest", () => {
+  const issue = body(notifications, "async function issueIdLinkIfUnverified(");
+  assert.match(issue, /stayIdsVerified\(bookingId\)/);
+  assert.match(issue, /idLinkForReminder\(bookingId\)/);
+  assert.doesNotMatch(issue, /createOrRefreshOnboarding\(/);
+  const reuse = body(repo, "export async function idLinkForReminder(");
+  assert.match(reuse, /row\.expiresAt\.getTime\(\) > now\.getTime\(\) \+ LINK_REUSE_MARGIN_MS/);
+  assert.match(reuse, /hashToken\(token\) === row\.tokenHash/);
+  // Reusing the link changes nothing but when it was last sent.
+  assert.match(reuse, /\.set\(\{ lastSentAt: now \}\)/);
+  assert.doesNotMatch(reuse, /\.set\(\{[^}]*tokenHash/);
+  assert.match(reuse, /return \(await createOrRefreshOnboarding\(bookingId\)\)\?\.token \?\? null;/);
+});
+
+test("the one-time re-check of verified stays sends nothing itself", () => {
+  const recheck = body(repo, "export async function recheckPartyCoverageOnce(");
+  assert.doesNotMatch(recheck, /runNotifications|sendWhatsapp|notifyOwner|send_after = now\(\)/);
+  assert.match(recheck, /nextRepeat\("verification_reminder"/);
+});
