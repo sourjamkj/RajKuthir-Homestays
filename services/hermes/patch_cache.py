@@ -1,6 +1,6 @@
 """Build-time patch: the shared system prompt gets its own cache mark (rk_cache.split_system), and every
-Claude call logs RK_CACHE {in, cache_read, cache_write, out} at WARNING so Railway shows the hit rate
-(Hermes logs its usage at INFO only, to a file on the volume). Fails the build if the code moved."""
+model call (Claude, NVIDIA, Gemini) logs RK_LLM with tokens, cache reads/writes, seconds and cost at WARNING,
+so Railway shows them (Hermes logs its usage at INFO only, to a file on the volume). Fails the build if the code moved."""
 import importlib.util
 import pathlib
 import shutil
@@ -37,7 +37,7 @@ patch(
     "                    )\n",
     "                        api_duration, _cache_pct,\n"
     "                    )\n"
-    '                    if (agent.provider or "") == "anthropic":\n'
-    "                        from agent import rk_cache as _rk_cache\n"
-    '                        logger.warning("RK_CACHE %s", _rk_cache.usage_line(agent.model, canonical_usage))\n',
+    "                    from agent import rk_cache as _rk_cache\n"
+    '                    logger.warning("RK_LLM %s", _rk_cache.record(agent.model, agent.provider, agent.platform, canonical_usage,\n'
+    '                                   api_duration, agent.session_id, agent.session_api_calls, log=logger.warning))\n',
 )

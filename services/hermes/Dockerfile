@@ -17,7 +17,7 @@ RUN python /opt/rk/patch_advisor.py
 COPY rk_router.py test_rk_router.py patch_router.py patch_ig_router.py /opt/rk/
 RUN cd /opt/rk && python -m unittest -q test_rk_router && python patch_router.py && python patch_ig_router.py
 
-# Shared prompt gets its own cache mark; RK_CACHE log line per Claude call (patch_cache.py).
+# Shared prompt gets its own cache mark; RK_LLM token and cost line per model call (patch_cache.py).
 COPY rk_cache.py test_rk_cache.py patch_cache.py /opt/rk/
 RUN cd /opt/rk && python -m unittest -q test_rk_cache && python patch_cache.py
 

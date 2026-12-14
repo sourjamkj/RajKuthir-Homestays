@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { llmLogFields } from "./llm-cost-rules.ts";
 import {
   checkDraft,
   draftSystemPrompt,
@@ -25,6 +26,8 @@ export function isDrafterConfigured(): boolean {
 
 async function callModel(system: string, user: string): Promise<string> {
   const key = process.env["ANTHROPIC_API_KEY"]!.trim();
+  const requestedModel = process.env["REVIEW_DRAFT_MODEL"]?.trim() || DEFAULT_MODEL;
+  const started = Date.now();
   const response = await fetch(API_URL, {
     method: "POST",
     headers: {
@@ -33,7 +36,7 @@ async function callModel(system: string, user: string): Promise<string> {
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      model: process.env["REVIEW_DRAFT_MODEL"]?.trim() || DEFAULT_MODEL,
+      model: requestedModel,
       max_tokens: 400,
       temperature: 0.2,
       system,
@@ -43,10 +46,17 @@ async function callModel(system: string, user: string): Promise<string> {
   });
 
   const body = (await response.json().catch(() => ({}))) as {
+    model?: string;
+    stop_reason?: string;
+    usage?: unknown;
     content?: Array<{ type?: string; text?: string }>;
     error?: { message?: string };
   };
   if (!response.ok) throw new Error(body.error?.message ?? `HTTP ${response.status}`);
+  logger.info(
+    llmLogFields({ feature: "Review draft", requestedModel, usedModel: body.model, usage: body.usage, ms: Date.now() - started, stopReason: body.stop_reason, env: process.env }),
+    "LLM call",
+  );
   const text = body.content?.find((part) => part.type === "text")?.text?.trim();
   if (!text) throw new Error("The model returned no text.");
   return text;

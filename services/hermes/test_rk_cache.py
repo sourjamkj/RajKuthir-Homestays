@@ -1,10 +1,16 @@
+import datetime
 import json
+import tempfile
 import types
 import unittest
 
 import rk_cache as c
 
 MARK = {"type": "ephemeral", "ttl": "1h"}
+
+
+def usage(i=0, r=0, w=0, o=0):
+    return types.SimpleNamespace(input_tokens=i, cache_read_tokens=r, cache_write_tokens=w, output_tokens=o)
 
 
 class SplitSystem(unittest.TestCase):
@@ -28,14 +34,67 @@ class SplitSystem(unittest.TestCase):
         self.assertIsNone(c.split_system(None, MARK))
 
 
-class UsageLine(unittest.TestCase):
-    def test_counts_only(self):
-        u = types.SimpleNamespace(input_tokens=40, cache_read_tokens=8000, cache_write_tokens=300, output_tokens=120)
-        self.assertEqual(json.loads(c.usage_line("claude-sonnet-5-5", u)),
-                         {"model": "claude-sonnet-5-5", "in": 40, "cache_read": 8000, "cache_write": 300, "out": 120})
+class Cost(unittest.TestCase):
+    def test_sonnet_with_cache(self):
+        usd = c.cost_usd("claude-sonnet-5-5", c.counts(usage(1000, 8000, 2000, 500)))
+        self.assertAlmostEqual(usd, (1000 * 2 + 8000 * 0.10 + 2000 * 4 + 500 * 10) / 1e6)
 
-    def test_missing_fields_are_zero(self):
-        self.assertEqual(json.loads(c.usage_line(None, object()))["cache_read"], 0)
+    def test_dated_and_prefixed_ids_and_unknown(self):
+        k = c.counts(usage(1_000_000))
+        self.assertAlmostEqual(c.cost_usd("claude-haiku-5-5-20261101", k), 0.10)
+        self.assertAlmostEqual(c.cost_usd("models/gemini-3.5-flash-lite", k), 0.30)
+        self.assertIsNone(c.cost_usd("nvidia/nemotron-3-ultra-550b-a55b", k))
+
+    def test_inr_rate_and_debug_switch(self):
+        self.assertEqual(c.usd_inr({"RK_USD_INR": "90"}), 90.0)
+        self.assertEqual(c.usd_inr({"RK_USD_INR": "x"}), 88.0)
+        self.assertTrue(c.debug_on({}))
+        self.assertFalse(c.debug_on({"LLM_DEBUG_LOGS": " OFF "}))
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.logged = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def rec(self, when, env_extra=None, model="claude-sonnet-5-5"):
+        env = {"HERMES_HOME": self.dir.name, "LLM_DEBUG_LOGS": "off", **(env_extra or {})}
+        return json.loads(c.record(model, "anthropic", "whatsapp_cloud", usage(100, 8000, 0, 200), 2.34,
+                                   session_id="s1", call_no=3, log=self.logged.append, env=env, now=when))
+
+    def test_line_has_counts_and_cost_only(self):
+        d = datetime.datetime(2026, 12, 14, 10, tzinfo=c.IST)
+        line = self.rec(d)
+        self.assertEqual(set(line), {"model", "channel", "in", "cache_read", "cache_write", "out", "sec", "usd", "inr"})
+        self.assertEqual(line["channel"], "whatsapp")
+        self.assertEqual(line["sec"], 2.3)
+        self.assertAlmostEqual(line["inr"], round(line["usd"] * 88, 3))
+
+    def test_debug_adds_fields(self):
+        d = datetime.datetime(2026, 12, 14, 10, tzinfo=c.IST)
+        line = self.rec(d, {"LLM_DEBUG_LOGS": "on"})
+        self.assertEqual(line["call"], 3)
+        self.assertEqual(len(line["session"]), 12)
+        self.assertIn("day_usd", line)
+
+    def test_day_summary_when_the_day_changes(self):
+        d = datetime.datetime(2026, 12, 14, 23, tzinfo=c.IST)
+        self.rec(d)
+        self.rec(d, model="nvidia/nemotron-3-ultra-550b-a55b")
+        self.assertEqual(self.logged, [])
+        self.rec(d + datetime.timedelta(hours=2))
+        rows = [json.loads(x.split(" ", 1)[1]) for x in self.logged]
+        self.assertEqual([r.get("model") for r in rows[:-1]], ["claude-sonnet-5-5", "nvidia/nemotron-3-ultra-550b-a55b"])
+        self.assertEqual(rows[0]["day"], "2026-12-14")
+        self.assertEqual(rows[0]["calls"], 1)
+        self.assertEqual(rows[1]["usd"], 0.0)
+        self.assertAlmostEqual(rows[-1]["total_usd"], round(rows[0]["usd"], 4))
+
+    def test_never_raises(self):
+        self.assertIn("error", json.loads(c.record("m", "p", "x", usage(), "bad", env={})))
 
 
 if __name__ == "__main__":
