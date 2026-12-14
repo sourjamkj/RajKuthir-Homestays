@@ -32,10 +32,10 @@ import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
 import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
-import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts } from "./guest-id-slots.ts";
+import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage } from "./guest-id-slots.ts";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { effectiveOnboardingStatus, documentsSayVerified } from "./verification-state.ts";
+import { effectiveOnboardingStatus, documentsSayVerified, idsCoverParty } from "./verification-state.ts";
 import { scheduleForBooking } from "./notifications";
 import { ensureDocumentHashes, hashesOnStay, rememberHash } from "./document-hashes.ts";
 
@@ -630,8 +630,13 @@ export async function listAdminGuestStays() {
     ...row,
     // The documents are the source of truth: an admin upload is the owner's
     // own acceptance, so a stay whose every ID he uploaded reads as verified
-    // even though no onboarding row was ever created or touched.
-    onboardingStatus: effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? []),
+    // even though no onboarding row was ever created or touched. Files alone
+    // never make a stay verified while a listed guest has no ID on file.
+    onboardingStatus:
+      row.onboardingStatus !== "verified" &&
+      !idsCoverParty({ verifiedGuests: listed.get(row.bookingId) ?? 0, slotted: listed.has(row.bookingId), partySize: row.guests ?? null })
+        ? row.onboardingStatus
+        : effectiveOnboardingStatus(row.onboardingStatus, statuses.get(row.bookingId) ?? []),
     guestsListed: listed.get(row.bookingId) ?? null,
     documents: counts.get(row.bookingId) ?? { pending: 0, submitted: 0, verified: 0, rejected: 0 },
     depositStatus: depositStatusByBooking.get(row.bookingId) ?? "none",
@@ -659,7 +664,13 @@ export async function stayIdsVerified(bookingId: string): Promise<boolean> {
     .select({ status: guestDocuments.status })
     .from(guestDocuments)
     .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
-  return documentsSayVerified(documents);
+  return documentsSayVerified(documents) && (await partyCovered(bookingId));
+}
+
+/** Whether each guest the booking lists has a verified ID (see idsCoverParty). */
+export async function partyCovered(bookingId: string): Promise<boolean> {
+  const booking = (await db.select({ guests: bookings.guests }).from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
+  return idsCoverParty({ ...(await verifiedGuestCoverage(bookingId)), partySize: booking?.guests ?? null });
 }
 
 /**
@@ -678,6 +689,8 @@ export async function markStayVerifiedFromDocuments(bookingId: string, admin: st
     .from(guestDocuments)
     .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
   if (!documentsSayVerified(rows)) return false;
+  // Every guest the booking lists needs a verified ID, not just every file on hand (owner's rule, 14 Dec 2026).
+  if (!(await partyCovered(bookingId))) return false;
 
   const existing = (
     await db.select({ id: guestOnboarding.id, status: guestOnboarding.status })

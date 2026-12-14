@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { documentsSayVerified, effectiveOnboardingStatus } from "./verification-state.ts";
+import { documentsSayVerified, effectiveOnboardingStatus, idsCoverParty } from "./verification-state.ts";
 
 const docs = (...statuses: string[]) => statuses.map((status) => ({ status }));
 
@@ -29,4 +29,13 @@ test("a verified row stays verified and a block is never quietly lifted", () => 
   assert.equal(effectiveOnboardingStatus("blocked", docs("verified", "rejected")), "blocked");
   assert.equal(effectiveOnboardingStatus("submitted", []), "submitted");
   assert.equal(effectiveOnboardingStatus(null, []), null);
+});
+
+test("a stay is verified only when every listed guest has a verified ID", () => {
+  assert.equal(idsCoverParty({ verifiedGuests: 1, slotted: true, partySize: 2 }), false);
+  assert.equal(idsCoverParty({ verifiedGuests: 2, slotted: true, partySize: 2 }), true);
+  assert.equal(idsCoverParty({ verifiedGuests: 5, slotted: true, partySize: 5 }), true);
+  // No guest count, or files from before guests were told apart: the files alone decide, as before.
+  assert.equal(idsCoverParty({ verifiedGuests: 0, slotted: true, partySize: null }), true);
+  assert.equal(idsCoverParty({ verifiedGuests: 0, slotted: false, partySize: 3 }), true);
 });
