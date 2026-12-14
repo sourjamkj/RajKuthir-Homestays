@@ -228,9 +228,20 @@ export function EnquiriesSection({
                           label={row.hold?.state === 'paid' ? 'Not received after all' : 'Advance received'}
                           tone={row.hold?.state === 'paid' ? 'plain' : 'primary'}
                           disabled={busy === `advance:${row.id}`}
-                          onPress={() =>
-                            void act(row.id, 'advance', async () => void (await setAdvanceReceived(row.id, row.hold?.state !== 'paid')), 'Could not update.')
-                          }
+                          onPress={() => {
+                            const mark = (paid: boolean, amountRupees?: number) =>
+                              void act(row.id, 'advance', async () => void (await setAdvanceReceived(row.id, paid, amountRupees)), 'Could not update.');
+                            if (row.hold?.state === 'paid') return mark(false);
+                            if (!row.quote.ok) return;
+                            // The booking records exactly this as received, so ask which amount arrived.
+                            const advance = Math.round(row.quote.advancePaise / 100);
+                            const total = Math.round(row.quote.totalPaise / 100);
+                            Alert.alert(`How much did ${row.name} pay?`, undefined, [
+                              { text: 'Cancel', style: 'cancel' },
+                              ...(advance < total ? [{ text: `Advance ${rupees(row.quote.advancePaise)}`, onPress: () => mark(true, advance) }] : []),
+                              { text: `Full ${rupees(row.quote.totalPaise)}`, onPress: () => mark(true, total) },
+                            ]);
+                          }}
                         />
                         {row.convertedBookingId ? (
                           <Pill label="✓ Booked" tone="ok" />

@@ -104,7 +104,8 @@ export async function confirmPaymentRequest(
     }
 
     // Step 1 — the same mark as POST /enquiries/:id/advance-received.
-    await setAdvancePaid(request.enquiryId, true);
+    // What Book & Pay actually took, which is the record of the money.
+    await setAdvancePaid(request.enquiryId, true, request.advancePaise);
     const fresh = await getEnquiry(request.enquiryId);
     if (!fresh) {
       return { ok: false, status: 404, body: { error: "The enquiry behind this payment no longer exists." } };

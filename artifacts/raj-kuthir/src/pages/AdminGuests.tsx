@@ -1094,12 +1094,13 @@ export default function AdminGuests() {
   });
 
   const setAdvancePaid = useMutation({
-    mutationFn: ({ id, paid }: { id: string; paid: boolean }) =>
+    mutationFn: ({ id, paid, amountRupees }: { id: string; paid: boolean; amountRupees?: number }) =>
       adminFetch(`/api/enquiries/${id}/advance-received`, {
         method: 'POST',
-        body: JSON.stringify({ paid }),
+        body: JSON.stringify({ paid, amountRupees }),
       }),
     onSuccess: refresh,
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not record the payment.'),
   });
 
   const removeEnquiry = useMutation({
@@ -1399,7 +1400,23 @@ export default function AdminGuests() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setAdvancePaid.mutate({ id: row.id, paid: row.hold.state !== 'paid' })}
+                                  onClick={() => {
+                                    if (row.hold.state === 'paid') {
+                                      setAdvancePaid.mutate({ id: row.id, paid: false });
+                                      return;
+                                    }
+                                    // The booking records exactly this as received, so ask what actually arrived.
+                                    const advance = row.quote.ok ? Math.round(row.quote.advancePaise / 100) : '';
+                                    const total = row.quote.ok ? ` (the stay total is ₹${Math.round(row.quote.totalPaise / 100)})` : '';
+                                    const answer = window.prompt(`Amount received from ${row.name}, in rupees${total}:`, String(advance));
+                                    if (answer === null) return;
+                                    const amountRupees = Number(answer.replace(/[₹,\s]/g, ''));
+                                    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+                                      window.alert('Enter the amount in rupees, like 3036.');
+                                      return;
+                                    }
+                                    setAdvancePaid.mutate({ id: row.id, paid: true, amountRupees });
+                                  }}
                                   disabled={setAdvancePaid.isPending}
                                   className={row.hold.state === 'paid' ? ACT_BTN : ACT_PRIMARY}
                                   data-testid={`button-advance-${row.id}`}

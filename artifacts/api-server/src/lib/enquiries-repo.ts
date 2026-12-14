@@ -143,11 +143,13 @@ export async function markQuoteSent(
 export async function setAdvancePaid(
   id: string,
   paid: boolean,
+  /** What actually arrived; null means "the quoted advance". */
+  receivedPaise: number | null = null,
   paidAt = new Date(),
 ): Promise<Enquiry | null> {
   const [updated] = await db
     .update(enquiries)
-    .set({ advancePaidAt: paid ? paidAt : null })
+    .set({ advancePaidAt: paid ? paidAt : null, advanceReceivedPaise: paid ? receivedPaise : null })
     .where(eq(enquiries.id, id))
     .returning();
 
@@ -218,6 +220,7 @@ export async function clearQuoteSent(id: string): Promise<Enquiry | null> {
 /** Additive: the stored quote deadline. Awaited at boot, before the server takes requests. */
 export async function ensureEnquiryHoldColumn(): Promise<void> {
   await pool.query("ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS hold_expires_at timestamptz");
+  await pool.query("ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS advance_received_paise integer");
 }
 
 export async function deleteEnquiry(id: string): Promise<boolean> {
@@ -454,6 +457,7 @@ export async function setBookingDetails(
       quotedAdvancePaise: details.advancePaise,
       // The owner is confirming the stay: with an advance, or knowingly without.
       advancePaidAt: now,
+      advanceReceivedPaise: details.advancePaise,
     })
     .where(eq(enquiries.id, id))
     .returning();
