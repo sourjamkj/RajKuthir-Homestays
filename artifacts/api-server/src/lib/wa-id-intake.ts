@@ -6,11 +6,14 @@ import { alreadyFiled, ensureGuestDocumentMail, rememberFile } from "./guest-id-
 import { adminUploadStack, stayIdsVerified } from "./guest-onboarding-repo";
 import { checkUploadedIds } from "./id-check";
 import { idCheckOn } from "./id-check-rules";
-import { assignmentsFromRead } from "./id-read-rules";
+import { assignmentsFromRead, placeOf } from "./id-read-rules";
+import { documentLabel } from "./guest-id-rules";
+import { slotsForBooking } from "./guest-id-slots";
+import type { StackAssignment } from "./stack-sort";
 import { readIdFiles } from "./id-reader";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { chatIdCard, chatIdFilename, chatIdNote, idMime, type ChatIdOutcome } from "./wa-id-intake-rules.ts";
+import { chatIdCard, chatIdFilename, chatIdNote, idMime, pairSlot, type ChatIdOutcome } from "./wa-id-intake-rules.ts";
 import { stayForPhone } from "./wa-stay";
 
 /**
@@ -34,6 +37,7 @@ CREATE TABLE IF NOT EXISTS wa_chat_ids (
   resolved_at timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE wa_chat_ids ADD COLUMN IF NOT EXISTS slot int, ADD COLUMN IF NOT EXISTS id_type text;
 CREATE INDEX IF NOT EXISTS wa_chat_ids_open_idx ON wa_chat_ids (created_at DESC) WHERE resolved_at IS NULL AND outcome IN ('unmatched', 'failed');
 `;
 
@@ -56,6 +60,47 @@ async function remember(waId: string, phone: string, bookingId: string | null, o
     [waId, phone, bookingId, outcome, reason?.slice(0, 300) ?? null],
   );
   return (rowCount ?? 0) > 0;
+}
+
+/** How long a nameless side waits for the other side from the same chat before the guest is asked for both. */
+const PAIR_WAIT_MS = 15_000;
+
+/** The filing for a nameless side that belongs with the other side this chat sent in the last 15 minutes. */
+async function pairedAssignment(
+  bookingId: string,
+  phone: string,
+  lone: { idType: StackAssignment["idType"]; side: string; foreign: boolean },
+  filename: string,
+): Promise<StackAssignment[] | null> {
+  const { rows } = await pool.query<{ slot: number; id_type: string }>(
+    `SELECT slot, id_type FROM wa_chat_ids
+      WHERE phone = $1 AND booking_id = $2 AND outcome = 'filed' AND slot IS NOT NULL
+        AND created_at > now() - interval '15 minutes'
+      ORDER BY created_at DESC`,
+    [phone, bookingId],
+  );
+  if (!rows.length) return null;
+  const onStay = await slotsForBooking(bookingId);
+  const sides = new Map<number, Set<string>>();
+  for (const row of onStay) {
+    if (row.status === "rejected") continue;
+    const set = sides.get(row.slot) ?? new Set<string>();
+    set.add(row.side);
+    sides.set(row.slot, set);
+  }
+  const slot = pairSlot(lone, rows.map((r) => ({ slot: r.slot, idType: r.id_type })), sides);
+  const guest = slot == null ? undefined : onStay.find((row) => row.slot === slot);
+  if (slot == null || !guest) return null;
+  return [{
+    filename,
+    slot,
+    guestName: guest.guestName,
+    guestAge: guest.guestAge,
+    idType: lone.idType,
+    side: lone.side,
+    foreign: lone.foreign,
+    documentType: documentLabel(slot, lone.idType, lone.side, guest.guestName),
+  }];
 }
 
 /** Whether this WhatsApp message was already handled (Meta retries a delivery). */
@@ -99,22 +144,44 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     if ((await hashesOnStay(stay.bookingId)).has(sha) || (await alreadyFiled(sha))) return await settle(input, stay.bookingId, "duplicate");
 
     const files = [{ filename: chatIdFilename(mime, input.filename, input.waId), mimeType: mime, fileData: input.bytes }];
+    const reads = await readIdFiles(files).catch(() => null);
+    if (!reads) return await settle(input, stay.bookingId, "failed", "the ID could not be read automatically");
+    // One side with no name on it (usually a back): it goes with the other side this chat just sent,
+    // waiting a moment in case that side is still on its way; otherwise it is held and the guest is
+    // asked for both sides together (owner's rule, 14 Dec 2026). Never guessed onto a guest, never rejected.
+    let paired: StackAssignment[] | null = null;
+    const lone = reads.length === 1 && !reads[0]!.name.trim() ? placeOf(reads[0]!) : null;
+    if (reads.length === 1 && !reads[0]!.name.trim()) {
+      if (!lone) return await settle(input, stay.bookingId, "unclear");
+      paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
+      if (!paired) {
+        await new Promise((resolve) => setTimeout(resolve, PAIR_WAIT_MS));
+        paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
+      }
+      if (!paired) return await settle(input, stay.bookingId, "unclear");
+    }
     const upload = await adminUploadStack({
       bookingId: stay.bookingId,
       uploadedBy: `whatsapp:${input.phone.replace(/\D/g, "").slice(-4)}`,
       checkRules: true,
-      sortWith: async (party, leadName) => {
-        const reads = await readIdFiles(files);
-        return reads ? assignmentsFromRead(reads, files, party, leadName) : null;
-      },
+      holdUnsorted: true,
+      sortWith: async (party, leadName) => paired ?? assignmentsFromRead(reads, files, party, leadName),
       files,
     });
-    if (!upload.ok) return await settle(input, stay.bookingId, "failed", upload.reason);
+    if (!upload.ok) {
+      if (upload.reason === "unsorted") return await settle(input, stay.bookingId, "unclear");
+      return await settle(input, stay.bookingId, "failed", upload.reason);
+    }
 
     for (const placed of upload.assignments) {
       await rememberFile({ documentId: placed.documentId, sha, subject: "WhatsApp chat", from: `whatsapp:${input.phone.replace(/\D/g, "").slice(-4)}` }).catch(() => undefined);
     }
     const note = await settle(input, stay.bookingId, "filed");
+    const placed = upload.assignments[0];
+    const idType = placed ? (await slotsForBooking(stay.bookingId)).find((row) => row.documentId === placed.documentId)?.idType : undefined;
+    if (placed && idType) {
+      await pool.query("UPDATE wa_chat_ids SET slot = $2, id_type = $3 WHERE wa_id = $1", [input.waId, placed.slot, idType]).catch(() => undefined);
+    }
     // Claude's check runs after Hermes has its note, so the guest isn't kept waiting; it messages only a rejected guest.
     if (idCheckOn()) {
       const slots = [...new Set(upload.assignments.map((a) => a.slot))];

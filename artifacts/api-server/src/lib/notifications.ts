@@ -36,7 +36,7 @@ import {
   setAssignedBooking,
   storeOutbound,
 } from "./wa-webhook";
-import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
+import { ensureOnboarding, idLinkForReminder, stayIdsVerified } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
@@ -291,17 +291,20 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
 }
 
 /**
- * A fresh pre-arrival link token while the booking's guests are not yet
- * verified; null once they are (or for a booking that no longer exists).
- * Issuing a new link replaces any older one, as the console does.
+ * The pre-arrival link token while some guest of the booking still has no
+ * verified ID; null once every guest is verified, while uploaded files wait for
+ * their check, or for a booking that no longer exists. The guest's current link
+ * is reused until it expires; only then is a fresh one issued (owner's rule,
+ * 14 Dec 2026).
  */
 async function issueIdLinkIfUnverified(bookingId: string): Promise<string | null> {
   const { rows } = await pool.query<{ status: string }>(
     "SELECT status FROM guest_onboarding WHERE booking_id = $1",
     [bookingId],
   );
-  if (rows[0]?.status === "verified" || rows[0]?.status === "submitted") return null;
-  return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
+  if (rows[0]?.status === "submitted") return null;
+  if (await stayIdsVerified(bookingId)) return null;
+  return idLinkForReminder(bookingId);
 }
 
 /**
