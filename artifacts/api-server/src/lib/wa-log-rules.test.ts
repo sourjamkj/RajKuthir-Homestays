@@ -20,6 +20,9 @@ test("who sent each stored message", () => {
 test("Hermes model names", () => {
   assert.equal(hermesSender("Claude"), "claude");
   assert.equal(hermesSender("nemotron"), "nvidia");
+  assert.equal(hermesSender("gemini"), "gemini");
+  assert.equal(senderLabel("gemini"), "Gemini");
+  assert.equal(senderOf("outbound", { source: "hermes", model: "gemini" }), "gemini");
   assert.equal(hermesSender("gpt"), "ai");
   assert.equal(hermesSender(undefined), "ai");
 });

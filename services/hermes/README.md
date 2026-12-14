@@ -24,6 +24,14 @@ Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignore
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
 
+## Gemini backup (Nemotron -> Gemini -> Claude)
+
+When Nemotron fails a turn, or is in its 30-minute cooldown, **Gemini (`gemini-3.5-flash-lite`, Google AI Studio)** takes the turn that Nemotron would have answered, with the same redaction and the same `ESCALATE` rule. Claude still takes every hard topic, and a chat pinned to Claude stays on Claude. If Gemini fails a turn too, Claude answers it, and Gemini is skipped for 30 minutes. After 3 failures in a row (a wrong key, no billing, a quota) Gemini is off until the next restart and the owner gets one alert (`POST /mcp/guest/failover` with `state: gemini_off`). Once Nemotron answers its resume check, chats go back to Nemotron.
+
+- **No key:** with no `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) on the hermes service, Gemini is skipped and the chain is Nemotron -> Claude, as before. One `RK_GEMINI off: no GEMINI_API_KEY` line is logged. Guests see nothing.
+- **Kill switch:** `GEMINI_BACKUP=off` skips Gemini without removing the key.
+- **Logs:** `RK_ROUTE` shows `"route": "gemini"`; `RK_LLM` lines show its tokens and cost; the inbox shows "Gemini" on its replies. On Instagram (shared engine) the website tries `ig-hermes` a second time only when the first try was not Claude's, so Gemini gets its turn before `hermes-agent`.
+
 ## Model tiers
 
 Sonnet 5.5 answers guests at `medium` effort (`agent.reasoning_overrides` in `config.yaml`; its default is `high`), with Opus as advisor on hard turns. Hermes's side jobs used to run on the main model: chat titles are off (`auxiliary.title_generation.enabled: false`) and long-chat summaries run on Haiku 5.5 (`auxiliary.compression`). On the website, review drafts use Haiku 5.5 (`REVIEW_DRAFT_MODEL` overrides), the screenshot reader Haiku 5.5 (`MEDIA_READER_MODEL`), and the ID reader Opus 5.5 (`ID_READER_MODEL`, e.g. `claude-sonnet-5-5` at half the price once tested on real IDs).

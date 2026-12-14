@@ -69,8 +69,10 @@ async def _rk_run_agent(self, *args, **kwargs):
     from gateway import rk_router
     sid = kwargs.get("session_id", args[4] if len(args) > 4 else None)
     result = await _rk_run_agent_orig(self, *args, **kwargs)
-    if rk_router.needs_rerun(sid, result):
+    runs = 1  # Nemotron -> Gemini -> Claude is at most three runs
+    while runs < 3 and rk_router.needs_rerun(sid, result):
         result = await _rk_run_agent_orig(self, *args, **kwargs)
+        runs += 1
     return result
 
 

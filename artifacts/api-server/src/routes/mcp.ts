@@ -265,7 +265,8 @@ router.post("/mcp/guest/routing", (req, res) => {
   res.json({ nemotron: hermesNemotronOn() });
 });
 
-/** Hermes tells the owner when Claude has been failing for 30 minutes (Nemotron takes plain enquiries) and when it recovers. */
+/** Hermes tells the owner when Claude has been failing for 30 minutes (Nemotron takes plain enquiries), when it recovers,
+ * and when the Gemini backup switched itself off (wrong key or no billing). */
 router.post("/mcp/guest/failover", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!guestTokenMatches(req.headers.authorization)) {
@@ -273,8 +274,19 @@ router.post("/mcp/guest/failover", async (req, res) => {
     return;
   }
   const state = req.body?.state;
-  if (state !== "started" && state !== "ended") {
-    res.status(400).json({ error: "state must be started or ended." });
+  if (state !== "started" && state !== "ended" && state !== "gemini_off") {
+    res.status(400).json({ error: "state must be started, ended or gemini_off." });
+    return;
+  }
+  if (state === "gemini_off") {
+    await notifyOwner({
+      event: "guest_wants_host",
+      title: "Gemini backup is off",
+      body: "Gemini failed 3 times in a row, so Hermes stopped using it until the next restart. Check GEMINI_API_KEY and billing in Google AI Studio. Guests are not affected: Claude answers when Nemotron is down.",
+      dedupeKey: `hermes-gemini-off:${new Date().toISOString().slice(0, 10)}`,
+      href: "/admin/whatsapp",
+    });
+    res.json({ ok: true });
     return;
   }
   await notifyOwner({

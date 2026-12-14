@@ -1,12 +1,12 @@
 """Build-time patch for Hermes api_server (Instagram):
-1. When a model_routes entry targets provider 'nvidia' (e.g. ig-nemotron):
+1. When a model_routes entry targets provider 'nvidia' or 'gemini' (e.g. ig-nemotron, or the Gemini backup):
    - ignore any session /model override
    - fail immediately if NVIDIA credentials fail (never fall back to Anthropic creds)
    - keep configured platform tools (raj-kuthir-guest) enabled, but set fallback_model = None
      so Claude is NEVER called unless the owner failover toggle calls hermes-agent explicitly
    - strip sensitive IDs (cards, Aadhaar, PAN, IFSC, UPI, external links) via rk_router.redact_ig_chat
 2. The "ig-hermes" alias (Instagram on the WhatsApp engine): rk_router chooses NVIDIA or Claude per turn,
-   keeps WhatsApp's pins and cooldown, and the reply carries X-RK-Answered-By (nvidia|claude).
+   keeps WhatsApp's pins and cooldown, and the reply carries X-RK-Answered-By (nvidia|gemini|claude).
 Fails the Docker build if any upstream anchor in gateway.platforms.api_server moves.
 """
 import importlib.util
@@ -30,7 +30,7 @@ sub(
     "            gateway_session_key or session_id\n"
     "        )\n"
     "        from gateway import rk_router as _rk\n"
-    "        _rk_ig_nvidia = _rk.is_nvidia_route(route)\n"
+    "        _rk_ig_nvidia = _rk.is_cheap_route(route)  # NVIDIA or Gemini\n"
     "        if _rk_ig_nvidia:\n"
     "            session_override = None\n",
 )
@@ -42,7 +42,7 @@ sub(
     "                    runtime_kwargs[\"provider\"] = route[\"provider\"]\n",
     "                except Exception as exc:\n"
     "                    if _rk_ig_nvidia:\n"
-    "                        raise RuntimeError(\"NVIDIA provider unavailable for route\") from exc\n"
+    "                        raise RuntimeError(\"cheap provider unavailable for route\") from exc\n"
     "                    # Fall back to just switching the provider name; explicit\n"
     "                    # per-route api_key/base_url below can still complete auth.\n"
     "                    runtime_kwargs[\"provider\"] = route[\"provider\"]\n",
@@ -53,7 +53,7 @@ sub(
     "        fallback_model = GatewayRunner._load_fallback_model()\n"
     "        if _rk_ig_nvidia:\n"
     "            fallback_model = None\n"
-    "            _rk.log_ig_route(\"nemotron\")\n",
+    "            _rk.log_ig_route(\"gemini\" if route.get(\"provider\") == \"gemini\" else \"nemotron\")\n",
 )
 
 sub(
@@ -63,7 +63,7 @@ sub(
     "                    from gateway import rk_router as _rk\n"
     "                    _rk_msg, _rk_hist = (\n"
     "                        _rk.redact_ig_chat(user_message, conversation_history)\n"
-    "                        if _rk.is_nvidia_route(route)\n"
+    "                        if _rk.is_cheap_route(route)\n"
     "                        else (user_message, conversation_history)\n"
     "                    )\n"
     "                    result = agent.run_conversation(\n"

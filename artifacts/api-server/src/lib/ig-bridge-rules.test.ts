@@ -113,8 +113,8 @@ test("first creator reply is one humane message: greeting + ask, no AI line, no 
 });
 
 test("Instagram on the WhatsApp engine: Hermes routes each turn, Claude backs it up, only Instagram's differences are sent", () => {
-  assert.deepEqual(selectIgModelOrder(false, true), ["ig-hermes", "hermes-agent"]);
-  assert.deepEqual(selectIgModelOrder(true, true), ["ig-hermes", "hermes-agent"]);
+  assert.deepEqual(selectIgModelOrder(false, true), ["ig-hermes", "ig-hermes", "hermes-agent"]);
+  assert.deepEqual(selectIgModelOrder(true, true), ["ig-hermes", "ig-hermes", "hermes-agent"]);
   const p = igSharedPrompt({ igsid: "19001", canHold: true, canOffer: false });
   assert.ok(p.includes("[Instagram guest id: 19001]"));
   assert.ok(p.includes("directOffers=off, bookingHold=on"));
