@@ -163,7 +163,7 @@ export default function Offer() {
               {offer.peak && fullNow && <p className="mt-3 text-xs text-muted-foreground">{offer.peak} stays are paid in full at booking.</p>}
               {offer.securityDepositPaise ? (
                 <p className="mt-3 text-xs text-muted-foreground" data-testid="text-offer-deposit">
-                  Refundable security deposit: {formatRupees(offer.securityDepositPaise)}, paid at check-in and returned at check-out.
+                  Refundable security deposit: {formatRupees(offer.securityDepositPaise)}, paid online before check-in and refunded after check-out.
                 </p>
               ) : null}
             </section>
