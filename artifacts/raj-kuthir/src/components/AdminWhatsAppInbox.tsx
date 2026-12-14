@@ -191,7 +191,7 @@ const CANNED_SNIPPETS: Array<{ label: string; text: string }> = [
   },
   {
     label: 'Deposit ₹2,500',
-    text: 'Check-in is from 12 noon and check-out by 11 am. A refundable security deposit of ₹2,500 is paid online before arrival (no cash). Wi-Fi and check-in details follow once it is paid, and it is refunded after the 11 am check-out room check.',
+    text: 'Check-in is from 12 noon and check-out by 11 am. A refundable security deposit of ₹2,500 is paid online before check-in and refunded after check-out once the villa is checked.',
   },
   {
     label: 'Direct Site',

@@ -85,6 +85,10 @@ export function createRazorpayRefund(
   });
 }
 
+export function getRazorpayPayment(config: RazorpayConfig, id: string): Promise<RazorpayPayment> {
+  return call(config, "GET", `/payments/${encodeURIComponent(id)}`);
+}
+
 export function getRazorpayRefund(config: RazorpayConfig, refundId: string): Promise<RazorpayRefund> {
   return call(config, "GET", `/refunds/${encodeURIComponent(refundId)}`);
 }
