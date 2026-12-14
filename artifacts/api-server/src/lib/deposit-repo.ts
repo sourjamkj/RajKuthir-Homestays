@@ -333,3 +333,55 @@ export async function pendingDepositRefunds(): Promise<{ id: string; refundId: s
   );
   return rows;
 }
+
+/**
+ * Confirmed stays a Razorpay payment made on `paidOn` (YYYY-MM-DD, India)
+ * could be the deposit for: the stay has not ended by then, checks in within
+ * two weeks of it, falls under the deposit rule, and has no paid deposit yet.
+ * The caller picks the one whose guest mobile matches (depositStayFor).
+ */
+export async function unpaidDepositStays(paidOn: string): Promise<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string }[]> {
+  await ensureDepositsTable();
+  const { rows } = await pool.query<{ bookingId: string; phone: string | null; checkIn: string; checkOut: string }>(
+    `SELECT b.id AS "bookingId", b.guest_phone AS phone, b.check_in::text AS "checkIn", b.check_out::text AS "checkOut"
+       FROM bookings b
+      WHERE b.status = 'confirmed' AND b.check_in::date >= DATE '2026-12-04'
+        AND b.check_out::date >= $1::date AND b.check_in::date <= $1::date + 14
+        AND NOT EXISTS (SELECT 1 FROM booking_security_deposits d
+                          JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+                         WHERE d.booking_id = b.id)`,
+    [paidOn],
+  );
+  return rows;
+}
+
+/** The deposit a Razorpay payment id was recorded against, with how many captured payments that deposit has. */
+export async function depositByRazorpayPayment(paymentId: string): Promise<{ bookingId: string; amountPaise: number; payments: number } | null> {
+  const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_payments') AS t`);
+  if (!exists[0]?.t) return null;
+  const { rows } = await pool.query<{ bookingId: string; amountPaise: number; payments: number }>(
+    `SELECT d.booking_id AS "bookingId", p.amount_paise AS "amountPaise",
+            (SELECT COUNT(*)::int FROM security_deposit_payments q WHERE q.deposit_id = d.id AND q.status = 'captured') AS payments
+       FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE p.payment_id = $1 AND p.status = 'captured'`,
+    [paymentId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * A refund the owner made in the Razorpay dashboard, recorded on the deposit
+ * it paid back (anything kept back is the deduction). Kept as "refunded
+ * outside the site": no guest message, as with Ryan's "Already refunded
+ * outside Razorpay", whose "Send refund notice" button still works after.
+ * False when it was already recorded or the deposit has several payments.
+ */
+export async function recordDashboardDepositRefund(paymentId: string, refundId: string, refundPaise: number): Promise<boolean> {
+  const deposit = await depositByRazorpayPayment(paymentId);
+  if (!deposit || deposit.payments !== 1 || refundPaise <= 0 || refundPaise > deposit.amountPaise) return false;
+  const kept = deposit.amountPaise - refundPaise;
+  const claims = await claimDepositRefunds(deposit.bookingId, { paise: kept, note: kept ? "Kept back when refunded in Razorpay" : null });
+  if (!claims.length) return false;
+  for (const claim of claims) await finishManualRefund(claim.id, refundId);
+  return true;
+}

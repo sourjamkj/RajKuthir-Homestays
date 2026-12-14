@@ -18,6 +18,7 @@ import {
   recordOutsideDepositPayment,
 } from "../lib/deposit-repo";
 import { requireAdmin } from "../lib/admin-auth";
+import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
@@ -307,15 +308,93 @@ router.post("/admin/deposits/:bookingId/refund", requireAdmin, async (req, res) 
   res.status(out.status).json(out.body);
 });
 
-/** Console: a deposit paid outside the deposit page (UPI to the owner, or a Razorpay link or QR). */
+/**
+ * A deposit paid outside the deposit page (UPI to the owner, or a Razorpay
+ * link or QR), recorded from the console or Ryan's /depositpaid. A Razorpay
+ * payment is believed only on Razorpay's word: it must exist on this account,
+ * be captured (or since refunded), and be ₹2,500.
+ */
+async function recordPaidOutside(bookingId: string, reference: string | null): Promise<{ status: number; body: Record<string, unknown> }> {
+  const razorpay = isRazorpayPaymentId(reference);
+  if (razorpay) {
+    const config = razorpayConfig();
+    if (!config) return { status: 503, body: { error: "Razorpay isn't set up on the site, so a pay_ id can't be checked. Enter the UPI reference instead." } };
+    try {
+      const problem = outsidePaymentProblem(await getRazorpayPayment(config, reference!), DEPOSIT_PAISE);
+      if (problem) return { status: 409, body: { error: problem } };
+    } catch (error) {
+      const missing = error instanceof RazorpayError && error.status >= 400 && error.status < 500;
+      return { status: missing ? 404 : 502, body: { error: missing ? "Razorpay has no payment with that id on this account." : "Couldn't reach Razorpay to check that payment. Try again in a minute." } };
+    }
+  }
+  const out = await recordOutsideDepositPayment(bookingId, reference, razorpay);
+  if (!out.ok) return { status: out.status, body: { error: out.error } };
+  logger.info({ bookingId, razorpay }, "Deposit recorded as paid outside the deposit page");
+  // Releases the Wi-Fi and contacts welcome that waits for the deposit.
+  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed"));
+  return { status: 200, body: { ok: true, amountPaise: out.amountPaise, razorpay } };
+}
+
+/** Console: a deposit paid outside the deposit page. */
 router.post("/admin/deposits/:bookingId/paid", requireAdmin, async (req, res) => {
   const bookingId = typeof req.params.bookingId === "string" ? req.params.bookingId : "";
   const reference = typeof req.body?.reference === "string" ? req.body.reference.trim().slice(0, 80) || null : null;
-  if (isRazorpayPaymentId(reference)) {
-    // A Razorpay payment is believed only on Razorpay's word: it must exist on this account, be captured, and be ₹2,500.
-    const config = razorpayConfig();
-    if (!config) {
-      res.status(503).json({ error: "Razorpay isn't set up on the site, so a pay_ id can't be checked. Enter the UPI reference instead." });
+  const out = await recordPaidOutside(bookingId, reference);
+  res.status(out.status).json(out.body);
+});
+
+/**
+ * Agent Ryan's /depositpaid <booking ID or RK ref> <pay_ id or UPI reference>, typed by the owner
+ * on Telegram with no AI in between: the same record as the console's Deposit paid button. The
+ * answer names the stay so the owner can see it is the right one. Bearer RYAN_TOKEN.
+ */
+router.post("/ops/deposits/paid", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const parsed = parseDepositPaidCommand(typeof req.body?.text === "string" ? req.body.text.slice(0, 200) : "");
+  if ("error" in parsed) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const { rows } = await pool.query<{ id: string; reference: string | null; source: string; status: string; guest_name: string | null; check_in: string; check_out: string }>(
+    `SELECT id, reference, source, status, guest_name, check_in::text, check_out::text FROM bookings
+      WHERE upper(reference) = $1 OR upper(external_ref) = $1
+      ORDER BY (status = 'confirmed') DESC, check_in DESC LIMIT 2`,
+    [parsed.booking],
+  );
+  const live = rows.filter((r) => r.status === "confirmed");
+  if (!rows.length) {
+    res.status(404).json({ error: `No stay has the booking ID ${parsed.booking}.` });
+    return;
+  }
+  if (live.length > 1) {
+    res.status(409).json({ error: `Two stays match ${parsed.booking}. Use the RK reference instead.` });
+    return;
+  }
+  const stay = live[0] ?? rows[0]!;
+  const problem = depositPaidProblem({ status: stay.status });
+  if (problem) {
+    res.status(409).json({ error: problem });
+    return;
+  }
+  const out = await recordPaidOutside(stay.id, parsed.payment);
+  if (out.status !== 200) {
+    res.status(out.status).json(out.body);
+    return;
+  }
+  res.json({
+    ...out.body,
+    bookingId: stay.id,
+    reference: stay.reference,
+    source: stay.source,
+    firstName: (stay.guest_name ?? "").trim().split(/\s+/)[0] || null,
+    checkIn: stay.check_in,
+    checkOut: stay.check_out,
+  });
+});
       return;
     }
     try {
