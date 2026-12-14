@@ -166,6 +166,7 @@ function priceParty(plan: RatePlan, party: Party, settings: BookPaySettings): Qu
       nightPrices: (nights, guests) => stayNightPrices(plan, nights, guests),
       minimumStay: (nights) => minimumStay(plan, nights),
       advancePercent: settings.advancePercent,
+      now: new Date(),
     },
   );
 }

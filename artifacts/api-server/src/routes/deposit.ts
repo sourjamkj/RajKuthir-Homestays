@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { pool } from "@workspace/db";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { depositPageOpen, existingRefund, looksLikeDepositToken, refundDue, refundRowStatus, settlingPayment } from "../lib/deposit-rules";
+import { DEPOSIT_PAISE, depositPageOpen, existingRefund, isRazorpayPaymentId, outsidePaymentProblem, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
 import {
   allowManualRefundNotice,
   claimDepositRefunds,
@@ -15,7 +15,9 @@ import {
   markDepositPaid,
   openDepositOrder,
   recordDepositOrder,
+  recordOutsideDepositPayment,
 } from "../lib/deposit-repo";
+import { requireAdmin } from "../lib/admin-auth";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
@@ -27,6 +29,7 @@ import {
   getRazorpayOrder,
   getRazorpayOrderPayments,
   getRazorpayPaymentRefunds,
+  getRazorpayPayment,
   getRazorpayRefund,
   razorpayConfig,
 } from "../lib/razorpay";
@@ -198,9 +201,8 @@ router.get("/ops/deposits/due", async (req, res) => {
     res.status(404).json({ error: "Not found" });
     return;
   }
-  const today = todayInIndia();
   res.setHeader("Cache-Control", "no-store");
-  res.json({ due: (await dueDeposits()).filter((d) => refundDue(d, today)).map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
+  res.json({ due: (await dueDeposits()).filter((d) => refundDue(d, new Date())).map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
 });
 
 router.post("/ops/deposits/refund", async (req, res) => {
@@ -210,21 +212,54 @@ router.post("/ops/deposits/refund", async (req, res) => {
   }
   res.setHeader("Cache-Control", "no-store");
   const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
-  const config = razorpayConfig();
+  const out = await refundBooking(bookingId, {});
+  res.status(out.status).json(out.body);
+});
+
+/**
+ * Pays a deposit back: through Razorpay when it was paid there (the full
+ * amount less any deduction), or recorded as paid back by UPI with the
+ * owner's reference. Only from the 11 am check-out (or for a cancelled stay),
+ * each payment at most once; a refund already made in the Razorpay dashboard
+ * is recorded, never repeated.
+ */
+async function refundBooking(
+  bookingId: string,
+  opts: { deductRupees?: unknown; deductReason?: unknown; upiRef?: string | null; tellGuest?: boolean },
+  now = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const refuse = (status: number, error: string) => ({ status, body: { error } });
   const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
-  if (!config || !deposit || !refundDue(deposit, todayInIndia())) {
-    res.status(409).json({ error: "Nothing to refund for that booking (not paid online, not due yet, or already refunded)." });
-    return;
-  }
-  const claims = await claimDepositRefunds(bookingId);
-  if (!claims.length) {
-    res.status(409).json({ error: "That refund has already been started." });
-    return;
-  }
+  if (!deposit) return refuse(409, "Nothing to refund for that booking (not paid, or already refunded).");
+  if (!refundDue(deposit, now)) return refuse(409, `The deposit can be refunded from the 11 am check-out on ${deposit.checkOut}, after the caretaker's check.`);
+  const split = refundSplit(deposit.amountPaise, opts.deductRupees, opts.deductReason);
+  if (!split.ok) return refuse(400, split.error);
+  if (split.deductionPaise > 0 && deposit.payments > 1) return refuse(409, "This deposit came in more than one payment, so a deduction can't be split here. Refund it in Razorpay.");
+  const claims = await claimDepositRefunds(bookingId, { paise: split.deductionPaise, note: split.note });
+  if (!claims.length) return refuse(409, "That refund has already been started.");
+  const config = razorpayConfig();
   let refunded = 0;
   let adopted = 0;
+  let manual = 0;
   let stuck = 0;
+  let needsUpiRef = false;
   for (const claim of claims) {
+    if (!isRazorpayPaymentId(claim.rzpPaymentId)) {
+      // Paid by UPI to the owner: he pays it back by UPI; this only records it.
+      if (!opts.upiRef) {
+        await finishDepositRefund(claim.id, null, "failed");
+        needsUpiRef = true;
+        continue;
+      }
+      await finishManualRefund(claim.id, opts.upiRef);
+      manual += 1;
+      continue;
+    }
+    if (!config) {
+      await finishDepositRefund(claim.id, null, "failed");
+      stuck += 1;
+      continue;
+    }
     try {
       // A refund already on Razorpay (ours after a lost write, or made by hand in the dashboard) is recorded, never repeated.
       const found = existingRefund(await getRazorpayPaymentRefunds(config, claim.rzpPaymentId), claim.amountPaise, claim.id);
@@ -233,8 +268,7 @@ router.post("/ops/deposits/refund", async (req, res) => {
         (await createRazorpayRefund(config, claim.rzpPaymentId, {
           amountPaise: claim.amountPaise,
           receipt: claim.id,
-          note: `Security deposit refund ${deposit.reference ?? ""}`.trim(),
-          speed: "optimum",
+          note: `Security deposit refund ${deposit.reference ?? ""}${split.note ? ` (less ₹${split.deductionPaise / 100}: ${split.note})` : ""}`.trim(),
         }));
       await finishDepositRefund(claim.id, refund.id, refundRowStatus(refund.status));
       if (found) adopted += 1;
@@ -247,11 +281,64 @@ router.post("/ops/deposits/refund", async (req, res) => {
       logger.error({ err: error, bookingId }, "Deposit refund failed");
     }
   }
-  if (stuck) {
-    res.status(502).json({ error: `${stuck} of ${claims.length} refund(s) did not go through; ${refunded + adopted} did. Check the Razorpay dashboard before trying again.` });
+  if (manual && opts.tellGuest) await allowManualRefundNotice(bookingId);
+  if (refunded + adopted + manual && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));
+  if (needsUpiRef && !(refunded + adopted + manual)) {
+    return refuse(400, `This deposit was paid by UPI to you. Pay ₹${(split.refundPaise / 100).toLocaleString("en-IN")} back by UPI, then enter its UPI reference here.`);
+  }
+  if (stuck || needsUpiRef) {
+    return refuse(502, `${stuck + (needsUpiRef ? 1 : 0)} of ${claims.length} refund(s) did not go through; ${refunded + adopted + manual} did. Check the Razorpay dashboard before trying again.`);
+  }
+  return {
+    status: 200,
+    body: { ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refundPaise: split.refundPaise, deductionPaise: split.deductionPaise, refunds: refunded, alreadyRefunded: adopted, recordedUpi: manual },
+  };
+}
+
+/** Console: refund a deposit after the caretaker's check. */
+router.post("/admin/deposits/:bookingId/refund", requireAdmin, async (req, res) => {
+  const bookingId = typeof req.params.bookingId === "string" ? req.params.bookingId : "";
+  if (req.body?.caretakerChecked !== true) {
+    res.status(400).json({ error: "Tick that the caretaker has checked the villa before refunding." });
     return;
   }
-  res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refunds: refunded, alreadyRefunded: adopted });
+  const upiRef = typeof req.body?.upiRef === "string" ? req.body.upiRef.trim().slice(0, 80) || null : null;
+  const out = await refundBooking(bookingId, { deductRupees: req.body?.deductRupees, deductReason: req.body?.deductReason, upiRef, tellGuest: true });
+  res.status(out.status).json(out.body);
+});
+
+/** Console: a deposit paid outside the deposit page (UPI to the owner, or a Razorpay link or QR). */
+router.post("/admin/deposits/:bookingId/paid", requireAdmin, async (req, res) => {
+  const bookingId = typeof req.params.bookingId === "string" ? req.params.bookingId : "";
+  const reference = typeof req.body?.reference === "string" ? req.body.reference.trim().slice(0, 80) || null : null;
+  if (isRazorpayPaymentId(reference)) {
+    // A Razorpay payment is believed only on Razorpay's word: it must exist on this account, be captured, and be ₹2,500.
+    const config = razorpayConfig();
+    if (!config) {
+      res.status(503).json({ error: "Razorpay isn't set up on the site, so a pay_ id can't be checked. Enter the UPI reference instead." });
+      return;
+    }
+    try {
+      const problem = outsidePaymentProblem(await getRazorpayPayment(config, reference!), DEPOSIT_PAISE);
+      if (problem) {
+        res.status(409).json({ error: problem });
+        return;
+      }
+    } catch (error) {
+      const missing = error instanceof RazorpayError && error.status >= 400 && error.status < 500;
+      res.status(missing ? 404 : 502).json({ error: missing ? "Razorpay has no payment with that id on this account." : "Couldn't reach Razorpay to check that payment. Try again in a minute." });
+      return;
+    }
+  }
+  const out = await recordOutsideDepositPayment(bookingId, reference, isRazorpayPaymentId(reference));
+  if (!out.ok) {
+    res.status(out.status).json({ error: out.error });
+    return;
+  }
+  logger.info({ bookingId, razorpay: isRazorpayPaymentId(reference) }, "Deposit recorded as paid outside the deposit page");
+  // Releases the Wi-Fi and contacts welcome that waits for the deposit.
+  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-deposit send failed"));
+  res.json({ ok: true, amountPaise: out.amountPaise });
 });
 
 /**

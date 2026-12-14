@@ -158,8 +158,9 @@ export const sendQuote = (id: string) =>
   adminFetch<{ delivery: 'api' | 'manual_whatsapp'; whatsappUrl: string | null }>(`/api/enquiries/${id}/quote`, json('POST', {}));
 export const confirmManualQuoteSend = (id: string) => adminFetch<unknown>(`/api/enquiries/${id}/quote/confirm-manual-send`, json('POST', {}));
 export const withdrawQuote = (id: string) => adminFetch<void>(`/api/enquiries/${id}/quote`, json('DELETE'));
-export const setAdvanceReceived = (id: string, paid: boolean) =>
-  adminFetch<unknown>(`/api/enquiries/${id}/advance-received`, json('POST', { paid }));
+/** amountRupees: what actually arrived (the booking records it as received); left out, the advance to confirm. */
+export const setAdvanceReceived = (id: string, paid: boolean, amountRupees?: number) =>
+  adminFetch<unknown>(`/api/enquiries/${id}/advance-received`, json('POST', { paid, amountRupees }));
 export const convertEnquiry = (id: string) =>
   adminFetch<{ booking: { reference: string | null; status: string } }>(`/api/enquiries/${id}/convert`, json('POST', {}));
 export type BookWithDetails = {

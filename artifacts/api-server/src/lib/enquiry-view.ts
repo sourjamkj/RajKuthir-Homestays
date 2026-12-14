@@ -31,7 +31,7 @@ export async function loadPricer(): Promise<Pricer> {
     nightPrices: (nights: string[], guests: number) => stayNightPrices(plan, nights, guests),
     minimumStay: (nights: string[]) => minimumStay(plan, nights),
   };
-  return (row, terms) => withAgreedPrice(row, quoteForEnquiry(row, nightlyRate, rules), terms);
+  return (row, terms) => withAgreedPrice(row, quoteForEnquiry(row, nightlyRate, { ...rules, now: new Date() }), terms);
 }
 
 export async function enquiryViews(rows: Enquiry[], now = new Date()) {

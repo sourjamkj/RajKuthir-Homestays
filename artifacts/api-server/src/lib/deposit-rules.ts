@@ -53,9 +53,38 @@ export function settlingPayment(order: RzpOrder, payments: RzpPayment[], orderId
   );
 }
 
-/** A paid, not-yet-refunded deposit is due back once the guest has checked out or the stay was cancelled. */
-export function refundDue(input: { status: string; checkOut: string }, todayIst: string): boolean {
-  return input.status === "cancelled" || input.checkOut <= todayIst;
+/**
+ * A paid deposit can go back once the stay was cancelled, or from the 11 am
+ * check-out on check-out day (IST), never before: the caretaker checks the
+ * villa first (owner's rule, 14 Dec 2026).
+ */
+export function refundDue(input: { status: string; checkOut: string }, now: Date): boolean {
+  if (input.status === "cancelled") return true;
+  return now.getTime() >= Date.parse(`${input.checkOut}T11:00:00+05:30`);
+}
+
+/**
+ * What goes back after damages (charged at the house-rules amounts). A
+ * deduction needs a reason the guest can be shown, and cannot take the
+ * whole deposit here: keeping all of it is simply not refunding.
+ */
+export function refundSplit(
+  paidPaise: number,
+  deductRupees: unknown,
+  reason: unknown,
+): { ok: true; refundPaise: number; deductionPaise: number; note: string | null } | { ok: false; error: string } {
+  const raw = deductRupees === undefined || deductRupees === null || deductRupees === "" ? 0 : Number(deductRupees);
+  if (!Number.isInteger(raw) || raw < 0) return { ok: false, error: "Enter the deduction in whole rupees, or 0." };
+  const deductionPaise = raw * 100;
+  if (deductionPaise >= paidPaise) return { ok: false, error: "The deduction is the whole deposit or more, so there is nothing to refund." };
+  const note = typeof reason === "string" ? reason.trim().slice(0, 200) : "";
+  if (deductionPaise > 0 && !note) return { ok: false, error: "Say what the deduction is for, as in the house rules." };
+  return { ok: true, refundPaise: paidPaise - deductionPaise, deductionPaise, note: note || null };
+}
+
+/** A real Razorpay payment id, refundable through Razorpay; anything else was paid by UPI to the owner. */
+export function isRazorpayPaymentId(id: string | null | undefined): boolean {
+  return typeof id === "string" && /^pay_[A-Za-z0-9]{8,30}$/.test(id);
 }
 
 /** Our refund row's status for a Razorpay refund status; anything unfinished stays pending. */
@@ -76,4 +105,13 @@ export function existingRefund<T extends { id: string; amount: number; status: s
 export function refundNoticeRef(row: { method: string; notifyGuest: boolean; providerRefundId: string | null }): string | null {
   if (row.method === "manual") return row.notifyGuest ? "" : null;
   return row.providerRefundId ?? "";
+}
+
+/** Why a Razorpay payment the owner names can't be recorded as this deposit, or null when it can. */
+export function outsidePaymentProblem(payment: { amount: number; currency: string; status: string }, depositPaise: number): string | null {
+  if (payment.status !== "captured" && payment.status !== "refunded") return `Razorpay shows that payment as ${payment.status}, not captured.`;
+  if (payment.currency !== "INR" || payment.amount !== depositPaise) {
+    return `That payment is ₹${(payment.amount / 100).toLocaleString("en-IN")}, not the ₹${(depositPaise / 100).toLocaleString("en-IN")} deposit.`;
+  }
+  return null;
 }
