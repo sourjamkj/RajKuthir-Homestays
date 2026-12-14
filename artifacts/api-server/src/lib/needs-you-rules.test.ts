@@ -47,3 +47,11 @@ test("a deposit screenshot that couldn't be checked replaces the plain deposit l
   assert.equal(items[0]!.title, "Deposit claimed, not yet confirmed");
   assert.match(items[0]!.detail!, /ref ending 5678 · Wi-Fi and contacts held/);
 });
+
+test("an ID sent on WhatsApp that couldn't be filed is listed with a Done action", () => {
+  const items = needsYouItems({ ...empty, chatIds: [{ id: "x1", phone: "919051000237", outcome: "unmatched", reason: null, createdAt: "2026-12-14T10:00:00Z" }] });
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.kind, "chat_id");
+  assert.equal(items[0]!.chatIdId, "x1");
+  assert.equal(items[0]!.title, "ID sent on WhatsApp, no booking found");
+});

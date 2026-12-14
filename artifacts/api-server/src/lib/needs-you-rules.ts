@@ -4,7 +4,7 @@
  * reads; no DB, no network.
  */
 
-export type NeedsYouKind = "failed_message" | "unmatched_payment" | "deposit_claim" | "ids" | "deposit" | "balance" | "refund" | "quote";
+export type NeedsYouKind = "failed_message" | "unmatched_payment" | "deposit_claim" | "chat_id" | "ids" | "deposit" | "balance" | "refund" | "quote";
 
 export type NeedsYouItem = {
   key: string;
@@ -17,6 +17,8 @@ export type NeedsYouItem = {
   due: string;
   /** A deposit claim the owner can confirm or dismiss from the list. */
   claimId?: string;
+  /** An ID sent in the chat that the site couldn't file; the owner marks it done once filed. */
+  chatIdId?: string;
 };
 
 export type UpcomingStay = {
@@ -41,6 +43,8 @@ export type NeedsYouInput = {
   lapsingQuotes: { enquiryId: string; name: string | null; phone: string | null; holdExpiresAt: string }[];
   /** Deposit screenshots the site couldn't confirm with Razorpay. */
   depositClaims?: { id: string; bookingId: string; phone: string; name: string | null; reference: string | null; amountPaise: number | null; createdAt: string }[];
+  /** IDs guests sent in the WhatsApp chat that couldn't be matched to a stay or filed. */
+  chatIds?: { id: string; phone: string; outcome: "unmatched" | "failed"; reason: string | null; createdAt: string }[];
 };
 
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString("en-IN")}`;
@@ -54,7 +58,7 @@ export function inboxPhone(raw: string | null | undefined): string | null {
   return digits.length >= 10 ? digits : null;
 }
 
-const KIND_ORDER: NeedsYouKind[] = ["failed_message", "deposit_claim", "unmatched_payment", "refund", "quote", "ids", "deposit", "balance"];
+const KIND_ORDER: NeedsYouKind[] = ["failed_message", "deposit_claim", "chat_id", "unmatched_payment", "refund", "quote", "ids", "deposit", "balance"];
 
 export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
   const { today } = input;
@@ -74,6 +78,18 @@ export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
       detail: [c.amountPaise != null ? rupees(c.amountPaise) : null, c.reference ? `ref ending ${c.reference}` : null, "Wi-Fi and contacts held"].filter(Boolean).join(" · "),
       due: today,
       claimId: c.id,
+    });
+  }
+  for (const c of input.chatIds ?? []) {
+    items.push({
+      key: `chat-id:${c.id}`,
+      kind: "chat_id",
+      phone: inboxPhone(c.phone),
+      name: null,
+      title: c.outcome === "unmatched" ? "ID sent on WhatsApp, no booking found" : "ID sent on WhatsApp couldn't be filed",
+      detail: c.outcome === "unmatched" ? "Link the chat to the booking, then upload it" : (c.reason ?? "Upload it from the console"),
+      due: today,
+      chatIdId: c.id,
     });
   }
   for (const p of input.unmatched) {

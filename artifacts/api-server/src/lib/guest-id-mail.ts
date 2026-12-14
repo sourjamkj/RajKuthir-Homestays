@@ -102,12 +102,12 @@ async function candidates(): Promise<BookingCandidate[]> {
   return [...out.values()];
 }
 
-async function alreadyFiled(sha: string): Promise<boolean> {
+export async function alreadyFiled(sha: string): Promise<boolean> {
   const { rowCount } = await pool.query("SELECT 1 FROM guest_document_mail WHERE sha256 = $1 LIMIT 1", [sha]);
   return (rowCount ?? 0) > 0;
 }
 
-async function rememberFile(input: {
+export async function rememberFile(input: {
   documentId: string;
   sha: string;
   subject: string;

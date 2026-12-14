@@ -186,6 +186,9 @@ async function dispatchNewMessages(
 ): Promise<void> {
   const hermesUrl = process.env["HERMES_WEBHOOK_URL"]?.trim();
   const eligible: typeof messages = [];
+  // Guest media that won't reach the AI (the owner has the chat, or auto-reply is off) is still filed and checked:
+  // an ID goes onto the stay, a deposit screenshot is checked with Razorpay.
+  const notForAi: typeof messages = [];
 
   for (const msg of messages) {
     try {
@@ -201,10 +204,12 @@ async function dispatchNewMessages(
       const conversation = await getOrCreateConversation(msg.phone);
       if (conversation.state === "human") {
         waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "owner", reason: "human_owned" }, "WhatsApp AI dispatch skipped: conversation is human-owned");
+        notForAi.push(msg);
         continue;
       }
       if (!shouldAutoReply(msg.phone)) {
         waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "auto_reply_off" }, "WhatsApp auto-reply is off for this number");
+        notForAi.push(msg);
         continue;
       }
       if (!allowAiForward(msg.phone)) {
@@ -238,6 +243,7 @@ async function dispatchNewMessages(
     }
   }
 
+  if (notForAi.length) void noteWhatsappImages(notForAi).catch(() => undefined);
   if (!eligible.length) return;
   for (const msg of eligible) {
     waLog.debug(
@@ -275,6 +281,7 @@ async function dispatchNewMessages(
     return;
   }
 
+  void noteWhatsappImages(eligible).catch(() => undefined); // IDs and deposit screenshots, as on the Hermes path
   for (const msg of eligible) {
     try {
       const { handleInbound } = await import("../lib/wa-bot");

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { confirmDepositClaim, dismissDepositClaim, getNeedsYou, type NeedsYouItem } from '@workspace/admin-client';
+import { confirmDepositClaim, dismissDepositClaim, getNeedsYou, markChatIdDone, type NeedsYouItem } from '@workspace/admin-client';
 
 export const NEEDS_YOU_KEY = ['needs-you'];
 
@@ -8,6 +8,7 @@ const TONE: Record<NeedsYouItem['kind'], string> = {
   failed_message: 'text-terracotta',
   unmatched_payment: 'text-amber',
   deposit_claim: 'text-terracotta',
+  chat_id: 'text-terracotta',
   refund: 'text-amber',
   quote: 'text-amber',
   ids: 'text-foreground',
@@ -88,6 +89,16 @@ export function NeedsYou(props: { enabled: boolean; knownPhones: Set<string>; on
                       Not paid
                     </button>
                   </span>
+                )}
+                {item.chatIdId && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void settle(item.chatIdId!, markChatIdDone)}
+                    className="min-h-11 rounded-lg border border-border px-3 text-sm font-semibold disabled:opacity-50 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    Done
+                  </button>
                 )}
                 {canOpen ? (
                   <button
