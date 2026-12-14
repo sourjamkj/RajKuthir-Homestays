@@ -275,12 +275,13 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
          OR (m.kind IN ('booking_confirmed', 'checkin_welcome') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
-  // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day has come.
+  // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
+  // Strictly before today: a booking made on its own check-in day still needs its ID request (Sourav Das, 14 Dec 2026).
   await pool.query(
-    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID uploaded or check-in reached', updated_at = now()
+    `UPDATE whatsapp_messages m SET status = 'cancelled', error = 'Not needed: ID uploaded or check-in day over', updated_at = now()
      FROM bookings b
      WHERE m.booking_id = b.id AND m.kind = 'verification_reminder' AND m.status IN ('draft', 'pending', 'failed')
-       AND (b.check_in <= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+       AND (b.check_in < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
          OR EXISTS (SELECT 1 FROM guest_onboarding o WHERE o.booking_id = b.id AND o.status IN ('verified', 'submitted')))`,
     [now],
   );
