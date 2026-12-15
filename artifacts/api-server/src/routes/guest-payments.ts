@@ -16,6 +16,8 @@ import { capturedFromWebhook, ledgerView, parseRecordInput, razorpayWebhookValid
 import { recordOwnerAudit } from "./wa-inbox";
 import { readNeedsYou } from "../lib/needs-you-repo";
 import { needsYouItems } from "../lib/needs-you-rules";
+import { confirmDepositClaim, dismissDepositClaim } from "../lib/deposit-claim";
+import { resolveChatId } from "../lib/wa-id-intake";
 
 const router: IRouter = Router();
 const isId = (raw: unknown): raw is string => typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
@@ -128,6 +130,37 @@ router.post("/admin/payments/:id/ignore", requireAdmin, async (req, res) => {
     return;
   }
   recordOwnerAudit(res, "payment.ignore", { paymentId: req.params.id });
+  res.json({ ok: true });
+});
+
+/** The owner confirms a deposit screenshot the site couldn't check: the deposit is recorded and the held welcome goes out. */
+router.post("/admin/deposit-claims/:id/confirm", requireAdmin, async (req, res) => {
+  const out = await confirmDepositClaim(String(req.params.id));
+  if (!out.ok) {
+    res.status(out.status).json({ error: out.error });
+    return;
+  }
+  recordOwnerAudit(res, "deposit.claim.confirm", { claimId: req.params.id });
+  res.json({ ok: true });
+});
+
+/** The owner dismisses a deposit claim: nothing is recorded and the Wi-Fi and contacts stay held. */
+router.post("/admin/deposit-claims/:id/dismiss", requireAdmin, async (req, res) => {
+  if (!(await dismissDepositClaim(String(req.params.id)))) {
+    res.status(404).json({ error: "That claim isn't open any more." });
+    return;
+  }
+  recordOwnerAudit(res, "deposit.claim.dismiss", { claimId: req.params.id });
+  res.json({ ok: true });
+});
+
+/** The owner has filed an ID a guest sent in the chat (or decided it needs nothing): it leaves the list. */
+router.post("/admin/chat-ids/:id/done", requireAdmin, async (req, res) => {
+  if (!(await resolveChatId(String(req.params.id)))) {
+    res.status(404).json({ error: "That item isn't open any more." });
+    return;
+  }
+  recordOwnerAudit(res, "chat_id.done", { id: req.params.id });
   res.json({ ok: true });
 });
 

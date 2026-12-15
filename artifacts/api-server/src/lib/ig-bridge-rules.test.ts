@@ -1,7 +1,7 @@
 import test from "node:test";
 import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -111,3 +111,24 @@ test("first creator reply is one humane message: greeting + ask, no AI line, no 
   assert.ok(!/barter|off-peak|#collab|discount|free stay/i.test(msg));
   assert.ok(!/\bAI\b|assistant/i.test(INTRO));
 });
+
+test("Instagram on the WhatsApp engine: Hermes routes each turn, Claude backs it up, only Instagram's differences are sent", () => {
+  assert.deepEqual(selectIgModelOrder(false, true), ["ig-hermes", "ig-hermes", "hermes-agent"]);
+  assert.deepEqual(selectIgModelOrder(true, true), ["ig-hermes", "ig-hermes", "hermes-agent"]);
+  const p = igSharedPrompt({ igsid: "19001", canHold: true, canOffer: false });
+  assert.ok(p.includes("[Instagram guest id: 19001]"));
+  assert.ok(p.includes("directOffers=off, bookingHold=on"));
+  assert.ok(p.includes("start_ig_stay_booking"));
+  // Rates, deposit and house rules come from Hermes's own rules, never a second copy here.
+  assert.ok(!/2,500|deposit|check-in/i.test(p));
+});
+
+test("an unsent message is neither history nor an answer, so the guest's message waits again", () => {
+  const at = (m: number) => new Date(now.getTime() + m * 60_000);
+  const rows = [
+    { direction: "in", msgType: "text", bodyText: "Lemme know for 20-22 Dec", media: null, createdAt: at(0) },
+    { direction: "echo", msgType: "deleted", bodyText: null, media: null, createdAt: at(1) },
+  ];
+  assert.deepEqual(buildChat(rows), [{ role: "user", content: "Lemme know for 20-22 Dec" }]);
+});
+

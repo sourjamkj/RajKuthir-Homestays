@@ -1,9 +1,10 @@
 import { Router, type IRouter } from "express";
+import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { audit } from "../lib/owner-devices";
 import { markTicketReplied, ticketTarget } from "../lib/handoff-repo";
 import { codeFromAlertText } from "../lib/handoff-rules";
 import { sendOwnerIgReply } from "../lib/ig-owner-reply";
-import { setIgConversationState } from "../lib/ig-repo";
+import { resumeIgChat } from "../lib/ig-bridge";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { logger } from "../lib/logger";
 import { sendOwnerWhatsappReply } from "../lib/wa-owner-reply";
@@ -36,9 +37,9 @@ router.post("/ops/handoff/reply", async (req, res) => {
   }
   if (found.channel === "instagram") {
     if (/^\/?(resume|bot)$/i.test(text)) {
-      await setIgConversationState(found.target, "bot");
+      await resumeIgChat(found.target);
       void audit({ via: "web", deviceId: null, action: "instagram.conversation.resume", detail: { igsid: found.target, actor: "ryan-telegram" } });
-      res.json({ message: "Hermes is answering that Instagram chat again. Nothing was sent to the guest." });
+      res.json({ message: "Hermes is answering that Instagram chat again, starting with any guest message left waiting." });
       return;
     }
     const result = await sendOwnerIgReply(found.target, text);
@@ -62,8 +63,9 @@ router.post("/ops/handoff/reply", async (req, res) => {
   if (/^\/?(resume|bot)$/i.test(text)) {
     await getOrCreateConversation(phone);
     await setConversationState(phone, "bot");
+    void queueWaResumeReply(phone).catch(() => undefined);
     void audit({ via: "web", deviceId: null, action: "whatsapp.conversation.resume", detail: { phone, actor: "ryan-telegram" } });
-    res.json({ message: `Hermes is answering +${phone} again. Nothing was sent to the guest.` });
+    res.json({ message: `Hermes is answering +${phone} again, starting with anything the guest asked that is still open.` });
     return;
   }
   const result = await sendOwnerWhatsappReply(phone, text, "telegram");

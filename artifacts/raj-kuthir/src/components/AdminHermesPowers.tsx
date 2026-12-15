@@ -58,8 +58,8 @@ const HERMES_POWERS: Array<{ key: HermesKey; field: HermesField; label: string; 
 ];
 
 const INSTAGRAM_SWITCHES: Array<{
-  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
-  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover';
+  key: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads' | 'hermesGeminiFirst';
+  field: 'instagram' | 'hermesInstagram' | 'hermesInstagramClaudeFailover' | 'hermesInstagramShared' | 'hermesCaseFile' | 'hermesGuestThreads' | 'hermesGeminiFirst';
   label: string;
   note: string;
   showNvidiaKey?: boolean;
@@ -77,6 +77,30 @@ const INSTAGRAM_SWITCHES: Array<{
     label: 'Fail over Instagram replies to Claude API',
     note: 'Off (default): Instagram runs strictly on NVIDIA Nemotron — zero Claude calls; if Nemotron is unavailable, hands to you on Telegram. On: uses Claude API only when Nemotron fails.',
     showNvidiaKey: true,
+  },
+  {
+    key: 'hermesInstagramShared',
+    field: 'hermesInstagramShared',
+    label: 'Instagram on the WhatsApp engine',
+    note: 'On: Instagram DMs are answered like WhatsApp, with the same house rules, rates, deposit and ID steps. NVIDIA only answers small talk when the Nemotron switch is on, and Claude answers prices, dates and bookings and backs NVIDIA up. Off (default): the older Instagram setup above.',
+  },
+  {
+    key: 'hermesCaseFile',
+    field: 'hermesCaseFile',
+    label: 'Guest case files for Hermes',
+    note: 'On: before every WhatsApp and Instagram reply, Hermes reads the guest\'s case file: their stay or enquiry, deposit, who wrote last, what is still unanswered, and the recent chat including your own replies. Off (default): Hermes sees only its own chat history.',
+  },
+  {
+    key: 'hermesGuestThreads',
+    field: 'hermesGuestThreads',
+    label: 'One thread per guest request',
+    note: 'On (needs guest case files on): each thing a guest asks for, like a booking, early check-in or a refund, gets its own line in their case file with its status, and Hermes updates it after every reply. A guest who writes on both WhatsApp and Instagram shares one case file once they give their mobile number on Instagram. Off (default): no request threads.',
+  },
+  {
+    key: 'hermesGeminiFirst',
+    field: 'hermesGeminiFirst',
+    label: 'Gemini first, Claude as backup',
+    note: 'On: every WhatsApp and Instagram reply that Claude would write (prices, dates, bookings, payments, IDs, complaints) goes to Gemini first, with the same house rules, rate and booking tools, knowledge and case file. If Gemini fails, Claude answers that reply, and Gemini is skipped for 30 minutes before it is tried again. Small talk still starts on NVIDIA. Needs GEMINI_API_KEY on Hermes. Off (default): Claude answers those replies.',
   },
 ];
 
@@ -108,9 +132,13 @@ export function AdminHermesPowers() {
   const instagram = settings.data?.instagram;
   const hermesInstagram = settings.data?.hermesInstagram;
   const hermesInstagramClaudeFailover = settings.data?.hermesInstagramClaudeFailover;
-  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined) return null;
+  const hermesInstagramShared = settings.data?.hermesInstagramShared;
+  const hermesCaseFile = settings.data?.hermesCaseFile;
+  const hermesGuestThreads = settings.data?.hermesGuestThreads;
+  const hermesGeminiFirst = settings.data?.hermesGeminiFirst;
+  if (!hermes || instagram === undefined || hermesInstagram === undefined || hermesInstagramClaudeFailover === undefined || hermesInstagramShared === undefined || hermesCaseFile === undefined || hermesGuestThreads === undefined || hermesGeminiFirst === undefined) return null;
 
-  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover };
+  const igValues = { instagram, hermesInstagram, hermesInstagramClaudeFailover, hermesInstagramShared, hermesCaseFile, hermesGuestThreads, hermesGeminiFirst };
   const inputCls = 'mt-1 w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-[12px] text-primary';
 
   const hasPendingChanges = Object.keys(pendingChanges).length > 0;

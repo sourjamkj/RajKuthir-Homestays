@@ -29,6 +29,16 @@ export function documentsSayVerified(documents: ReadonlyArray<{ status: Document
 }
 
 /**
+ * Whether every guest the booking lists has a verified ID (West Bengal homestay rules: every guest is checked).
+ * Unknown when the booking has no guest count, or none of its files says which guest it belongs to
+ * (files from before guest slots existed): then the files alone decide, as before.
+ */
+export function idsCoverParty(coverage: { verifiedGuests: number; slotted: boolean; partySize: number | null }): boolean {
+  if (!coverage.partySize || coverage.partySize < 1 || !coverage.slotted) return true;
+  return coverage.verifiedGuests >= coverage.partySize;
+}
+
+/**
  * The status the console should show.
  *
  * A row that already says `verified` is left alone. A row that says anything
@@ -38,7 +48,10 @@ export function documentsSayVerified(documents: ReadonlyArray<{ status: Document
 export function effectiveOnboardingStatus<T extends string>(
   rowStatus: T | null | undefined,
   documents: ReadonlyArray<{ status: DocumentStatus }>,
-): T | "verified" | null {
+  /** False when a guest the booking lists has no verified ID yet (idsCoverParty): never verified then. */
+  covered = true,
+): T | "verified" | "pending" | null {
+  if (!covered) return rowStatus === "verified" ? "pending" : (rowStatus ?? null);
   if (rowStatus === "verified") return "verified";
   if (documentsSayVerified(documents)) return "verified";
   return rowStatus ?? null;

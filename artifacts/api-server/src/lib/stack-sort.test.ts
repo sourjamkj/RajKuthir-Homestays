@@ -105,3 +105,11 @@ test("an emailed stack is verified only when it meets the pre-arrival rule", () 
   const mixed = sortStack([{ filename: "riya-aadhaar-front.jpg" }, { filename: "riya-passport.jpg" }], couple);
   assert.match(stackProblem(mixed, 1, []) ?? "", /two different ID types/);
 });
+
+test("an unread photo sent later goes to the guest with no ID on file", () => {
+  const party: StackGuest[] = [
+    { slot: 1, name: "Pramit Basak", age: "adult", filled: true },
+    { slot: 2, name: "Guest 2", age: "adult" },
+  ];
+  assert.deepEqual(sortStack([{ filename: "whatsapp-1.jpg" }], party).map((a) => a.slot), [2]);
+});

@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { requireAdmin } from "../lib/admin-auth";
 import { getIgBotContext, listIgConversations, listIgMessages, setIgConversationState } from "../lib/ig-repo";
 import { sendOwnerIgReply } from "../lib/ig-owner-reply";
+import { resumeIgChat } from "../lib/ig-bridge";
 import { withinReplyWindow } from "../lib/ig-rules";
 import { recordOwnerAudit } from "./wa-inbox";
 
@@ -64,7 +65,8 @@ router.post("/admin/instagram/conversations/:igsid/state", async (req, res) => {
     res.status(404).json({ error: "Instagram conversation not found." });
     return;
   }
-  await setIgConversationState(igsid, state);
+  if (state === "bot") await resumeIgChat(igsid);
+  else await setIgConversationState(igsid, state);
   recordOwnerAudit(res, "instagram.state_changed", { state });
   res.json({ igsid, state });
 });

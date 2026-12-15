@@ -168,6 +168,10 @@ export type SettingsView = {
   hermesInstagram: Resolved<boolean>;
   /** Fail over Instagram DMs from Nemotron to Claude API on error/escalate. Default off (Nemotron-only). */
   hermesInstagramClaudeFailover: Resolved<boolean>;
+  hermesInstagramShared: Resolved<boolean>;
+  hermesCaseFile: Resolved<boolean>;
+  hermesGuestThreads: Resolved<boolean>;
+  hermesGeminiFirst: Resolved<boolean>;
   alerts: {
     push: Record<OwnerEvent, boolean>;
     email: Record<OwnerEvent, boolean>;
@@ -200,6 +204,10 @@ export type SettingsPatch = Partial<{
   instagram: boolean | null;
   hermesInstagram: boolean | null;
   hermesInstagramClaudeFailover: boolean | null;
+  hermesInstagramShared: boolean | null;
+  hermesCaseFile: boolean | null;
+  hermesGuestThreads: boolean | null;
+  hermesGeminiFirst: boolean | null;
   whatsappMode: WhatsappMode;
   whatsappAutoSend: AutoSendKind[] | null;
   pushEvents: Partial<Record<OwnerEvent, boolean>>;
@@ -265,14 +273,19 @@ export const ignorePayment = (paymentId: string) => adminFetch<{ ok: true }>(`/a
 
 export type NeedsYouItem = {
   key: string;
-  kind: 'failed_message' | 'unmatched_payment' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
+  kind: 'failed_message' | 'unmatched_payment' | 'deposit_claim' | 'chat_id' | 'ids' | 'deposit' | 'balance' | 'refund' | 'quote';
   phone: string | null;
   name: string | null;
   title: string;
   detail: string | null;
   due: string;
+  claimId?: string;
+  chatIdId?: string;
 };
 export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/admin/needs-you');
+export const confirmDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/confirm`, json('POST'));
+export const markChatIdDone = (id: string) => adminFetch<{ ok: true }>(`/api/admin/chat-ids/${id}/done`, json('POST'));
+export const dismissDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/dismiss`, json('POST'));
 
 /* ------------------------------------------------ Instagram inbox */
 

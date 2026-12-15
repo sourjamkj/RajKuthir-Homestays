@@ -14,8 +14,8 @@ import {
   type SendResult,
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
-import { checkinTemplateFor, depositTemplatesOn } from "./deposit-rules";
-import { depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
+import { checkinTemplateFor, depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
+import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -36,7 +36,7 @@ import {
   setAssignedBooking,
   storeOutbound,
 } from "./wa-webhook";
-import { createOrRefreshOnboarding, ensureOnboarding } from "./guest-onboarding-repo";
+import { ensureOnboarding, idLinkForReminder, stayIdsVerified } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
@@ -291,17 +291,20 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
 }
 
 /**
- * A fresh pre-arrival link token while the booking's guests are not yet
- * verified; null once they are (or for a booking that no longer exists).
- * Issuing a new link replaces any older one, as the console does.
+ * The pre-arrival link token while some guest of the booking still has no
+ * verified ID; null once every guest is verified, while uploaded files wait for
+ * their check, or for a booking that no longer exists. The guest's current link
+ * is reused until it expires; only then is a fresh one issued (owner's rule,
+ * 14 Dec 2026).
  */
 async function issueIdLinkIfUnverified(bookingId: string): Promise<string | null> {
   const { rows } = await pool.query<{ status: string }>(
     "SELECT status FROM guest_onboarding WHERE booking_id = $1",
     [bookingId],
   );
-  if (rows[0]?.status === "verified" || rows[0]?.status === "submitted") return null;
-  return (await createOrRefreshOnboarding(bookingId))?.token ?? null;
+  if (rows[0]?.status === "submitted") return null;
+  if (await stayIdsVerified(bookingId)) return null;
+  return idLinkForReminder(bookingId);
 }
 
 /**
@@ -423,6 +426,15 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         continue;
       }
       idLinkToken = issued;
+    }
+
+    // Wi-Fi and contacts only for a deposit recorded as paid before check-out day: one recorded late (a payment email read afterwards) sends nothing.
+    if (message.kind === "checkin_welcome" && message.bookingId) {
+      const deposit = await depositPaidAtFor(message.bookingId);
+      if (deposit && !welcomeAllowedForDeposit(deposit.paidAt, deposit.checkOut)) {
+        await cancelWithReason(message.id, "Not sent: deposit recorded on or after check-out day", message.claimToken);
+        continue;
+      }
     }
 
     // Check-in day welcome with the Pay button; an already-paid deposit needs no ask.

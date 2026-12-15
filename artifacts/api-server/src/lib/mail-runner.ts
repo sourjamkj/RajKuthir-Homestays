@@ -16,6 +16,7 @@ import { parseMessage, type ParsedVoucher } from "./mail-parsers/index";
 import { backfillOtaDocuments, saveOtaDocuments } from "./ota-documents";
 import { backfillGuestIdEmails, fileGuestIdEmails } from "./guest-id-mail";
 import { fillBookingsFromPdfMail } from "./booking-pdf-mail";
+import { filePaymentEmails } from "./payment-mail";
 import { appSettings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 
@@ -76,6 +77,8 @@ async function readMailbox(
   await fileGuestIdEmails(read.messages);
   // Booking.com reservation PDFs (often forwarded by the owner) fill in their booking. Never throws.
   await fillBookingsFromPdfMail(read.messages);
+  // Razorpay payment and refund emails, each checked with Razorpay's API, go on the deposit or payments ledger. Never throws.
+  await filePaymentEmails(read.messages);
   return read;
 }
 
@@ -349,4 +352,46 @@ export function scheduleGuestIdBackfill(): void {
       }
     })();
   }, 180_000).unref?.();
+}
+
+const RAZORPAY_MAIL_BACKFILL_KEY = "mail.backfill.razorpay.v1";
+
+/**
+ * Reads the last two weeks of mail once for Razorpay payment and refund
+ * emails (the sync had passed them over before it read them), four minutes
+ * after boot. It never leads to a guest message: deposit matches wait on the
+ * Needs you list instead of being recorded, refunds are recorded with no
+ * notice, and anything already recorded is skipped. Idempotent on Razorpay's ids.
+ */
+export function scheduleRazorpayMailBackfill(): void {
+  setTimeout(() => {
+    void (async () => {
+      try {
+        if (encryptionProblem() || (await getBackfill(RAZORPAY_MAIL_BACKFILL_KEY))) return;
+        const { readSince } = await import("./mail-imap");
+        const since = new Date(Date.now() - 14 * 24 * 3600 * 1000);
+        const result: BackfillResult = { ranAt: new Date().toISOString(), mailboxes: 0, scanned: 0, saved: 0, failed: 0, errors: [] };
+        for (const account of await listForSync()) {
+          result.mailboxes += 1;
+          try {
+            const messages = await readSince(account, since);
+            result.scanned += messages.length;
+            result.saved += await filePaymentEmails(messages, { lookBack: true });
+          } catch (error) {
+            result.errors.push(`${account.label}: ${error instanceof Error ? error.message.slice(0, 200) : "could not read"}`);
+          }
+        }
+        if (result.mailboxes > 0 && result.errors.length === 0) {
+          const value = JSON.stringify(result);
+          await db
+            .insert(appSettings)
+            .values({ key: RAZORPAY_MAIL_BACKFILL_KEY, value, updatedAt: new Date() })
+            .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+        }
+        logger.info({ mailboxes: result.mailboxes, scanned: result.scanned, saved: result.saved }, "Razorpay email backfill finished");
+      } catch (error) {
+        logger.error({ err: error }, "Razorpay email backfill failed");
+      }
+    })();
+  }, 240_000).unref?.();
 }

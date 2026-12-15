@@ -66,3 +66,19 @@ test("budget: warn at 80%, pause over the ceiling", async () => {
   assert.equal(budgetState(401, 400), "paused");
   assert.equal(monthKey(new Date("2026-12-31T20:00:00Z")), "2027-01");
 });
+
+test("a payment reference is kept whole only when it is a Razorpay id or a 12-digit UPI reference", () => {
+  assert.equal(parseMediaRead({ ...pay, reference: "pay_Nx81KdP0aZbQ1c" })!.reference, "pay_Nx81KdP0aZbQ1c");
+  assert.equal(parseMediaRead({ ...pay, reference: "4345 1234 5678" })!.reference, "434512345678");
+  assert.equal(parseMediaRead({ ...pay, reference: "T2412141234" })!.reference, null);
+  assert.equal(parseMediaRead({ ...pay, klass: "other", reference: "434512345678" })!.reference, null);
+  // The whole reference never reaches Hermes or the owner card.
+  const r = parseMediaRead({ ...pay, reference: "434512345678" })!;
+  assert.doesNotMatch(summaryNote(r) + ownerCardFor(r)!.body, /434512345678/);
+});
+
+test("a document's caption gets its note too", () => {
+  const body = { entry: [{ changes: [{ value: { messages: [{ id: "w1", document: { caption: "my ID" } }] } }] }] };
+  const out = annotateImageCaptions(body, new Map([["w1", "[note]"]])) as typeof body;
+  assert.equal(out.entry[0]!.changes[0]!.value.messages[0]!.document.caption, "my ID\n[note]");
+});

@@ -22,7 +22,8 @@ import {
 import { logger } from "./logger";
 import { missedMessageAlert } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
-import { hermesInstagramClaudeFailoverOn, hermesNemotronOn } from "./owner-settings-state";
+import { hermesGuestThreadsOn, hermesInstagramClaudeFailoverOn, hermesInstagramSharedOn, hermesNemotronOn } from "./owner-settings-state";
+import { lastOwnerMessageSql } from "./wa-takeover-rules";
 import { emitWaInboxEvent } from "./wa-events";
 
 const MIGRATION_SQL = `
@@ -155,7 +156,51 @@ export async function completeAiRetryByKey(dedupeKey: string, triggerDrain = tru
 }
 
 /** Queues all unanswered inbound WhatsApp messages for a phone when Hermes reported an AI error handoff. */
-export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_error"): Promise<void> {
+/**
+ * Owner's Resume (console, Telegram or a held-message card): Hermes answers everything the guest asked that is still open,
+ * in one message, knowing what our host said meanwhile (Hermes never saw the host's replies).
+ */
+export async function queueWaResumeReply(phone: string): Promise<void> {
+  const { waCaseLines } = await import("./guest-case-file");
+  const { formatCaseFile, HANDBACK_NOTE } = await import("./guest-case-file-rules");
+  const lines = await waCaseLines(phone).catch(() => []);
+  const context = `[${HANDBACK_NOTE}]\n${formatCaseFile({ stay: null, lines, includeChat: true })}`;
+  await queueWaErrorRetry(phone, "owner_resumed", { delayMs: 0, context });
+  void drainAiRetryQueue().catch(() => undefined);
+}
+
+let returningWa = false;
+
+/**
+ * With guest threads on: a WhatsApp chat the owner stopped replying to goes back to Hermes an hour after his last
+ * message (Sourja, 14 Dec 2026: "I stop replying and AI should be taking over"), and Hermes answers what is still
+ * open, knowing what he said. Owner messages from the console, templates or the WhatsApp app all count.
+ */
+export async function returnIdleWaChats(): Promise<number> {
+  if (!hermesGuestThreadsOn() || returningWa) return 0;
+  returningWa = true;
+  try {
+    const { rows } = await pool.query<{ phone: string }>(
+      `UPDATE wa_conversations c SET state = 'bot', updated_at = now()
+        WHERE c.state = 'human' AND COALESCE(${lastOwnerMessageSql("c.phone")}, c.updated_at) < now() - interval '1 hour'
+        RETURNING c.phone`,
+    );
+    for (const { phone } of rows) {
+      emitWaInboxEvent("conversation", phone);
+      await queueWaResumeReply(phone).catch(() => undefined);
+    }
+    if (rows.length) logger.info({ count: rows.length }, "WhatsApp chats returned to Hermes after the owner's hour");
+    return rows.length;
+  } finally {
+    returningWa = false;
+  }
+}
+
+export async function queueWaErrorRetry(
+  phone: string,
+  lastError = "hermes_ai_error",
+  options: { delayMs?: number; context?: string } = {},
+): Promise<void> {
   await ensureAiRetryQueueTable();
   const { rows } = await pool.query<{
     wa_id: string;
@@ -196,15 +241,16 @@ export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_er
   const phoneNumberId = process.env["WHATSAPP_PHONE_NUMBER_ID"]?.trim() ?? "";
   if (!phoneNumberId) return;
   const rawPayload =
-    unanswered.length === 1
+    unanswered.length === 1 && !options.context
       ? latest.payload
       : undefined;
+  const replayText = combinedText || (latest.body_text ?? "");
   const body = buildWaReplayWebhookBody({
     phoneNumberId,
     phone,
     waId: latest.wa_id,
     timestampSec: Math.floor(latest.created_at.getTime() / 1000),
-    bodyText: combinedText || (latest.body_text ?? ""),
+    bodyText: options.context ? `${options.context}\n\nThe guest's open messages:\n${replayText}` : replayText,
     rawPayload,
   });
 
@@ -214,7 +260,7 @@ export async function queueWaErrorRetry(phone: string, lastError = "hermes_ai_er
     targetKey: phone,
     payload: { phone, waId: latest.wa_id, body },
     status: "pending",
-    delayMs: 2 * 60_000,
+    delayMs: options.delayMs ?? 2 * 60_000,
     lastError,
   });
 }
@@ -427,7 +473,7 @@ async function processIgQueueItem(row: QueueRow, getProbe: () => Promise<AiEngin
   }
 
   const probe = await getProbe();
-  const igEngineUp = !probe.configured || probe.nemotronUp || (hermesInstagramClaudeFailoverOn() && probe.claudeUp);
+  const igEngineUp = !probe.configured || probe.nemotronUp || ((hermesInstagramClaudeFailoverOn() || hermesInstagramSharedOn()) && probe.claudeUp);
   if (!igEngineUp) {
     await deferQueueItem(row, "ig_ai_engines_still_unavailable");
     return "deferred";

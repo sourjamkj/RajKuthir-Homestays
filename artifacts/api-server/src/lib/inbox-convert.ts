@@ -33,7 +33,7 @@ import {
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { hermesAutoConvertOn } from "./owner-settings-state";
+import { hermesAutoConvertOn, hermesInstagramOn } from "./owner-settings-state";
 import { staffRole } from "./staff-wa";
 import {
   listWaConversations,
@@ -218,7 +218,9 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       };
     }),
     mapWithConcurrency(nonOwnerIg, INBOX_CONCURRENCY, async (row): Promise<ScannedInboxItem> => {
-      const msgs = await listIgMessages(row.igsid, 15).catch((): Awaited<ReturnType<typeof listIgMessages>> => []);
+      const msgs = (await listIgMessages(row.igsid, 15).catch((): Awaited<ReturnType<typeof listIgMessages>> => [])).filter(
+        (m) => m.msgType !== "deleted",
+      );
       const inboundTexts = msgs.filter((m) => m.direction === "in" && m.bodyText).map((m) => m.bodyText!.trim());
       const attachmentCount = msgs.filter((m) => m.direction === "in" && m.msgType === "attachment").length;
       const alreadyAskedCollab = msgs.some(
@@ -345,7 +347,12 @@ export async function planInboxConvert(options: { fetchIgGraph?: boolean } = {})
       skipped = "collab_already_asked";
     } else {
       wouldSend = item.draftReply;
-      skipped = item.channel === "instagram" && !item.windowOpen ? "reply_window_closed" : null;
+      // Hermes reads the whole chat and answers it; this fixed text once asked a guest for dates they had just given (14 Dec 2026).
+      // A closed window still goes to the owner with the draft, as before.
+      skipped =
+        item.channel === "instagram" && !item.windowOpen ? "reply_window_closed"
+        : item.channel === "instagram" && hermesInstagramOn() ? "hermes_answers"
+        : null;
     }
     return { item, wouldSend, skipped };
   });

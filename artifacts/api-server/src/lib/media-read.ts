@@ -4,6 +4,8 @@ import { logger } from "./logger";
 import { downloadWhatsappMedia } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
+import { handleDepositScreenshot } from "./deposit-claim";
+import { documentIsId, ensureChatIdsTable, fileChatId } from "./wa-id-intake";
 import { allowMediaRead, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
 
 /**
@@ -36,28 +38,120 @@ export async function readImage(bytes: Buffer, who: string): Promise<MediaRead |
 type WaImageMsg = { waId: string; phone: string; type: string; payload: unknown };
 
 /**
- * For each WhatsApp image in a delivery: download it, read it, and return the note Hermes gets in the image's caption.
- * A payment, an instruction-bearing image or an unreadable one also sends the owner a card. Never throws.
+ * For each WhatsApp image or document in a delivery: download it, read it, and return the note Hermes gets in its
+ * caption. An ID (photo or PDF) is filed to the guest's stay and checked; a deposit screenshot is checked with
+ * Razorpay; anything else that needs a person sends the owner a card. Never throws.
  */
 export async function noteWhatsappImages(messages: WaImageMsg[]): Promise<Map<string, string>> {
   const notes = new Map<string, string>();
-  if (!mediaReaderOn()) return notes;
   for (const msg of messages) {
-    const mediaId = msg.type === "image" ? (msg.payload as { image?: { id?: unknown } })?.image?.id : null;
-    if (typeof mediaId !== "string") continue;
-    let read: MediaRead | null = null;
     try {
-      const file = await downloadWhatsappMedia(mediaId);
-      if (file.ok) read = await readImage(file.bytes, msg.phone);
+      if (msg.type === "image" && mediaReaderOn()) {
+        const note = await noteImage(msg);
+        if (note) notes.set(msg.waId, note);
+      } else if (msg.type === "document") {
+        const note = await noteDocument(msg);
+        if (note) notes.set(msg.waId, note);
+      }
     } catch (error) {
-      logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
+      logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp media note failed");
     }
-    notes.set(msg.waId, summaryNote(read));
-    const card = ownerCardFor(read);
-    if (card) {
-      void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${msg.waId}` }).catch(() => undefined);
-    }
-    logger.info({ who: tag(msg.phone), klass: read?.klass ?? "unread" }, "WhatsApp image read");
   }
   return notes;
+}
+
+async function noteImage(msg: WaImageMsg): Promise<string | null> {
+  const mediaId = (msg.payload as { image?: { id?: unknown } })?.image?.id;
+  if (typeof mediaId !== "string") return null;
+  let read: MediaRead | null = null;
+  let file: { bytes: Buffer; mimeType: string } | null = null;
+  try {
+    const got = await downloadWhatsappMedia(mediaId);
+    if (got.ok) {
+      file = got;
+      read = await readImage(got.bytes, msg.phone);
+    }
+  } catch (error) {
+    logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
+  }
+  logger.info({ who: tag(msg.phone), klass: read?.klass ?? "unread" }, "WhatsApp image read");
+  // An ID goes onto the guest's stay and through the ID check; a deposit screenshot is checked with Razorpay.
+  // The two never cross: only an image read as an ID is filed, only one read as a payment is checked.
+  let handled: string | null = null;
+  if (read?.klass === "id_document" && read.confidence >= 0.5 && file) {
+    handled = await fileChatId({ phone: msg.phone, waId: msg.waId, bytes: file.bytes, mimeType: file.mimeType });
+  } else if (read?.klass === "payment_proof" && read.confidence >= 0.5) {
+    handled = await handleDepositScreenshot({ phone: msg.phone, waId: msg.waId, read });
+  }
+  const card = handled ? null : ownerCardFor(read);
+  if (card) {
+    void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${msg.waId}` }).catch(() => undefined);
+  }
+  return handled ?? summaryNote(read);
+}
+
+/** A PDF or photo sent as a document: filed and checked when it reads as an ID, otherwise left to Hermes as before. */
+async function noteDocument(msg: WaImageMsg): Promise<string | null> {
+  const doc = (msg.payload as { document?: { id?: unknown; mime_type?: unknown; filename?: unknown } })?.document;
+  if (typeof doc?.id !== "string") return null;
+  const mime = typeof doc.mime_type === "string" ? doc.mime_type : null;
+  const filename = typeof doc.filename === "string" ? doc.filename : null;
+  const got = await downloadWhatsappMedia(doc.id);
+  if (!got.ok) return null;
+  const isId = await documentIsId(got.bytes, mime ?? got.mimeType, filename);
+  logger.info({ who: tag(msg.phone), isId }, "WhatsApp document read");
+  if (!isId) return null;
+  return fileChatId({ phone: msg.phone, waId: msg.waId, bytes: got.bytes, mimeType: mime ?? got.mimeType, filename });
+}
+
+const CHAT_ID_BACKFILL_KEY = "wa.backfill.chatIds.v1";
+
+/**
+ * One-off, on the first start with chat ID filing: IDs guests sent in the chat in the last two days, before
+ * this existed, are filed and checked the same way. Images are read again (inside the daily cap); only one read
+ * as an ID is filed, and nothing else is done with any file (no deposit check, no owner card, no Hermes note).
+ * Remembered once it has run, so it never repeats.
+ */
+export async function backfillChatIdsOnce(): Promise<void> {
+  try {
+    const { pool } = await import("@workspace/db");
+    const done = await pool.query("SELECT 1 FROM app_settings WHERE key = $1", [CHAT_ID_BACKFILL_KEY]);
+    if (done.rowCount) return;
+    await ensureChatIdsTable();
+    const { rows } = await pool.query<{ wa_id: string; phone: string; msg_type: string; payload: unknown }>(
+      `SELECT m.wa_id, m.phone, m.msg_type, m.payload FROM wa_inbound_messages m
+        WHERE m.direction = 'inbound' AND m.msg_type IN ('image', 'document') AND m.created_at > now() - interval '48 hours'
+          AND NOT EXISTS (SELECT 1 FROM wa_chat_ids c WHERE c.wa_id = m.wa_id)
+        ORDER BY m.created_at LIMIT 20`,
+    );
+    let filed = 0;
+    for (const row of rows) {
+      const msg = { waId: row.wa_id, phone: row.phone, type: row.msg_type, payload: row.payload };
+      try {
+        if (msg.type === "document") {
+          if (await noteDocument(msg)) filed += 1;
+          continue;
+        }
+        const mediaId = (msg.payload as { image?: { id?: unknown } })?.image?.id;
+        if (typeof mediaId !== "string" || !mediaReaderOn()) continue;
+        const got = await downloadWhatsappMedia(mediaId);
+        if (!got.ok) continue;
+        const read = await readImage(got.bytes, msg.phone);
+        if (read?.klass === "id_document" && read.confidence >= 0.5) {
+          await fileChatId({ phone: msg.phone, waId: msg.waId, bytes: got.bytes, mimeType: got.mimeType });
+          filed += 1;
+        }
+      } catch (error) {
+        logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "Chat ID backfill: one file failed");
+      }
+    }
+    await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [CHAT_ID_BACKFILL_KEY, JSON.stringify({ at: new Date().toISOString(), looked: rows.length, filed })],
+    );
+    logger.info({ looked: rows.length, filed }, "Chat ID backfill done");
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Chat ID backfill failed; it will try again on the next start");
+  }
 }

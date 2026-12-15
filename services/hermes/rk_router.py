@@ -4,8 +4,10 @@ Nemotron is the default for WhatsApp enquiries (with guest tools). High-risk cat
 (refunds, cancellations, complaints/handoffs, collabs, payment/ID checks, injection, media)
 stay on Claude. Quotes, dates, numbers and prices are Claude-only too. Once a chat moves to Claude it stays on
 Claude for 24 h (CHAT_PIN_SECONDS). If Nemotron fails, it is skipped for 30 minutes for every
-chat, then one resume check runs. If Claude fails on a turn in a chat that has not moved to
-Claude, it fails over to Nemotron.
+chat, then one resume check runs. While Nemotron is skipped, Gemini (GEMINI_API_KEY) answers the same
+safe turns, and a Gemini failure skips Gemini for 30 minutes too, so the chain is Nemotron -> Gemini -> Claude
+and everything returns to Nemotron once it answers again. If Claude fails on a turn in a chat that has not
+moved to Claude, it fails over to Nemotron (or Gemini while Nemotron is skipped).
 Stdlib only. Patched into gateway/ by patch_router.py; see README.md ("Model routing").
 """
 import hashlib
@@ -20,6 +22,10 @@ import urllib.request
 log = logging.getLogger("gateway.rk_router")
 
 NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_OFF_AFTER = 3  # failures in a row (each 30 minutes apart) before Gemini is off until restart
+CHEAP = ("nemotron", "gemini")  # routes that answer only safe small talk, with redacted text
+GEMINI_MAIN_MODEL = "gemini-3.6-flash"  # Gemini-first turns (full context, tools); env GEMINI_MAIN_MODEL overrides
 ESCALATE = "ESCALATE"
 MAX_CHARS = 300
 COOLDOWN_SECONDS = 30 * 60  # global Nemotron health cooldown after a provider failure
@@ -40,6 +46,15 @@ _probe_session: str = ""  # single session_id currently probing Nemotron after c
 _force_route: dict = {}  # session_id -> "claude" | "nemotron" for immediate same-turn rerun
 _turn_state: dict = {}  # session_id -> {"route", "hard_claude", "tried", "phone", "was_probe"}
 _carry_tried: dict = {}  # session_id -> set of routes already attempted this turn
+FAILOVER_PROBE = 10 * 60  # while Claude is down, let one turn per 10 minutes try Claude again
+_claude_fail_since: float = 0.0  # first failure of the current unbroken run of Claude failures (0 = none)
+_claude_last_fail: float = 0.0
+_claude_probe_at: float = 0.0
+_failover_on: bool = False  # Claude has been failing for COOLDOWN_SECONDS; owner told
+_gemini_down_until: float = 0.0  # Gemini skipped until then after a failure
+_gemini_fails: int = 0  # Gemini failures in a row
+_gemini_off: bool = False  # off until restart (no runtime, or GEMINI_OFF_AFTER failures in a row); owner told
+_gemini_logged: bool = False  # "no key" logged once
 
 
 SWITCH_TTL = 30  # seconds the console's answer is reused
@@ -63,11 +78,18 @@ def guest_post(path, body, env=os.environ):
         return json.loads(resp.read().decode())
 
 
+_gemini_first = False  # console switch "Gemini first, Claude as backup", read with the Nemotron switch
+
+
 def fetch_console(env=os.environ, post=guest_post) -> bool:
-    """The owner's switch from the console, sent with whether this service has an NVIDIA key (never the key)."""
+    """The owner's switch from the console, sent with whether this service has an NVIDIA key (never the key).
+    Also notes the console's Gemini-first switch (missing or any error reads as off)."""
+    global _gemini_first
+    _gemini_first = False
     body = post("/routing", {"nvidiaKeySet": bool(env.get("NVIDIA_API_KEY"))}, env)
     if not isinstance(body, dict) or not isinstance(body.get("nemotron"), bool):
         raise ValueError("unexpected routing response")
+    _gemini_first = body.get("geminiFirst") is True
     return body["nemotron"]
 
 
@@ -101,6 +123,76 @@ def enabled(env=os.environ, console=None) -> bool:
     if (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "off":
         return False
     return (console or _console)(env)
+
+
+def _tell_owner(state, post=None):
+    """Owner alert on failover start/end. Never raises. shortcut: blocking 3 s call, fine at this volume."""
+    try:
+        (post or guest_post)("/failover", {"state": state})
+    except Exception:
+        log.warning("RK_FAILOVER alert not sent (%s)", state)
+
+
+def gemini_ready(now, env=os.environ) -> bool:
+    """Gemini may answer: a key is set, GEMINI_BACKUP is not off, and it is not skipped or switched off.
+    With no key the chain stays Nemotron -> Claude, as before, and one line is logged."""
+    global _gemini_logged
+    if (env.get("GEMINI_BACKUP") or "").strip().lower() == "off":
+        return False
+    if not (env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip():
+        if not _gemini_logged:
+            _gemini_logged = True
+            log.warning("RK_GEMINI off: no GEMINI_API_KEY")
+        return False
+    return not _gemini_off and _gemini_down_until <= now
+
+
+def gemini_first_on(env=os.environ, console=None) -> bool:
+    """The owner chose Gemini first for every turn Claude would answer (prices, dates, bookings, payments, IDs too),
+    with Claude as the backup; GEMINI_BACKUP=off still stops it."""
+    (console or _console)(env)  # refreshes both console switches
+    return _gemini_first
+
+
+def gemini_main_model(env=os.environ) -> str:
+    return (env.get("GEMINI_MAIN_MODEL") or "").strip() or GEMINI_MAIN_MODEL
+
+
+def gemini_result(ok, now, post=None) -> None:
+    """A Gemini turn finished. A failure skips Gemini for 30 minutes; GEMINI_OFF_AFTER in a row switch it off
+    until restart (a wrong key or no billing) and tell the owner once."""
+    global _gemini_down_until, _gemini_fails, _gemini_off
+    if ok:
+        _gemini_fails, _gemini_down_until = 0, 0.0
+        return
+    _gemini_fails += 1
+    _gemini_down_until = now + COOLDOWN_SECONDS
+    if _gemini_fails >= GEMINI_OFF_AFTER and not _gemini_off:
+        _gemini_off = True
+        log.warning("RK_GEMINI off: %d failures in a row", _gemini_fails)
+        _tell_owner("gemini_off", post)
+
+
+def claude_down(now, post=None) -> None:
+    """Claude failed a turn. After 30 minutes of unbroken failures the failover starts."""
+    global _claude_fail_since, _claude_last_fail, _failover_on
+    if not _failover_on and now - _claude_last_fail > COOLDOWN_SECONDS:
+        _claude_fail_since = 0.0  # stale run: Claude may have recovered unseen
+    _claude_last_fail = now
+    _claude_fail_since = _claude_fail_since or now
+    if not _failover_on and now - _claude_fail_since >= COOLDOWN_SECONDS:
+        _failover_on = True
+        log.warning("RK_FAILOVER started")
+        _tell_owner("started", post)
+
+
+def claude_up(post=None) -> None:
+    global _claude_fail_since, _failover_on
+    _claude_fail_since = 0.0
+    if _failover_on:
+        _failover_on = False
+        log.warning("RK_FAILOVER ended")
+        _tell_owner("ended", post)
 
 
 def mark_media(session_key) -> None:
@@ -293,6 +385,41 @@ def history_problem(history):
     return None
 
 
+def _failover_decide(session_key, session_id, phone, text, env, clock, lookup):
+    """Console switch OFF: Nemotron may still answer, but only while Claude is down (failover on) and only
+    for small talk and policy questions from guests with no quote/payment/booking yet. Everything else stays Claude, which
+    means the host hand-off if Claude is down. Returns (route, reason, hard_claude, is_probe)."""
+    global _claude_probe_at
+    forced = _force_route.pop(session_id, None)  # same-turn rerun after a failed attempt
+    if forced in CHEAP:
+        return (forced, "claude_failover", False, False)
+    if forced == "claude":
+        return ("claude", "force_claude", False, False)
+    if (env.get("HERMES_NEMOTRON_ROUTING") or "").strip().lower() == "off" or not _failover_on:
+        return ("claude", "off", True, False)
+    now = clock()
+    if session_key and session_key in _media:
+        _media.discard(session_key)
+        return ("claude", "media", True, False)
+    if _claude_until.get(session_id, 0.0) > now:
+        return ("claude", "failover_pinned", True, False)  # a chat pinned to Claude gets the host hand-off
+    if classify(text) not in (None, "policy"):  # prices, dates and bookings stay Claude-only (HARD_CLAUDE)
+        return ("claude", "failover_risky", True, False)
+    try:
+        if (lookup or lookup_converted)(phone):
+            return ("claude", "failover_converted", True, False)
+    except Exception:
+        return ("claude", "failover_stage_unknown", True, False)  # fail closed
+    if now >= _claude_probe_at:
+        _claude_probe_at = now + FAILOVER_PROBE
+        return ("claude", "claude_probe", False, False)  # if Claude fails, this turn reruns on Nemotron
+    if _nemotron_down_until > now:
+        if gemini_ready(now, env):
+            return ("gemini", "claude_down_failover", False, False)
+        return ("claude", "nemotron_cooldown", True, False)
+    return ("nemotron", "claude_down_failover", False, False)
+
+
 def _prune_maps() -> None:
     if len(_claude_until) > 20000:
         _claude_until.clear()
@@ -312,6 +439,8 @@ def _decide_turn(session_key, session_id, text, env=os.environ, console=None, cl
         return ("claude", "force_claude", False, False)
     if forced == "nemotron":
         return ("nemotron", "claude_failover", False, False)
+    if forced == "gemini":
+        return ("gemini", "failover", False, False)
     if session_key and session_key in _media:
         _media.discard(session_key)
         _claude_until[session_id] = now + CHAT_PIN_SECONDS
@@ -323,11 +452,13 @@ def _decide_turn(session_key, session_id, text, env=os.environ, console=None, cl
     if reason == "script":
         _claude_until[session_id] = now + CHAT_PIN_SECONDS
         return ("claude", reason, False, False)
+    pinned = _claude_until.get(session_id, 0.0) > now  # a chat on Claude stays there
+    backup = "gemini" if not pinned and gemini_ready(now, env) else "claude"
     if _nemotron_down_until > now:
-        return ("claude", "nemotron_cooldown", False, False)
+        return (backup, "nemotron_cooldown", False, False)
     if _nemotron_down_until and now >= _nemotron_down_until:
         if _probe_session and _probe_session != session_id:
-            return ("claude", "nemotron_probing", False, False)
+            return (backup, "nemotron_probing", False, False)
         _probe_session = session_id
         _claude_until.pop(session_id, None)
         return ("nemotron", "nemotron_resume_check", False, True)
@@ -353,11 +484,11 @@ def _mark_answered(phone, route, clock=time.monotonic) -> None:
         return
     if len(_answered) > 20000:
         _answered.clear()
-    _answered[key] = ("nvidia" if route == "nemotron" else "claude", clock())
+    _answered[key] = ({"nemotron": "nvidia", "gemini": "gemini"}.get(route, "claude"), clock())
 
 
 def answered_by(phone, clock=time.monotonic):
-    """"claude" or "nvidia" for the model that last answered this chat in the past 15 minutes, else None."""
+    """"claude", "nvidia" or "gemini" for the model that last answered this chat in the past 15 minutes, else None."""
     hit = _answered.get(_last10(phone))
     if not hit or clock() - hit[1] > ANSWERED_TTL:
         return None
@@ -373,30 +504,38 @@ def _log(phone, route, reason):
 
 
 def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic):
-    """Runtime route for a Nemotron turn, or None to keep the normal Claude route."""
-    global _nemotron_down_until, _probe_session
-    if not enabled(env, console):
-        _turn_state.pop(session_id, None)
-        _mark_answered(phone, "claude", clock)
-        return None
-    route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
+    """Runtime route for a Nemotron or Gemini turn, or None to keep the normal Claude route."""
+    global _nemotron_down_until, _probe_session, _gemini_off
+    if enabled(env, console):
+        route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
+    else:
+        route, reason, hard_claude, is_probe = _failover_decide(session_key, session_id, phone, message, env, clock, lookup)
     tried = set(_carry_tried.pop(session_id, ()))
+    full = False  # a Gemini-first turn: Claude's context and rules (case file, no redaction, no ESCALATE)
+    if route not in CHEAP and "gemini" not in tried and gemini_ready(clock(), env) and gemini_first_on(env, console):
+        route, reason, full = "gemini", reason + "_gemini_first", True
     tried.add(route)
-    if route != "nemotron":
+    if route not in CHEAP:
         _turn_state[session_id] = {"route": "claude", "hard_claude": hard_claude, "tried": tried, "phone": phone, "is_probe": False}
         _mark_answered(phone, "claude", clock)
-        _log(phone, route, reason)
+        if reason != "off":
+            _log(phone, route, reason)
         return None
     try:
-        rt = resolve_runtime("nvidia")
+        rt = resolve_runtime("nvidia" if route == "nemotron" else "gemini")
     except Exception:
-        _nemotron_down_until = clock() + COOLDOWN_SECONDS
-        if _probe_session == session_id:
-            _probe_session = ""
+        if route == "gemini":
+            full = False
+            _gemini_off = True  # no usable Gemini runtime: off until restart, chain stays Nemotron -> Claude
+            log.warning("RK_GEMINI off: runtime unavailable")
+        else:
+            _nemotron_down_until = clock() + COOLDOWN_SECONDS
+            if _probe_session == session_id:
+                _probe_session = ""
         tried.add("claude")
         _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": False}
         _mark_answered(phone, "claude", clock)
-        _log(phone, "claude", "nemotron_unavailable")
+        _log(phone, "claude", route + "_unavailable")
         return None
     runtime = {
         "api_key": rt.get("api_key"),
@@ -408,13 +547,16 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
         "credential_pool": rt.get("credential_pool"),
         "max_tokens": None,
     }
-    _turn_state[session_id] = {"route": "nemotron", "hard_claude": False, "tried": tried, "phone": phone, "is_probe": is_probe}
-    _mark_answered(phone, "nemotron", clock)
+    model = NEMOTRON_MODEL if route == "nemotron" else gemini_main_model(env) if full else GEMINI_MODEL
+    _turn_state[session_id] = {"route": route, "hard_claude": hard_claude, "tried": tried, "phone": phone,
+                               "is_probe": is_probe, "full": full}
+    _mark_answered(phone, route, clock)
     _log(phone, route, reason)
     return {
-        "model": NEMOTRON_MODEL,
+        "full": full,  # the patch pops it: full turns keep the case file, the unredacted chat and Claude's rules
+        "model": model,
         "runtime": runtime,
-        "signature": (NEMOTRON_MODEL, runtime["provider"], runtime["base_url"], runtime["api_mode"],
+        "signature": (model, runtime["provider"], runtime["base_url"], runtime["api_mode"],
                       runtime["command"], tuple(runtime["args"])),
         "request_overrides": {},
     }
@@ -430,15 +572,38 @@ def _is_failure(result, allow_escalate: bool) -> tuple:
     return (False, "")
 
 
-def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
-    """True when the turn should be immediately re-answered by the other provider."""
+def _rerun(session_id, turn, route, reason) -> bool:
+    _force_route[session_id] = route
+    _carry_tried[session_id] = turn["tried"]
+    _log(turn["phone"], route, reason)
+    return True
+
+
+def needs_rerun(session_id, result, clock=time.monotonic, env=os.environ) -> bool:
+    """True when the turn should be immediately re-answered by the next provider in the chain."""
     global _nemotron_down_until, _probe_session
     turn = _turn_state.pop(session_id, None)
     if not turn:
         return False
     now = clock()
     route = turn["route"]
-    failed, fail_kind = _is_failure(result, allow_escalate=(route == "nemotron"))
+    failed, fail_kind = _is_failure(result, allow_escalate=(route in CHEAP and not turn.get("full")))
+    if route == "gemini" and turn.get("full"):
+        gemini_result(not failed, now)  # a failure skips Gemini for 30 minutes, then it is tried again
+        if failed:
+            return "claude" not in turn["tried"] and _rerun(session_id, turn, "claude", "gemini_failed")
+        until = _claude_until.get(session_id)
+        if until is None or now >= until:
+            _claude_until[session_id] = now + CHAT_PIN_SECONDS  # as after a Claude answer: off Nemotron for a day
+        return False
+    if route == "gemini":
+        if fail_kind == "escalate":
+            _claude_until[session_id] = now + CHAT_PIN_SECONDS
+        else:
+            gemini_result(not failed, now)
+        if failed and "claude" not in turn["tried"]:
+            return _rerun(session_id, turn, "claude", "escalate" if fail_kind == "escalate" else "gemini_failed")
+        return False
     if route == "nemotron":
         if _probe_session == session_id:
             _probe_session = ""
@@ -451,19 +616,19 @@ def needs_rerun(session_id, result, clock=time.monotonic) -> bool:
         else:
             # Provider/runtime failure: cool down Nemotron globally for 30 minutes across all chats.
             _nemotron_down_until = now + COOLDOWN_SECONDS
+        if fail_kind != "escalate" and "gemini" not in turn["tried"] and gemini_ready(now, env):
+            return _rerun(session_id, turn, "gemini", "nemotron_failed")
         if "claude" not in turn["tried"]:
-            _force_route[session_id] = "claude"
-            _carry_tried[session_id] = turn["tried"]
-            _log(turn["phone"], "claude", "escalate" if fail_kind == "escalate" else "nemotron_failed")
-            return True
+            return _rerun(session_id, turn, "claude", "escalate" if fail_kind == "escalate" else "nemotron_failed")
         return False
     # Claude ran this turn.
+    claude_down(now) if failed else claude_up()
     if failed:
-        if not turn["hard_claude"] and session_id not in _claude_until and _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
-            _force_route[session_id] = "nemotron"
-            _carry_tried[session_id] = turn["tried"]
-            _log(turn["phone"], "nemotron", "claude_failed")
-            return True
+        if not turn["hard_claude"] and session_id not in _claude_until:
+            if _nemotron_down_until <= now and "nemotron" not in turn["tried"]:
+                return _rerun(session_id, turn, "nemotron", "claude_failed")
+            if "gemini" not in turn["tried"] and gemini_ready(now, env):
+                return _rerun(session_id, turn, "gemini", "claude_failed")
         return False
     until = _claude_until.get(session_id)
     if until is None or now >= until:
@@ -495,6 +660,16 @@ def is_nvidia_route(route) -> bool:
     return isinstance(route, dict) and str(route.get("provider") or "").strip().lower() == "nvidia"
 
 
+def is_cheap_route(route) -> bool:
+    """True for an NVIDIA or Gemini route: redacted text, no Claude fallback inside Hermes."""
+    return isinstance(route, dict) and str(route.get("provider") or "").strip().lower() in ("nvidia", "gemini")
+
+
+def is_full_route(route) -> bool:
+    """A Gemini-first route: Claude's context and rules, no redaction, no routing note (console switch)."""
+    return isinstance(route, dict) and route.get("rk_full") is True
+
+
 def redact_ig_chat(user_message, history):
     """Prepare Instagram history/message for tool-enabled Nemotron without breaking quote dates or booking mobiles."""
     safe_msg = redact_ig_text(user_message) if isinstance(user_message, str) else ""
@@ -510,3 +685,94 @@ def redact_ig_chat(user_message, history):
 
 def log_ig_route(route_name: str, reason: str = "ok") -> None:
     log.warning("RK_IG_ROUTE %s", json.dumps({"route": route_name, "reason": reason}))
+
+
+IG_AUTO_ALIAS = "ig-hermes"
+
+
+def ig_auto_route(session_key, user_message, env=os.environ, console=None, clock=time.monotonic):
+    """Instagram on the WhatsApp engine: the same per-turn choice as WhatsApp (prices, dates, bookings,
+    digits, links, media and hard topics go to Claude; a chat that moved to Claude stays there).
+    Returns the NVIDIA route for an api_server agent, or None for the normal Claude route (with its fallback)."""
+    sid = "ig:" + str(session_key or "")
+    if not isinstance(user_message, str):
+        _claude_until[sid] = clock() + CHAT_PIN_SECONDS
+        log_ig_route("claude", "media")
+        return None
+    route, reason, _, _ = _decide_turn(None, sid, user_message, env, console, clock)
+    if route not in CHEAP and gemini_ready(clock(), env) and gemini_first_on(env, console):
+        log_ig_route("gemini", reason + "_gemini_first")
+        return {"model": gemini_main_model(env), "provider": "gemini", "rk_full": True}
+    log_ig_route(route, reason)
+    if route == "gemini":
+        return {"model": GEMINI_MODEL, "provider": "gemini"}
+    if route != "nemotron":
+        return None
+    return {"model": NEMOTRON_MODEL, "provider": "nvidia"}
+
+
+def ig_turn_done(session_key, route, result, clock=time.monotonic) -> None:
+    """After an Instagram turn on the shared engine, keep the WhatsApp rules: a chat Claude answered stays on Claude,
+    an ESCALATE pins it to Claude, and an NVIDIA or Gemini failure skips that model for 30 minutes for every chat.
+    After an NVIDIA failure the website asks "ig-hermes" once more (Gemini while NVIDIA is skipped), then Claude."""
+    global _nemotron_down_until
+    sid = "ig:" + str(session_key or "")
+    now = clock()
+    cheap = is_cheap_route(route)
+    full = is_full_route(route)
+    failed, kind = _is_failure(result, allow_escalate=cheap and not full)
+    if full:
+        gemini_result(not failed, now)
+        if not failed:
+            _claude_until[sid] = now + CHAT_PIN_SECONDS
+        return
+    if cheap:
+        gemini = not is_nvidia_route(route)
+        if kind == "escalate":
+            _claude_until[sid] = now + CHAT_PIN_SECONDS
+        elif gemini:
+            gemini_result(not failed, now)
+        elif failed:
+            _nemotron_down_until = now + COOLDOWN_SECONDS
+        elif _nemotron_down_until and now >= _nemotron_down_until:
+            _nemotron_down_until = 0.0
+        return
+    if not failed:
+        _claude_until[sid] = now + CHAT_PIN_SECONDS
+
+
+def answered_by_route(route) -> str:
+    """"nvidia", "gemini" or "claude": who wrote an api_server reply, for the website's who-replied logging."""
+    if is_nvidia_route(route):
+        return "nvidia"
+    return "gemini" if is_cheap_route(route) else "claude"
+
+
+CASE_FILE_MAX = 4000
+
+
+def case_file_text(phone, post=None) -> str:
+    """The guest's case file from the website (stay, deposit, open request threads, what happened since our last reply).
+    It rides the current user message, like Hermes's own per-turn notes, so the system prompt stays byte-stable and
+    prompt caching keeps working. The website answers null while its console switch is off; any problem returns ""."""
+    try:
+        body = (post or guest_post)("/case-file", {"phone": str(phone or "")})
+    except Exception:
+        return ""
+    text = body.get("text") if isinstance(body, dict) else None
+    return text.strip()[:CASE_FILE_MAX] if isinstance(text, str) else ""
+
+
+def log_usage(phone, route, before, after) -> None:
+    """Tokens one WhatsApp turn used (input, output, cache reads, cache writes), for cost checks. No guest text."""
+    delta = {k: max(0, int(after.get(k, 0)) - int(before.get(k, 0))) for k in ("in", "out", "cache_read", "cache_write")}
+    log.warning("RK_USAGE %s", json.dumps({"chat": hashlib.sha256(str(phone).encode()).hexdigest()[:12], "route": route, **delta}))
+
+
+def usage_snapshot(agent) -> dict:
+    return {
+        "in": getattr(agent, "session_input_tokens", 0) or 0,
+        "out": getattr(agent, "session_output_tokens", 0) or 0,
+        "cache_read": getattr(agent, "session_cache_read_tokens", 0) or 0,
+        "cache_write": getattr(agent, "session_cache_write_tokens", 0) or 0,
+    }

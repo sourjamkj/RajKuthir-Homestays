@@ -11,6 +11,7 @@ When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on
 - **30-minute global Nemotron health cooldown:** If Nemotron fails (provider error, empty output, or `nvidia` runtime unavailable), Claude immediately answers that turn as failover and Nemotron enters a **30-minute global cooldown** (`_nemotron_down_until`, 1800s). After 30 minutes, a single resume check tries Nemotron; if it still fails, Claude continues for another 30 minutes and checks again (repeating until Nemotron succeeds).
 - **Per-chat 30-minute escalation cooldown:** If Nemotron answers `ESCALATE` or a chat enters a Claude turn, that chat stays on Claude for **24 hours** (`_claude_until`, `CHAT_PIN_SECONDS`), then may return to Nemotron.
 - **Claude failure failover:** If Claude fails on a small-talk turn in a chat that has not moved to Claude while Nemotron is healthy, it fails over to Nemotron. A chat pinned to Claude, and every quote or booking turn, gets the host hand-off instead.
+- **Claude-down failover (console switch OFF):** If Claude fails turns for 30 minutes with no success in between (e.g. the Anthropic usage limit), Hermes tells the owner (console alert, `POST /mcp/guest/failover`) and lets Nemotron answer small talk and policy questions only (prices, dates and bookings stay Claude-only, as above) for guests with no quote, payment or booking, in chats not pinned to Claude (`/mcp/guest/stage`, fail-closed). Everything risky (refund, payment, ID, digits, links, media, collab, complaints) or from a converted guest keeps the host hand-off; Nemotron never answers it. One turn per 10 minutes probes Claude; the first Claude success ends the failover and tells the owner. `HERMES_NEMOTRON_ROUTING=off` still disables it. The state is in memory, so a Hermes restart resets the 30-minute count.
 - **Secured details stay Claude-only:** Refunds, cancellations/rescheduling, payment/UPI/deposit checks, ID/KYC, PII (emails/UPI/external links), complaints/host hand-offs, creator collabs, prompt-injection attempts, and media/non-text stay strictly on Claude (if Claude is down on these, Hermes hands off to Sourja via `_RK_HANDOFF`).
 - **PII scrubbing:** `redact_wa_text()` scrubs Aadhaar, PAN, IFSC, UPI IDs, card numbers, and unverified external links from payloads sent to NVIDIA, while keeping `[WhatsApp message id: ...]`, dates, pax, and `rajkuthirhomestays.casa` / `maps.app.goo.gl` intact for tools.
 - `RK_ROUTE {"chat":<sha256 prefix>,"route":…,"reason":…}` is logged once per decision while the switch is on. Guest text is never logged.
@@ -22,6 +23,58 @@ Legacy `GUEST_MODEL`, `BEDROCK_MODEL` and `BEDROCK_PRIMARY` overrides are ignore
 
 The NVIDIA sample's `enable_thinking` request option is not forced in this config. Validate Hermes 0.19.0's exact transport behavior and token/latency impact in staging before enabling provider-specific request overrides. A successful text completion alone does not prove MCP tool calling works.
 
+
+## Gemini backup (Nemotron -> Gemini -> Claude)
+
+When Nemotron fails a turn, or is in its 30-minute cooldown, **Gemini (`gemini-3.5-flash-lite`, Google AI Studio)** takes the turn that Nemotron would have answered, with the same redaction and the same `ESCALATE` rule. Claude still takes every hard topic, and a chat pinned to Claude stays on Claude. If Gemini fails a turn too, Claude answers it, and Gemini is skipped for 30 minutes. After 3 failures in a row (a wrong key, no billing, a quota) Gemini is off until the next restart and the owner gets one alert (`POST /mcp/guest/failover` with `state: gemini_off`). Once Nemotron answers its resume check, chats go back to Nemotron.
+
+- **No key:** with no `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) on the hermes service, Gemini is skipped and the chain is Nemotron -> Claude, as before. One `RK_GEMINI off: no GEMINI_API_KEY` line is logged. Guests see nothing.
+- **Kill switch:** `GEMINI_BACKUP=off` skips Gemini without removing the key.
+- **Logs:** `RK_ROUTE` shows `"route": "gemini"`; `RK_LLM` lines show its tokens and cost; the inbox shows "Gemini" on its replies. On Instagram (shared engine) the website tries `ig-hermes` a second time only when the first try was not Claude's, so Gemini gets its turn before `hermes-agent`.
+
+## Gemini first (console switch, off by default)
+
+The console switch "Gemini first, Claude as backup" sends every WhatsApp and Instagram turn that Claude would answer (prices, dates, bookings, payments, IDs, complaints, media) to **Gemini (`gemini-3.6-flash`, `GEMINI_MAIN_MODEL` overrides)** first. These turns get exactly what Claude gets: the same system prompt and house rules, the guest's case file, the unredacted chat and the same guest tools (rates, quotes, holds, `get_business_knowledge`), and no "ESCALATE" routing note. If Gemini fails, Claude answers the same turn, and Gemini is skipped for 30 minutes before it is tried first again. Small talk still starts on Nemotron. The Opus advisor is a Claude tool, so Gemini turns have no advisor. `RK_ROUTE` reasons end in `_gemini_first`.
+
+ID reading and checking on the website follow `ID_READER_MODEL`: a Gemini model there is backed up by Sonnet, then Opus (`lib/id-model-rules.ts`), and needs `GEMINI_API_KEY` on the website service too. `ID_READER_SHADOW_MODEL` runs a second model on the same IDs in the background and logs only how often the two agree ("ID model comparison"), to compare before switching.
+
+## Model tiers
+
+Sonnet 5.5 answers guests at `medium` effort (`agent.reasoning_overrides` in `config.yaml`; its default is `high`), with Opus as advisor on hard turns. Hermes's side jobs used to run on the main model: chat titles are off (`auxiliary.title_generation.enabled: false`) and long-chat summaries run on Haiku 5.5 (`auxiliary.compression`). On the website, review drafts use Haiku 5.5 (`REVIEW_DRAFT_MODEL` overrides), the screenshot reader Haiku 5.5 (`MEDIA_READER_MODEL`), and the ID reader Opus 5.5 (`ID_READER_MODEL`, e.g. `claude-sonnet-5-5` at half the price once tested on real IDs).
+
+## Prompt caching
+
+Hermes marks Claude calls for Anthropic prompt caching (system prompt + last 3 messages). `patch_cache.py` moves the system mark to the end of the shared part (SOUL.md, house rules, tool guidance), before the per-session lines (`Conversation started`, model, the guest's own context), so all guests share one cache entry for it instead of each writing their own (`rk_cache.split_system`). `config.yaml` sets a 1-hour cache life (`prompt_caching.cache_ttl`), since guests often reply more than 5 minutes apart.
+
+## Model call logs and cost
+
+Every model call (Claude, NVIDIA, Gemini) logs one line to Railway: `RK_LLM {"model","channel","in","cache_read","cache_write","out","sec","usd","inr"}`: token counts, seconds and cost only, never guest text. Prices are in `rk_cache.PRICES`. Nemotron runs on NVIDIA's free developer endpoint (`integrate.api.nvidia.com`, 40 requests a minute), so it logs `usd: 0` unless `RK_NVIDIA_PRICE` is set. The day's totals per model and channel (IST) are kept in `$HERMES_HOME/rk_llm_cost.json` on the volume and logged as `RK_LLM_DAY` lines, plus a total line, with the first call of the next day. The website's own Claude calls (ID reader, image reader, review drafts) log `"LLM call"` lines with `area: "llm"` and the same fields (`lib/llm-cost-rules.ts`).
+
+| Variable | Effect |
+|---|---|
+| `LLM_DEBUG_LOGS` | on unless `off`/`false`/`0`/`no` (same rule as `WHATSAPP_DEBUG_LOGS`): adds provider, a hashed session id, the call number and the running day total (Hermes), or the requested model and stop reason (website). Set it on both `hermes` and the api-server. |
+| `RK_USD_INR` | rupees per dollar for the `inr` fields; 88 when unset |
+| `RK_NVIDIA_PRICE` | `"in,out"` USD per 1M tokens for Nemotron, e.g. `"0.25,2"` (its paid per-token rate on OpenRouter, Dec 2026); 0 when unset |
+
+Errors and fallbacks keep their existing lines: Hermes's own API error warnings, `RK_ROUTE`/`RK_IG_ROUTE` reasons (`nemotron_failed`, `claude_failed`, `cooldown`, …) and the website's "failed" warnings. Possibly not counted: the Opus advisor's own tokens (not checked against a live response yet) and any side calls Hermes makes outside a reply.
+
+## Instagram on the same engine
+
+With the console switch "Instagram on the WhatsApp engine" (`hermesInstagramShared`, off by default), the website asks the api_server for the alias `ig-hermes`. `patch_ig_router.py` then lets `rk_router.ig_auto_route` choose NVIDIA or Claude per turn with the WhatsApp rules (prices, dates, bookings, digits, links, media and hard topics go to Claude; a chat Claude answered stays on Claude for 24 hours; an NVIDIA failure cools NVIDIA down for 30 minutes). `ig_turn_done` keeps those pins, and the reply carries `X-RK-Answered-By` (`nvidia` or `claude`) for the website's logs. When NVIDIA gives nothing usable, the website asks `hermes-agent` (Claude). Persona, house rules and the knowledge tool are this service's own (SOUL.md + house-rules.txt); the website sends only Instagram's differences (no WhatsApp message id, `start_ig_stay_booking`, the guest id, permissions).
+
+## Guest case files
+
+With the console switch "Guest case files for Hermes" (`hermesCaseFile`, off by default), every WhatsApp turn answered by Claude gets the guest's case file from the website's `POST /mcp/guest/case-file`: the stay or enquiry, deposit, who replied last, how many guest messages are open, and only the chat lines since the assistant's last reply (the host's console and phone-app replies included, which Hermes otherwise never sees). It rides in the turn's notes (`rk_router.case_file_text`, patched in by `patch_router.py` next to `_gateway_turn_context_notes`), not in the system prompt, so the system prompt stays byte-identical and Anthropic's prompt cache keeps working. NVIDIA turns (small talk) get no case file. The website answers `null` while the switch is off, and a failed lookup adds nothing.
+
+## Guest request threads (one brain, both channels)
+
+With "One thread per guest request" (`hermesGuestThreads`, off by default) the case file also lists the guest's open requests (booking, date change, early check-in, late checkout, deposit, refund, ID documents, pets, question, complaint, collab, other), each with its status (open, waiting on guest, waiting on host, done). Hermes keeps them current with the guest tool `track_guest_request`. A guest who gives their mobile number on Instagram is joined to their WhatsApp thread, so both channels share one case file and one set of requests, and Book and Pay resumes the same hold instead of starting a second one. The website's `GET /api/admin/guest-thread?phone=…|igsid=…` returns every WhatsApp and Instagram message for that guest, labelled by channel and sender (guest, owner, hermes, automatic), plus their requests, for the CRM.
+
+The same switch hands a WhatsApp chat back to Hermes one hour after the host's last reply, with the full open context, as Instagram already does.
+
+## Token use
+
+Every Hermes turn logs `RK_USAGE` (chat hash, route, input, output, cache read and cache write tokens), and the website logs `tokensIn`/`tokensOut` on each Instagram reply, so cost per reply can be read from Railway logs.
 
 ## How messages flow
 

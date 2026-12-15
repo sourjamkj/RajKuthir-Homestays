@@ -2,6 +2,8 @@ import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
 import { listUnmatched } from "./guest-payments-repo";
+import { openDepositClaims } from "./deposit-claim";
+import { openChatIds } from "./wa-id-intake";
 import type { NeedsYouInput } from "./needs-you-rules";
 
 const KIND_LABELS: Record<string, string> = {
@@ -32,7 +34,7 @@ const DEPOSIT_PAID = `EXISTS (SELECT 1 FROM booking_security_deposits d JOIN sec
 
 /** Reads every source of the Needs you list. `today` is YYYY-MM-DD in India. */
 export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
-  const [failed, unmatched, upcoming, refundsDue, lapsingQuotes] = await Promise.all([
+  const [failed, unmatched, upcoming, refundsDue, lapsingQuotes, depositClaims, chatIds] = await Promise.all([
     rows<{ id: string; phone: string; kind: string; name: string | null }>(
       `SELECT m.id, m.to_phone AS phone, m.kind::text AS kind, b.guest_name AS name
          FROM whatsapp_messages m LEFT JOIN bookings b ON b.id = m.booking_id
@@ -73,6 +75,14 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
       [],
       "lapsing quotes",
     ),
+    openDepositClaims().catch((error) => {
+      logger.warn({ err: error, what: "deposit claims" }, "Needs you: could not read one source");
+      return [];
+    }),
+    openChatIds().catch((error) => {
+      logger.warn({ err: error, what: "chat IDs" }, "Needs you: could not read one source");
+      return [];
+    }),
   ]);
   return {
     today,
@@ -81,5 +91,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
     upcoming,
     refundsDue,
     lapsingQuotes: lapsingQuotes.map((q) => ({ ...q, holdExpiresAt: new Date(q.holdExpiresAt).toISOString() })),
+    depositClaims,
+    chatIds,
   };
 }

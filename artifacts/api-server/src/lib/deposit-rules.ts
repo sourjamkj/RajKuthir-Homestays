@@ -115,3 +115,13 @@ export function outsidePaymentProblem(payment: { amount: number; currency: strin
   }
   return null;
 }
+
+/**
+ * The check-in welcome (Wi-Fi, contacts) goes only for a deposit recorded as
+ * paid before check-out day (India date). A deposit recorded on or after it,
+ * such as a payment email read late, sends the guest nothing.
+ */
+export function welcomeAllowedForDeposit(paidAt: Date, checkOut: string): boolean {
+  const paidOn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(paidAt);
+  return paidOn < checkOut;
+}

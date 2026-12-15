@@ -2,6 +2,9 @@ import unittest
 
 import rk_router as r
 
+_REAL_TELL_OWNER = r._tell_owner
+_REAL_CONSOLE = r._console
+
 ON = {}  # env with no kill switch; the console (C_ON / C_OFF) decides
 C_ON = lambda env: True  # noqa: E731
 C_OFF = lambda env: False  # noqa: E731
@@ -35,7 +38,15 @@ class Base(unittest.TestCase):
         r._force_route.clear()
         r._turn_state.clear()
         r._carry_tried.clear()
+        r._claude_fail_since = r._claude_last_fail = r._claude_probe_at = 0.0
+        r._failover_on = False
         r._answered.clear()
+        r._gemini_down_until = 0.0
+        r._gemini_fails = 0
+        r._gemini_off = False
+        r._tell_owner = _REAL_TELL_OWNER  # some tests replace it
+        r._console = _REAL_CONSOLE
+        r._gemini_first = False
 
 
 class Classify(Base):
@@ -250,7 +261,89 @@ class RouteTurn(Base):
     def test_off_returns_none_without_state(self):
         self.assertIsNone(r.route_turn("k", "s12", "919876543220", "hi", [], None, Lookup(), {}, C_OFF))
         self.assertNotIn("s12", r._claude_until)
-        self.assertNotIn("s12", r._turn_state)
+        self.assertEqual(r._turn_state["s12"]["route"], "claude")  # tracked so Claude failures are counted
+
+
+class Failover(Base):
+    """Console switch OFF: Nemotron answers only after 30 min of Claude failures, only for plain unconverted enquiries."""
+
+    FAIL = {"final_response": "", "failed": True}
+
+    def fake(self, provider):
+        return {"api_key": "x", "base_url": "u", "provider": "nvidia", "api_mode": "chat", "command": None, "args": []}
+
+    def turn(self, clk, sid, text="Hello! Do you have parking?", lookup=None):
+        route = r.route_turn("k", sid, "919876543210", text, [], self.fake, lookup or Lookup(), ON, C_OFF, clock=clk)
+        return route["model"] if route else "claude"
+
+    def fail_claude(self, clk, sid="s0"):
+        self.assertEqual(self.turn(clk, sid), "claude")
+        return r.needs_rerun(sid, self.FAIL, clock=clk)
+
+    def start(self, clk):
+        self.fail_claude(clk)
+        clk.now += r.COOLDOWN_SECONDS
+        self.fail_claude(clk)
+        self.assertTrue(r._failover_on)
+
+    def test_not_before_30_minutes(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.fail_claude(clk)
+        clk.now += r.COOLDOWN_SECONDS - 1
+        self.fail_claude(clk)
+        self.assertFalse(r._failover_on)
+        self.assertEqual(self.turn(clk, "s1"), "claude")
+        self.assertEqual(sent, [])
+
+    def test_after_30_minutes_plain_enquiry_goes_to_nemotron_and_owner_told(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.start(clk)
+        clk.now += r.FAILOVER_PROBE
+        self.assertEqual(self.turn(clk, "s2"), "claude")  # first turn after the gap probes Claude
+        self.assertTrue(r.needs_rerun("s2", self.FAIL, clock=clk))  # probe failed: same turn reruns on Nemotron
+        self.assertEqual(self.turn(clk, "s2"), r.NEMOTRON_MODEL)
+        self.assertEqual(self.turn(clk, "s3"), r.NEMOTRON_MODEL)
+        self.assertEqual(sent, ["started"])
+
+    def test_prices_dates_and_bookings_stay_claude_during_failover(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        clk.now += r.FAILOVER_PROBE
+        self.assertEqual(self.turn(clk, "s5"), "claude")  # probe
+        r.needs_rerun("s5", self.FAIL, clock=clk)
+        for text in ("Is a room free this weekend?", "How much for 2 nights?", "Can I book for 4 people?"):
+            self.assertEqual(self.turn(clk, "s6", text=text), "claude", text)
+
+    def test_risky_converted_or_unknown_stage_stay_claude_with_handoff(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        r._claude_probe_at = clk.now + 999
+        self.assertEqual(self.turn(clk, "a", "I want a refund"), "claude")
+        self.assertEqual(self.turn(clk, "b", "UPI ref 1234567890"), "claude")
+        self.assertEqual(self.turn(clk, "c", lookup=Lookup(True)), "claude")
+        self.assertEqual(self.turn(clk, "d", lookup=Lookup(raises=True)), "claude")
+        for sid in "abcd":
+            self.assertFalse(r.needs_rerun(sid, self.FAIL, clock=clk))  # no silent Nemotron answer
+
+    def test_claude_success_ends_failover_and_tells_owner(self):
+        clk, sent = Clock(), []
+        r._tell_owner = lambda state, post=None: sent.append(state)
+        self.start(clk)
+        self.assertEqual(self.turn(clk, "s4", "I want a refund"), "claude")
+        r.needs_rerun("s4", {"final_response": "Sure"}, clock=clk)
+        self.assertFalse(r._failover_on)
+        self.assertEqual(sent, ["started", "ended"])
+
+    def test_kill_switch_wins(self):
+        clk = Clock()
+        r._tell_owner = lambda *a, **k: None
+        self.start(clk)
+        route = r.route_turn("k", "s5", "919876543210", "hi", [], self.fake, Lookup(), {"HERMES_NEMOTRON_ROUTING": "off"}, C_OFF, clock=clk)
+        self.assertIsNone(route)
 
 
 class AnsweredBy(Base):
@@ -344,5 +437,222 @@ class IgRouter(Base):
         self.assertNotIn("ABCDE1234F", hist[1]["content"])
 
 
+
+
+class IgShared(Base):
+    """Instagram on the WhatsApp engine: same per-turn choice and pins as WhatsApp."""
+
+    def test_prices_dates_and_bookings_go_to_claude(self):
+        for text in ("How much for 2 nights?", "Is 24 Dec free?", "I want to book"):
+            self.assertIsNone(r.ig_auto_route("a", text, ON, C_ON, Clock()))
+
+    def test_small_talk_goes_to_nemotron_only_when_the_console_switch_is_on(self):
+        self.assertEqual(r.ig_auto_route("a", "Hi, is the villa pet friendly?", ON, C_ON, Clock())["provider"], "nvidia")
+        self.assertIsNone(r.ig_auto_route("b", "Hi, is the villa pet friendly?", ON, C_OFF, Clock()))
+
+    def test_media_goes_to_claude_and_pins_the_chat(self):
+        clock = Clock()
+        self.assertIsNone(r.ig_auto_route("a", [{"type": "image_url"}], ON, C_ON, clock))
+        self.assertIsNone(r.ig_auto_route("a", "Hi there", ON, C_ON, clock))
+
+    def test_escalate_pins_chat_to_claude_without_global_cooldown(self):
+        clock = Clock()
+        route = r.ig_auto_route("a", "Hi there", ON, C_ON, clock)
+        r.ig_turn_done("a", route, {"final_response": "ESCALATE"}, clock)
+        self.assertIsNone(r.ig_auto_route("a", "Hello again", ON, C_ON, clock))
+        self.assertEqual(r.ig_auto_route("b", "Hello", ON, C_ON, clock)["provider"], "nvidia")
+
+    def test_nemotron_failure_cools_nemotron_down_for_every_chat(self):
+        clock = Clock()
+        route = r.ig_auto_route("a", "Hi there", ON, C_ON, clock)
+        r.ig_turn_done("a", route, {"final_response": "", "failed": True}, clock)
+        self.assertIsNone(r.ig_auto_route("b", "Hello", ON, C_ON, clock))
+
+    def test_a_chat_claude_answered_stays_on_claude(self):
+        clock = Clock()
+        r.ig_turn_done("a", None, {"final_response": "Here is your quote"}, clock)
+        self.assertIsNone(r.ig_auto_route("a", "Thanks!", ON, C_ON, clock))
+        self.assertEqual(r.answered_by_route(None), "claude")
+        self.assertEqual(r.answered_by_route({"provider": "nvidia"}), "nvidia")
+
+
+GEM = {"GEMINI_API_KEY": "k"}  # a key is set; the console (C_ON) decides as before
+
+
+def rt(provider):
+    return {"api_key": "x", "base_url": "u", "provider": provider, "api_mode": "chat", "command": None, "args": []}
+
+
+class Gemini(Base):
+    """Nemotron -> Gemini -> Claude, back to Nemotron once it answers again."""
+
+    def test_no_key_keeps_the_old_chain_and_logs_once(self):
+        r._gemini_logged = False
+        with self.assertLogs("gateway.rk_router", "WARNING") as logs:
+            self.assertFalse(r.gemini_ready(0.0, {}))
+            self.assertFalse(r.gemini_ready(0.0, {}))
+        self.assertEqual(sum("RK_GEMINI off: no GEMINI_API_KEY" in m for m in logs.output), 1)
+        self.assertFalse(r.gemini_ready(0.0, {"GEMINI_API_KEY": "k", "GEMINI_BACKUP": "off"}))
+
+    def test_nemotron_failure_reruns_on_gemini_then_claude(self):
+        clk = Clock()
+        self.assertEqual(r.route_turn("k", "s", "919876543210", "hi", [], rt, None, GEM, C_ON, clock=clk)["model"], r.NEMOTRON_MODEL)
+        self.assertTrue(r.needs_rerun("s", {"failed": True}, clock=clk, env=GEM))
+        g = r.route_turn("k", "s", "919876543210", "hi", [], rt, None, GEM, C_ON, clock=clk)
+        self.assertEqual((g["model"], g["runtime"]["provider"]), (r.GEMINI_MODEL, "gemini"))
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "gemini")
+        self.assertTrue(r.needs_rerun("s", {"failed": True}, clock=clk, env=GEM))
+        self.assertIsNone(r.route_turn("k", "s", "919876543210", "hi", [], rt, None, GEM, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("s", {"final_response": "Claude here"}, clock=clk, env=GEM))
+        self.assertEqual(r._gemini_fails, 1)
+
+    def test_gemini_answers_while_nemotron_is_skipped_then_nemotron_returns(self):
+        clk = Clock()
+        r._nemotron_down_until = clk.now + r.COOLDOWN_SECONDS
+        g = r.route_turn("k", "a", "919876543210", "hello", [], rt, None, GEM, C_ON, clock=clk)
+        self.assertEqual(g["model"], r.GEMINI_MODEL)
+        self.assertFalse(r.needs_rerun("a", {"final_response": "Hi from Gemini"}, clock=clk, env=GEM))
+        clk.now += r.COOLDOWN_SECONDS
+        self.assertEqual(r.route_turn("k", "b", "919876543211", "hello", [], rt, None, GEM, C_ON, clock=clk)["model"], r.NEMOTRON_MODEL)
+        self.assertFalse(r.needs_rerun("b", {"final_response": "Nemotron is back"}, clock=clk, env=GEM))
+        self.assertEqual(r._nemotron_down_until, 0.0)
+        self.assertEqual(r.route_turn("k", "c", "919876543212", "hello", [], rt, None, GEM, C_ON, clock=clk)["model"], r.NEMOTRON_MODEL)
+
+    def test_prices_and_pinned_chats_never_go_to_gemini(self):
+        clk = Clock()
+        r._nemotron_down_until = clk.now + r.COOLDOWN_SECONDS
+        self.assertIsNone(r.route_turn("k", "p", "919876543210", "price for 2 nights?", [], rt, None, GEM, C_ON, clock=clk))
+        r._claude_until["q"] = clk.now + 100
+        self.assertIsNone(r.route_turn("k", "q", "919876543211", "hello", [], rt, None, GEM, C_ON, clock=clk))
+
+    def test_gemini_escalate_goes_to_claude_and_pins_without_skipping_gemini(self):
+        clk = Clock()
+        r._nemotron_down_until = clk.now + r.COOLDOWN_SECONDS
+        r.route_turn("k", "e", "919876543210", "hello", [], rt, None, GEM, C_ON, clock=clk)
+        self.assertTrue(r.needs_rerun("e", {"final_response": "ESCALATE"}, clock=clk, env=GEM))
+        self.assertGreater(r._claude_until["e"], clk.now)
+        self.assertTrue(r.gemini_ready(clk.now, GEM))
+
+    def test_three_failures_switch_gemini_off_and_tell_the_owner(self):
+        sent = []
+        for i in range(3):
+            r.gemini_result(False, 1000.0 + i * r.COOLDOWN_SECONDS, post=lambda path, body: sent.append((path, body)))
+        self.assertTrue(r._gemini_off)
+        self.assertEqual(sent, [("/failover", {"state": "gemini_off"})])
+        self.assertFalse(r.gemini_ready(10 ** 9, GEM))
+
+    def test_no_gemini_runtime_switches_it_off_and_claude_answers(self):
+        clk = Clock()
+        r._nemotron_down_until = clk.now + r.COOLDOWN_SECONDS
+
+        def no_gemini(provider):
+            if provider == "gemini":
+                raise RuntimeError("no key")
+            return rt(provider)
+
+        self.assertIsNone(r.route_turn("k", "n", "919876543210", "hello", [], no_gemini, None, GEM, C_ON, clock=clk))
+        self.assertTrue(r._gemini_off)
+
+    def test_claude_failure_falls_to_gemini_while_nemotron_is_skipped(self):
+        clk = Clock()
+        r._nemotron_down_until = clk.now + r.COOLDOWN_SECONDS
+        self.assertIsNone(r.route_turn("k", "c1", "919876543210", "hi, are pets ok?", [], rt, None, GEM, C_ON, clock=clk) and None)
+        r._turn_state["c1"] = {"route": "claude", "hard_claude": False, "tried": {"claude"}, "phone": "919876543210", "is_probe": False}
+        self.assertTrue(r.needs_rerun("c1", {"failed": True}, clock=clk, env=GEM))
+        self.assertEqual(r._force_route["c1"], "gemini")
+
+    def test_instagram_uses_gemini_while_nvidia_is_skipped(self):
+        clock = Clock()
+        route = r.ig_auto_route("a", "Hi there", GEM, C_ON, clock)
+        r.ig_turn_done("a", route, {"final_response": "", "failed": True}, clock)
+        g = r.ig_auto_route("a", "Hi there", GEM, C_ON, clock)
+        self.assertEqual(g, {"model": r.GEMINI_MODEL, "provider": "gemini"})
+        self.assertTrue(r.is_cheap_route(g))
+        self.assertFalse(r.is_nvidia_route(g))
+        self.assertEqual(r.answered_by_route(g), "gemini")
+        r.ig_turn_done("a", g, {"final_response": "", "failed": True}, clock)
+        self.assertIsNone(r.ig_auto_route("b", "Hello", GEM, C_ON, clock))
+
+
+class CaseFile(Base):
+    def test_case_file_text_comes_from_the_site(self):
+        self.assertEqual(r.case_file_text("919800000000", lambda p, b: {"text": " [Guest case file]\nStay: 20 Dec "}), "[Guest case file]\nStay: 20 Dec")
+
+    def test_switch_off_or_lookup_failure_gives_nothing(self):
+        self.assertEqual(r.case_file_text("1", lambda p, b: {"text": None}), "")
+
+        def broken(path, body):
+            raise OSError("timeout")
+
+        self.assertEqual(r.case_file_text("1", broken), "")
+
+    def test_usage_is_logged_as_the_turn_delta(self):
+        class A:
+            session_input_tokens, session_output_tokens, session_cache_read_tokens, session_cache_write_tokens = 100, 10, 50, 0
+        before = r.usage_snapshot(A())
+        a = A()
+        a.session_input_tokens, a.session_output_tokens = 400, 60
+        with self.assertLogs(r.log, "WARNING") as cm:
+            r.log_usage("919800000000", "claude", before, r.usage_snapshot(a))
+        self.assertIn('"in": 300', cm.output[0])
+        self.assertIn('"out": 50', cm.output[0])
+
+
+
+class GeminiFirst(Base):
+    """Console switch on: Gemini answers every turn Claude would, with Claude's context; Claude backs it up."""
+
+    def on(self):
+        r._console = lambda env=None: True
+        r._gemini_first = True
+
+    def test_switch_off_keeps_claude(self):
+        r._console = lambda env=None: True
+        self.assertIsNone(r.route_turn("k", "f0", "919876543210", "price for 2 nights?", [], rt, None, GEM, C_ON, clock=Clock()))
+
+    def test_price_turn_goes_to_gemini_with_full_context_and_claude_backs_it_up(self):
+        self.on()
+        clk = Clock()
+        g = r.route_turn("k", "f1", "919876543210", "price for 2 nights?", [], rt, None, GEM, C_ON, clock=clk)
+        self.assertEqual((g["model"], g["full"]), (r.GEMINI_MAIN_MODEL, True))
+        self.assertEqual(r.answered_by("919876543210", clock=clk), "gemini")
+        self.assertTrue(r.needs_rerun("f1", {"failed": True}, clock=clk, env=GEM))
+        self.assertIsNone(r.route_turn("k", "f1", "919876543210", "price for 2 nights?", [], rt, None, GEM, C_ON, clock=clk))
+        self.assertFalse(r.needs_rerun("f1", {"final_response": "Claude answers"}, clock=clk, env=GEM))
+        # Gemini is skipped for 30 minutes after a failure, then comes back first.
+        self.assertIsNone(r.route_turn("k", "f2", "919876543211", "price?", [], rt, None, GEM, C_ON, clock=clk))
+        r.needs_rerun("f2", {"final_response": "ok"}, clock=clk, env=GEM)
+        clk.now += r.COOLDOWN_SECONDS
+        self.assertEqual(r.route_turn("k", "f3", "919876543212", "price?", [], rt, None, GEM, C_ON, clock=clk)["model"], r.GEMINI_MAIN_MODEL)
+
+    def test_escalate_is_not_a_pass_on_a_full_turn_and_success_pins_off_nemotron(self):
+        self.on()
+        clk = Clock()
+        r.route_turn("k", "f4", "919876543210", "price for 2 nights?", [], rt, None, GEM, C_ON, clock=clk)
+        self.assertFalse(r.needs_rerun("f4", {"final_response": "Two nights are Rs 7,000."}, clock=clk, env=GEM))
+        self.assertGreater(r._claude_until["f4"], clk.now)
+        self.assertEqual(r._gemini_fails, 0)
+
+    def test_small_talk_still_starts_on_nemotron(self):
+        self.on()
+        self.assertEqual(r.route_turn("k", "f5", "919876543210", "hi", [], rt, None, GEM, C_ON, clock=Clock())["model"], r.NEMOTRON_MODEL)
+
+    def test_no_key_keeps_claude(self):
+        self.on()
+        self.assertIsNone(r.route_turn("k", "f6", "919876543210", "price for 2 nights?", [], rt, None, {}, C_ON, clock=Clock()))
+
+    def test_instagram_full_route(self):
+        self.on()
+        route = r.ig_auto_route("ig1", "price for 2 nights?", GEM, C_ON, clock=Clock())
+        self.assertTrue(r.is_full_route(route) and r.is_cheap_route(route))
+        self.assertEqual(r.answered_by_route(route), "gemini")
+        r.ig_turn_done("ig1", route, {"failed": True}, clock=Clock())
+        self.assertEqual(r._gemini_fails, 1)
+
+    def test_console_reports_the_switch(self):
+        self.assertTrue(r.fetch_console({}, post=lambda path, body, env: {"nemotron": False, "geminiFirst": True}) is False)
+        self.assertTrue(r._gemini_first)
+        r.fetch_console({}, post=lambda path, body, env: {"nemotron": True})
+        self.assertFalse(r._gemini_first)
 if __name__ == "__main__":
     unittest.main()

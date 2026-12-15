@@ -13,6 +13,9 @@ export function withinReplyWindow(lastInboundAt: Date | null, now: Date = new Da
   return lastInboundAt !== null && now.getTime() - lastInboundAt.getTime() < DAY_MS;
 }
 
+/** An owner-held chat goes back to Hermes this long after he last took it (Sourja, 14 Dec 2026: "after 1 hour"). */
+export const IG_HUMAN_RETURN_HOURS = 1;
+
 export const IG_REPLY_MAX_BYTES = 1000;
 
 /**

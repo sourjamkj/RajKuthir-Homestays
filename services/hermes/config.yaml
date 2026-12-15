@@ -12,6 +12,18 @@ fallback_providers:
   - provider: anthropic
     model: claude-sonnet-5-5
 
+# A stuck Nemotron or Gemini call gives up within a minute, so the next model in the chain answers quickly.
+# Claude keeps Hermes's default (long thinking turns with the Opus advisor need it).
+providers:
+  nvidia:
+    request_timeout_seconds: 60
+  gemini:
+    request_timeout_seconds: 45
+
+# Guests often reply more than 5 minutes apart; a 1-hour cache keeps the shared prompt warm (patch_cache.py).
+prompt_caching:
+  cache_ttl: "1h"
+
 # Keep the existing guest tool surface deliberately narrow.
 platform_toolsets:
   whatsapp_cloud: [clarify, raj-kuthir-guest]
@@ -36,6 +48,9 @@ session_reset:
   notify: false
 
 agent:
+  # Sonnet 5.5 defaults to high effort; medium suits guest chat with tools, and the Opus advisor takes hard turns.
+  reasoning_overrides:
+    claude-sonnet-5-5: medium
   disabled_toolsets:
     - terminal
     - file
@@ -58,6 +73,14 @@ agent:
     - tts
     - vision
     - homeassistant
+
+# Hermes's side jobs ran on the main model (Sonnet): no chat titles (nobody reads them), long-chat summaries on Haiku.
+auxiliary:
+  title_generation:
+    enabled: false
+  compression:
+    provider: anthropic
+    model: claude-haiku-5-5
 
 mcp_servers:
   raj-kuthir-guest:

@@ -10,11 +10,13 @@ import {
   parseWaFlowAnswers,
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
-import { hermesInstagramOn, hermesMay, instagramOn } from "./owner-settings-state.ts";
+import { hermesGuestThreadsOn, hermesInstagramOn, hermesMay, instagramOn } from "./owner-settings-state.ts";
 import { bookUrlFor } from "./mcp-guest-rules.ts";
 import { registerCollabTools } from "./mcp-collab";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
 import { withinReplyWindow } from "./ig-rules.ts";
+import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requests-rules.ts";
+import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 
 const flowResponseSchema = z
   .object({
@@ -61,8 +63,24 @@ function stayFieldsMatch(
   return q.checkIn === i.checkIn && q.checkOut === i.checkOut && q.adults === i.adults && q.children === i.children && q.pets === i.pets;
 }
 
+/** A hold made by an agent becomes (or continues) the guest's booking thread, one per guest across both channels. */
+async function recordHoldThread(guestKey: string | null, reference: string, channel: "whatsapp" | "instagram"): Promise<void> {
+  if (!guestKey || !hermesGuestThreadsOn()) return;
+  await trackGuestRequest(guestKey, {
+    kind: "booking",
+    status: "waiting_on_guest",
+    note: `Hold ${reference}: payment link sent on ${channel === "instagram" ? "Instagram" : "WhatsApp"}, waiting for the advance`,
+    channel,
+  }).catch(() => undefined);
+}
+
 function holdResponse(result: Extract<Awaited<ReturnType<typeof startGuestBookingHold>>, { ok: true }>) {
   return json({
+    ...(result.resumed
+      ? {
+          note: "This guest already has this exact hold (it may have been started on the other channel, WhatsApp or Instagram). Share this same link and say the booking is already in progress; never start a second one.",
+        }
+      : {}),
     holdCreated: true,
     confirmed: false,
     reference: result.reference,
@@ -199,6 +217,7 @@ export function buildGuestMcpServer(): McpServer {
           isError: true,
         };
       }
+      await recordHoldThread(guestKeyFromPhone(phone), result.reference, "whatsapp");
       return holdResponse(result);
     },
   );
@@ -252,6 +271,9 @@ export function buildGuestMcpServer(): McpServer {
         logger.warn({ reason: result.reason }, "Instagram hold refused");
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], isError: true };
       }
+      // The same mobile on WhatsApp and Instagram is one guest: one case file, one booking thread, one hold.
+      if (hermesGuestThreadsOn()) await linkIgToPhone(igsid, phone).catch(() => undefined);
+      await recordHoldThread(guestKeyFromPhone(phone), result.reference, "instagram");
       return holdResponse(result);
     },
   );
@@ -333,6 +355,45 @@ export function buildGuestMcpServer(): McpServer {
       annotations: { readOnlyHint: true },
     },
     async () => json({ approvedFacts: await approvedKnowledgeText() }),
+  );
+
+  server.registerTool(
+    "track_guest_request",
+    {
+      title: "Open or update one of the guest's request threads",
+      description:
+        "Use only when the case file lists 'Guest requests'. After you reply, open a request for each new thing the guest asks for (a booking, a date change, early check-in, late check-out, deposit, refund, ID documents, pets, a question, a complaint, a collab) and update the ones you touched: status waiting_on_guest when you asked them something, waiting_on_host when it needs our host, done when it is settled. note: one short line in your own words on where it stands (no card, ID or account numbers). Identify the guest with messageId on WhatsApp (the latest guest message id) or igsid on Instagram. Pass requestId to update a listed request; otherwise the guest's open request of the same kind is updated. Never mention requests to the guest.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128).optional(),
+        igsid: z.string().regex(/^\d{1,32}$/).optional(),
+        requestId: z.number().int().positive().optional(),
+        kind: z.enum(REQUEST_KINDS),
+        status: z.enum(REQUEST_STATUSES),
+        note: z.string().trim().min(3).max(200),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ messageId, igsid, ...input }) => {
+      if (!hermesGuestThreadsOn()) return json({ tracked: false, reason: "Request threads are switched off; carry on without them." });
+      let guestKey: string | null = null;
+      let channel: "whatsapp" | "instagram" = "whatsapp";
+      if (igsid) {
+        guestKey = await guestKeyForIg(igsid);
+        channel = "instagram";
+      } else if (messageId) {
+        // The guest's number comes from the stored message, never from the agent (as for holds).
+        const { rows } = await pool.query<{ phone: string }>(
+          `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+          [messageId],
+        );
+        guestKey = rows[0] ? guestKeyFromPhone(rows[0].phone) : null;
+      }
+      if (!guestKey) return { content: [{ type: "text" as const, text: "No guest found for that messageId or igsid." }], isError: true };
+      const result = await trackGuestRequest(guestKey, { ...input, channel });
+      if ("error" in result) return { content: [{ type: "text" as const, text: result.error }], isError: true };
+      const open = await listGuestRequests(guestKey);
+      return json({ tracked: true, requestId: result.id, created: result.created, open: open.map(({ id, kind, status, note }) => ({ id, kind, status, note })) });
+    },
   );
 
   registerCollabTools(server);

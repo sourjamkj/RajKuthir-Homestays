@@ -572,9 +572,10 @@ test("submit · a guest's upload waits for management's Verify, it is never auto
   assert.match(submit, /status: "submitted"/, "a guest's upload does not wait for management");
 });
 
-test("mail · emailed IDs are held for management, never auto-verified", () => {
+test("mail · emailed and WhatsApp chat IDs are held for the check, never auto-verified", () => {
   const stack = ONBOARDING_REPO_TS.slice(ONBOARDING_REPO_TS.indexOf("const fromEmail = input.uploadedBy.startsWith(\"email:\")"));
-  assert.match(stack, /\?\? \(fromEmail \? "nobody has opened them yet\." : null\)/, "emailed IDs can still be auto-verified");
+  assert.match(stack, /const fromChat = input\.uploadedBy\.startsWith\("whatsapp:"\)/, "chat IDs are not told apart");
+  assert.match(stack, /\?\? \(fromEmail \|\| fromChat \? "nobody has opened them yet\." : null\)/, "emailed or chat IDs can still be auto-verified");
 });
 
 test("readiness · uploaded in time and waiting on management is not a missed deadline", () => {

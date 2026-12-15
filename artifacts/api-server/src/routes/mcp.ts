@@ -9,7 +9,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { clearAttempts, recordFailedAttempt, requireAdmin, tooManyAttempts, verifyAdminPassword } from "../lib/admin-auth";
 import { logger } from "../lib/logger";
 import { buildMcpServer } from "../lib/mcp-tools";
-import { hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
+import { hermesCaseFileOn, hermesGeminiFirstOn, hermesNemotronOn, recordNvidiaKeyReport } from "../lib/owner-settings-state";
+import { waCaseFile } from "../lib/guest-case-file";
 import {
   CONSENT_SECRET,
   connectorStatus,
@@ -225,6 +226,30 @@ router.post("/mcp/guest/stage", async (req, res) => {
   }
 });
 
+/** Hermes asks for the guest's case file before every WhatsApp turn; null while the console switch is off. Never logged. */
+router.post("/mcp/guest/case-file", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const phone = String(req.body?.phone ?? "").replace(/\D/g, "");
+  if (!/^\d{8,15}$/.test(phone)) {
+    res.status(400).json({ error: "phone must be 8 to 15 digits." });
+    return;
+  }
+  if (!hermesCaseFileOn()) {
+    res.json({ text: null });
+    return;
+  }
+  try {
+    res.json({ text: await waCaseFile(phone) });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Guest case file lookup failed");
+    res.json({ text: null });
+  }
+});
+
 /** Hermes reports whether its NVIDIA key is set (a boolean, never the key) and asks whether Nemotron routing is on. */
 router.post("/mcp/guest/routing", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -237,7 +262,44 @@ router.post("/mcp/guest/routing", (req, res) => {
     return;
   }
   recordNvidiaKeyReport(req.body.nvidiaKeySet);
-  res.json({ nemotron: hermesNemotronOn() });
+  res.json({ nemotron: hermesNemotronOn(), geminiFirst: hermesGeminiFirstOn() });
+});
+
+/** Hermes tells the owner when Claude has been failing for 30 minutes (Nemotron takes plain enquiries), when it recovers,
+ * and when the Gemini backup switched itself off (wrong key or no billing). */
+router.post("/mcp/guest/failover", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!guestTokenMatches(req.headers.authorization)) {
+    res.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const state = req.body?.state;
+  if (state !== "started" && state !== "ended" && state !== "gemini_off") {
+    res.status(400).json({ error: "state must be started, ended or gemini_off." });
+    return;
+  }
+  if (state === "gemini_off") {
+    await notifyOwner({
+      event: "guest_wants_host",
+      title: "Gemini backup is off",
+      body: "Gemini failed 3 times in a row, so Hermes stopped using it until the next restart. Check GEMINI_API_KEY and billing in Google AI Studio. Guests are not affected: Claude answers when Nemotron is down.",
+      dedupeKey: `hermes-gemini-off:${new Date().toISOString().slice(0, 10)}`,
+      href: "/admin/whatsapp",
+    });
+    res.json({ ok: true });
+    return;
+  }
+  await notifyOwner({
+    event: "guest_wants_host",
+    title: state === "started" ? "Claude is down: Hermes is on Nemotron" : "Claude is back: Hermes is on Claude again",
+    body:
+      state === "started"
+        ? "Claude has failed for 30 minutes (check the Anthropic usage limit). Nemotron now answers plain enquiries only. Payments, refunds, IDs and guests with a quote or booking get the host hand-off instead."
+        : "Claude answers again. Nemotron failover is over.",
+    dedupeKey: `hermes-failover-${state}:${new Date().toISOString().slice(0, 13)}`,
+    href: "/admin/whatsapp",
+  });
+  res.json({ ok: true });
 });
 
 router.all(["/mcp", "/mcp/guest", "/mcp/collab"], (_req, res) => {

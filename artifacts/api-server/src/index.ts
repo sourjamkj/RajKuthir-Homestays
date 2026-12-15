@@ -6,7 +6,7 @@ import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
 import { startCaretakerAlerts } from "./lib/caretaker-alerts";
 import { startManagementPack } from "./lib/management-pack";
-import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill } from "./lib/mail-runner";
+import { scheduleAirbnbBackfill, scheduleBookingComBackfill, scheduleGuestIdBackfill, scheduleOtaDocumentBackfill, scheduleRazorpayMailBackfill } from "./lib/mail-runner";
 import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
@@ -38,6 +38,10 @@ import { startOwnerAlertWatch } from "./lib/owner-alerts-watch";
 import { startOwnerSettingsRefresh } from "./lib/owner-settings";
 import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
+import { ensureGuestConsentColumns } from "./lib/guest-consent";
+import { ensureCampaignTables, startCampaignCron } from "./lib/campaign-repo";
+import { backfillChatIdsOnce } from "./lib/media-read";
+import { recheckPartyCoverageOnce } from "./lib/guest-onboarding-repo";
 
 const rawPort = process.env["PORT"];
 
@@ -108,6 +112,10 @@ app.listen(port, (err) => {
   // attachments. Deduplicated by file hash; skips itself once done.
   scheduleGuestIdBackfill();
 
+  // One-off: read the last two weeks of Razorpay payment and refund emails,
+  // each checked with Razorpay's API. Skips itself once done.
+  scheduleRazorpayMailBackfill();
+
   // Releases unpaid Book & Pay holds and tells the guest. The dates free
   // themselves without it (holds are derived); this tidies and notifies.
   // Creates the Book & Pay tables if they are missing (additive, idempotent),
@@ -121,12 +129,20 @@ app.listen(port, (err) => {
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
+    .then(ensureGuestConsentColumns)
+    .then(ensureCampaignTables)
     .catch(() => false);
   startBookPayCron();
+  // WhatsApp campaigns the owner started; idle unless WHATSAPP_CAMPAIGNS=on.
+  void tablesReady.then(() => startCampaignCron());
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.
   void ensureWaInboundTables();
+  // IDs guests sent in the chat before chat ID filing existed: filed and checked once, a minute after start.
+  setTimeout(() => void backfillChatIdsOnce(), 60_000);
+  // Stays marked verified with a guest's ID still missing wait on the guest again; once, and it sends nothing.
+  setTimeout(() => void recheckPartyCoverageOnce(), 30_000);
   // Categorize all historical guests across bookings, enquiries, KYC, WhatsApp & IG into the CRM.
   setTimeout(() => {
     void scrapeAndCategorizeGuestsToCrm().catch((error) => logger.warn({ err: error }, "Initial CRM guest scrape failed"));

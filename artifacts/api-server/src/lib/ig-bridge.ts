@@ -3,6 +3,7 @@
  * switches (`instagram`, `hermesInstagram`) are on and HERMES_API_URL / HERMES_API_KEY are set.
  * Routes strictly to NVIDIA Nemotron (`ig-nemotron`) by default; calls Claude API (`hermes-agent`)
  * ONLY when the `hermesInstagramClaudeFailover` toggle is switched on and Nemotron fails.
+ * With `hermesInstagramShared` on, `ig-hermes` lets Hermes route each turn as on WhatsApp, with Claude as the backup.
  * Logs carry a short hash of the sender, never message text.
  */
 
@@ -14,25 +15,31 @@ import {
   COLLAB_INTRO,
   extractIgActionLink,
   igNeedsOwnerHandoff,
+  igSharedPrompt,
   igSystemPromptWithFacts,
   MAX_SENDS_PER_HOUR,
   needsIntro,
   ownerReelInsight,
   selectIgModelOrder,
+  HANDBACK_HISTORY_MAX,
+  HISTORY_MAX,
   type IgChatRow,
+  type IgAnsweredBy,
   type IgModelAlias,
 } from "./ig-bridge-rules";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
 import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
-import { getIgBotContext, listIgMessages, recordBotReplyIg } from "./ig-repo";
+import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
 import { notifyOwner } from "./owner-alerts";
 import {
   hermesInstagramClaudeFailoverOn,
   hermesInstagramOn,
+  hermesInstagramSharedOn,
+  hermesCaseFileOn,
   hermesMay,
   instagramOn,
   recordNvidiaKeyReport,
@@ -40,6 +47,8 @@ import {
 import { addKnowledgeCandidate, approvedKnowledgeText } from "./whatsapp-knowledge";
 import { completeAiRetryByKey, enqueueAiRetry } from "./ai-retry-queue";
 import { aiRetryDedupeKey } from "./ai-retry-rules";
+import { igCaseFile } from "./guest-case-file";
+import { HANDBACK_NOTE } from "./guest-case-file-rules";
 
 const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
@@ -55,24 +64,35 @@ function ownerIgIds(): Set<string> {
   return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
 }
 
+/** The reply, and which model wrote it ("nvidia" | "gemini" | "claude"; Hermes reports it for the shared engine, else the alias decides). */
 async function askHermes(
   chat: { role: string; content: string }[],
   systemPrompt: string,
   model: IgModelAlias,
-): Promise<string | null> {
+  chatKey: string,
+): Promise<{ text: string | null; answeredBy: IgAnsweredBy; tokensIn?: number; tokensOut?: number }> {
   const base = process.env["HERMES_API_URL"]?.trim();
   const key = process.env["HERMES_API_KEY"]?.trim();
-  if (!base || !key) return null;
+  const byAlias: IgAnsweredBy = model === "ig-nemotron" ? "nvidia" : "claude";
+  if (!base || !key) return { text: null, answeredBy: byAlias };
   const response = await fetch(`${base.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    // The session key lets Hermes keep a chat on Claude once it moved there, exactly as on WhatsApp.
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Hermes-Session-Key": `ig-${chatKey}` },
     body: JSON.stringify({ model, stream: false, messages: [{ role: "system", content: systemPrompt }, ...chat] }),
     signal: AbortSignal.timeout(HERMES_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Hermes HTTP ${response.status} (${model})`);
-  const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+  const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
   const text = body.choices?.[0]?.message?.content;
-  return typeof text === "string" ? text : null;
+  const reported = response.headers.get("x-rk-answered-by");
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  return {
+    text: typeof text === "string" ? text : null,
+    answeredBy: reported === "nvidia" || reported === "gemini" || reported === "claude" ? reported : byAlias,
+    tokensIn: num(body.usage?.prompt_tokens),
+    tokensOut: num(body.usage?.completion_tokens),
+  };
 }
 
 async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Promise<void> {
@@ -92,7 +112,7 @@ async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Prom
 }
 
 /** Answers the guest's newest inbound DM (text, story reply, or attachment), once. Never throws. */
-export async function maybeAutoReply(igsid: string): Promise<void> {
+export async function maybeAutoReply(igsid: string, options: { handBack?: boolean } = {}): Promise<void> {
   const who = tag(igsid);
   if (!instagramOn() || !hermesInstagramOn()) {
     logger.info({ who, instagramOn: instagramOn(), hermesInstagramOn: hermesInstagramOn() }, "Instagram auto-reply skipped: console switch off");
@@ -104,6 +124,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
   }
   if (busy.has(igsid)) return;
   busy.add(igsid);
+  let sending = false;
   try {
     const ctx = await getIgBotContext(igsid);
     if (!ctx) {
@@ -114,7 +135,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       logger.info({ who, state: ctx.state }, "Instagram auto-reply skipped: conversation handled by host");
       return;
     }
-    const rows = await listIgMessages(igsid, 30).catch(() => [] as IgChatRow[]);
+    const rows = await listIgMessages(igsid, 60).catch(() => [] as IgChatRow[]);
     const ownerCaption = ownerReelInsight(igsid, [...ownerIgIds()], rows);
     if (ownerCaption !== null) {
       await addKnowledgeCandidate({ topic: "Owner Reel strategy", fact: ownerCaption, source: "Owner Reel (Instagram)", scope: "owner_strategy" }).catch(() => undefined);
@@ -150,7 +171,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
           }),
         )
       : null;
-    const chat = buildChat(rows);
+    const chat = buildChat(rows, options.handBack ? HANDBACK_HISTORY_MAX : HISTORY_MAX);
     if (!chat) {
       logger.info({ who }, "Instagram auto-reply skipped: no pending inbound message");
       return;
@@ -163,8 +184,10 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     // guest tools and only comes to the owner for final Approve/Reject on Telegram.
     const existingEntry = await getCollabEntryState(igsid).catch(() => null);
     const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null;
+    const shared = hermesInstagramSharedOn();
 
-    if (isCollab) {
+    // One brain: on the shared engine Hermes negotiates Instagram collabs itself, with WhatsApp's collab rules and tool.
+    if (isCollab && !shared) {
       // Convert IgChatRow[] to IgEvent[] for the negotiation step.
       const events: IgEvent[] = rows.map((r) => ({
         mid: `stored:${r.createdAt.getTime()}`,
@@ -186,6 +209,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       if (reply) {
         const pieces = composeReply(reply, intro, COLLAB_INTRO);
         if (pieces.length) {
+          await markIgBotSending(igsid, (sending = true));
           for (const [i, piece] of pieces.entries()) {
             const sent = await sendIgText(igsid, piece);
             if (!sent.ok) {
@@ -215,25 +239,43 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     const mediaContext = mediaAnalysis
       ? `\n\n[Creator media analysis] ${mediaAnalysis.summary}`
       : "";
-    const systemPrompt = igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), {
-      igsid,
-      canHold: hermesMay("hold"),
-      canOffer: hermesMay("offers"),
-    }) + mediaContext;
-    const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn());
+    const permissions = { igsid, canHold: hermesMay("hold"), canOffer: hermesMay("offers") };
+    // Shared engine: Hermes's own persona, house rules and knowledge tool cover the rest, so only Instagram's differences go here.
+    const systemPrompt =
+      (shared ? igSharedPrompt(permissions) : igSystemPromptWithFacts(await approvedKnowledgeText().catch(() => ""), permissions)) + mediaContext;
+    const caseFile = hermesCaseFileOn() ? await igCaseFile(igsid).catch(() => null) : null;
+    // The system prompt stays the same call to call so Claude's prompt cache holds; what changes per turn (the
+    // hand-back rule, the case file) rides the newest guest turn instead.
+    const fullPrompt = systemPrompt;
+    const turnNotes = [options.handBack ? HANDBACK_NOTE : null, caseFile].filter(Boolean).join("\n\n");
+    if (turnNotes) {
+      const last = chat[chat.length - 1]!;
+      chat[chat.length - 1] = { ...last, content: `${last.content}\n\n[Notes for you, not from the guest]\n${turnNotes}` };
+    }
+    const models = selectIgModelOrder(hermesInstagramClaudeFailoverOn(), shared);
 
     let rawReply: string | null = null;
     let pieces: string[] = [];
-    let usedModel: IgModelAlias | null = null;
+    let answeredBy: IgAnsweredBy | null = null;
+    const tokens = { in: 0, out: 0 };
+    let lastBy: IgAnsweredBy | null = null;
+    let lastModel: IgModelAlias | null = null;
     for (const model of models) {
+      // The second ig-hermes try is only for Gemini after Nemotron failed: skip it when Claude already had this turn.
+      if (model === "ig-hermes" && lastModel === "ig-hermes" && lastBy === "claude") continue;
+      lastModel = model;
+      lastBy = null;
       try {
-        const candidate = await askHermes(chat, systemPrompt, model);
+        const { text: candidate, answeredBy: by, tokensIn, tokensOut } = await askHermes(chat, fullPrompt, model, who);
+        lastBy = by;
+        tokens.in += tokensIn ?? 0;
+        tokens.out += tokensOut ?? 0;
         const candidatePieces = candidate ? composeReply(candidate, intro) : [];
         if (candidatePieces.length) {
-          if (model === "ig-nemotron") recordNvidiaKeyReport(true);
+          if (by === "nvidia") recordNvidiaKeyReport(true);
           rawReply = candidate;
           pieces = candidatePieces;
-          usedModel = model;
+          answeredBy = by;
           break;
         }
         logger.warn({ who, model }, "Instagram auto-reply: model gave nothing usable");
@@ -243,7 +285,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }
 
     if (!pieces.length) {
-      logger.warn({ who, claudeFailover: hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
+      logger.warn({ who, shared, claudeFailover: shared || hermesInstagramClaudeFailoverOn() }, "Instagram auto-reply aborted: no model produced a reply");
       await enqueueAiRetry({
         kind: "ig_reply",
         dedupeKey: aiRetryDedupeKey("ig_reply", igsid),
@@ -256,6 +298,7 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
       return;
     }
 
+    await markIgBotSending(igsid, (sending = true));
     for (const [i, piece] of pieces.entries()) {
       const sent = await sendIgText(igsid, piece);
       if (!sent.ok) {
@@ -287,7 +330,10 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
         logger.warn({ who, error: btn.error }, "Instagram CTA button card skipped (text reply already sent)");
       }
     }
-    logger.info({ who, route: usedModel === "ig-nemotron" ? "nemotron" : "claude", pieces: pieces.length, intro, hasButton: Boolean(actionLink) }, "Instagram auto-reply sent");
+    logger.info(
+      { who, route: answeredBy === "nvidia" ? "nemotron" : answeredBy === "gemini" ? "gemini" : "claude", shared, pieces: pieces.length, intro, hasButton: Boolean(actionLink), tokensIn: tokens.in, tokensOut: tokens.out },
+      "Instagram auto-reply sent",
+    );
     void completeAiRetryByKey(aiRetryDedupeKey("ig_reply", igsid), true);
     if (igNeedsOwnerHandoff(guestTexts, rawReply)) {
       await notifyIgHandoff(igsid, "handoff");
@@ -304,8 +350,40 @@ export async function maybeAutoReply(igsid: string): Promise<void> {
     }).catch(() => undefined);
     await notifyIgHandoff(igsid, "error");
   } finally {
+    if (sending) await markIgBotSending(igsid, false).catch(() => undefined);
     busy.delete(igsid);
   }
+}
+
+/** Owner's Resume (console or Telegram): Hermes takes the chat back and answers a guest message left waiting. */
+export async function resumeIgChat(igsid: string): Promise<void> {
+  await setIgConversationState(igsid, "bot");
+  void maybeAutoReply(igsid, { handBack: true });
+}
+
+let returning = false;
+
+/** Every chat the owner took over an hour ago goes back to Hermes, which answers anything left waiting. Never throws. */
+export async function returnIdleIgChats(): Promise<number> {
+  if (returning) return 0;
+  returning = true;
+  try {
+    return await returnIdleIgChatsOnce();
+  } finally {
+    returning = false;
+  }
+}
+
+async function returnIdleIgChatsOnce(): Promise<number> {
+  const ids = await returnIdleIgChatsToBot().catch((err) => {
+    logger.warn({ err: err instanceof Error ? err.message : "unknown" }, "Instagram idle-chat return failed");
+    return [] as string[];
+  });
+  for (const igsid of ids) {
+    logger.info({ who: tag(igsid) }, "Instagram chat returned to Hermes after owner hold expired");
+    await maybeAutoReply(igsid, { handBack: true });
+  }
+  return ids.length;
 }
 
 /** Hands a media-bearing creator submission to the owner for collab review on Telegram. */

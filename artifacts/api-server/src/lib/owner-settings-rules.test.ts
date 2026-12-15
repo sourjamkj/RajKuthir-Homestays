@@ -21,6 +21,10 @@ import {
   resolveInstagram,
   resolveHermesInstagram,
   resolveHermesInstagramClaudeFailover,
+  resolveHermesInstagramShared,
+  resolveHermesCaseFile,
+  resolveHermesGuestThreads,
+  resolveHermesGeminiFirst,
   resolveManualUpi,
   resolveOwnerWhatsapp,
   resolveWhatsappMode,
@@ -239,6 +243,22 @@ test("Instagram Claude failover is OFF by default, needs the password, and refus
   const on = applySettingsPatch({}, { hermesInstagramClaudeFailover: true }, {});
   assert.ok(on.ok && on.next.hermesInstagramClaudeFailover === true && on.sensitive);
   assert.equal(applySettingsPatch({}, { hermesInstagramClaudeFailover: "yes" }, {}).ok, false);
+  // Instagram on the WhatsApp engine starts off and is a password-protected switch.
+  assert.deepEqual(resolveHermesInstagramShared({}), { value: false, source: "default" });
+  const shared = applySettingsPatch({}, { hermesInstagramShared: true }, {});
+  assert.ok(shared.ok && shared.next.hermesInstagramShared === true && shared.sensitive);
+  assert.equal(settingsView({ hermesInstagramShared: true }, {}).hermesInstagramShared.value, true);
+  // Guest case files for Hermes start off and are a password-protected switch.
+  assert.deepEqual(resolveHermesCaseFile({}), { value: false, source: "default" });
+  const caseFile = applySettingsPatch({}, { hermesCaseFile: true }, {});
+  assert.ok(caseFile.ok && caseFile.next.hermesCaseFile === true && caseFile.sensitive);
+  assert.deepEqual(resolveHermesGuestThreads({}), { value: false, source: "default" });
+  const threads = applySettingsPatch({}, { hermesGuestThreads: true }, {});
+  assert.ok(threads.ok && threads.next.hermesGuestThreads === true && threads.sensitive);
+  assert.deepEqual(resolveHermesGeminiFirst({}), { value: false, source: "default" });
+  const gem = applySettingsPatch({}, { hermesGeminiFirst: true }, {});
+  assert.ok(gem.ok && gem.next.hermesGeminiFirst === true && gem.sensitive);
+  assert.equal(applySettingsPatch({}, { hermesGeminiFirst: "yes" }, {}).ok, false);
 });
 
 test("hermesAutoConvert, hermesCollab & collabCeilings default safely and validate bounds", () => {

@@ -13,6 +13,7 @@
  * retries failures. Bot/agent dispatch happens after the 200 response.
  */
 
+import { optOutOnStop } from "../lib/guest-consent";
 import { Router, type IRouter } from "express";
 import { createHmac } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -23,6 +24,8 @@ import {
   updateMessageStatus,
   shouldAutoReply,
   getOrCreateConversation,
+  setConversationState,
+  storeOutbound,
 } from "../lib/wa-webhook";
 import { filterWebhookForHermes } from "../lib/wa-webhook-rules";
 import { expectedPhoneNumberIdMatches, parseWaFlowAnswers } from "../lib/wa-flow-rules.ts";
@@ -117,9 +120,17 @@ router.post("/webhooks/whatsapp", async (req, res) => {
       // cannot be permanently lost.
       // Staff are not guests: no prospect, and (below) never the guest AI.
       if (!staffRole(msg.phone)) await captureWhatsappProspect(msg.phone);
+      // STOP opts the guest out of offers; idempotent, so Meta retries are safe.
+      await optOutOnStop(msg.phone, msg.text);
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
+    }
+    // The owner wrote from the WhatsApp Business app: record it in the thread and hand him the chat, as a console reply does.
+    for (const echo of parsed.ownerEchoes ?? []) {
+      await storeOutbound({ waId: echo.waId, phone: echo.phone, type: echo.type, text: echo.text, payload: { source: "owner_app" } });
+      await getOrCreateConversation(echo.phone);
+      await setConversationState(echo.phone, "human");
     }
     // Booking Flow submissions: sender from Meta, never a Flow field. Retries re-enter the
     // idempotent enquiry service, so a failure here returns 503 and Meta tries again.
@@ -183,6 +194,9 @@ async function dispatchNewMessages(
 ): Promise<void> {
   const hermesUrl = process.env["HERMES_WEBHOOK_URL"]?.trim();
   const eligible: typeof messages = [];
+  // Guest media that won't reach the AI (the owner has the chat, or auto-reply is off) is still filed and checked:
+  // an ID goes onto the stay, a deposit screenshot is checked with Razorpay.
+  const notForAi: typeof messages = [];
 
   for (const msg of messages) {
     try {
@@ -198,10 +212,12 @@ async function dispatchNewMessages(
       const conversation = await getOrCreateConversation(msg.phone);
       if (conversation.state === "human") {
         waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "owner", reason: "human_owned" }, "WhatsApp AI dispatch skipped: conversation is human-owned");
+        notForAi.push(msg);
         continue;
       }
       if (!shouldAutoReply(msg.phone)) {
         waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "auto_reply_off" }, "WhatsApp auto-reply is off for this number");
+        notForAi.push(msg);
         continue;
       }
       if (!allowAiForward(msg.phone)) {
@@ -235,6 +251,7 @@ async function dispatchNewMessages(
     }
   }
 
+  if (notForAi.length) void noteWhatsappImages(notForAi).catch(() => undefined);
   if (!eligible.length) return;
   for (const msg of eligible) {
     waLog.debug(
@@ -272,6 +289,7 @@ async function dispatchNewMessages(
     return;
   }
 
+  void noteWhatsappImages(eligible).catch(() => undefined); // IDs and deposit screenshots, as on the Hermes path
   for (const msg of eligible) {
     try {
       const { handleInbound } = await import("../lib/wa-bot");

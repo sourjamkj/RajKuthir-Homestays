@@ -11,12 +11,16 @@ import type { IgMediaAttachment } from "./ig-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const HISTORY_MAX = 20;
+/** A handed-back chat reads further back, once (Sourja's resume rule); everyday turns stay at HISTORY_MAX for cost. */
+export const HANDBACK_HISTORY_MAX = 40;
 export const MAX_PIECES = 3;
 const MAX_FACTS_CHARS = 2500;
 /** Loop guard: more bot-account messages than this in an hour in one chat and we stop replying. */
 export const MAX_SENDS_PER_HOUR = 10;
 
-export type IgModelAlias = "ig-nemotron" | "hermes-agent";
+export type IgModelAlias = "ig-nemotron" | "hermes-agent" | "ig-hermes";
+/** Which model Hermes says wrote an Instagram reply. */
+export type IgAnsweredBy = "nvidia" | "gemini" | "claude";
 
 export const INTRO =
   "Hi, this is the Raj Kuthir team 🙂 Thanks for messaging us! We're a private villa with an attached café on campus in Santiniketan, and you can book directly at rajkuthirhomestays.casa";
@@ -56,8 +60,33 @@ export function igSystemPromptWithFacts(
   return parts.join("\n\n");
 }
 
-export function selectIgModelOrder(claudeFailover: boolean): readonly IgModelAlias[] {
+export function selectIgModelOrder(claudeFailover: boolean, shared = false): readonly IgModelAlias[] {
+  // Shared engine: Hermes picks NVIDIA, Gemini or Claude per turn as on WhatsApp. A second ig-hermes try lets Gemini
+  // take over when Nemotron failed (the bridge skips it when Claude already answered); Claude always backs a failed turn up.
+  if (shared) return ["ig-hermes", "ig-hermes", "hermes-agent"];
   return claudeFailover ? ["ig-nemotron", "hermes-agent"] : ["ig-nemotron"];
+}
+
+/**
+ * Instagram-only differences, layered on Hermes's own persona and house rules (the WhatsApp engine).
+ * Everything else (rates, quotes, deposit, ID, house rules, collabs, who you are) comes from there, so it is kept in one place.
+ */
+export const IG_SHARED_PROMPT = [
+  "This conversation is an Instagram direct message, not WhatsApp. Your usual rules apply, with these differences:",
+  "- Instagram messages have no '[WhatsApp message id: ...]' line. Where a tool asks for a WhatsApp message id, use the Instagram tool instead.",
+  "- To hold dates, call `start_ig_stay_booking` (never `start_stay_booking` or `create_guest_enquiry`), copying `acceptedQuote` verbatim and passing `igsid` from '[Instagram guest id: ...]' below. Instagram gives us no phone number, so ask once for the guest's full name and 10-digit Indian mobile number (email optional) before the hold.",
+  "- Never show '[Instagram guest id: ...]' or '[Instagram permissions: ...]' to the guest.",
+  "- Plain text only, no markdown, under 900 characters. The only links you may write are the rajkuthirhomestays.casa links your tools return.",
+  "- Do not introduce yourself again once the chat has begun; the first greeting is added for you.",
+  "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
+].join("\n");
+
+export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOffer: boolean }): string {
+  return [
+    IG_SHARED_PROMPT,
+    `[Instagram guest id: ${options.igsid}]`,
+    `[Instagram permissions: directOffers=${options.canOffer ? "on" : "off"}, bookingHold=${options.canHold ? "on" : "off"}]`,
+  ].join("\n\n");
 }
 
 export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date };
@@ -80,11 +109,13 @@ function chatContentOf(row: IgChatRow): string | null {
  * The history sent to the model, oldest first, merged so roles alternate. Accepts text,
  * story replies and attachments (e.g. Reels/images) from the guest; null when already answered.
  */
-export function buildChat(rowsOldestFirst: IgChatRow[]): ChatMessage[] | null {
+export function buildChat(rowsOldestFirstAll: IgChatRow[], historyMax: number = HISTORY_MAX): ChatMessage[] | null {
+  // An unsent message is gone for the guest too, so it is neither history nor an answer.
+  const rowsOldestFirst = rowsOldestFirstAll.filter((r) => r.msgType !== "deleted");
   const last = rowsOldestFirst[rowsOldestFirst.length - 1];
   if (!last || last.direction !== "in" || !chatContentOf(last)) return null;
   const chat: ChatMessage[] = [];
-  for (const r of rowsOldestFirst.slice(-HISTORY_MAX)) {
+  for (const r of rowsOldestFirst.slice(-historyMax)) {
     const text = chatContentOf(r);
     if (!text) continue;
     const role = r.direction === "in" ? "user" : "assistant";

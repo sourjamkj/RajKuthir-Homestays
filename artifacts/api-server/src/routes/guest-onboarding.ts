@@ -20,6 +20,7 @@ import {
   verifyGuestDocuments,
   adminUploadDocument,
   adminUploadStack,
+  partyCoverageLookup,
 } from "../lib/guest-onboarding-repo";
 import { effectiveOnboardingStatus } from "../lib/verification-state";
 import { documentDownloadHeaders } from "../lib/document-security";
@@ -606,6 +607,7 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
     checkIn: string;
     checkOut: string;
     status: string;
+    guests: number | null;
     onboarding: string | null;
   };
 
@@ -618,11 +620,13 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
       checkIn: bookings.checkIn,
       checkOut: bookings.checkOut,
       status: bookings.status,
+      guests: bookings.guests,
       onboarding: guestOnboarding.status,
     })
     .from(bookings)
     .leftJoin(guestOnboarding, eq(guestOnboarding.bookingId, bookings.id))
     .where(and(eq(bookings.status, "confirmed"), gte(bookings.checkOut, today)));
+  const covered = await partyCoverageLookup();
 
   const to = toE164(process.env["MANAGEMENT_WHATSAPP"]);
 
@@ -656,7 +660,7 @@ router.get("/admin/guest-stays/management-pack/schedule", requireAdmin, async (_
     const dueAt = istMoment(addDays(b.checkIn, -1), 12);
     const isDue = now >= dueAt;
     const isOverdue = isDue && (!record || record.status !== "sent");
-    const effectiveStatus = effectiveOnboardingStatus(b.onboarding, docsByBooking.get(b.id) ?? []);
+    const effectiveStatus = effectiveOnboardingStatus(b.onboarding, docsByBooking.get(b.id) ?? [], covered(b.id, b.guests));
     const isVerified = effectiveStatus === "verified";
 
     return {

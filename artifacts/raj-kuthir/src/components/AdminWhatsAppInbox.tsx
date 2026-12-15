@@ -234,6 +234,7 @@ function receipt(m: InboxMessage): string {
 const SENT_BY: Record<string, string> = {
   claude: 'Claude',
   nvidia: 'NVIDIA',
+  gemini: 'Gemini',
   ai: 'AI',
   owner: 'You',
   automatic: 'Automatic',
