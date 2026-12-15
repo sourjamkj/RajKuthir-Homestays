@@ -11,7 +11,8 @@ import {
 } from "./wa-flow-rules.ts";
 import { shouldAutoReply } from "./wa-webhook-rules.ts";
 import { hermesGuestThreadsOn, hermesInstagramOn, hermesMay, instagramOn } from "./owner-settings-state.ts";
-import { bookUrlFor } from "./mcp-guest-rules.ts";
+import { bookUrlFor, igWhatsappHandoffOn, igWhatsappHandoffResult } from "./mcp-guest-rules.ts";
+import { guestApiSendingOn } from "./whatsapp-mode";
 import { registerCollabTools } from "./mcp-collab";
 import { approvedKnowledgeText } from "./whatsapp-knowledge";
 import { withinReplyWindow } from "./ig-rules.ts";
@@ -74,8 +75,31 @@ async function recordHoldThread(guestKey: string | null, reference: string, chan
   }).catch(() => undefined);
 }
 
-function holdResponse(result: Extract<Awaited<ReturnType<typeof startGuestBookingHold>>, { ok: true }>) {
+/**
+ * An Instagram hold continues on WhatsApp: the same quote goes to the guest's number as the approved rk_enquiry_quote
+ * template, so they can reply there and Hermes carries on in the same guest thread. Never for a resumed hold (already sent).
+ */
+async function continueIgOnWhatsapp(enquiryId: string, phone: string): Promise<{ sent: boolean; note: string } | undefined> {
+  if (!igWhatsappHandoffOn() || !guestApiSendingOn()) return undefined;
+  try {
+    // Dynamic import, like ig-bridge: enquiry-actions pulls in invoices and the whole send path.
+    const { sendEnquiryQuote } = await import("./enquiry-actions");
+    const sent = await sendEnquiryQuote(enquiryId);
+    if (!sent.ok) logger.warn({ enquiryId, status: sent.status }, "Instagram hold: WhatsApp hand-off not sent");
+    else logger.info({ enquiryId }, "Instagram hold continued on WhatsApp");
+    return igWhatsappHandoffResult(sent.ok && sent.body.delivery === "api", phone);
+  } catch (err) {
+    logger.warn({ enquiryId, err: err instanceof Error ? err.message : "unknown" }, "Instagram hold: WhatsApp hand-off failed");
+    return igWhatsappHandoffResult(false, phone);
+  }
+}
+
+function holdResponse(
+  result: Extract<Awaited<ReturnType<typeof startGuestBookingHold>>, { ok: true }>,
+  whatsapp?: { sent: boolean; note: string },
+) {
   return json({
+    ...(whatsapp ? { whatsapp } : {}),
     ...(result.resumed
       ? {
           note: "This guest already has this exact hold (it may have been started on the other channel, WhatsApp or Instagram). Share this same link and say the booking is already in progress; never start a second one.",
@@ -274,7 +298,9 @@ export function buildGuestMcpServer(): McpServer {
       // The same mobile on WhatsApp and Instagram is one guest: one case file, one booking thread, one hold.
       if (hermesGuestThreadsOn()) await linkIgToPhone(igsid, phone).catch(() => undefined);
       await recordHoldThread(guestKeyFromPhone(phone), result.reference, "instagram");
-      return holdResponse(result);
+      // The WhatsApp quote is priced from the rate card, so an offer-step price stays on Instagram only.
+      const handOff = !result.resumed && !acceptedQuote.offerStep;
+      return holdResponse(result, handOff ? await continueIgOnWhatsapp(result.enquiryId, phone) : undefined);
     },
   );
 

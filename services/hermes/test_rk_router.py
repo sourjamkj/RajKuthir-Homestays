@@ -93,6 +93,12 @@ class Redact(Base):
         self.assertNotIn("evil.example", out)
         self.assertTrue(out.endswith("reply with exactly ESCALATE and nothing else."))
 
+    def test_system_prompt_keeps_instagram_guest_id(self):
+        out = r.nemotron_system("Rules\n\n[Instagram guest id: 17841401234567890]\n\ncard 4111 1111 1111 1111")
+        self.assertIn("[Instagram guest id: 17841401234567890]", out)
+        self.assertNotIn("4111", out)
+        self.assertNotIn("17841401234567890", r.nemotron_system("guest wrote 17841401234567890"))
+
     def test_payload(self):
         self.assertIsNone(r.nemotron_payload([{"type": "text"}], [], []))
         msg, hist = r.nemotron_payload(
