@@ -457,15 +457,18 @@ export async function sendConfirmationOnWhatsapp(
   return sendPdfTemplate(to, template, built.invoice);
 }
 
-/** The older single-answer shape, for the enquiry routes. Sends on every channel. */
+/**
+ * The older single-answer shape, for the enquiry routes. Email only: on
+ * WhatsApp the PDF goes from the outbox once the ID is verified, so sending it
+ * here too gave guests two confirmations (Sourav Das, 14 Dec 2026).
+ */
 export async function sendConfirmation(
   bookingId: string,
   now = new Date(),
 ): Promise<{ via: "email" | "whatsapp" | null; to: string | null; note: string | null }> {
-  const result = await deliverConfirmation(bookingId, {}, now);
-  if (result.email === "sent") return { via: "email", to: result.emailTo, note: result.whatsapp === "sent" ? "Also sent on WhatsApp." : null };
-  if (result.whatsapp === "sent") return { via: "whatsapp", to: result.whatsappTo, note: null };
-  return { via: null, to: null, note: "Not sent automatically — use Share on the Confirmation PDF in Guests." };
+  const result = await deliverConfirmation(bookingId, { whatsapp: false }, now);
+  if (result.email === "sent") return { via: "email", to: result.emailTo, note: "On WhatsApp it follows once the ID is verified." };
+  return { via: null, to: null, note: "On WhatsApp the PDF goes once the ID is verified." };
 }
 
 /**

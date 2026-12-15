@@ -6,6 +6,7 @@ import {
   getUnmatchedPayments,
   ignorePayment,
   recordBookingPayment,
+  removeBookingPayment,
   type PaymentMethod,
 } from '@workspace/admin-client';
 
@@ -99,6 +100,15 @@ export function GuestMoney(props: {
     onError: fail,
   });
 
+  const remove = useMutation({
+    mutationFn: (paymentId: string) => removeBookingPayment(live!.id, paymentId),
+    onSuccess: () => {
+      props.onNotice('Payment removed. Nothing was sent to the guest.');
+      refreshAll();
+    },
+    onError: fail,
+  });
+
   const loose = unmatched.data?.payments ?? [];
   const rows = ledger.data?.rows ?? [];
   const earlier = ledger.data?.earlierPaise ?? 0;
@@ -155,7 +165,22 @@ export function GuestMoney(props: {
                 <td className="py-2">
                   {methodLabel(r.method)} <span className="text-muted-foreground">· {day(r.paidOn)}{r.reference ? ` · ${r.reference}` : ''}</span>
                 </td>
-                <td className="py-2 text-right font-mono tabular-nums">−{rupees(r.amountPaise)}</td>
+                <td className="py-2 text-right font-mono tabular-nums">
+                  −{rupees(r.amountPaise)}
+                  {r.source === 'owner' && (
+                    <button
+                      type="button"
+                      className="ml-2 text-xs text-terracotta underline-offset-2 hover:underline disabled:opacity-50"
+                      disabled={remove.isPending}
+                      aria-label={`Remove the ${rupees(r.amountPaise)} ${methodLabel(r.method)} payment`}
+                      onClick={() => {
+                        if (window.confirm(`Remove this ${rupees(r.amountPaise)} ${methodLabel(r.method)} payment? It comes off the received amount. Nothing is sent to the guest.`)) remove.mutate(r.id);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
             {ledger.isSuccess && !rows.length && !earlier && (
@@ -220,7 +245,7 @@ export function GuestMoney(props: {
               <input type="date" max={indiaToday()} value={form.paidOn} onChange={(e) => setForm({ ...form, paidOn: e.target.value })} className={field} />
             </label>
           </div>
-          <p className="text-xs text-muted-foreground">This adds to the booking's received amount. It sends nothing to the guest.</p>
+          <p className="text-xs text-muted-foreground">This adds to the booking's received amount. It sends nothing to the guest. A security deposit goes through Deposit paid, not here.</p>
           <div className="flex flex-wrap gap-2">
             <button type="submit" className={primaryBtn} disabled={!amountOk || record.isPending}>
               {record.isPending ? 'Saving…' : amountOk ? `Save ₹${Number(form.amount.replace(/,/g, '')).toLocaleString('en-IN')}` : 'Save payment'}

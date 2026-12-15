@@ -251,7 +251,7 @@ export async function bookEnquiryWithDetails(id: string, b: Record<string, unkno
   }
 
   logger.info({ enquiryId: id, bookingId: outcome.booking.id }, "Enquiry booked with the owner's details");
-  // The guest gets the booking confirmation PDF right away: by email, or by WhatsApp when set up.
+  // The confirmation PDF goes by email now; on WhatsApp it follows the verified ID (outbox).
   const confirmation = outcome.booking.status === "confirmed" ? await sendConfirmation(outcome.booking.id) : null;
 
   return {
