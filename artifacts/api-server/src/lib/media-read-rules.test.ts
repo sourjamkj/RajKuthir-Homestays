@@ -58,6 +58,15 @@ test("Instagram: private documents are never described; Insights map to the coll
   assert.equal(ins.contentTheme, "insights_screenshot");
 });
 
+test("budget: warn at 80%, pause over the ceiling", async () => {
+  const { budgetState, monthKey } = await import("./media-read-rules.ts");
+  assert.equal(budgetState(1, 400), "ok");
+  assert.equal(budgetState(320, 400), "warn");
+  assert.equal(budgetState(400, 400), "ok");
+  assert.equal(budgetState(401, 400), "paused");
+  assert.equal(monthKey(new Date("2026-12-31T20:00:00Z")), "2027-01");
+});
+
 test("a payment reference is kept whole only when it is a Razorpay id or a 12-digit UPI reference", () => {
   assert.equal(parseMediaRead({ ...pay, reference: "pay_Nx81KdP0aZbQ1c" })!.reference, "pay_Nx81KdP0aZbQ1c");
   assert.equal(parseMediaRead({ ...pay, reference: "4345 1234 5678" })!.reference, "434512345678");
