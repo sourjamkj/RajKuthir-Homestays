@@ -6,23 +6,33 @@ import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
 import { documentIsId, ensureChatIdsTable, fileChatId } from "./wa-id-intake";
-import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
+import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead, type ReaderShare } from "./media-read-rules";
 
 /**
- * Reads one screenshot with Claude Haiku (design: plans/media-understanding-design.md). Off unless MEDIA_READER=on.
+ * Reads one screenshot (design: plans/media-understanding-design.md). Off unless MEDIA_READER=on.
+ * Gemini reads first and Claude Haiku is the backup (owner, 15 Dec 2026); each has its own daily limits.
  * The image bytes live only in memory for this call; the extract is all that is kept or passed on, and nothing read is logged.
- * Images only go to the Anthropic API, never to Nemotron or any other model.
+ * Images only go to Gemini (Google AI Studio, paid key) or the Anthropic API, never to Nemotron or any other model.
  */
 const DEFAULT_MODEL = "claude-haiku-5-5";
+const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export const mediaReaderOn = (): boolean => process.env["MEDIA_READER"]?.trim().toLowerCase() === "on";
 const tag = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
+/** The Gemini model for images; null when MEDIA_READER_GEMINI_MODEL=off or the service has no Gemini key. */
+function geminiModel(): string | null {
+  const set = process.env["MEDIA_READER_GEMINI_MODEL"]?.trim();
+  if (set?.toLowerCase() === "off") return null;
+  if (!(process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"])?.trim()) return null;
+  return set || DEFAULT_GEMINI_MODEL;
+}
+
 /** Reads by image content hash: the Instagram inbox scan sees the same images every 15 minutes. */
 const readCache = createReadCache<MediaRead>();
 
-/** Null when the switch is off, a cap is hit, the file is not a usable image or the call fails. */
+/** Null when the switch is off, every model's limit is hit, the file is not a usable image or every call fails. */
 export async function readImage(bytes: Buffer, who: string): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
@@ -30,22 +40,25 @@ export async function readImage(bytes: Buffer, who: string): Promise<MediaRead |
   const key = createHash("sha256").update(bytes).digest("hex");
   const cached = readCache.get(key);
   if (cached) return cached;
-  if (!allowMediaRead(who)) {
-    logger.warn({ who: tag(who) }, "Image not read: daily read limit reached");
-    return null;
+  const gemini = geminiModel();
+  const order: Array<{ share: ReaderShare; model: string }> = [
+    ...(gemini ? [{ share: "gemini" as const, model: gemini }] : []),
+    { share: "claude", model: process.env["MEDIA_READER_MODEL"]?.trim() || DEFAULT_MODEL },
+  ];
+  let tried = false;
+  for (const { share, model } of order) {
+    if (!allowMediaRead(who, share)) continue;
+    if (!(await takeMediaBudget())) return null;
+    tried = true;
+    const raw = await askAboutFiles([{ filename: "image", mimeType: mime, fileData: bytes }], ["Image:"], MEDIA_PROMPT, MEDIA_SCHEMA, "Reading a chat image", model);
+    const read = raw ? parseMediaRead(raw) : null;
+    if (read) {
+      readCache.set(key, read);
+      return read;
+    }
   }
-  if (!(await takeMediaBudget())) return null;
-  const raw = await askAboutFiles(
-    [{ filename: "image", mimeType: mime, fileData: bytes }],
-    ["Image:"],
-    MEDIA_PROMPT,
-    MEDIA_SCHEMA,
-    "Reading a chat image",
-    process.env["MEDIA_READER_MODEL"]?.trim() || DEFAULT_MODEL,
-  );
-  const read = raw ? parseMediaRead(raw) : null;
-  if (read) readCache.set(key, read);
-  return read;
+  if (!tried) logger.warn({ who: tag(who) }, "Image not read: daily read limit reached for every model");
+  return null;
 }
 
 type WaImageMsg = { waId: string; phone: string; type: string; payload: unknown };

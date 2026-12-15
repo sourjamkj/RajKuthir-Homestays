@@ -100,18 +100,23 @@ const DAY_MS = 24 * 3600_000;
 const log = new Map<string, number[]>();
 const recent = (key: string, now: number) => (log.get(key) ?? []).filter((t) => now - t < DAY_MS);
 
+/** Which model's share of the daily limits a read uses. Each model has its own, equal share (owner, 15 Dec 2026). */
+export type ReaderShare = "gemini" | "claude";
+
 /**
- * 5 reads per number and 20 in total per day, per channel (a Rs 500 a month ceiling). Instagram ("ig:" callers) has its
- * own daily pool, so Instagram scans can never use up the reads a WhatsApp guest's ID or payment screenshot needs.
+ * Daily read limits, kept separately for each model: per number (or Instagram chat) 5 a day, and 20 a day in total
+ * per channel. So with Gemini first and Claude as backup every limit doubles: 5 + 5 per guest, 20 + 20 for WhatsApp,
+ * 20 + 20 for Instagram. Instagram ("ig:" callers) has its own pool, so Instagram scans never use up WhatsApp guests' reads.
  * In memory: a restart resets it, shortcut: use the DB if abuse shows up.
  */
-export function allowMediaRead(who: string, now = Date.now()): boolean {
-  const pool = who.startsWith("ig:") ? "ig:*" : "*";
-  const mine = recent(who, now);
-  const all = recent(pool, now);
+export function allowMediaRead(who: string, share: ReaderShare = "claude", now = Date.now()): boolean {
+  const mineKey = `${share}|${who}`;
+  const poolKey = `${share}|${who.startsWith("ig:") ? "ig:*" : "*"}`;
+  const mine = recent(mineKey, now);
+  const all = recent(poolKey, now);
   if (mine.length >= PER_NUMBER_DAILY || all.length >= GLOBAL_DAILY) return false;
-  log.set(who, [...mine, now]);
-  log.set(pool, [...all, now]);
+  log.set(mineKey, [...mine, now]);
+  log.set(poolKey, [...all, now]);
   return true;
 }
 

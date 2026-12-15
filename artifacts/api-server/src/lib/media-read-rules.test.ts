@@ -85,9 +85,20 @@ test("a document's caption gets its note too", () => {
 
 test("Instagram reads have their own daily pool and never use up WhatsApp's", () => {
   const t = Date.UTC(2031, 0, 1);
-  for (let n = 0; n < 20; n++) assert.equal(allowMediaRead(`ig:c${n}`, t + n), true);
-  assert.equal(allowMediaRead("ig:late", t + 30), false);
-  assert.equal(allowMediaRead("919000000001", t + 31), true);
+  for (let n = 0; n < 20; n++) assert.equal(allowMediaRead(`ig:c${n}`, "claude", t + n), true);
+  assert.equal(allowMediaRead("ig:late", "claude", t + 30), false);
+  assert.equal(allowMediaRead("919000000001", "claude", t + 31), true);
+});
+
+test("Gemini and Claude each have their own share, so every limit doubles", () => {
+  const t = Date.UTC(2032, 0, 1);
+  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("919000000002", "gemini", t + i), true);
+  assert.equal(allowMediaRead("919000000002", "gemini", t + 6), false);
+  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("919000000002", "claude", t + 10 + i), true);
+  assert.equal(allowMediaRead("919000000002", "claude", t + 16), false);
+  for (let n = 0; n < 15; n++) assert.equal(allowMediaRead(`9180000000${n}`, "gemini", t + 20 + n), true);
+  assert.equal(allowMediaRead("917000000000", "gemini", t + 40), false);
+  assert.equal(allowMediaRead("917000000000", "claude", t + 41), true);
 });
 
 test("read cache keeps the newest entries", () => {
