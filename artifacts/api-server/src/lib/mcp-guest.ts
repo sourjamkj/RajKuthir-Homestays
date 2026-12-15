@@ -18,6 +18,8 @@ import { approvedKnowledgeText } from "./whatsapp-knowledge";
 import { withinReplyWindow } from "./ig-rules.ts";
 import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requests-rules.ts";
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
+import { recordGuestQuote } from "./guest-quotes";
+import type { QuoteParty } from "./guest-quotes-rules.ts";
 
 const flowResponseSchema = z
   .object({
@@ -121,6 +123,32 @@ function holdResponse(
   });
 }
 
+/** Hermes's quote, onto the guest's file (WhatsApp number from the stored message, never from the agent). */
+async function quoteForGuestFile(
+  who: { messageId?: string; igsid?: string },
+  party: QuoteParty,
+  totalPaise: number,
+  advancePaise: number,
+): Promise<void> {
+  let guestKey: string | null = null;
+  let channel: "whatsapp" | "instagram" = "whatsapp";
+  try {
+    if (who.igsid) {
+      guestKey = await guestKeyForIg(who.igsid);
+      channel = "instagram";
+    } else if (who.messageId) {
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [who.messageId],
+      );
+      guestKey = rows[0] ? guestKeyFromPhone(rows[0].phone) : null;
+    }
+  } catch {
+    return; // A quote must never fail over its log line.
+  }
+  await recordGuestQuote({ ...party, guestKey, channel, sentBy: "hermes", totalPaise, advancePaise });
+}
+
 export function buildGuestMcpServer(): McpServer {
   const server = new McpServer({ name: "raj-kuthir-guest", version: "1.0.0" });
 
@@ -136,8 +164,11 @@ export function buildGuestMcpServer(): McpServer {
         "offerStep (0, 1 or 2) asks for the owner's direct-booking offer: agentOffer gives the price at that step and canOffer says whether a higher step " +
         "would cost the guest less. At step 1 or 2 the price in acceptedQuote is the offer price, which only the WhatsApp hold (start_stay_booking) honours. " +
         "coupon: a code the guest typed themselves (like RK-AB12-CD34). The server checks it and prices the stay with it; a code replaces the offer (offerStep is ignored). " +
-        "If it is refused, couponError says why in words you can pass on, and the price shown is the list price. Never guess, complete or invent a code.",
+        "If it is refused, couponError says why in words you can pass on, and the price shown is the list price. Never guess, complete or invent a code. " +
+        "Always identify the guest you are quoting: messageId (the guest's latest WhatsApp message id) on WhatsApp, or igsid (from the '[Instagram guest id: ...]' line) on Instagram, so the quote shows in our host's guest file.",
       inputSchema: {
+        messageId: z.string().min(5).max(128).optional(),
+        igsid: z.string().regex(/^\d{1,32}$/).optional(),
         checkIn: ISO,
         checkOut: ISO,
         adults: z.number().int().min(1).max(5),
@@ -148,16 +179,22 @@ export function buildGuestMcpServer(): McpServer {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ offerStep: asked = 0, coupon, ...args }) => {
+    async ({ offerStep: asked = 0, coupon, messageId, igsid, ...args }) => {
       // Owner switch: off means list price only. A code replaces the offer, never stacks with it.
       const offerStep = hermesMay("offers") && !coupon ? asked : 0;
       const read = readParty(args);
       if (!read.ok) return { content: [{ type: "text" as const, text: read.error }], isError: true };
       const quote = await priceCheck(read.party, offerStep);
+      // The guest file shows every price Hermes gives, before any hold. Logged at the price the guest sees.
+      const logQuote = (totalPaise: number, advancePaise: number) => quoteForGuestFile({ messageId, igsid }, read.party, totalPaise, advancePaise);
       if (coupon && quote.available) {
         const coded = await hermesCouponQuote(read.party, coupon);
-        if (!coded.ok) return json({ ...quote, agentOffer: undefined, couponError: coded.error });
+        if (!coded.ok) {
+          if (quote.totalPaise !== undefined && quote.advancePaise !== undefined) await logQuote(quote.totalPaise, quote.advancePaise);
+          return json({ ...quote, agentOffer: undefined, couponError: coded.error });
+        }
         const { totalPaise, advancePaise, balancePaise } = coded.quote;
+        await logQuote(totalPaise, advancePaise);
         return json({
           ...quote,
           agentOffer: undefined,
@@ -169,6 +206,7 @@ export function buildGuestMcpServer(): McpServer {
         });
       }
       const offer = quote.available ? quote.agentOffer : null;
+      if (offer) await logQuote(offer.totalPaise, offer.advancePaise);
       return json({
         ...quote,
         ...(quote.available && offer

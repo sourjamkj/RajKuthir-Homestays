@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { nextStep, stayChecklist, type GuestFileBooking } from "./guest-file.ts";
+import { nextStep, stayChecklist, type GuestFileBooking, type GuestFileQuote } from "./guest-file.ts";
 
 const booking = (over: Partial<GuestFileBooking> = {}): GuestFileBooking => ({
   reference: "RK1219",
@@ -63,4 +63,30 @@ test("checklist shows partial payment and partial IDs", () => {
     ["Deposit refund", "later"],
   ]);
   assert.equal(rows[1]!.value, "₹3,000 of ₹6,900");
+});
+
+const chatQuote: GuestFileQuote = {
+  checkIn: "2026-12-20",
+  checkOut: "2026-12-22",
+  adults: 4,
+  children: 0,
+  pets: 1,
+  totalPaise: 735_000,
+  advancePaise: 367_500,
+  channel: "whatsapp",
+  sentBy: "hermes",
+  sentAt: "2026-12-15T08:17:13Z",
+};
+
+test("a chat quote with no enquiry behind it shows as sent, before any hold", () => {
+  const step = nextStep({ booking: null, enquiry: null, failed: [], today, quote: chatQuote });
+  assert.equal(step.text, "Quote sent. Waiting for the advance.");
+  assert.equal(step.detail, "₹3,675 advance on ₹7,350.");
+  assert.deepEqual(stayChecklist(null, null, chatQuote)[0], { label: "Quote sent", state: "done", value: "₹7,350" });
+});
+
+test("the newest logged quote wins over an older enquiry quote", () => {
+  const enquiry = { status: "contacted", quotedTotalPaise: 800_000, quotedAdvancePaise: 400_000 };
+  assert.equal(nextStep({ booking: null, enquiry, failed: [], today, quote: chatQuote }).detail, "₹3,675 advance on ₹7,350.");
+  assert.equal(stayChecklist(null, { ...enquiry, quotedTotalPaise: null, quotedAdvancePaise: null }, chatQuote)[0]!.state, "done");
 });

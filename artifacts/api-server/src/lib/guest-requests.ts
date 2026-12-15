@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { moveGuestQuotes } from "./guest-quotes";
 import {
   guestKeyFromIg,
   guestKeyFromPhone,
@@ -53,6 +54,7 @@ export async function linkIgToPhone(igsid: string, phone: string): Promise<void>
     [ref, key],
   );
   await pool.query(`UPDATE guest_requests SET guest_key = $2, updated_at = now() WHERE guest_key = $1`, [ref, key]);
+  await moveGuestQuotes(ref, key);
 }
 
 export async function listGuestRequests(guestKey: string, includeDone = false): Promise<GuestRequest[]> {

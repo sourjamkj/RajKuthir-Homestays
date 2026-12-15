@@ -22,6 +22,20 @@ export type GuestFileEnquiry = {
   quotedAdvancePaise: number | null;
 };
 
+/** One quote the guest was sent, by anyone on any channel (newest first in the file). */
+export type GuestFileQuote = {
+  checkIn: string | null;
+  checkOut: string | null;
+  adults: number;
+  children: number;
+  pets: number;
+  totalPaise: number;
+  advancePaise: number;
+  channel: 'whatsapp' | 'instagram' | 'book_pay';
+  sentBy: 'owner' | 'hermes' | 'website';
+  sentAt: string;
+};
+
 export type GuestFileFailed = { id: string; label: string };
 
 export type NextAction = 'resend' | 'quote' | 'link_booking' | 'id_request' | 'deposit_link' | null;
@@ -46,8 +60,11 @@ export function nextStep(input: {
   enquiry: GuestFileEnquiry | null;
   failed: GuestFileFailed[];
   today: string;
+  /** The newest quote sent, which may be a chat quote with no enquiry behind it yet. */
+  quote?: GuestFileQuote | null;
 }): NextStep {
   const { booking, enquiry, failed, today } = input;
+  const sent = quotedAmounts(enquiry, input.quote ?? null);
   if (failed.length) {
     const first = failed[0]!;
     return {
@@ -80,27 +97,30 @@ export function nextStep(input: {
     }
     return { text: 'Nothing needs you for this guest.', detail: null, action: null };
   }
-  if (enquiry) {
-    if (enquiry.quotedTotalPaise == null) return { text: 'Send this guest a quote.', detail: null, action: 'quote' };
+  if (sent) {
     return {
       text: 'Quote sent. Waiting for the advance.',
-      detail: `${rupees(enquiry.quotedAdvancePaise)} advance on ${rupees(enquiry.quotedTotalPaise)}.`,
+      detail: `${rupees(sent.advancePaise)} advance on ${rupees(sent.totalPaise)}.`,
       action: null,
     };
   }
+  if (enquiry) return { text: 'Send this guest a quote.', detail: null, action: 'quote' };
   return { text: 'No stay linked to this chat.', detail: null, action: 'link_booking' };
 }
 
+/** What the guest was last quoted: the newest logged quote, else the enquiry's own. Null when none. */
+function quotedAmounts(enquiry: GuestFileEnquiry | null, quote: GuestFileQuote | null): { totalPaise: number; advancePaise: number | null } | null {
+  if (quote) return { totalPaise: quote.totalPaise, advancePaise: quote.advancePaise };
+  if (enquiry?.quotedTotalPaise != null) return { totalPaise: enquiry.quotedTotalPaise, advancePaise: enquiry.quotedAdvancePaise };
+  return null;
+}
+
 /** The stay from enquiry to refund, one row per stage. */
-export function stayChecklist(booking: GuestFileBooking | null, enquiry: GuestFileEnquiry | null): CheckRow[] {
+export function stayChecklist(booking: GuestFileBooking | null, enquiry: GuestFileEnquiry | null, quote: GuestFileQuote | null = null): CheckRow[] {
   const rows: CheckRow[] = [];
-  if (enquiry) {
-    rows.push(
-      enquiry.quotedTotalPaise == null
-        ? { label: 'Quote sent', state: 'todo', value: 'not yet' }
-        : { label: 'Quote sent', state: 'done', value: rupees(enquiry.quotedTotalPaise) },
-    );
-  }
+  const sent = quotedAmounts(enquiry, quote);
+  if (sent) rows.push({ label: 'Quote sent', state: 'done', value: rupees(sent.totalPaise) });
+  else if (enquiry) rows.push({ label: 'Quote sent', state: 'todo', value: 'not yet' });
   if (!live(booking)) {
     rows.push({ label: 'Booked', state: booking ? 'todo' : 'later', value: booking ? 'cancelled' : 'not yet' });
     return rows;
