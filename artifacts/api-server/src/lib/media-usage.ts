@@ -12,7 +12,12 @@ export async function takeMediaBudget(now = new Date()): Promise<boolean> {
   const month = monthKey(now);
   try {
     if (!migrated) {
-      await pool.query("CREATE TABLE IF NOT EXISTS media_read_usage (month text PRIMARY KEY, reads integer NOT NULL DEFAULT 0)");
+      // Two reads at once can both try to create the table; the loser's "duplicate" error means it now exists.
+      await pool
+        .query("CREATE TABLE IF NOT EXISTS media_read_usage (month text PRIMARY KEY, reads integer NOT NULL DEFAULT 0)")
+        .catch((e: { code?: string }) => {
+          if (e?.code !== "23505" && e?.code !== "42P07") throw e;
+        });
       migrated = true;
     }
     const { rows } = await pool.query<{ reads: number }>(

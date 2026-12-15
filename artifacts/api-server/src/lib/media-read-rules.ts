@@ -100,14 +100,44 @@ const DAY_MS = 24 * 3600_000;
 const log = new Map<string, number[]>();
 const recent = (key: string, now: number) => (log.get(key) ?? []).filter((t) => now - t < DAY_MS);
 
-/** 5 reads per number and 20 in total per day (a Rs 500 a month ceiling). In memory: a restart resets it, shortcut: use the DB if abuse shows up. */
-export function allowMediaRead(who: string, now = Date.now()): boolean {
-  const mine = recent(who, now);
-  const all = recent("*", now);
+/** Which model's share of the daily limits a read uses. Each model has its own, equal share (owner, 15 Dec 2026). */
+export type ReaderShare = "gemini" | "claude";
+
+/**
+ * Daily read limits, kept separately for each model: per number (or Instagram chat) 5 a day, and 20 a day in total
+ * per channel. So with Gemini first and Claude as backup every limit doubles: 5 + 5 per guest, 20 + 20 for WhatsApp,
+ * 20 + 20 for Instagram. Instagram ("ig:" callers) has its own pool, so Instagram scans never use up WhatsApp guests' reads.
+ * In memory: a restart resets it, shortcut: use the DB if abuse shows up.
+ */
+export function allowMediaRead(who: string, share: ReaderShare = "claude", now = Date.now()): boolean {
+  const mineKey = `${share}|${who}`;
+  const poolKey = `${share}|${who.startsWith("ig:") ? "ig:*" : "*"}`;
+  const mine = recent(mineKey, now);
+  const all = recent(poolKey, now);
   if (mine.length >= PER_NUMBER_DAILY || all.length >= GLOBAL_DAILY) return false;
-  log.set(who, [...mine, now]);
-  log.set("*", [...all, now]);
+  log.set(mineKey, [...mine, now]);
+  log.set(poolKey, [...all, now]);
   return true;
+}
+
+/** Remembers recent reads by image content, so the same image is never read (or paid for) twice. In memory only. */
+export function createReadCache<T>(max = 500): { get(key: string): T | undefined; set(key: string, value: T): void } {
+  const map = new Map<string, T>();
+  return {
+    get(key) {
+      const v = map.get(key);
+      if (v !== undefined) {
+        map.delete(key);
+        map.set(key, v);
+      }
+      return v;
+    },
+    set(key, value) {
+      map.delete(key);
+      map.set(key, value);
+      while (map.size > max) map.delete(map.keys().next().value as string);
+    },
+  };
 }
 
 /** The line Hermes sees in place of the image's contents. `null` = the image could not be read (or the cap was hit). */
