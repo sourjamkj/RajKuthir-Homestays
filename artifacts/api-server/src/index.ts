@@ -11,6 +11,7 @@ import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
+import { ensureBookingExtensionsTable } from "./lib/booking-extension-repo";
 import { startReviewsCron } from "./lib/reviews-cron";
 import { startKnowledgeCron } from "./lib/knowledge-cron";
 import { startBookingHygiene } from "./lib/booking-dedupe";
@@ -123,7 +124,10 @@ app.listen(port, (err) => {
   // Cashfree tables reference payment_requests, so they come second.
   // The negotiation columns are added here too, not only on the first creator chat,
   // so the startup schema check below sees the finished table.
-  const tablesReady = ensureBookPayTables()
+  // booking_extensions first and on its own: the email importer reads it, so a failure further down the chain must not skip it.
+  const tablesReady = ensureBookingExtensionsTable()
+    .catch((error) => logger.error({ err: error }, "Could not create booking_extensions"))
+    .then(() => ensureBookPayTables())
     .then(ensureCashfreeTables)
     .then(ensureCouponTables)
     .then(ensureCollabTables)

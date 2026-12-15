@@ -15,6 +15,7 @@ import {
 } from "./calendar-bookings";
 import { readLiveHolds } from "./book-pay-repo";
 import { holdsAsEvents } from "./book-pay-rules";
+import { extensionsAsEvents } from "./booking-extension-repo";
 import { bookingsGoneFromFeed, feedEmptiedSuddenly } from "./feed-cancel-rules.ts";
 import { auditCalendarRows, type AuditIssue } from "./calendar-audit-rules.ts";
 import { todayInIndia } from "./guest-lookup";
@@ -52,7 +53,7 @@ export async function listAllEvents(): Promise<MergedEvent[]> {
     .where(eq(calendarEvents.status, "confirmed"))
     .orderBy(asc(calendarEvents.startDate));
 
-  const merged = mergeByDate(events, await bookingsAsEvents(events));
+  const merged = mergeByDate(events, [...(await bookingsAsEvents(events)), ...(await extensionsAsEvents())]);
 
   // Calendar events whose dates are already covered by a ledger booking were
   // NOT emitted by bookingsAsEvents (dedup). Their OTA-assigned title ("Not
@@ -105,6 +106,7 @@ export async function listPublicBlocks(): Promise<
   // same nights offered to someone else. readLiveHolds never throws.
   const derived = [
     ...(await bookingsAsEvents(events)),
+    ...(await extensionsAsEvents()),
     ...holdsAsEvents(await readLiveHolds()),
   ];
 
@@ -144,6 +146,8 @@ export async function listFeedEvents(
   // channel ever has them excluded as its own echo.
   const derived = [
     ...(await bookingsAsEvents(events, excludeSource)),
+    // Added nights of an extended OTA stay, which no channel's own feed shows.
+    ...(await extensionsAsEvents()),
     ...holdsAsEvents(await readLiveHolds()),
   ];
 

@@ -31,6 +31,7 @@ import opsOutboxRouter from "./ops-outbox";
 import inboxConvertRouter from "./inbox-convert";
 import guestPaymentsRouter from "./guest-payments";
 import campaignsRouter from "./campaigns";
+import extensionsRouter from "./extensions";
 
 const router: IRouter = Router();
 
@@ -55,6 +56,7 @@ router.use(bookRouter);
 router.use(depositRouter);
 router.use(guestPaymentsRouter);
 router.use(campaignsRouter);
+router.use(extensionsRouter);
 router.use(opsGuestPhoneRouter);
 router.use(couponsRouter);
 router.use(collabRouter);
