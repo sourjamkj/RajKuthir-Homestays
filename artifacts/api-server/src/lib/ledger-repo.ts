@@ -77,7 +77,7 @@ const REFERENCE_ATTEMPTS = 5;
  * booking (and every phone added to one) has its flow scheduled at once. Fire-and-forget:
  * a scheduling problem must never fail the booking write. Lazy import avoids a module cycle.
  */
-function scheduleMessagesNow(): void {
+export function scheduleMessagesNow(): void {
   void import("./notifications")
     .then(async ({ runNotifications }) => {
       const { isWhatsappConfigured } = await import("./whatsapp-client");
@@ -255,8 +255,9 @@ export async function upsertImportedBooking(
     .onConflictDoUpdate({
       target: [bookings.source, bookings.externalRef],
       set: {
-        checkIn: input.checkIn,
-        checkOut: input.checkOut,
+        // A stay the owner extended from the console keeps its new dates: the channel's emails only know the old ones.
+        checkIn: sql`case when exists (select 1 from booking_extensions e where e.booking_id = ${bookings.id}) then ${bookings.checkIn} else ${input.checkIn}::date end`,
+        checkOut: sql`case when exists (select 1 from booking_extensions e where e.booking_id = ${bookings.id}) then ${bookings.checkOut} else ${input.checkOut}::date end`,
         status: input.status ?? "confirmed",
         // Only fill these when they are still empty — COALESCE keeps whatever
         // the owner typed, since the channel emails are not a money source.

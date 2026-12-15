@@ -21,6 +21,7 @@ export * from "./calendar";
 export * from "./settings";
 export * from "./rates";
 export * from "./bookings";
+export * from "./booking-extensions";
 export * from "./enquiries";
 export * from "./contacts";
 export * from "./messages";

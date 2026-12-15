@@ -398,3 +398,10 @@ You are taking over engineering work on the public repo sourjamkj/RajKuthir-Home
 ## 13 Dec 2026: #249 and #260 reviewed against #281 (Claude)
 - #260 (HANDOVER cost notes) was docs only; its section is folded into this PR above, so #260 is superseded and can be closed.
 - #249 (Nemotron failover after 30 min of Claude failures with the console switch off) was NOT folded in: it is a Hermes router behaviour change, conflicts with main, and the cost plan above already schedules it inside B2 behind the router safety fix. Main's `rk_router.HARD_CLAUDE` already keeps booking, digits, price, payment, id and media on Claude. Leave #249 on Hold until B2.
+
+## 15 Dec 2026: Extend a stay from the dashboard (Claude, Opus 5.5; branch claude/extend-stay, draft PR)
+- Dashboard section "Stays you can extend" (current and next 60 days' confirmed stays with free nights straight before or after, up to 7 before / 14 after). Extend opens a window: pick extra nights, see each added night priced on today's rate card (weekly discount and peak minimum judged on the whole new stay; extra heads per added night; pets pay the difference), owner may change the amount, then confirm.
+- Confirm runs under the Book & Pay start lock and re-checks the added nights, so a website hold can't take the same nights. Booking dates move in place, gross += amount (left null if the OTA amount isn't filled in), a note line is added, and a `booking_extensions` row keeps the history. Guest reminders follow the new dates (pending rows are rescheduled). Nothing is sent to the guest; the extra is collected with the balance at the property.
+- OTA stays: the added nights are exported as "direct" calendar entries to every channel, the selling OTA included, and the email importer no longer moves the dates of an extended booking (cancellations still apply).
+- Backup before the change: branch `claude/prod-backup-2026-12-15-pre-extend` at 9a53810 (#307).
+- Proposed, not built: Hermes offering an extension when a guest asks (guest tool: free nights + price, then owner confirms), and an online payment link for the extra.
