@@ -43,11 +43,11 @@ test("image type comes from the bytes", () => {
 
 test("caps: 5 per number a day, 20 in total", () => {
   const t = 1_000_000;
-  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("p1", t + i), true);
-  assert.equal(allowMediaRead("p1", t + 6), false);
-  for (let n = 0; n < 15; n++) assert.equal(allowMediaRead(`q${n}`, t + 10 + n), true);
-  assert.equal(allowMediaRead("fresh", t + 40), false);
-  assert.equal(allowMediaRead("fresh", t + 25 * 3600_000), true);
+  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("p1", "claude", t + i), true);
+  assert.equal(allowMediaRead("p1", "claude", t + 6), false);
+  for (let n = 0; n < 15; n++) assert.equal(allowMediaRead(`q${n}`, "claude", t + 10 + n), true);
+  assert.equal(allowMediaRead("fresh", "claude", t + 40), false);
+  assert.equal(allowMediaRead("fresh", "claude", t + 25 * 3600_000), true);
 });
 
 test("Instagram: private documents are never described; Insights map to the collab analysis", () => {
