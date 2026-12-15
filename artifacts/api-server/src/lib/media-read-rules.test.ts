@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowMediaRead, annotateImageCaptions, ownerCardFor, parseMediaRead, sniffImage, summaryNote, toIgAnalysis } from "./media-read-rules.ts";
+import { allowMediaRead, annotateImageCaptions, createReadCache, ownerCardFor, parseMediaRead, sniffImage, summaryNote, toIgAnalysis } from "./media-read-rules.ts";
 
 const pay = { klass: "payment_proof", confidence: 0.9, instructionsSeen: false, summary: "UPI payment", amountInr: 2500, refLast4: "x-1234567890AB", handle: null, followers: null, views30d: null };
 
@@ -81,4 +81,22 @@ test("a document's caption gets its note too", () => {
   const body = { entry: [{ changes: [{ value: { messages: [{ id: "w1", document: { caption: "my ID" } }] } }] }] };
   const out = annotateImageCaptions(body, new Map([["w1", "[note]"]])) as typeof body;
   assert.equal(out.entry[0]!.changes[0]!.value.messages[0]!.document.caption, "my ID\n[note]");
+});
+
+test("Instagram reads have their own daily pool and never use up WhatsApp's", () => {
+  const t = Date.UTC(2031, 0, 1);
+  for (let n = 0; n < 20; n++) assert.equal(allowMediaRead(`ig:c${n}`, t + n), true);
+  assert.equal(allowMediaRead("ig:late", t + 30), false);
+  assert.equal(allowMediaRead("919000000001", t + 31), true);
+});
+
+test("read cache keeps the newest entries", () => {
+  const c = createReadCache<number>(2);
+  c.set("a", 1);
+  c.set("b", 2);
+  assert.equal(c.get("a"), 1);
+  c.set("c", 3);
+  assert.equal(c.get("b"), undefined);
+  assert.equal(c.get("a"), 1);
+  assert.equal(c.get("c"), 3);
 });

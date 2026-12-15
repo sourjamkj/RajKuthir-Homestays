@@ -6,7 +6,7 @@ import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
 import { documentIsId, ensureChatIdsTable, fileChatId } from "./wa-id-intake";
-import { allowMediaRead, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
+import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead } from "./media-read-rules";
 
 /**
  * Reads one screenshot with Claude Haiku (design: plans/media-understanding-design.md). Off unless MEDIA_READER=on.
@@ -19,11 +19,22 @@ const MAX_BYTES = 5 * 1024 * 1024;
 export const mediaReaderOn = (): boolean => process.env["MEDIA_READER"]?.trim().toLowerCase() === "on";
 const tag = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
+/** Reads by image content hash: the Instagram inbox scan sees the same images every 15 minutes. */
+const readCache = createReadCache<MediaRead>();
+
 /** Null when the switch is off, a cap is hit, the file is not a usable image or the call fails. */
 export async function readImage(bytes: Buffer, who: string): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
-  if (!mime || !allowMediaRead(who) || !(await takeMediaBudget())) return null;
+  if (!mime) return null;
+  const key = createHash("sha256").update(bytes).digest("hex");
+  const cached = readCache.get(key);
+  if (cached) return cached;
+  if (!allowMediaRead(who)) {
+    logger.warn({ who: tag(who) }, "Image not read: daily read limit reached");
+    return null;
+  }
+  if (!(await takeMediaBudget())) return null;
   const raw = await askAboutFiles(
     [{ filename: "image", mimeType: mime, fileData: bytes }],
     ["Image:"],
@@ -32,7 +43,9 @@ export async function readImage(bytes: Buffer, who: string): Promise<MediaRead |
     "Reading a chat image",
     process.env["MEDIA_READER_MODEL"]?.trim() || DEFAULT_MODEL,
   );
-  return raw ? parseMediaRead(raw) : null;
+  const read = raw ? parseMediaRead(raw) : null;
+  if (read) readCache.set(key, read);
+  return read;
 }
 
 type WaImageMsg = { waId: string; phone: string; type: string; payload: unknown };
