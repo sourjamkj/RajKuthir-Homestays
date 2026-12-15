@@ -20,6 +20,7 @@ type Row = {
   pets: number | null;
   quotedTotalPaise: number | null;
   quotedAdvancePaise: number | null;
+  agreedAdvancePaise?: number | null;
   quote: { ok: boolean; totalPaise?: number; advancePaise?: number };
 };
 
@@ -37,7 +38,7 @@ export function EnquiryBookForm({ row, onBooked }: { row: Row; onBooked: () => v
     children: String(row.children ?? 0),
     pets: String(row.pets ?? 0),
     total: rupees(row.quotedTotalPaise ?? (row.quote.ok ? row.quote.totalPaise : null)),
-    advance: rupees(row.quotedAdvancePaise),
+    advance: rupees(row.quotedAdvancePaise ?? row.agreedAdvancePaise),
     noAdvance: false,
   }));
   const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) =>

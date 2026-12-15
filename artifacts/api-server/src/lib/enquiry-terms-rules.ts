@@ -17,7 +17,7 @@ export type EnquiryTerms = {
   ownerNote: string | null;
   /** The whole stay, everything included, in paise. */
   agreedTotalPaise: number | null;
-  /** The advance asked for, in paise. Null: the usual share of the agreed total. */
+  /** The advance asked for, in paise, on the agreed total or the rate card. Null: the usual share. */
   agreedAdvancePaise: number | null;
   /** How the agreed price is made up, in the owner's words, one line per bullet; shown to the guest. */
   priceNote: string | null;
@@ -131,9 +131,8 @@ export function datesProblem(checkIn: string | null, checkOut: string | null): s
   return null;
 }
 
-/** The agreed advance must fit inside the agreed total. */
+/** The agreed advance must fit inside the agreed total (on the rate card, the quote checks it). */
 export function termsProblem(terms: EnquiryTerms): string | null {
-  if (terms.agreedAdvancePaise !== null && terms.agreedTotalPaise === null) return "Set the agreed total before the advance.";
   if (terms.agreedAdvancePaise !== null && terms.agreedTotalPaise !== null && terms.agreedAdvancePaise > terms.agreedTotalPaise) {
     return "The advance cannot be more than the agreed total.";
   }
@@ -152,7 +151,7 @@ export function withAgreedPrice(
   rateCard: QuoteResult,
   terms: EnquiryTerms,
 ): QuoteResult & { agreed?: boolean; priceNote?: string | null } {
-  if (terms.agreedTotalPaise === null) return rateCard;
+  if (terms.agreedTotalPaise === null) return withOwnAdvance(rateCard, terms.agreedAdvancePaise);
   const { checkIn, checkOut } = input;
   if (!checkIn || !checkOut || !ISO_DATE.test(checkIn) || !ISO_DATE.test(checkOut) || checkOut <= checkIn) {
     return { ok: false, reason: "Add the dates to use the agreed price." };
@@ -181,5 +180,27 @@ export function withAgreedPrice(
     peak: terms.agreedAdvancePaise === null && rateCard.ok ? rateCard.peak : null,
     agreed: true,
     priceNote: terms.priceNote,
+  };
+}
+
+/**
+ * The rate-card price with the advance the owner set (an advance alone used to be refused,
+ * so the field did nothing without an agreed total). Like an agreed advance, it replaces the
+ * peak period's full payment.
+ */
+function withOwnAdvance(rateCard: QuoteResult, advancePaise: number | null): QuoteResult {
+  if (advancePaise === null || !rateCard.ok) return rateCard;
+  if (advancePaise > rateCard.totalPaise) {
+    return {
+      ok: false,
+      reason: `The advance (₹${(advancePaise / 100).toLocaleString("en-IN")}) is more than the stay's total (₹${(rateCard.totalPaise / 100).toLocaleString("en-IN")}). Lower the advance.`,
+    };
+  }
+  return {
+    ...rateCard,
+    advancePaise,
+    balancePaise: rateCard.totalPaise - advancePaise,
+    advancePercent: Math.round((advancePaise / rateCard.totalPaise) * 100),
+    peak: null,
   };
 }

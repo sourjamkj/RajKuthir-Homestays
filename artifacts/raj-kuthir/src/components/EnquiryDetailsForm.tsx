@@ -163,7 +163,7 @@ export function EnquiryDetailsForm({
         </label>
         <label>
           <span className={LABEL}>Advance to confirm (₹)</span>
-          <input inputMode="numeric" placeholder="Usual share" value={v.agreedAdvanceRupees} onChange={set('agreedAdvanceRupees')} className={INPUT} />
+          <input inputMode="numeric" placeholder="Usual share (works with the rate card too)" value={v.agreedAdvanceRupees} onChange={set('agreedAdvanceRupees')} className={INPUT} />
         </label>
         <label className="sm:col-span-4">
           <span className={LABEL}>How the price is made up (shown to the guest, one line per bullet)</span>
@@ -189,6 +189,7 @@ export function EnquiryDetailsForm({
           {nights ? `${nights} night${nights === 1 ? '' : 's'}` : 'Dates optional'}
           {heads ? ` · ${heads} guest${heads === 1 ? '' : 's'}` : ''}
           {v.agreedTotalRupees ? ' · the agreed price replaces the rate card' : ''}
+          {v.agreedAdvanceRupees ? ' · your advance replaces the usual share' : ''}
         </span>
       </div>
       {error && (
