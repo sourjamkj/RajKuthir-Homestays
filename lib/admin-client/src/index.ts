@@ -263,6 +263,8 @@ export const recordBookingPayment = (
   bookingId: string,
   input: { amountRupees: number; method: PaymentMethod; reference?: string; paidOn?: string },
 ) => adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments`, json('POST', input));
+export const removeBookingPayment = (bookingId: string, paymentId: string) =>
+  adminFetch<BookingLedger>(`/api/admin/bookings/${bookingId}/payments/${paymentId}/remove`, json('POST'));
 export const getUnmatchedPayments = (phone?: string) =>
   adminFetch<{ payments: UnmatchedPayment[] }>('/api/admin/payments/unmatched' + (phone ? `?phone=${encodeURIComponent(phone)}` : ''));
 export const attachPayment = (paymentId: string, bookingId: string) =>

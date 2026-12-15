@@ -382,8 +382,7 @@ router.post("/enquiries/:id/convert", requireAdmin, async (req, res) => {
     return;
   }
 
-  // The guest gets the booking confirmation PDF (payment summary + UPI QR)
-  // right away: by email, or by WhatsApp when that is set up.
+  // The confirmation PDF goes by email now; on WhatsApp it follows the verified ID (outbox).
   const confirmation = outcome.booking.status === "confirmed" ? await sendConfirmation(outcome.booking.id) : null;
   logger.info(
     { enquiryId: id, bookingId: outcome.booking.id, confirmationSent: confirmation?.via ?? null },

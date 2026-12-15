@@ -11,6 +11,7 @@ import {
   listBookingPayments,
   listUnmatched,
   recordOwnerPayment,
+  removeOwnerPayment,
 } from "../lib/guest-payments-repo";
 import { capturedFromWebhook, ledgerView, parseRecordInput, razorpayWebhookValid } from "../lib/guest-payments-rules";
 import { recordOwnerAudit } from "./wa-inbox";
@@ -92,6 +93,22 @@ router.post("/admin/bookings/:id/payments", requireAdmin, async (req, res) => {
   await recordOwnerPayment(booking.id, booking.phone, parsed.value);
   recordOwnerAudit(res, "payment.record", { bookingId: booking.id, amountPaise: parsed.value.amountPaise, method: parsed.value.method });
   res.json(ledgerView((booking.receivedPaise ?? 0) + parsed.value.amountPaise, await listBookingPayments(booking.id)));
+});
+
+/** The owner takes back a payment they recorded by mistake. Sends nothing to the guest. */
+router.post("/admin/bookings/:id/payments/:paymentId/remove", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id) || !isId(req.params.paymentId)) {
+    res.status(400).json({ error: "Invalid booking or payment id." });
+    return;
+  }
+  const removed = await removeOwnerPayment(req.params.id, req.params.paymentId);
+  if (!removed) {
+    res.status(409).json({ error: "Only a payment you recorded yourself can be removed, and only once." });
+    return;
+  }
+  recordOwnerAudit(res, "payment.remove", { bookingId: req.params.id, paymentId: req.params.paymentId, amountPaise: removed.amountPaise });
+  const booking = await bookingForLedger(req.params.id);
+  res.json(ledgerView(booking?.receivedPaise ?? null, await listBookingPayments(req.params.id)));
 });
 
 /** Razorpay payments the webhook could not put on a booking, newest first; ?phone= narrows to one guest. */

@@ -98,6 +98,41 @@ export async function recordOwnerPayment(bookingId: string, phone: string | null
   await insertRecorded(bookingId, { ...input, phone, source: "owner" });
 }
 
+/**
+ * Takes back a payment the owner recorded by mistake (a deposit entered as a
+ * stay payment, say): the row is kept as "removed" and its amount leaves the
+ * booking's received total, together or not at all. Razorpay rows can't be
+ * removed here. False when there is no such recorded owner row.
+ */
+export async function removeOwnerPayment(bookingId: string, paymentId: string): Promise<{ amountPaise: number } | null> {
+  await ensureGuestPaymentsTable();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ amount: number }>(
+      `UPDATE guest_payments SET status = 'removed'
+        WHERE id = $1 AND booking_id = $2 AND source = 'owner' AND status = 'recorded'
+        RETURNING amount_paise AS amount`,
+      [paymentId, bookingId],
+    );
+    if (!rows[0]) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    await client.query(
+      `UPDATE bookings SET received_paise = GREATEST(COALESCE(received_paise, 0) - $2, 0), updated_at = now() WHERE id = $1`,
+      [bookingId, rows[0].amount],
+    );
+    await client.query("COMMIT");
+    return { amountPaise: rows[0].amount };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export type UnmatchedPayment = { id: string; amountPaise: number; phone: string | null; paidOn: string; reference: string | null; note: string | null };
 
 export async function listUnmatched(phone?: string | null): Promise<UnmatchedPayment[]> {
