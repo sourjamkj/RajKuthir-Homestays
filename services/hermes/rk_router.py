@@ -320,9 +320,14 @@ _ROUTING_NOTE = (
 )
 
 
+# The Instagram guest id (16-17 digits) is what start_ig_stay_booking needs; redacting it as a card number broke every IG hold.
+_IG_ID_LINE = re.compile(r"^\[Instagram guest id: \d{1,32}\]$")
+
+
 def nemotron_system(ephemeral) -> str:
-    kept = "\n".join(ln for ln in str(ephemeral or "").split("\n") if not _SYSTEM_DROP.search(ln)).strip()
-    return (redact_wa_text(kept) + "\n\n" if kept else "") + _ROUTING_NOTE
+    kept = [ln for ln in str(ephemeral or "").split("\n") if not _SYSTEM_DROP.search(ln)]
+    text = "\n".join(ln if _IG_ID_LINE.match(ln.strip()) else redact_wa_text(ln) for ln in kept).strip()
+    return (text + "\n\n" if text else "") + _ROUTING_NOTE
 
 
 def nemotron_payload(message, history, tools=None):

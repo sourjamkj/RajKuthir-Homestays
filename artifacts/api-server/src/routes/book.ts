@@ -305,6 +305,7 @@ export async function startGuestBookingHold(input: {
       ok: true;
       payUrl: string;
       reference: string;
+      enquiryId: string;
       holdExpiresAt: string;
       totalPaise: number;
       advancePaise: number;
@@ -422,6 +423,7 @@ export async function startGuestBookingHold(input: {
       ok: true,
       payUrl: `${SITE_ORIGIN}/pay#${result.token}`,
       reference: result.reference,
+      enquiryId: result.enquiryId,
       holdExpiresAt: result.holdExpiresAt.toISOString(),
       totalPaise: result.totalPaise,
       advancePaise: result.advancePaise,
