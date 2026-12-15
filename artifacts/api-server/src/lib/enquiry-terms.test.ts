@@ -49,7 +49,7 @@ test("enquiry edit · only the keys sent change; bad values are refused in plain
 test("enquiry edit · dates in order and the advance inside the total", () => {
   assert.equal(datesProblem("2026-12-23", "2026-12-20"), "Check-out must be after check-in.");
   assert.equal(datesProblem("2026-12-20", null), null);
-  assert.equal(termsProblem({ ...NO_TERMS, agreedAdvancePaise: 100 }), "Set the agreed total before the advance.");
+  assert.equal(termsProblem({ ...NO_TERMS, agreedAdvancePaise: 100 }), null, "an advance alone is allowed: it applies to the rate card");
   assert.equal(termsProblem({ ...NO_TERMS, agreedTotalPaise: 100, agreedAdvancePaise: 200 }), "The advance cannot be more than the agreed total.");
   assert.equal(termsProblem(agreed), null);
 });
@@ -117,4 +117,23 @@ test("agreed price · a breakdown typed on several lines becomes one bullet per 
     ),
     text,
   );
+});
+
+test("own advance · alone, it changes only the advance on the rate-card price, peak included", () => {
+  const rateCard = { ...quoteForEnquiry(aritra, () => 425_000), advancePercent: 100, peak: "Poush Mela, Christmas & New Year" } as never as Extract<ReturnType<typeof quoteForEnquiry>, { ok: true }>;
+  const quote = withAgreedPrice(aritra, rateCard, { ...NO_TERMS, agreedAdvancePaise: 500_000 });
+  assert.ok(quote.ok);
+  assert.equal(quote.totalPaise, rateCard.totalPaise);
+  assert.equal(quote.advancePaise, 500_000);
+  assert.equal(quote.balancePaise, rateCard.totalPaise - 500_000);
+  assert.equal(quote.peak, null);
+  assert.equal(quote.agreed, undefined, "still the rate card, not an agreed price");
+});
+
+test("own advance · more than the rate-card total is refused in words, not quoted", () => {
+  const rateCard = quoteForEnquiry(aritra, () => 425_000);
+  assert.ok(rateCard.ok);
+  const quote = withAgreedPrice(aritra, rateCard, { ...NO_TERMS, agreedAdvancePaise: rateCard.totalPaise + 100 });
+  assert.equal(quote.ok, false);
+  assert.match((quote as { reason: string }).reason, /more than the stay's total/);
 });
