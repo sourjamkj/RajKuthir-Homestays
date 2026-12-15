@@ -5,6 +5,7 @@ import { completeAiRetriesForTarget } from "../lib/ai-retry-queue";
 import { isSubstantiveOutboundReply } from "../lib/ai-retry-rules";
 import { logger } from "../lib/logger";
 import { hermesSender } from "../lib/wa-log-rules.ts";
+import { recordQuoteFromText } from "../lib/guest-quotes";
 
 const router: IRouter = Router();
 
@@ -63,6 +64,8 @@ router.post("/internal/whatsapp/hermes-outbound", async (req, res) => {
     if (isSubstantiveOutboundReply(text)) {
       void completeAiRetriesForTarget(phone, true);
     }
+    // Backstop for a quote Hermes priced without naming the guest: its list-price link names the stay.
+    void recordQuoteFromText(phone, text, "hermes");
     res.status(202).json({ accepted: true, waId });
   } catch (error) {
     logger.error({ err: error, waId }, "Could not persist Hermes outbound WhatsApp message");

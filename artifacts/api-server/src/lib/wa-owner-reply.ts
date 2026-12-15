@@ -2,6 +2,7 @@ import { isWithin24h } from "./wa-webhook-rules";
 import { getOrCreateConversation, setConversationState, storeOutbound, updateMessageStatus } from "./wa-webhook";
 import { completeAiRetriesForTarget } from "./ai-retry-queue";
 import { isWhatsappEnabled, sendText } from "./whatsapp-client";
+import { recordQuoteFromText } from "./guest-quotes";
 
 export type OwnerReplyResult =
   | { ok: true; providerMessageId: string }
@@ -31,5 +32,7 @@ export async function sendOwnerWhatsappReply(phone: string, text: string, via: "
   // Persist the provider ID before reporting success; Meta status webhooks advance this row later.
   await storeOutbound({ waId: result.providerMessageId, phone, type: "text", text, payload: { source: "owner_inbox", via } });
   await updateMessageStatus(result.providerMessageId, "sent", Math.floor(Date.now() / 1000));
+  // A quote put in the reply from the guest file ("Put quote in reply") goes onto the guest file.
+  void recordQuoteFromText(phone, text, "owner");
   return { ok: true, providerMessageId: result.providerMessageId };
 }

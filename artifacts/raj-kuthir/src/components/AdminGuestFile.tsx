@@ -10,6 +10,8 @@ import {
   type GuestFileBooking,
   type GuestFileEnquiry,
   type GuestFileFailed,
+  type GuestFileQuote,
+  rupees,
 } from '@/lib/guest-file';
 
 export type GuestFileContext = {
@@ -28,7 +30,25 @@ export type GuestFileContext = {
         pets: number | null;
       })
     | null;
+  /** Every quote sent, newest first: Hermes in chat, the owner, Book & Pay holds. */
+  quotes?: GuestFileQuote[];
 };
+
+const SENT_BY: Record<GuestFileQuote['sentBy'], string> = { owner: 'You', hermes: 'Hermes', website: 'Website' };
+const CHANNEL: Record<GuestFileQuote['channel'], string> = { whatsapp: 'on WhatsApp', instagram: 'on Instagram', book_pay: 'Book & Pay hold' };
+const sentAtLabel = (iso: string) =>
+  new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+function quoteLine(q: GuestFileQuote): string {
+  const guests = q.adults + q.children;
+  return [
+    q.checkIn && q.checkOut ? `${shortDate(q.checkIn)} to ${shortDate(q.checkOut)}` : null,
+    guests ? `${guests} guest${guests === 1 ? '' : 's'}` : null,
+    q.pets ? `${q.pets} pet${q.pets === 1 ? '' : 's'}` : null,
+    `${rupees(q.totalPaise)}, advance ${rupees(q.advancePaise)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 type BookingSearchRow = { id: string; reference: string | null; guestName: string | null; checkIn: string; checkOut: string };
 type CrmPatch = { contactName?: string; hostNotes?: string; tags?: string[]; assignedBookingId?: string | null };
@@ -159,8 +179,10 @@ export function AdminGuestFile(props: {
   }
   if (!ctx) return <p className="text-sm text-muted-foreground">Couldn't load this guest's file. Refresh to try again.</p>;
 
-  const step = nextStep({ booking: ctx.booking, enquiry: ctx.latestEnquiry, failed, today: indiaToday() });
-  const rows = stayChecklist(ctx.booking, ctx.latestEnquiry);
+  const quotes = ctx.quotes ?? [];
+  const latestQuote = quotes[0] ?? null;
+  const step = nextStep({ booking: ctx.booking, enquiry: ctx.latestEnquiry, failed, today: indiaToday(), quote: latestQuote });
+  const rows = stayChecklist(ctx.booking, ctx.latestEnquiry, latestQuote);
   const summary = staySummary(ctx);
   const addTag = (t: string) => {
     const tag = t.trim();
@@ -264,10 +286,32 @@ export function AdminGuestFile(props: {
       <GuestMoney
         phone={phone}
         booking={ctx.booking}
-        quote={ctx.latestEnquiry?.quotedTotalPaise != null ? { totalPaise: ctx.latestEnquiry.quotedTotalPaise, advancePaise: ctx.latestEnquiry.quotedAdvancePaise } : null}
+        quote={
+          latestQuote
+            ? { totalPaise: latestQuote.totalPaise, advancePaise: latestQuote.advancePaise }
+            : ctx.latestEnquiry?.quotedTotalPaise != null
+              ? { totalPaise: ctx.latestEnquiry.quotedTotalPaise, advancePaise: ctx.latestEnquiry.quotedAdvancePaise }
+              : null
+        }
         onChanged={() => void queryClient.invalidateQueries({ queryKey: ['wa-crm-context', phone] })}
         onNotice={props.onNotice}
       />
+
+      {quotes.length > 0 && (
+        <section aria-labelledby="guest-file-quotes">
+          <h4 id="guest-file-quotes" className="mb-2 font-semibold">Quotes sent</h4>
+          <ul>
+            {quotes.map((q) => (
+              <li key={q.sentAt + q.totalPaise} className="border-t border-muted py-2">
+                <p>{quoteLine(q)}</p>
+                <p className="text-xs text-muted-foreground">
+                  {sentAtLabel(q.sentAt)} · {SENT_BY[q.sentBy] ?? q.sentBy} {CHANNEL[q.channel] ?? q.channel}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {failed.length > 1 && (
         <section aria-labelledby="guest-file-failed">

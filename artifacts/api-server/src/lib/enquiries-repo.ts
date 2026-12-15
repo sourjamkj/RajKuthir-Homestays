@@ -11,6 +11,8 @@ import {
 import { loadCrmMetadataByPhone } from "./guest-crm-sync";
 import type { GuestCrmCategory } from "./guest-crm-rules";
 import { holdExpiryOf } from "./enquiry-hold";
+import { recordGuestQuote } from "./guest-quotes";
+import { guestKeyFromPhone } from "./guest-requests-rules.ts";
 
 export type EnquiryStatus = Enquiry["status"];
 
@@ -129,6 +131,22 @@ export async function markQuoteSent(
     .where(eq(enquiries.id, id))
     .returning();
 
+  if (updated?.checkIn && updated.checkOut) {
+    await recordGuestQuote({
+      guestKey: guestKeyFromPhone(updated.phone),
+      channel: "whatsapp",
+      sentBy: "owner",
+      checkIn: updated.checkIn,
+      checkOut: updated.checkOut,
+      adults: updated.adults ?? 0,
+      children: updated.children ?? 0,
+      pets: updated.pets ?? 0,
+      totalPaise: amounts.totalPaise,
+      advancePaise: amounts.advancePaise,
+      enquiryId: updated.id,
+      sentAt,
+    });
+  }
   return updated ?? null;
 }
 

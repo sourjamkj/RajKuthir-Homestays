@@ -45,6 +45,8 @@ import {
   type WaMediaInfo,
 } from "./wa-crm-rules";
 import { istToday } from "./caretaker-messages-rules";
+import { listGuestQuotes, type GuestQuote } from "./guest-quotes";
+import { guestKeyFromPhone } from "./guest-requests-rules.ts";
 
 // Pure functions live in wa-webhook-rules.ts so tests can run without
 // @workspace/db. Re-exported here for call-site convenience.
@@ -828,6 +830,8 @@ export type WaCrmContext = {
     quotedTotalPaise: number | null;
     quotedAdvancePaise: number | null;
   } | null;
+  /** Every quote this guest was sent, newest first (guest-quotes.ts). */
+  quotes: GuestQuote[];
   aiQueue: {
     status: string;
     attempts: number;
@@ -984,6 +988,14 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
     // Best effort.
   }
 
+  let quotes: GuestQuote[] = [];
+  try {
+    const key = guestKeyFromPhone(phone);
+    if (key) quotes = await listGuestQuotes(key);
+  } catch {
+    // Best effort.
+  }
+
   let aiQueue: WaCrmContext["aiQueue"] = null;
   try {
     const qRes = await pool.query<{ status: string; attempts: number; last_error: string | null; next_retry_at: Date }>(
@@ -1010,6 +1022,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
     state: conv?.state === "human" ? "human" : "bot",
     booking,
     latestEnquiry,
+    quotes,
     aiQueue,
   };
 }
