@@ -33,7 +33,7 @@ CHAT_PIN_SECONDS = 24 * 3600  # a chat that moved to Claude stays there (matches
 
 # High-risk categories that must stay Claude-only (hand off to host if Claude is down).
 # Quotes and booking holds (dates, numbers, prices) are Claude-only: money-adjacent turns never go to the cheap model.
-HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty", "digits", "price", "booking"})
+HARD_CLAUDE = frozenset({"refund", "payment", "id", "pii", "handoff", "collab", "injection", "empty", "digits", "price", "booking", "stay_details"})
 _HANDOFF_TEXT = (
     "Sorry, I couldn't reply just now. Our host Sourja will get back to you shortly, "
     "or you can call him on +91 62903 99165."
@@ -238,6 +238,8 @@ _KEYWORDS = [
     ("handoff", re.compile(r"\b(?:owner|host|sourja|manager|human|person|agent|call\w*|phone|number|contact|complain\w*|problem\w*|issues?|bad|worst|dirty|broken|not working|angry|upset|disappoint\w*|rude|cheat\w*|fraud|scam|police|legal|review|shikayat|pareshani|samasya|osubidha|obhijog)\b", re.I),
      _words("शिकायत समस्या परेशान मालिक फोन অভিযোগ সমস্যা মালিক ফোন অসুবিধা")),
     ("collab", re.compile(r"\b(?:collab\w*|barter|influencer\w*|creator\w*|content|reels?|followers?|insta\w*|youtube\w*|vlog\w*|blog\w*|promot\w*|sponsor\w*|shoot\w*|pr|marketing|partnership|event\w*|wedding|party|corporate)\b", re.I), []),
+    # Caretaker, Wi-Fi and contacts go only to guests staying now (owner's step 9), which only Claude's case file shows.
+    ("stay_details", re.compile(r"\b(?:caretaker|sushrita|wi.?fi|internet|password|contacts?)\b", re.I), _words("वाईफाई केयरटेकर ওয়াইফাই কেয়ারটেকার")),
     ("policy", re.compile(r"\b(?:pets?|dogs?|cats?|pupp(?:y|ies)|breakfast|early|late|timings?|occupancy|extra (?:guest|person|bed|mattress)|capacity|park(?:ing)?|directions?|how to reach|reach|route|station|airport|landmark|distance|far|location|address|maps?|geyser|ac|air.?condition\w*|kitchen|cook\w*|towels?|heater|tv|wi.?fi|internet|password|food|meals?|cafe|restaurant|dinner|lunch|zomato|swiggy|rules?|polic(?:y|ies)|smok\w*|alcohol|drinks?|liquor|music|noise|visitors?|caretaker|security|cctv|safe\w*|beds?|bathrooms?|toilet|pool|garden|villa|amenit\w*|facilit\w*|photos?|pictures?|pics?|videos?|khana|nashta|kutt[ae]|billi|gaadi|rasta|pata|kukur|khabar|jolkhabar|thikana)\b", re.I),
      _words("कुत्ता कुत्ते पालतू नाश्ता खाना पार्किंग पता रास्ता नियम शराब কুকুর বিড়াল পোষা জলখাবার খাবার পার্কিং ঠিকানা রাস্তা নিয়ম মদ")),
 ]
@@ -350,6 +352,28 @@ def lookup_converted(phone) -> bool:
     if not isinstance(body, dict) or not isinstance(body.get("converted"), bool):
         raise ValueError("unexpected stage response")
     return body["converted"]
+
+
+IN_HOUSE_TTL = 5 * 60  # seconds an in-house answer from the website is reused
+_in_house: dict = {}  # last 10 digits -> (bool, monotonic time)
+
+
+def lookup_in_house(phone, env=os.environ, post=guest_post, clock=time.monotonic) -> bool:
+    """A guest staying now (website BOOKING_FLOW_V2: deposit paid, check-in day to the 11 am check-out).
+
+    Owner's step 8 (15 Dec 2026): they get Claude on every turn. Cached 5 minutes; any error reads False.
+    """
+    key, now = _last10(phone), clock()
+    hit = _in_house.get(key)
+    if hit and now - hit[1] < IN_HOUSE_TTL:
+        return hit[0]
+    try:
+        body = post("/stage", {"phone": str(phone)}, env)
+        value = isinstance(body, dict) and body.get("inHouse") is True
+    except Exception:
+        value = False
+    _in_house[key] = (value, now)
+    return value
 
 
 def shown_model(model) -> str:
@@ -508,9 +532,15 @@ def _log(phone, route, reason):
     }))
 
 
-def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic):
+def route_turn(session_key, session_id, phone, message, history, resolve_runtime, lookup=None, env=os.environ, console=None, clock=time.monotonic, in_house=None):
     """Runtime route for a Nemotron or Gemini turn, or None to keep the normal Claude route."""
     global _nemotron_down_until, _probe_session, _gemini_off
+    if (in_house or lookup_in_house)(phone, env):
+        # A guest staying now is top priority: Claude on every turn, cheap models only if Claude fails.
+        _turn_state[session_id] = {"route": "claude", "hard_claude": False, "tried": {"claude"}, "phone": phone, "is_probe": False}
+        _mark_answered(phone, "claude", clock)
+        _log(phone, "claude", "in_house")
+        return None
     if enabled(env, console):
         route, reason, hard_claude, is_probe = _decide_turn(session_key, session_id, message, env, console, clock)
     else:

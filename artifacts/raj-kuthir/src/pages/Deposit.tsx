@@ -22,6 +22,8 @@ type View = {
   upiUrl: string | null;
   qrSvg: string | null;
   payee: { upiId: string; name: string } | null;
+  /** Sent only while the guest is staying (deposit paid, check-in day to the 11 am check-out). */
+  stay?: { wifiSsid: string; wifiPassword: string; arrival: string; contacts: { label: string; name: string; phone: string }[] } | null;
 };
 
 type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -147,6 +149,24 @@ export default function Deposit() {
                 <p className="mt-3 text-sm leading-6 text-muted-foreground">
                   {formatRupees(view.amountPaise)} is held safely and refunded to the same account after check-out, once the caretaker has checked the villa with you.
                 </p>
+                {view.stay && (
+                  <div className="mt-6 space-y-3 border-t border-olive/30 pt-5 text-sm leading-6 text-primary" data-testid="text-stay-details">
+                    <h3 className="font-journal text-2xl">Your stay details</h3>
+                    {(view.stay.wifiSsid || view.stay.wifiPassword) && (
+                      <p>
+                        Wi-Fi: <span className="font-mono">{view.stay.wifiSsid}</span>
+                        {view.stay.wifiPassword && <> · password <span className="font-mono">{view.stay.wifiPassword}</span></>}
+                      </p>
+                    )}
+                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
+                    {view.stay.contacts.map((c) => (
+                      <p key={`${c.label}-${c.phone}`}>
+                        {c.label}{c.name ? ` (${c.name})` : ''}: <a href={phoneHref(c.phone)} className="underline underline-offset-2">{c.phone}</a>
+                      </p>
+                    ))}
+                    <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-8 space-y-5">

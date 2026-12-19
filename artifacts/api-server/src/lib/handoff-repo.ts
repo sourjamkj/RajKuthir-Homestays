@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { newTicketCode } from "./handoff-rules";
+import { bookingFlowV2On, guestTier, tierLine, type GuestTier } from "./booking-flow-rules";
 
 const MIGRATION = `
 CREATE TABLE IF NOT EXISTS wa_handoff_tickets (
@@ -74,10 +75,44 @@ async function depositState(bookingId: string): Promise<string | null> {
 }
 
 /**
+ * Steps 8-9 of the owner's flow: whether this number belongs to a guest staying now (deposit paid,
+ * check-in day to the 11 am check-out), a booked guest, or nobody we host. Matches the booking's own
+ * number or the chat's linked booking. Fails closed: any error reads as "not a guest".
+ */
+export async function tierForPhone(phone: string, now = new Date()): Promise<{ tier: GuestTier; checkOut: string | null }> {
+  const { rows } = await pool.query<{ status: string; ci: string; co: string; paid: boolean }>(
+    `SELECT b.status::text AS status, b.check_in::text AS ci, b.check_out::text AS co,
+            EXISTS (SELECT 1 FROM booking_security_deposits d JOIN security_deposit_payments p ON p.deposit_id = d.id
+                     WHERE d.booking_id = b.id AND p.status = 'captured') AS paid
+       FROM bookings b
+      WHERE b.status = 'confirmed' AND b.check_out >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+        AND (right(regexp_replace(coalesce(b.guest_phone, ''), '\\D', '', 'g'), 10) = right($1, 10)
+             OR b.id = (SELECT assigned_booking_id FROM wa_conversations WHERE phone = $1))
+      ORDER BY b.check_in ASC LIMIT 3`,
+    [phone, now],
+  ).catch(() => ({ rows: [] as Array<{ status: string; ci: string; co: string; paid: boolean }> }));
+  let best: { tier: GuestTier; checkOut: string | null } = { tier: "not_guest", checkOut: null };
+  for (const r of rows) {
+    const tier = guestTier({ status: r.status, checkIn: r.ci, checkOut: r.co, depositPaid: r.paid }, now);
+    if (tier === "in_house") return { tier, checkOut: r.co };
+    if (tier === "booked" && best.tier === "not_guest") best = { tier, checkOut: r.co };
+  }
+  return best;
+}
+
+/**
  * What the owner needs next to the guest's words: the booking (or enquiry) behind this number.
  * First name, dates, party size, source, status and deposit state only: no IDs, no payment numbers.
  */
-export async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null }> {
+export async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null; tier?: GuestTier }> {
+  const found = await stayLine(phone);
+  if (!bookingFlowV2On()) return found;
+  // Flow v2: Hermes and the owner's alert both see who this is, so contacts and Wi-Fi reach in-house guests only.
+  const { tier, checkOut } = await tierForPhone(phone);
+  return { ...found, tier, line: [found.line, tierLine(tier, checkOut)].filter(Boolean).join("\n") };
+}
+
+async function stayLine(phone: string): Promise<{ firstName: string | null; line: string | null }> {
   const { rows } = await pool.query<Row>(
     `SELECT b.id, b.guest_name, b.reference, b.check_in::text AS ci, b.check_out::text AS co, b.guests, b.source::text AS source, b.status::text AS status
        FROM bookings b
@@ -112,7 +147,7 @@ export async function bookingLine(phone: string): Promise<{ firstName: string | 
 }
 
 /** The guest's unanswered messages in full (up to the last 5) and the booking context for the alert. */
-export async function handoffContext(phone: string): Promise<{ firstName: string | null; stay: string | null; questions: string[]; attachments: number }> {
+export async function handoffContext(phone: string): Promise<{ firstName: string | null; stay: string | null; questions: string[]; attachments: number; tier?: GuestTier }> {
   const [msgs, booking] = await Promise.all([
     pool.query<{ body_text: string | null; direction: string; msg_type: string }>(
       `SELECT body_text, direction, msg_type FROM wa_inbound_messages WHERE phone = $1 ORDER BY created_at DESC LIMIT 12`,
@@ -127,7 +162,7 @@ export async function handoffContext(phone: string): Promise<{ firstName: string
     if (m.body_text) unanswered.unshift(m.body_text);
     if (m.msg_type === "image" || m.msg_type === "document") attachments += 1;
   }
-  return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5), attachments };
+  return { firstName: booking.firstName, stay: booking.line, questions: unanswered.slice(-5), attachments, tier: "tier" in booking ? booking.tier : undefined };
 }
 
 /** Unanswered inbound IG messages (last 5) and sender label for a Telegram handoff alert. */

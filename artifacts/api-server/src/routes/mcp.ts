@@ -22,7 +22,8 @@ import { consentPage, MCP_SCOPE, readConsent, redirectWith } from "../lib/mcp-oa
 import { audit } from "../lib/owner-devices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
-import { guestHasConverted, handoffContext, ticketForPhone } from "../lib/handoff-repo";
+import { guestHasConverted, handoffContext, ticketForPhone, tierForPhone } from "../lib/handoff-repo";
+import { bookingFlowV2On } from "../lib/booking-flow-rules";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
 import { completeAiRetriesForTarget, queueWaErrorRetry } from "../lib/ai-retry-queue";
 
@@ -187,13 +188,15 @@ router.post("/mcp/guest/handoff", async (req, res) => {
     res.status(400).json({ error: "phone must be 8 to 15 digits." });
     return;
   }
-  const ctx = await handoffContext(phone).catch(() => ({ firstName: null, stay: null, questions: [] as string[], attachments: 0 }));
+  const ctx: Awaited<ReturnType<typeof handoffContext>> = await handoffContext(phone).catch(() => ({ firstName: null, stay: null, questions: [] as string[], attachments: 0 }));
   const code = await ticketForPhone(phone).catch(() => null);
   const alert = handoffAlert({ phone, reason, lastText: ctx.questions.at(-1) ?? null, now: new Date() });
   // With a ticket the Telegram text is the guest's own words plus "reply to this message" (see /ops/handoff/reply).
   const collab = reason === "handoff" && looksLikeCollab(ctx.questions) ? { profiles: profilesIn(ctx.questions), attachments: ctx.attachments } : undefined;
   if (code && reason === "handoff") alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
   if (collab) alert.title = "Collab request (creator message)";
+  // A guest staying now comes first (owner's step 8: P1).
+  if (ctx.tier === "in_house") alert.title = `P1 · In-house guest · ${alert.title}`;
   // Answer at once: Hermes gives up after 10 s, and the email leg can hang on a
   // blocked SMTP port long after Telegram has been sent. Delivery carries on in the background.
   const sending = notifyOwner({ event: "guest_wants_host", ...alert, href: "/admin/whatsapp", email: { subject: alert.title, text: alert.body } });
@@ -219,7 +222,9 @@ router.post("/mcp/guest/stage", async (req, res) => {
     return;
   }
   try {
-    res.json({ converted: await guestHasConverted(phone) });
+    // inHouse (flow v2): Hermes gives guests staying now its top model on every turn (owner's step 8).
+    const inHouse = bookingFlowV2On() && (await tierForPhone(phone)).tier === "in_house";
+    res.json({ converted: await guestHasConverted(phone), inHouse });
   } catch (error) {
     logger.error({ err: error }, "Guest stage lookup failed");
     res.status(500).json({ error: "lookup failed" });

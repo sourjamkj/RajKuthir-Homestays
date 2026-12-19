@@ -1,3 +1,4 @@
+import { bookingFlowV2On, tierLine } from "./booking-flow-rules";
 import { pool } from "@workspace/db";
 import { formatCaseFile, formatChatLines, sinceAssistant, type CaseLine } from "./guest-case-file-rules";
 import { formatRequests, guestKeyFromPhone } from "./guest-requests-rules";
@@ -53,7 +54,8 @@ export async function igCaseFile(igsid: string): Promise<string> {
       who: r.direction === "in" ? "guest" : r.sentBy === "hermes" || r.sentBy === "unknown" ? "assistant" : "host",
       text: r.bodyText!,
     }));
-  let stay = "Instagram guest (no mobile number linked yet)";
+  // Flow v2: an Instagram chat with no mobile linked is nobody we host yet (owner's step 9).
+  let stay = bookingFlowV2On() ? `Instagram guest (no mobile number linked yet)\n${tierLine("not_guest", null)}` : "Instagram guest (no mobile number linked yet)";
   if (key?.startsWith("p:")) {
     const last10 = key.slice(2);
     const { rows: wa } = await pool.query<{ phone: string }>(`SELECT phone FROM wa_conversations WHERE right(phone, 10) = $1 LIMIT 1`, [last10]);
