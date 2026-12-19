@@ -102,3 +102,13 @@ test("caretaker · template values: nine single-line values in the template's or
   assert.ok(params.every((p) => p.length > 0 && !/[\n\t]/.test(p)), "Meta refuses empty values and line breaks");
   assert.equal(caretakerTemplateParams("cancelled", b)[7], "n/a");
 });
+
+test("caretaker · flow v2: a check-out morning reminder from 9 am to the 11 am check-out, automatic sender only", () => {
+  const b = booking({ checkIn: "2026-10-23", checkOut: "2026-10-25", createdAt: new Date("2026-10-01T00:00:00Z") });
+  const done = new Set(["b1:checkout_eve"]);
+  assert.deepEqual(kinds(dueAlerts([b], done, istAt("2026-10-25", 9), { checkoutDay: true })), ["checkout_day"]);
+  assert.deepEqual(kinds(dueAlerts([b], done, istAt("2026-10-25", 8), { checkoutDay: true })), []);
+  assert.deepEqual(kinds(dueAlerts([b], done, istAt("2026-10-25", 11), { checkoutDay: true })), [], "not after check-out");
+  assert.deepEqual(kinds(dueAlerts([b], done, istAt("2026-10-25", 9))), [], "off without the switch");
+  assert.match(dueAlerts([b], done, istAt("2026-10-25", 9), { checkoutDay: true })[0]!.text, /CHECKS OUT TODAY/);
+});
