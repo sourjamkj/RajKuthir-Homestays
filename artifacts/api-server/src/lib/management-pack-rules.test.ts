@@ -14,6 +14,12 @@ test("management pack · due from noon the day before check-in until check-out, 
   assert.equal(packDue({ ...b, status: "cancelled" }, true, ist("2026-12-16T13:00:00")), false);
 });
 
+test("management pack · with BOOKING_FLOW_V2 it goes as soon as the IDs are verified", () => {
+  assert.equal(packDue(b, true, ist("2026-12-10T09:00:00"), true), true, "verified a week ahead goes at once");
+  assert.equal(packDue(b, false, ist("2026-12-10T09:00:00"), true), false, "still waits for verified IDs");
+  assert.equal(packDue(b, true, ist("2026-12-19T11:00:00"), true), false, "never after check-out");
+});
+
 test("management pack · template excludes guest count, booking reference, and money", () => {
   assert.deepEqual(packTemplateParams(b), ["Rajarshi Ghosh", "17 Dec 2026", "19 Dec 2026"]);
   assert.equal(packTemplateParams(b).length, 3);

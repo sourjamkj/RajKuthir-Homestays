@@ -28,7 +28,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_payment_received_id', use: 'Website payment received: booking confirmed + Upload ID button (immediately, any hour)' },
   { name: 'rk_booking_received', use: 'OTA bookings: sent the moment the booking exists, with the refundable ₹2,500 deposit in bold (once ticked)' },
   { name: 'rk_verification_reminder / rk_verification_reminder_deposit', use: 'ID still pending: every 18 hours until the day before check-in (deposit wording once WHATSAPP_VERIFICATION_TEMPLATE is set)' },
-  { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, once the ID is verified' },
+  { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, once the ID is verified (right after payment once BOOKING_FLOW_V2=on; never twice)' },
   { name: 'rk_checkin_reminder', use: 'Day before check-in, 10 am (after verification)' },
   { name: 'rk_deposit_refunded', use: 'After you approve the deposit refund in Ryan and Razorpay processes it: tells the guest it is on its way back (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },
   { name: 'rk_checkin_deposit', use: 'Check-in day, 9 am: welcome + Pay deposit button (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },
@@ -37,7 +37,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_review_general / rk_review_pet / rk_review_short', use: 'Review ask 2 pm on check-out day, one reminder 6 pm next day' },
   { name: 'rk_owner_new_booking', use: 'Every new booking, to your own WhatsApp' },
   { name: 'rk_caretaker_alert', use: 'Caretaker alerts (once WHATSAPP_CARETAKER_TEMPLATE is set)' },
-  { name: 'rk_management_id_pack', use: 'Verified guest IDs as one PDF to Sobuj Potro management, noon the day before check-in (once WHATSAPP_MANAGEMENT_TEMPLATE and MANAGEMENT_WHATSAPP are set)' },
+  { name: 'rk_management_id_pack', use: 'Verified guest IDs as one PDF to Sobuj Potro management, noon the day before check-in, or as soon as every ID is verified once BOOKING_FLOW_V2=on (once WHATSAPP_MANAGEMENT_TEMPLATE and MANAGEMENT_WHATSAPP are set)' },
   { name: 'rk_enquiry_quote / rk_dates_available', use: 'Enquiry quote; dates free again' },
   { name: 'rk_invoice / rk_arrival_pack', use: 'Invoice and arrival pack sent from the console' },
 ];
