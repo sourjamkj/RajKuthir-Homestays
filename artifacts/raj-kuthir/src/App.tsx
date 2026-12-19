@@ -52,6 +52,7 @@ import PreArrival from '@/pages/PreArrival';
 import Offer from '@/pages/Offer';
 import Pay from '@/pages/Pay';
 import Deposit from '@/pages/Deposit';
+import Arrive from '@/pages/Arrive';
 import GuestInvoice from '@/pages/GuestInvoice';
 import ManagementDocuments from '@/pages/ManagementDocuments';
 import Feedback from '@/pages/Feedback';
@@ -1806,6 +1807,7 @@ function Router() {
         <Route path="/offer" component={Offer} />
         {/* Security deposit: Meta's URL button puts the token in the path; the page moves it to the fragment. */}
         <Route path="/deposit/*?" component={Deposit} />
+        <Route path="/arrive" component={Arrive} />
         <Route path="/invoice" component={GuestInvoice} />
         <Route path="/management-documents" component={ManagementDocuments} />
         {/* The complaints & suggestions book (notice-board QR). Not indexed. */}

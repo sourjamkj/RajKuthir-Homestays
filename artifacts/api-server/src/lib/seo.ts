@@ -553,6 +553,7 @@ const PRIVATE_PREFIXES = [
   "/invoice",
   "/feedback",
   "/deposit",
+  "/arrive",
 ];
 
 /**
@@ -601,6 +602,7 @@ const CLIENT_ROUTES = new Set([
   "/offer",
   "/invoice",
   "/feedback",
+  "/arrive",
 ]);
 
 // /deposit/:token: the security-deposit page; the token is in the path (Meta URL buttons append it there).
