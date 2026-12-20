@@ -100,7 +100,8 @@ export default function Deposit() {
         amount: order.amountPaise,
         currency: 'INR',
         name: 'Raj Kuthir Homestays – Sobuj Potro',
-        description: 'Refundable security deposit',
+        // UPI apps show this as the payment note; PhonePe blocked "Refundable…" as a refund-scam sign, so no refund words here.
+        description: `Security deposit ${view?.reference ?? ''}`.trim(),
         theme: { color: '#2F4A3A' },
         modal: { ondismiss: () => setBusy(false) },
         handler: async (response: RazorpaySuccess) => {
