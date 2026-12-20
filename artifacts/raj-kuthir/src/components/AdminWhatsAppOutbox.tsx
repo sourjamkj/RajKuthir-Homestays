@@ -23,6 +23,7 @@ export const OUTBOX_KIND_LABEL: Record<OutboxMessage['kind'], string> = {
   verification_reminder: 'ID verification reminder',
   booking_received: 'Booking received (deposit notice)',
   checkin_deposit: 'Check-in day: pay deposit',
+  balance_due: 'Balance reminder',
   deposit_refunded: 'Deposit refunded',
   owner_new_booking: 'New booking alert (to you)',
   enquiry_quote: 'Enquiry quote',
@@ -49,7 +50,7 @@ function dayLabel(key: string): string {
 
 const at = (m: OutboxMessage) => m.sentAt ?? m.sendAfter;
 // Only arrival/confirmation messages wait on ID verification (and deposit) in claimDueMessages.
-const ID_HELD_KINDS = new Set<OutboxMessage['kind']>(['booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'checkin_deposit']);
+const ID_HELD_KINDS = new Set<OutboxMessage['kind']>(['booking_confirmed', 'checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due']);
 export const pastDue = (m: OutboxMessage) => m.status === 'pending' && new Date(m.sendAfter).getTime() < Date.now();
 export const idHeld = (m: OutboxMessage) => pastDue(m) && ID_HELD_KINDS.has(m.kind);
 export const dueSoon = (m: OutboxMessage) => pastDue(m) && !ID_HELD_KINDS.has(m.kind);

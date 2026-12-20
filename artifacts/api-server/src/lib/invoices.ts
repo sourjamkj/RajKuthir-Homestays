@@ -7,7 +7,8 @@ import QRCode from "qrcode";
 import { renderInvoicePdf } from "./invoice-pdf";
 import { withHouseRules } from "./house-rules";
 import { upiIntentUrl } from "./book-pay-rules";
-import { upiDetails } from "./whatsapp-templates";
+import { rupees, upiDetails } from "./whatsapp-templates";
+import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { documentsForRefs, type OtaDocumentMeta } from "./ota-documents";
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_ORIGIN } from "./seo";
@@ -425,7 +426,7 @@ export async function deliverConfirmation(
 }
 
 /** The confirmation PDF as the Document header of the confirmation template. */
-async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoice): Promise<SendResult> {
+async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoice, params?: string[]): Promise<SendResult> {
   const { content, pdf, filename } = invoice;
   const media = await uploadMedia({ bytes: pdf, mimeType: "application/pdf", filename });
   if (!media.ok) return { ok: false, error: `PDF upload refused: ${media.error}`, retryable: true };
@@ -434,7 +435,7 @@ async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoi
     templateName: template,
     // The booking reference, not the invoice number: it is what
     // the guest types into /welcome and the pre-arrival form.
-    params: [content.billedTo.name.split(/\s+/)[0] || "there", content.stay.reference ?? content.number],
+    params: params ?? [content.billedTo.name.split(/\s+/)[0] || "there", content.stay.reference ?? content.number],
     headerDocument: { mediaId: media.mediaId, filename },
   });
   return sent;
@@ -455,6 +456,21 @@ export async function sendConfirmationOnWhatsapp(
   const built = await buildConfirmation(bookingId, now);
   if (!built.ok) return { ok: false, error: `Not sent: ${built.error}`, retryable: false };
   return sendPdfTemplate(to, template, built.invoice);
+}
+
+/**
+ * A balance reminder: rk_balance_due with a confirmation PDF built now, so its
+ * UPI QR is for exactly what is still owed. Without a UPI ID the PDF has no QR,
+ * so it is refused rather than sent pointing at nothing.
+ */
+export async function sendBalanceReminderOnWhatsapp(bookingId: string, to: string, now = new Date()): Promise<SendResult> {
+  if (!upiDetails()) return { ok: false, error: "Not sent: RAJ_KUTHIR_UPI_ID / RAJ_KUTHIR_UPI_NAME are not set, so the PDF would have no QR", retryable: false };
+  const built = await buildConfirmation(bookingId, now);
+  if (!built.ok) return { ok: false, error: `Not sent: ${built.error}`, retryable: false };
+  const { content } = built.invoice;
+  if (content.balancePaise <= 0) return { ok: false, error: "Not sent: nothing left to pay", retryable: false };
+  const first = content.billedTo.name.split(/\s+/)[0] || "there";
+  return sendPdfTemplate(to, BALANCE_TEMPLATE, built.invoice, [first, rupees(content.balancePaise), content.stay.reference ?? content.number]);
 }
 
 /**

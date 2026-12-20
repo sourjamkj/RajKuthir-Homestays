@@ -2,7 +2,8 @@ import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { withHouseRules } from "./house-rules";
-import { sendConfirmationOnWhatsapp } from "./invoices";
+import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
+import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
 import { nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
@@ -108,6 +109,10 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
     case "checkin_deposit":
       return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 9) : null;
 
+    case "balance_due":
+      // Website/direct stays that still owe part of the total; the send re-checks the balance (drainOutbox).
+      return balanceRemindersOn(process.env) && owedBalancePaise(booking) > 0 ? firstBalanceReminder(booking.checkIn, booking.checkOut, now) : null;
+
     case "checkout_today":
       // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
       return istMoment(booking.checkOut, 10);
@@ -142,6 +147,7 @@ const ALL_KINDS: MessageKind[] = [
   "checkin_welcome",
   "checkout_today",
   "verification_reminder",
+  "balance_due",
 ];
 
 /**
@@ -275,7 +281,7 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'pending'
        AND ((m.kind = 'checkin_reminder' AND $1::timestamptz > (b.check_in + time '12:00') AT TIME ZONE 'Asia/Kolkata')
-         OR (m.kind IN ('booking_confirmed', 'checkin_welcome') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
+         OR (m.kind IN ('booking_confirmed', 'checkin_welcome', 'balance_due') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
   // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
@@ -332,6 +338,10 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  *    ask (a row that has already been sent once is the reminder).
  */
 async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
+  if (message.kind === "balance_due" && message.bookingId) {
+    const { rows } = await pool.query<{ check_in: string; check_out: string }>("SELECT check_in::text, check_out::text FROM bookings WHERE id = $1", [message.bookingId]);
+    return rows[0] ? nextBalanceReminder(rows[0].check_in, rows[0].check_out, now) : null;
+  }
   if (!message.bookingId || (message.kind !== "verification_reminder" && message.kind !== "review_request" && message.kind !== "checkin_deposit")) return null;
   const { rows } = await pool.query<{ check_in: string; check_out: string }>(
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
@@ -447,6 +457,15 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       idLinkToken = deposit.token;
     }
 
+    // A balance reminder goes only while the switch is on and something is still owed (a recorded payment stops it).
+    if (message.kind === "balance_due") {
+      const booking = message.bookingId ? await balanceBookingOf(message.bookingId) : null;
+      if (!balanceRemindersOn(process.env) || !booking || owedBalancePaise(booking) === 0) {
+        await cancelWithReason(message.id, "Not sent: no balance left to pay, or balance reminders are off", message.claimToken);
+        continue;
+      }
+    }
+
     // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.
     let checkinTemplate = message.templateName;
     if (message.kind === "checkin_reminder" && message.bookingId && depositTemplatesOn(process.env)) {
@@ -475,7 +494,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
-          : await send({
+          : message.kind === "balance_due" && message.bookingId
+            ? await sendBalanceReminderOnWhatsapp(message.bookingId, message.toPhone, now)
+            : await send({
         to: message.toPhone,
         templateName:
           message.kind === "review_request"
@@ -564,6 +585,16 @@ async function sendWithPoster(to: string, templateName: string, params: string[]
   if (!media.ok) return { ok: false, error: `Poster upload refused: ${media.error}`, retryable: true };
 
   return sendTemplate({ to, templateName, params, headerDocument: { mediaId: media.mediaId, filename } });
+}
+
+async function balanceBookingOf(bookingId: string): Promise<{ source: string; status: string; grossPaise: number | null; receivedPaise: number | null } | null> {
+  const { rows } = await pool.query<{ source: string; status: string; gross_paise: string | null; received_paise: string | null }>(
+    "SELECT source::text, status::text, gross_paise::text, received_paise::text FROM bookings WHERE id = $1",
+    [bookingId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { source: row.source, status: row.status, grossPaise: row.gross_paise === null ? null : Number(row.gross_paise), receivedPaise: row.received_paise === null ? null : Number(row.received_paise) };
 }
 
 let inFlight: Promise<DrainResult> | null = null;
