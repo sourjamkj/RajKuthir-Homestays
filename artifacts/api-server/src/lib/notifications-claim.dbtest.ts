@@ -14,7 +14,7 @@ if (!url) {
 
   await pool.query(REVIEWS_MIGRATION_SQL);
   // The boot migration creates the enum with the original kinds; the app adds the rest at startup.
-  for (const kind of ["checkin_welcome", "verification_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "owner_new_booking"]) {
+  for (const kind of ["checkin_welcome", "verification_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "owner_new_booking", "balance_due"]) {
     await pool.query(`ALTER TYPE message_kind ADD VALUE IF NOT EXISTS '${kind}'`);
   }
   // claimDueMessages gates on the ID check; an empty table is enough for these tests.
