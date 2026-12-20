@@ -53,8 +53,9 @@ sub(
 sub(
     "                result = agent.run_conversation(_api_run_message, **_conversation_kwargs)\n",
     "                _rk_usage0 = _rk.usage_snapshot(agent)\n"
+    # Full Gemini turns run like Claude turns; only a Nemotron/flash-lite turn with no safe payload is handed on (ESCALATE).
     "                _rk_safe = _rk.nemotron_payload(_api_run_message, agent_history, getattr(agent, \"tools\", None)) if (_rk_nemo and not _rk_full) else None\n"
-    "                if _rk_nemo and _rk_safe is None:\n"
+    "                if _rk_nemo and not _rk_full and _rk_safe is None:\n"
     "                    result = {\"final_response\": _rk.ESCALATE, \"messages\": [], \"failed\": True}\n"
     "                else:\n"
     "                    if _rk_safe is not None:\n"
