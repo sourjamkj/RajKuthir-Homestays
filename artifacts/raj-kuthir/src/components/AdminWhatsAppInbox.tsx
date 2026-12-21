@@ -288,10 +288,18 @@ function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string
   return hay.includes(q);
 }
 
-export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
+/**
+ * The WhatsApp inbox. With `phone` it shows one guest only (the Front desk's record): `pane` "chat" is the
+ * conversation and composer, "file" the guest file. Every action works the same as in the full inbox.
+ */
+export function AdminWhatsAppInbox({ enabled, phone, pane = 'chat' }: { enabled: boolean; phone?: string; pane?: 'chat' | 'file' }) {
   const queryClient = useQueryClient();
+  const embedded = phone !== undefined;
   const [view, setView] = useState<'conversations' | 'scheduled' | 'knowledge'>('conversations');
-  const [selectedPhone, setSelectedPhone] = useState('');
+  const [selectedPhone, setSelectedPhone] = useState(phone ?? '');
+  useEffect(() => {
+    if (phone !== undefined) setSelectedPhone(phone);
+  }, [phone]);
   const [filter, setFilter] = useState<CrmTab>('all');
   const [search, setSearch] = useState('');
   const [listLimit, setListLimit] = useState(200);
@@ -347,8 +355,11 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   }, [enabled, queryClient]);
 
   const conversations = useQuery({
-    queryKey: [...CONVERSATIONS_KEY, listLimit],
-    queryFn: () => adminFetch<ConversationsResponse>(`/api/admin/whatsapp/conversations?limit=${listLimit}`),
+    queryKey: [...CONVERSATIONS_KEY, embedded ? phone : listLimit],
+    queryFn: () =>
+      adminFetch<ConversationsResponse>(
+        embedded ? `/api/admin/whatsapp/conversations?limit=1&phone=${encodeURIComponent(phone ?? '')}` : `/api/admin/whatsapp/conversations?limit=${listLimit}`,
+      ),
     enabled,
     refetchInterval: 30_000,
     retry: false,
@@ -437,6 +448,7 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
   const [busyOutboxId, setBusyOutboxId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (embedded) return;
     if (!selectedPhone && phones.length) setSelectedPhone(phones[0]!);
     if (selectedPhone && phones.length && !phones.includes(selectedPhone)) setSelectedPhone(phones[0]!);
   }, [phones.join('|'), selectedPhone]);
@@ -619,193 +631,8 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
 
   const activeTemplate = (templateList.data?.templates ?? []).find((t) => t.name === selectedTemplate);
 
-  return (
-    <section aria-label="WhatsApp CRM">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="font-serif text-2xl text-primary">WhatsApp CRM &amp; Inbox</h2>
-            <span className={'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold ' + (liveConnected ? 'bg-emerald-500/15 text-emerald-700' : 'bg-secondary text-muted-foreground')}>
-              <span className={'h-1.5 w-1.5 rounded-full ' + (liveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground')} />
-              {liveConnected ? 'Live sync' : 'Polling'}
-            </span>
-          </div>
-          <p className="mt-1 text-[13px] text-muted-foreground">Real-time synced guest conversations, inline media, templates, AI queue recovery, and booking CRM.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setShowCrmPanel((v) => !v)} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary xl:hidden">
-            <PanelRight size={14} />
-            {showCrmPanel ? 'Hide guest file' : 'Guest file'}
-          </button>
-          <button type="button" onClick={() => sync.mutate()} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={sync.isPending}>
-            Sync &amp; categorize
-          </button>
-          <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending}>
-            <RefreshCw size={14} className={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      {notice && (
-        <p role="status" className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
-        </p>
-      )}
-
-      <div className="mt-4">
-        <NeedsYou
-          enabled={enabled}
-          knownPhones={knownPhones}
-          onOpen={(phone) => {
-            setView('conversations');
-            setFilter('all');
-            setSearch('');
-            setSelectedPhone(phone);
-            setShowCrmPanel(true);
-          }}
-        />
-      </div>
-
-      <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/40 px-5 py-3">
-          <div className="text-xs font-bold uppercase tracking-[.08em] text-primary">WhatsApp communications</div>
-          <div className="flex gap-2" role="tablist" aria-label="WhatsApp message views">
-            <button type="button" role="tab" aria-selected={view === 'conversations'} onClick={() => setView('conversations')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'conversations' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Conversations</button>
-            <button type="button" role="tab" aria-selected={view === 'scheduled'} onClick={() => setView('scheduled')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'scheduled' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Scheduled &amp; Outbox</button>
-            <button type="button" role="tab" aria-selected={view === 'knowledge'} onClick={() => setView('knowledge')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'knowledge' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Knowledge Centre</button>
-          </div>
-        </div>
-
-        {view === 'scheduled' ? (
-          <AdminWhatsAppOutbox enabled={enabled} />
-        ) : view === 'knowledge' ? (
-          <div className="p-5"><AdminWhatsAppKnowledge enabled={enabled} /></div>
-        ) : (
-          <div className="grid h-[min(80vh,860px)] min-h-[600px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(250px,0.85fr)_minmax(0,1.55fr)] xl:grid-cols-[minmax(260px,0.82fr)_minmax(0,1.45fr)_minmax(280px,0.9fr)]">
-            {/* LEFT PANE: Searchable queue & pipeline tabs */}
-            <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
-              <div className="space-y-2 border-b border-border px-3.5 py-3">
-                <div className="relative">
-                  <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search name, phone, RK ref, tag…"
-                    className="w-full rounded-full border border-border bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-primary"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {([
-                    ['all', `All ${counts.all}`],
-                    ['needs_reply', `Needs reply ${counts.needs_reply}`],
-                    ['unread', `Unread ${counts.unread}`],
-                    ['upcoming', `Upcoming bookings ${counts.upcoming}`],
-                    ['in_house', `In house ${counts.in_house}`],
-                    ['past_guest', `Past guests ${counts.past_guest}`],
-                    ['ai_queued', `AI queued ${counts.ai_queued}`],
-                    ['human', `Human ${counts.human}`],
-                    ['lead', `Open leads ${counts.lead}`],
-                    ['collab', `Collab ${counts.collab}`],
-                    ['converted', `Booked ${counts.converted}`],
-                    ['window_closed', `24h closed ${counts.window_closed}`],
-                  ] as [CrmTab, string][]).map(([tab, label]) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => setFilter(tab)}
-                      className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground hover:text-primary')}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
-              {conversations.isError && <p className="p-4 text-sm text-destructive">Could not load the inbox. Refresh to try again.</p>}
-              {!conversations.isLoading && !outbox.isLoading && !phones.length && (
-                <p className="p-4 text-sm text-muted-foreground">No matching conversations.</p>
-              )}
-
-              <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto overscroll-contain">
-                {phones.map((phone) => {
-                  const row = rows.find((r) => r.phone === phone);
-                  const scheduled = outboxMessages
-                    .filter((m) => m.toPhone === phone && m.status !== 'cancelled')
-                    .sort((a, b) => (b.sentAt ?? b.sendAfter).localeCompare(a.sentAt ?? a.sendAfter))[0];
-                  return (
-                    <li key={phone}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedPhone(phone);
-                          setDraft('');
-                          setNotice(null);
-                        }}
-                        className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 ' + (selectedPhone === phone ? 'bg-secondary' : '')}
-                        aria-current={selectedPhone === phone ? 'true' : undefined}
-                      >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-primary">
-                            {row?.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" title="Unread" />}
-                            <span className="truncate">
-                              {roleOf(phone) ? ROLE_LABEL[roleOf(phone)!] : row?.guestName ? `${row.guestName} · ${phone}` : phone}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
-                        </span>
-                        <span className="mt-1 block truncate text-xs text-muted-foreground">
-                          {row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_', ' ')} · ${scheduled.status}` : 'No message preview'}
-                        </span>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                            {row ? (row.state === 'human' ? <UserRound size={10} /> : <Bot size={10} />) : <Clock3 size={10} />}
-                            {row ? (row.state === 'human' ? 'Human' : 'AI') : 'Scheduled'}
-                          </span>
-                          {row?.needsReply && (
-                            <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700">Needs reply</span>
-                          )}
-                          {row?.aiQueued && (
-                            <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700">AI queued</span>
-                          )}
-                          {row && isBooked(row) ? (
-                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">Booking</span>
-                          ) : row?.category ? (
-                            <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-primary">{row.category}</span>
-                          ) : null}
-                          {row?.stayStage === 'upcoming' && (
-                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                              Arrives {stayDay(row.stayCheckIn)}
-                            </span>
-                          )}
-                          {row?.stayStage === 'in_house' && (
-                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                              In house · leaves {stayDay(row.stayCheckOut)}
-                            </span>
-                          )}
-                          {(row?.tags ?? []).slice(0, 2).map((t) => (
-                            <span key={t} className="inline-flex items-center rounded-full border border-border px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-                {rows.length >= listLimit && listLimit < 300 && (
-                  <li className="p-3 text-center">
-                    <button type="button" onClick={() => setListLimit((n) => Math.min(300, n + 100))} className="rounded-full border border-border px-3 py-1 text-xs font-bold text-primary">
-                      Load more conversations
-                    </button>
-                  </li>
-                )}
-              </ul>
-            </aside>
-
+  const centerPane = (
+    <>
             {/* CENTER PANE: Timeline + Inline Media + Dual-Mode Composer */}
             <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border-border xl:border-r">
               {!selectedPhone ? (
@@ -1307,7 +1134,10 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                 </>
               )}
             </div>
-
+    </>
+  );
+  const filePane = (
+    <>
             {/* RIGHT PANE: Guest 360 CRM Inspector */}
             <aside className={(showCrmPanel ? 'flex' : 'hidden xl:flex') + ' min-h-0 min-w-0 flex-col overflow-y-auto bg-card p-6'} aria-label="Guest file">
               {!selectedPhone ? (
@@ -1336,6 +1166,212 @@ export function AdminWhatsAppInbox({ enabled }: { enabled: boolean }) {
                 </>
               )}
             </aside>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section aria-label="WhatsApp" className="flex h-[min(78vh,820px)] min-h-[560px] min-w-0 flex-col">
+        {notice && (
+          <p role="status" className="m-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
+          </p>
+        )}
+        {pane === 'file' ? filePane : centerPane}
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="WhatsApp CRM">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h2 className="font-serif text-2xl text-primary">WhatsApp CRM &amp; Inbox</h2>
+            <span className={'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold ' + (liveConnected ? 'bg-emerald-500/15 text-emerald-700' : 'bg-secondary text-muted-foreground')}>
+              <span className={'h-1.5 w-1.5 rounded-full ' + (liveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground')} />
+              {liveConnected ? 'Live sync' : 'Polling'}
+            </span>
+          </div>
+          <p className="mt-1 text-[13px] text-muted-foreground">Real-time synced guest conversations, inline media, templates, AI queue recovery, and booking CRM.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setShowCrmPanel((v) => !v)} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary xl:hidden">
+            <PanelRight size={14} />
+            {showCrmPanel ? 'Hide guest file' : 'Guest file'}
+          </button>
+          <button type="button" onClick={() => sync.mutate()} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={sync.isPending}>
+            Sync &amp; categorize
+          </button>
+          <button type="button" onClick={refresh} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary" disabled={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending}>
+            <RefreshCw size={14} className={conversations.isFetching || messages.isFetching || outbox.isFetching || sync.isPending ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <p role="status" className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
+        </p>
+      )}
+
+      <div className="mt-4">
+        <NeedsYou
+          enabled={enabled}
+          knownPhones={knownPhones}
+          onOpen={(phone) => {
+            setView('conversations');
+            setFilter('all');
+            setSearch('');
+            setSelectedPhone(phone);
+            setShowCrmPanel(true);
+          }}
+        />
+      </div>
+
+      <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/40 px-5 py-3">
+          <div className="text-xs font-bold uppercase tracking-[.08em] text-primary">WhatsApp communications</div>
+          <div className="flex gap-2" role="tablist" aria-label="WhatsApp message views">
+            <button type="button" role="tab" aria-selected={view === 'conversations'} onClick={() => setView('conversations')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'conversations' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Conversations</button>
+            <button type="button" role="tab" aria-selected={view === 'scheduled'} onClick={() => setView('scheduled')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'scheduled' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Scheduled &amp; Outbox</button>
+            <button type="button" role="tab" aria-selected={view === 'knowledge'} onClick={() => setView('knowledge')} className={'rounded-full px-3 py-1.5 text-[11px] font-bold ' + (view === 'knowledge' ? 'bg-primary text-primary-foreground' : 'border border-border text-primary')}>Knowledge Centre</button>
+          </div>
+        </div>
+
+        {view === 'scheduled' ? (
+          <AdminWhatsAppOutbox enabled={enabled} />
+        ) : view === 'knowledge' ? (
+          <div className="p-5"><AdminWhatsAppKnowledge enabled={enabled} /></div>
+        ) : (
+          <div className="grid h-[min(80vh,860px)] min-h-[600px] min-w-0 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(250px,0.85fr)_minmax(0,1.55fr)] xl:grid-cols-[minmax(260px,0.82fr)_minmax(0,1.45fr)_minmax(280px,0.9fr)]">
+            {/* LEFT PANE: Searchable queue & pipeline tabs */}
+            <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-border md:border-b-0 md:border-r" aria-label="Conversations">
+              <div className="space-y-2 border-b border-border px-3.5 py-3">
+                <div className="relative">
+                  <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, phone, RK ref, tag…"
+                    className="w-full rounded-full border border-border bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {([
+                    ['all', `All ${counts.all}`],
+                    ['needs_reply', `Needs reply ${counts.needs_reply}`],
+                    ['unread', `Unread ${counts.unread}`],
+                    ['upcoming', `Upcoming bookings ${counts.upcoming}`],
+                    ['in_house', `In house ${counts.in_house}`],
+                    ['past_guest', `Past guests ${counts.past_guest}`],
+                    ['ai_queued', `AI queued ${counts.ai_queued}`],
+                    ['human', `Human ${counts.human}`],
+                    ['lead', `Open leads ${counts.lead}`],
+                    ['collab', `Collab ${counts.collab}`],
+                    ['converted', `Booked ${counts.converted}`],
+                    ['window_closed', `24h closed ${counts.window_closed}`],
+                  ] as [CrmTab, string][]).map(([tab, label]) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setFilter(tab)}
+                      className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground hover:text-primary')}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
+              {conversations.isError && <p className="p-4 text-sm text-destructive">Could not load the inbox. Refresh to try again.</p>}
+              {!conversations.isLoading && !outbox.isLoading && !phones.length && (
+                <p className="p-4 text-sm text-muted-foreground">No matching conversations.</p>
+              )}
+
+              <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto overscroll-contain">
+                {phones.map((phone) => {
+                  const row = rows.find((r) => r.phone === phone);
+                  const scheduled = outboxMessages
+                    .filter((m) => m.toPhone === phone && m.status !== 'cancelled')
+                    .sort((a, b) => (b.sentAt ?? b.sendAfter).localeCompare(a.sentAt ?? a.sendAfter))[0];
+                  return (
+                    <li key={phone}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPhone(phone);
+                          setDraft('');
+                          setNotice(null);
+                        }}
+                        className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 ' + (selectedPhone === phone ? 'bg-secondary' : '')}
+                        aria-current={selectedPhone === phone ? 'true' : undefined}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-primary">
+                            {row?.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" title="Unread" />}
+                            <span className="truncate">
+                              {roleOf(phone) ? ROLE_LABEL[roleOf(phone)!] : row?.guestName ? `${row.guestName} · ${phone}` : phone}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-[10px] text-muted-foreground">{time(row?.lastMessageAt ?? scheduled?.sentAt ?? scheduled?.sendAfter ?? null)}</span>
+                        </span>
+                        <span className="mt-1 block truncate text-xs text-muted-foreground">
+                          {row ? preview(row) : scheduled ? `${scheduled.kind.replaceAll('_', ' ')} · ${scheduled.status}` : 'No message preview'}
+                        </span>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                            {row ? (row.state === 'human' ? <UserRound size={10} /> : <Bot size={10} />) : <Clock3 size={10} />}
+                            {row ? (row.state === 'human' ? 'Human' : 'AI') : 'Scheduled'}
+                          </span>
+                          {row?.needsReply && (
+                            <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700">Needs reply</span>
+                          )}
+                          {row?.aiQueued && (
+                            <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700">AI queued</span>
+                          )}
+                          {row && isBooked(row) ? (
+                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">Booking</span>
+                          ) : row?.category ? (
+                            <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-primary">{row.category}</span>
+                          ) : null}
+                          {row?.stayStage === 'upcoming' && (
+                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                              Arrives {stayDay(row.stayCheckIn)}
+                            </span>
+                          )}
+                          {row?.stayStage === 'in_house' && (
+                            <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                              In house · leaves {stayDay(row.stayCheckOut)}
+                            </span>
+                          )}
+                          {(row?.tags ?? []).slice(0, 2).map((t) => (
+                            <span key={t} className="inline-flex items-center rounded-full border border-border px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+                {rows.length >= listLimit && listLimit < 300 && (
+                  <li className="p-3 text-center">
+                    <button type="button" onClick={() => setListLimit((n) => Math.min(300, n + 100))} className="rounded-full border border-border px-3 py-1 text-xs font-bold text-primary">
+                      Load more conversations
+                    </button>
+                  </li>
+                )}
+              </ul>
+            </aside>
+
+            {centerPane}
+            {filePane}
           </div>
         )}
       </div>

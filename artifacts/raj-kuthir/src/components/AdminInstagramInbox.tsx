@@ -98,9 +98,11 @@ const CAT_BADGE: Record<ConversationCategory, string> = {
   other: 'bg-background text-muted-foreground',
 };
 
-export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
+/** The Instagram inbox. With `igsid` it shows that one conversation only (the Front desk's record). */
+export function AdminInstagramInbox({ enabled, igsid }: { enabled: boolean; igsid?: string }) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [picked, setSelected] = useState<string | null>(null);
+  const selected = igsid ?? picked;
   const [filter, setFilter] = useState<'all' | 'lead' | 'collab'>('all');
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const conversations = useQuery({ queryKey: CONVERSATIONS_KEY, queryFn: () => getIgConversations(), enabled, retry: false });
@@ -134,71 +136,7 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
     if (selected) void queryClient.invalidateQueries({ queryKey: ['ig-inbox-messages', selected] });
   };
 
-  return (
-    <section aria-label="Instagram inbox">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (a manual reply pauses Hermes on that thread for 1 hour, or until you click Resume bot; Hermes then answers any message left waiting). Works inside the 24-hour window after the guest's last message.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => sync.mutate()} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50" data-testid="button-ig-sync-categorize">
-            Sync &amp; categorize
-          </button>
-          <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
-            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      {syncMsg && <p className="mt-2 rounded-xl bg-secondary p-2.5 text-xs text-primary" role="status">{syncMsg}</p>}
-
-      <div className="mt-4 grid min-h-[360px] overflow-hidden rounded-2xl border border-border bg-card md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
-        <div className="min-w-0 border-b border-border md:border-b-0 md:border-r">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
-            <div className="flex gap-1">
-              {(['all', 'lead', 'collab'] as const).map((tab) => (
-                <button key={tab} type="button" onClick={() => setFilter(tab)} className={'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground')}>
-                  {tab}
-                </button>
-              ))}
-            </div>
-          </div>
-          {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
-          {conversations.isError && <p className="p-4 text-sm text-destructive" role="alert">Could not load Instagram conversations. Refresh to try again.</p>}
-          {!conversations.isLoading && !conversations.isError && !rows.length && <p className="p-4 text-sm text-muted-foreground">No Instagram conversations yet.</p>}
-          <ul className="max-h-[420px] divide-y divide-border overflow-y-auto">
-            {rows.map((row) => (
-              <li key={row.igsid}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(row.igsid)}
-                  aria-current={selected === row.igsid ? 'true' : undefined}
-                  className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ' + (selected === row.igsid ? 'bg-secondary' : '')}
-                >
-                  <span className="block truncate text-sm font-semibold text-primary">{nameOf(row)}</span>
-                  <span className="mt-1 block text-[11px] text-muted-foreground">Last message {time(row.lastMessageAt)}</span>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
-                      {row.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
-                    </span>
-                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.state === 'bot' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-800')}>
-                      {row.state === 'bot' ? 'Bot active' : 'Host mode'}
-                    </span>
-                    {row.category && (
-                      <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase ' + CAT_BADGE[row.category]}>
-                        {row.category}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-
+  const messagePane = (
         <div className="min-w-0 p-4">
           {!selected && <p className="grid h-full place-items-center text-center text-sm text-muted-foreground">Choose a conversation to read its messages.</p>}
           {selected && (
@@ -302,6 +240,76 @@ export function AdminInstagramInbox({ enabled }: { enabled: boolean }) {
             </>
           )}
         </div>
+  );
+
+  if (igsid !== undefined) return <section aria-label="Instagram">{messagePane}</section>;
+
+  return (
+    <section aria-label="Instagram inbox">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-2xl text-primary">Instagram DMs</h2>
+          <p className="mt-1 text-[13px] text-muted-foreground">Press Send to reply manually (a manual reply pauses Hermes on that thread for 1 hour, or until you click Resume bot; Hermes then answers any message left waiting). Works inside the 24-hour window after the guest's last message.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => sync.mutate()} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50" data-testid="button-ig-sync-categorize">
+            Sync &amp; categorize
+          </button>
+          <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-2 text-xs font-bold text-primary disabled:opacity-50">
+            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} aria-hidden />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {syncMsg && <p className="mt-2 rounded-xl bg-secondary p-2.5 text-xs text-primary" role="status">{syncMsg}</p>}
+
+      <div className="mt-4 grid min-h-[360px] overflow-hidden rounded-2xl border border-border bg-card md:grid-cols-[minmax(230px,0.8fr)_minmax(0,1.7fr)]">
+        <div className="min-w-0 border-b border-border md:border-b-0 md:border-r">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <p className="text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">Conversations · {rows.length}</p>
+            <div className="flex gap-1">
+              {(['all', 'lead', 'collab'] as const).map((tab) => (
+                <button key={tab} type="button" onClick={() => setFilter(tab)} className={'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' + (filter === tab ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground')}>
+                  {tab}
+                </button>
+              ))}
+            </div>
+          </div>
+          {conversations.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
+          {conversations.isError && <p className="p-4 text-sm text-destructive" role="alert">Could not load Instagram conversations. Refresh to try again.</p>}
+          {!conversations.isLoading && !conversations.isError && !rows.length && <p className="p-4 text-sm text-muted-foreground">No Instagram conversations yet.</p>}
+          <ul className="max-h-[420px] divide-y divide-border overflow-y-auto">
+            {rows.map((row) => (
+              <li key={row.igsid}>
+                <button
+                  type="button"
+                  onClick={() => setSelected(row.igsid)}
+                  aria-current={selected === row.igsid ? 'true' : undefined}
+                  className={'w-full px-4 py-3 text-left transition-colors hover:bg-secondary/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ' + (selected === row.igsid ? 'bg-secondary' : '')}
+                >
+                  <span className="block truncate text-sm font-semibold text-primary">{nameOf(row)}</span>
+                  <span className="mt-1 block text-[11px] text-muted-foreground">Last message {time(row.lastMessageAt)}</span>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.replyWindowOpen ? 'bg-primary/10 text-primary' : 'bg-background text-muted-foreground')}>
+                      {row.replyWindowOpen ? 'Reply window open' : 'Reply window closed'}
+                    </span>
+                    <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold ' + (row.state === 'bot' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-800')}>
+                      {row.state === 'bot' ? 'Bot active' : 'Host mode'}
+                    </span>
+                    {row.category && (
+                      <span className={'inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase ' + CAT_BADGE[row.category]}>
+                        {row.category}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {messagePane}
       </div>
     </section>
   );

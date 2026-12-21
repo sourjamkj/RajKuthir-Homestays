@@ -26,6 +26,7 @@ const LINKS = [
   { href: '/admin', label: 'Calendar', testId: 'link-admin-calendar' },
   { href: '/admin/guest-info', label: 'Arrival pack', testId: 'link-admin-guest-info' },
   { href: '/admin/caretaker', label: 'Caretaker', testId: 'link-admin-caretaker' },
+  { href: '/admin/desk', label: 'Front desk', testId: 'link-admin-desk' },
   { href: '/admin/guests', label: 'Guests', testId: 'link-admin-guests' },
   { href: '/admin/whatsapp', label: 'WhatsApp', testId: 'link-admin-whatsapp' },
   { href: '/admin/instagram', label: 'Instagram', testId: 'link-admin-instagram' },

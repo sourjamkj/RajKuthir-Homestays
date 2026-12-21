@@ -27,6 +27,7 @@ import AdminLogin from '@/pages/AdminLogin';
 import AdminEarnings from '@/pages/AdminEarnings';
 import AdminRates from '@/pages/AdminRates';
 import AdminGuests from '@/pages/AdminGuests';
+import AdminDesk from '@/pages/AdminDesk';
 import AdminReviews from '@/pages/AdminReviews';
 import AdminWhatsApp from '@/pages/AdminWhatsApp';
 import AdminInstagram from '@/pages/AdminInstagram';
@@ -1816,6 +1817,7 @@ function Router() {
         <Route path="/admin/login" component={AdminLogin} />
         <Route path="/admin/earnings" component={AdminEarnings} />
         <Route path="/admin/rates" component={AdminRates} />
+        <Route path="/admin/desk" component={AdminDesk} />
         <Route path="/admin/guests" component={AdminGuests} />
         <Route path="/admin/reviews" component={AdminReviews} />
         <Route path="/admin/whatsapp" component={AdminWhatsApp} />

@@ -89,7 +89,8 @@ router.get("/admin/whatsapp/stream", (req, res) => {
 router.get("/admin/whatsapp/conversations", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const limit = limitFromQuery(req.query.limit, 200);
-  const rows = await listWaConversations(limit);
+  const phone = typeof req.query.phone === "string" && /^\d{10,15}$/.test(req.query.phone) ? req.query.phone : undefined;
+  const rows = await listWaConversations(limit, phone);
   res.json({
     conversations: rows.map((row) => ({
       ...row,

@@ -1,5 +1,5 @@
 @layer theme, base, components, utilities;
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&family=Mulish:wght@400;500;600;700;800&display=swap');
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @plugin "@tailwindcss/typography";
@@ -337,4 +337,86 @@ html:not([data-daylight="night"]) .hero-lantern--day { display: none; }
 /* Release 4: room cards stack as you scroll on wide screens; on a phone they simply follow one another. */
 @media (min-width: 768px) {
   .villa-card { position: sticky; top: calc(100px + var(--i, 0) * 22px); }
+}
+
+/* Front desk (owner console): its own light and dark look, not the house style (Sourja, 21 Dec 2026).
+   Every console part inside it, the WhatsApp and Instagram inboxes included, takes these colours. */
+.desk {
+  --background: 210 33% 96%;
+  --foreground: 206 30% 16%;
+  --border: 208 25% 89%;
+  --input: 208 22% 82%;
+  --ring: 211 62% 43%;
+  --card: 0 0% 100%;
+  --card-foreground: 206 30% 16%;
+  --card-border: 208 25% 89%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 206 30% 16%;
+  --popover-border: 208 25% 89%;
+  --primary: 211 62% 43%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 211 62% 93%;
+  --secondary-foreground: 206 30% 16%;
+  --muted: 210 33% 96%;
+  --muted-foreground: 207 14% 40%;
+  --accent: 29 75% 40%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 50% 46%;
+  --destructive-foreground: 0 0% 100%;
+  --amber: #a85d15;
+  --sand: #eef3f8;
+  --terracotta: #a85d15;
+  --sage: #eaf5ec;
+  --clay: #f9e4e4;
+  --olive: #5c6d7b;
+  --olive-ink: #1d2b36;
+  --forest: #1d2b36;
+  --desk-warn-bg: #fff6eb;
+  --desk-good-bg: #eaf5ec;
+  --desk-good-ink: #256b3a;
+  --desk-bad-ink: #b23b3b;
+  --desk-warn-ink: #a85d15;
+  --app-font-sans: 'Mulish', sans-serif;
+  --app-font-serif: 'Mulish', sans-serif;
+  font-family: 'Mulish', sans-serif;
+  color-scheme: light;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+.desk[data-theme="dark"] {
+  color-scheme: dark;
+  --background: 210 22% 9%;
+  --foreground: 210 33% 93%;
+  --border: 208 18% 20%;
+  --input: 208 16% 28%;
+  --ring: 211 76% 70%;
+  --card: 210 21% 13%;
+  --card-foreground: 210 33% 93%;
+  --card-border: 208 18% 20%;
+  --popover: 210 21% 13%;
+  --popover-foreground: 210 33% 93%;
+  --popover-border: 208 18% 20%;
+  --primary: 211 76% 75%;
+  --primary-foreground: 211 43% 10%;
+  --secondary: 211 40% 22%;
+  --secondary-foreground: 210 33% 93%;
+  --muted: 210 22% 11%;
+  --muted-foreground: 208 15% 68%;
+  --accent: 32 70% 63%;
+  --accent-foreground: 211 43% 10%;
+  --destructive: 0 79% 72%;
+  --destructive-foreground: 211 43% 10%;
+  --amber: #e3a35c;
+  --sand: #1f2830;
+  --terracotta: #e3a35c;
+  --sage: #17301f;
+  --clay: #3a2224;
+  --olive: #9aa9b6;
+  --olive-ink: #e6edf3;
+  --forest: #0b0f13;
+  --desk-warn-bg: #2e2516;
+  --desk-good-bg: #17301f;
+  --desk-good-ink: #86d6a0;
+  --desk-bad-ink: #ef8080;
+  --desk-warn-ink: #e3a35c;
 }
