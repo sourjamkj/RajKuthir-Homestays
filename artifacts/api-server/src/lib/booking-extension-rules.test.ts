@@ -8,6 +8,7 @@ import {
   freeNightsAfter,
   freeNightsBefore,
   priceExtension,
+  undoPlan,
 } from "./booking-extension-rules.ts";
 
 const taken = [{ startDate: "2026-12-20", endDate: "2026-12-22" }];
@@ -120,4 +121,21 @@ test("the note names old and new dates and the amount", () => {
     extensionNote({ checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 3 }, { checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 4 }, 150_000, "2026-12-21", "4th guest"),
     "Changed guests 3 → 4, 4th guest (₹1,500 added) on 2026-12-21",
   );
+});
+
+test("undo puts a change back while the booking still shows it", () => {
+  const change = { oldCheckIn: "2026-12-26", oldCheckOut: "2026-12-29", newCheckIn: "2026-12-26", newCheckOut: "2026-12-29", oldGuests: 3, newGuests: 4, oldPets: 0, newPets: 0, amountPaise: 150_000 };
+  const plan = undoPlan({ checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 4, pets: 0, grossPaise: 1_704_000 }, change, 0);
+  assert.deepEqual(plan, { ok: true, restore: { checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 3, pets: 0, grossPaise: 1_554_000 } });
+});
+
+test("undo after the booking was put back by hand only drops the recorded extra", () => {
+  const change = { oldCheckIn: "2026-12-26", oldCheckOut: "2026-12-29", newCheckIn: "2026-12-26", newCheckOut: "2026-12-29", oldGuests: 3, newGuests: 4, oldPets: 0, newPets: 0, amountPaise: 150_000 };
+  assert.deepEqual(undoPlan({ checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 3, pets: 0, grossPaise: 1_554_000 }, change, 0), { ok: true, restore: null });
+});
+
+test("undo is refused once the guest has paid for the change", () => {
+  const change = { oldCheckIn: "2026-12-26", oldCheckOut: "2026-12-28", newCheckIn: "2026-12-26", newCheckOut: "2026-12-29", oldGuests: null, newGuests: null, oldPets: null, newPets: null, amountPaise: 300_000 };
+  const plan = undoPlan({ checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 2, pets: null, grossPaise: 900_000 }, change, 300_000);
+  assert.equal(plan.ok, false);
 });

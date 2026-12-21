@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarPlus, Check, Loader2 } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { adminFetch, CALENDAR_EVENTS_KEY } from '@/lib/admin-api';
-import { BOOKINGS_KEY, formatRupees } from '@/lib/ledger-api';
+import { adminFetch } from '@/lib/admin-api';
+import { formatRupees } from '@/lib/ledger-api';
 
 /**
  * Current and upcoming stays. "Change" opens a window to add nights (where
@@ -34,6 +34,8 @@ type Stay = {
   receivedPaise: number | null;
   freeBefore: number;
   freeAfter: number;
+  /** The latest Change a stay on this booking, which Undo takes back. */
+  lastChange: { amountPaise: number; at: string; note: string | null } | null;
 };
 
 type Quote = {
@@ -112,18 +114,28 @@ export function AdminExtendStays({ bookingId }: { bookingId?: string } = {}) {
                   .filter(Boolean)
                   .join(' · ') || 'No free nights next to it'}
               </p>
+              {stay.lastChange && (
+                <p className="mt-1 text-[11px] text-muted-foreground" data-testid={`text-extend-last-${stay.id}`}>
+                  Last change: {formatRupees(stay.lastChange.amountPaise)} on {new Date(stay.lastChange.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                </p>
+              )}
             </div>
+            <div className="flex items-center gap-2">
+            {stay.lastChange && <UndoButton stay={stay} onDone={(text) => setDone(text)} />}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 setDone(null);
-                setOpen(stay);
+                // Open on the booking as it is now, not as this list last saw it.
+                const fresh = await query.refetch();
+                setOpen(fresh.data?.stays.find((s) => s.id === stay.id) ?? stay);
               }}
               className="flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground"
               data-testid="button-extend-open"
             >
               <CalendarPlus size={13} /> Change
             </button>
+            </div>
           </li>
         ))}
       </ul>
@@ -181,9 +193,8 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
         }),
       }),
     onSuccess: (result) => {
-      for (const key of [EXTENSIONS_KEY, CALENDAR_EVENTS_KEY, BOOKINGS_KEY]) {
-        void queryClient.invalidateQueries({ queryKey: key });
-      }
+      // Every view of this booking (the Front desk's Stays tab, the Guests page, the calendar) reads it again.
+      void queryClient.invalidateQueries();
       onDone(`${stay.guestName ?? 'Guest'}: ${day(checkIn)} → ${day(checkOut)}, ${guests} guest${guests === 1 ? '' : 's'}, ${formatRupees(result.amountPaise)} added to collect. The confirmation now shows it with a QR.`);
     },
   });
@@ -314,5 +325,39 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Takes back the latest change on a stay, after a second press. */
+function UndoButton({ stay, onDone }: { stay: Stay; onDone: (text: string) => void }) {
+  const queryClient = useQueryClient();
+  const [sure, setSure] = useState(false);
+  const undo = useMutation({
+    mutationFn: () =>
+      adminFetch<{ restored: boolean; amountPaise: number }>(`/api/admin/bookings/${stay.id}/extension/undo`, { method: 'POST', body: '{}' }),
+    onSuccess: (result) => {
+      setSure(false);
+      void queryClient.invalidateQueries();
+      onDone(
+        result.restored
+          ? `${stay.guestName ?? 'Guest'}: the last change is undone, and the booking is back as it was before it. ${formatRupees(result.amountPaise)} is no longer due.`
+          : `${stay.guestName ?? 'Guest'}: the booking was already put back, so only the ${formatRupees(result.amountPaise)} extra was removed. It is no longer due.`,
+      );
+    },
+    onError: () => setSure(false),
+  });
+  return (
+    <span className="flex flex-col items-end">
+      <button
+        type="button"
+        onClick={() => (sure ? undo.mutate() : setSure(true))}
+        disabled={undo.isPending}
+        className="flex items-center gap-1.5 rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary"
+        data-testid="button-extend-undo"
+      >
+        {undo.isPending && <Loader2 size={13} className="animate-spin" />} {sure ? 'Tap again to undo' : 'Undo last change'}
+      </button>
+      {undo.error && <span className="mt-1 max-w-[16rem] text-right text-[11px] text-[#A65E45]">{(undo.error as Error).message}</span>}
+    </span>
   );
 }

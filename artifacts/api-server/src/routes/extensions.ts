@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
-import { confirmExtension, listExtendable, quoteExtension } from "../lib/booking-extension-repo";
+import { confirmExtension, listExtendable, quoteExtension, undoLastExtension } from "../lib/booking-extension-repo";
 import { logger } from "../lib/logger";
 import { recordOwnerAudit } from "./wa-inbox";
 
@@ -103,6 +103,25 @@ router.post("/admin/bookings/:id/extension", requireAdmin, async (req, res) => {
   } catch (error) {
     logger.error({ err: error, bookingId: req.params.id }, "Extension failed");
     res.status(500).json({ error: "Could not change the stay. Nothing was changed." });
+  }
+});
+
+router.post("/admin/bookings/:id/extension/undo", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id)) {
+    res.status(400).json({ error: "No booking has that id." });
+    return;
+  }
+  try {
+    const result = await undoLastExtension(req.params.id);
+    if ("error" in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    recordOwnerAudit(res, "booking.extension_undone", { bookingId: req.params.id, amountPaise: result.amountPaise, restored: result.restored });
+    res.json(result);
+  } catch (error) {
+    logger.error({ err: error, bookingId: req.params.id }, "Undo of a stay change failed");
+    res.status(500).json({ error: "Could not undo the change. Nothing was changed." });
   }
 });
 
