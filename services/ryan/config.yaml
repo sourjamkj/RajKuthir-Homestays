@@ -77,6 +77,9 @@ approvals:
     # A guest's stay change only through the owner's Approve/Reject buttons (patch_buttons.py), never by the AI.
     - "*stay-changes*"
     - "*stay_change.py*"
+    # A booking update only through the owner's /booking and Save tap (patch_bookingupdate.py), never by the AI.
+    - "*bookings/update*"
+    - "*booking_update.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"

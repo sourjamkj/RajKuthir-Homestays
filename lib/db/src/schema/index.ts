@@ -34,3 +34,4 @@ export * from "./gateway";
 export * from "./reviews";
 export * from "./collabs";
 export * from "./booking-edits";
+export * from "./ryan-booking-updates";

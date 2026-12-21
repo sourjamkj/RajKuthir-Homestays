@@ -29,6 +29,9 @@ RUN python /opt/ryan/patch_depositpaid.py
 # The owner's typed /paylink <booking ID> <₹> <what for> returns a Razorpay payment link to forward (no AI).
 COPY patch_paylink.py /opt/ryan/patch_paylink.py
 RUN python /opt/ryan/patch_paylink.py
+# The owner's /booking with a channel PDF, photo, screenshot or typed change shows the before and after; Save changes the stay (no AI).
+COPY patch_bookingupdate.py /opt/ryan/patch_bookingupdate.py
+RUN python /opt/ryan/patch_bookingupdate.py
 # Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
 COPY patch_buttons.py /opt/ryan/patch_buttons.py
 COPY tests/ /opt/ryan/tests/
@@ -39,7 +42,8 @@ RUN python /opt/ryan/patch_buttons.py \
  && python /opt/ryan/tests/test_guestphone.py \
  && python /opt/ryan/tests/test_depositpaid.py \
  && python /opt/ryan/tests/test_paylink.py \
- && python /opt/ryan/tests/test_stay_change.py
+ && python /opt/ryan/tests/test_stay_change.py \
+ && python /opt/ryan/tests/test_booking_update.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \
