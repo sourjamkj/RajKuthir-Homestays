@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatCaseFile, sinceAssistant, unansweredGuestCount, type CaseLine } from "./guest-case-file-rules.ts";
+import { formatCaseFile, sinceAssistant, unansweredGuestCount, whoSent, type CaseLine } from "./guest-case-file-rules.ts";
+import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 
 const chat: CaseLine[] = [
   { who: "guest", text: "Is 20-22 Dec free for 4 adults and a Labrador?" },
@@ -49,4 +50,18 @@ test("a template we sent stays in what the assistant hasn't seen, so a button ta
   assert.deepEqual(sinceAssistant(lines).map((l) => l.who), ["template", "guest"]);
   assert.match(formatCaseFile({ stay: null, lines, includeChat: true }), /Our automated message: Hello Riya/);
   assert.match(formatCaseFile({ stay: null, lines, includeChat: false }), /Last reply from us: our automated message/);
+});
+
+test("the fixed holding line is not the assistant's reply, so the next model still sees the open question", () => {
+  assert.equal(whoSent("outbound", "send_text", HERMES_ERROR_HANDOFF_TEXT), "template");
+  assert.equal(whoSent("outbound", "hermes", HERMES_ERROR_HANDOFF_TEXT), "template");
+  assert.equal(whoSent("outbound", "hermes", "Two nights are Rs 7,000."), "assistant");
+  assert.equal(whoSent("outbound", "owner_inbox", "On my way"), "host");
+  assert.equal(whoSent("inbound", null, "How do I pay the deposit?"), "guest");
+  const lines: CaseLine[] = [
+    { who: "assistant", text: "Welcome!" },
+    { who: "guest", text: "How do I pay the deposit?" },
+    { who: whoSent("outbound", "send_text", HERMES_ERROR_HANDOFF_TEXT), text: HERMES_ERROR_HANDOFF_TEXT },
+  ];
+  assert.deepEqual(sinceAssistant(lines).map((l) => l.who), ["guest", "template"]);
 });

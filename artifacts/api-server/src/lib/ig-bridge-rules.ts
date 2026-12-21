@@ -7,6 +7,7 @@
 
 import { splitByBytes, stripUrls } from "./ig-rules.ts";
 import { looksLikeCollab } from "./handoff-rules.ts";
+import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -110,9 +111,23 @@ function chatContentOf(row: IgChatRow): string | null {
  * The history sent to the model, oldest first, merged so roles alternate. Accepts text,
  * story replies and attachments (e.g. Reels/images) from the guest; null when already answered.
  */
+/** Told to the next model with the guest's open message (like WhatsApp's case file), never shown to the guest. */
+export const HOLDING_NOTE =
+  "[Context, not the guest's words: our automated line \"Sorry, I couldn't reply just now…\" already went to the guest after the message above. Answer what they asked now, and don't repeat that line or apologise again.]";
+
+const isHoldingLine = (r: IgChatRow): boolean => r.direction !== "in" && (r.bodyText ?? "").trim() === HERMES_ERROR_HANDOFF_TEXT;
+
 export function buildChat(rowsOldestFirstAll: IgChatRow[], historyMax: number = HISTORY_MAX): ChatMessage[] | null {
   // An unsent message is gone for the guest too, so it is neither history nor an answer.
-  const rowsOldestFirst = rowsOldestFirstAll.filter((r) => r.msgType !== "deleted");
+  const kept = rowsOldestFirstAll.filter((r) => r.msgType !== "deleted");
+  // The fixed "couldn't reply" line (error hand-off or the reply watchdog's holding line) is not an answer: the guest's
+  // message before it is still open, and the model is told the line went out instead of seeing it as its own reply.
+  let held = false;
+  while (kept.length && isHoldingLine(kept[kept.length - 1]!)) {
+    kept.pop();
+    held = true;
+  }
+  const rowsOldestFirst = kept.filter((r) => !isHoldingLine(r));
   const last = rowsOldestFirst[rowsOldestFirst.length - 1];
   if (!last || last.direction !== "in" || !chatContentOf(last)) return null;
   const chat: ChatMessage[] = [];
@@ -125,6 +140,7 @@ export function buildChat(rowsOldestFirstAll: IgChatRow[], historyMax: number = 
     else chat.push({ role, content: text });
   }
   while (chat[0]?.role === "assistant") chat.shift();
+  if (held && chat.length) chat[chat.length - 1]!.content += `\n\n${HOLDING_NOTE}`;
   return chat.length ? chat : null;
 }
 
@@ -149,7 +165,7 @@ export function ownerReelInsight(igsid: string, ownerIds: readonly string[], row
 }
 
 const IG_NOTICE_START = /^(?:⚠|⛔|♻|◐|⏳|⚡|⏩|📬|❌|✕|🚫|🔒|🔄)/u;
-const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|error code:|\bHTTP [45]\d\d\b|provider (failed|error|authentication)|rate limit|context (length|window)|invalid_request_error/i;
+const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|error code:|\bHTTP [45]\d\d\b|provider (failed|error|authentication)|rate limit|context (length|window)|invalid_request_error|^api call failed after|^billing or credits exhausted/i;
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;
 const IG_NO_MODEL_REPLY = "Our Marketing Team uses an assistant to reply quickly, and our host reviews everything. I can't go into the technology behind it, but I'd love to help with staying with us or your dates!";
 

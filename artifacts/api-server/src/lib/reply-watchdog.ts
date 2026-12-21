@@ -1,14 +1,17 @@
 /**
  * Every minute: a guest whose latest WhatsApp or Instagram message got no answer within two minutes gets the fixed
- * holding line (WhatsApp, once, no AI needed), the owner gets a red Telegram alert he can answer by replying, and the
- * AI turn is queued again. Same eligibility as the webhook's forward to Hermes (no staff, no owner-held chats).
+ * holding line (once, no AI needed), the owner gets a red Telegram alert he can answer by replying, and the AI turn is
+ * queued again with the whole chat. The same on both channels (one brain). Same eligibility as each channel's own
+ * auto-reply (no staff, no owner-held chats, the host's own number and Instagram ids left out).
  */
 import { pool } from "@workspace/db";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules";
-import { queueWaErrorRetry } from "./ai-retry-queue";
+import { enqueueAiRetry, queueWaErrorRetry } from "./ai-retry-queue";
+import { aiRetryDedupeKey } from "./ai-retry-rules";
 import { handoffContext, igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody } from "./handoff-rules";
-import { igConnected } from "./ig-client";
+import { igConnected, sendIgText } from "./ig-client";
+import { recordBotReplyIg } from "./ig-repo";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { hermesInstagramOn, instagramOn } from "./owner-settings-state";
@@ -78,13 +81,21 @@ async function act(channel: "whatsapp" | "instagram", w: Waiting, now: Date): Pr
   if (!rowCount) return false;
 
   let held = false;
-  if (step.holding) {
-    const sent = await sendText({ to: w.target, text: HERMES_ERROR_HANDOFF_TEXT }).catch(() => null);
-    held = Boolean(sent?.ok);
-    if (!held) logger.warn({ channel }, "Reply watchdog: holding reply not sent");
-  }
+  if (step.holding) held = await sendHolding(channel, w.target);
   if (step.retry) {
-    void queueWaErrorRetry(w.target, "no_reply_watchdog", { delayMs: 30_000 }).catch(() => undefined);
+    // The retry runs a normal turn: WhatsApp gets the chat history and case file, Instagram its whole chat, and both
+    // are told the holding line already went out (guest-case-file-rules whoSent, ig-bridge-rules buildChat).
+    const queued = channel === "whatsapp"
+      ? queueWaErrorRetry(w.target, "no_reply_watchdog", { delayMs: 30_000 })
+      : enqueueAiRetry({
+          kind: "ig_reply",
+          dedupeKey: aiRetryDedupeKey("ig_reply", w.target),
+          targetKey: w.target,
+          payload: { igsid: w.target },
+          delayMs: 30_000,
+          lastError: "no_reply_watchdog",
+        });
+    void queued.catch(() => undefined);
   }
 
   const code = await ticketForChannel(channel, w.target).catch(() => null);
@@ -107,6 +118,19 @@ async function act(channel: "whatsapp" | "instagram", w: Waiting, now: Date): Pr
   });
   logger.warn({ channel, held, retry: step.retry }, "Reply watchdog: guest unanswered, owner alerted");
   return true;
+}
+
+/** The fixed line, sent the way each channel's assistant sends, so the chat stays with the assistant. */
+async function sendHolding(channel: "whatsapp" | "instagram", target: string): Promise<boolean> {
+  try {
+    if (channel === "whatsapp") return (await sendText({ to: target, text: HERMES_ERROR_HANDOFF_TEXT })).ok;
+    const sent = await sendIgText(target, HERMES_ERROR_HANDOFF_TEXT);
+    if (sent.ok) await recordBotReplyIg(target, sent.mid, HERMES_ERROR_HANDOFF_TEXT, false);
+    return sent.ok;
+  } catch (error) {
+    logger.warn({ channel, err: error instanceof Error ? error.message : "unknown" }, "Reply watchdog: holding reply not sent");
+    return false;
+  }
 }
 
 let ready = false;

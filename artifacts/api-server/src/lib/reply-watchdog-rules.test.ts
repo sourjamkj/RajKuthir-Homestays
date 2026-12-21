@@ -26,8 +26,14 @@ describe("reply watchdog", () => {
     assert.deepEqual(watchdogStep({ ...base, holdingOn: false, lastInboundAt: ago(5 * 60_000), after: "none" }), { alert: true, holding: false, retry: true });
   });
 
-  it("only alerts on Instagram", () => {
-    assert.deepEqual(watchdogStep({ channel: "instagram", now, holdingOn: true, lastInboundAt: ago(5 * 60_000), after: "none" }), { alert: true, holding: false, retry: false });
+  it("does exactly the same on Instagram (one brain)", () => {
+    for (const after of ["none", "handoff", "answered"] as const) {
+      for (const age of [60_000, 5 * 60_000, 3 * 3600_000, 25 * 3600_000]) {
+        const input = { now, holdingOn: true, lastInboundAt: ago(age), after };
+        assert.deepEqual(watchdogStep({ ...input, channel: "instagram" }), watchdogStep({ ...input, channel: "whatsapp" }), `${after} ${age}`);
+      }
+    }
+    assert.deepEqual(watchdogStep({ channel: "instagram", now, holdingOn: true, lastInboundAt: ago(5 * 60_000), after: "none" }), { alert: true, holding: true, retry: true });
   });
 
   it("spots Meta's payment refusal", () => {

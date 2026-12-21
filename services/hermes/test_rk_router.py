@@ -662,6 +662,12 @@ class GeminiFirst(Base):
         self.assertTrue(r._is_failure({"final_response": "Billing or credits exhausted: x"}, False)[0])
         self.assertFalse(r._is_failure({"final_response": "Two nights are Rs 7,000.", "completed": True}, False)[0])
 
+    def test_a_turn_nobody_answered_is_kept_out_of_the_chat_history(self):
+        gave_up = r.settle({"final_response": "API call failed after 3 retries: x", "completed": False, "error": "x"})
+        self.assertTrue(gave_up["failed"])
+        self.assertNotIn("failed", r.settle({"final_response": "Two nights are Rs 7,000.", "completed": True}))
+        self.assertIsNone(r.settle(None))
+
     def test_escalate_is_not_a_pass_on_a_full_turn_and_success_pins_off_nemotron(self):
         self.on()
         clk = Clock()

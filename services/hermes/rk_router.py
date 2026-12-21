@@ -637,6 +637,17 @@ def _is_failure(result, allow_escalate: bool) -> tuple:
     return (False, "")
 
 
+def settle(result):
+    """A turn no model managed to answer is marked failed, so the gateway keeps only the guest's message in the chat
+    history, never the error text: the next model (a later turn, the website's retry) sees the open question, not a
+    reply that never went out. The gateway drops "failed" when the error is the final response."""
+    if isinstance(result, dict) and not result.get("failed"):
+        text = str(result.get("final_response") or "").strip()
+        if (result.get("completed") is False and result.get("error")) or text.startswith(_GAVE_UP_PREFIXES):
+            result["failed"] = True
+    return result
+
+
 def _rerun(session_id, turn, route, reason) -> bool:
     _force_route[session_id] = route
     _carry_tried[session_id] = turn["tried"]

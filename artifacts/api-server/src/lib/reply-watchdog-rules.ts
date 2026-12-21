@@ -21,15 +21,16 @@ export function replyAfter(outbound: Array<{ msgType: string; text: string | nul
   return outbound.length ? "handoff" : "none";
 }
 
-/** The fixed holding reply is on unless REPLY_WATCHDOG_HOLDING=off. */
+/** The fixed holding reply is on unless REPLY_WATCHDOG_HOLDING=off (both channels). */
 export const holdingReplyOn = (env: Record<string, string | undefined> = process.env): boolean =>
   env["REPLY_WATCHDOG_HOLDING"]?.trim().toLowerCase() !== "off";
 
 export type WatchdogStep = { alert: true; holding: boolean; retry: boolean } | null;
 
 /**
- * Null when the chat is fine or not the assistant's to answer. Otherwise: always alert the owner, send the fixed
- * holding line only when the guest got nothing at all (never twice), and queue an AI retry on WhatsApp.
+ * Null when the chat is fine or not the assistant's to answer. Otherwise, the same on WhatsApp and Instagram (one brain,
+ * owner's rule): always alert the owner, send the fixed holding line only when the guest got nothing at all (never
+ * twice), and queue an AI retry. Both channels allow free replies for 24 hours after the guest's message.
  */
 export function watchdogStep(input: {
   channel: "whatsapp" | "instagram";
@@ -41,8 +42,7 @@ export function watchdogStep(input: {
   const age = input.now.getTime() - input.lastInboundAt.getTime();
   if (age < WATCHDOG_AFTER_MS || age >= WATCHDOG_WINDOW_MS) return null;
   if (input.after === "answered") return null;
-  const wa = input.channel === "whatsapp";
-  return { alert: true, holding: wa && input.holdingOn && input.after === "none" && age < HOLDING_MAX_MS, retry: wa };
+  return { alert: true, holding: input.holdingOn && input.after === "none" && age < HOLDING_MAX_MS, retry: true };
 }
 
 /** The red Telegram alert's title; the body is handoffTelegramBody, so the owner can answer by replying to it. */
