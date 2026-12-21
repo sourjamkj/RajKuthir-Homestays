@@ -55,3 +55,8 @@ test("an ID sent on WhatsApp that couldn't be filed is listed with a Done action
   assert.equal(items[0]!.chatIdId, "x1");
   assert.equal(items[0]!.title, "ID sent on WhatsApp, no booking found");
 });
+
+test("a channel guest's gap to the payout is the channel's fees, never a balance due", () => {
+  const items = needsYouItems({ ...empty, upcoming: [{ ...stay, source: "airbnb", grossPaise: 1_260_000, receivedPaise: 1_014_000, verifiedDocs: 3, depositPaid: true }] });
+  assert.deepEqual(items, []);
+});

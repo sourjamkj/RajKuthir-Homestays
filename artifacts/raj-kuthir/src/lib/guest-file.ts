@@ -11,10 +11,36 @@ export type GuestFileBooking = {
   status: string;
   grossPaise: number | null;
   receivedPaise: number | null;
+  /** The channel's commission and tax, when recorded. */
+  commissionPaise?: number | null;
   depositStatus: 'paid' | 'refunded' | 'pending' | 'none';
   verifiedDocs: number;
   totalDocs: number;
 };
+
+const CHANNEL_NAMES: Record<string, string> = { airbnb: 'Airbnb', bookingCom: 'Booking.com', makeMyTrip: 'MakeMyTrip' };
+
+/**
+ * How a channel stay was paid (Sourja, 21 Dec 2026: an Airbnb guest who paid ₹12,600 in full showed as
+ * half paid). The guest pays the channel the whole total; what reaches us is that less the channel's
+ * commission and tax. Null when the stay is not a channel's, or nothing shows it as paid.
+ */
+export function channelPayment(booking: Pick<GuestFileBooking, 'source' | 'grossPaise' | 'receivedPaise' | 'commissionPaise'>): {
+  channel: string;
+  grossPaise: number;
+  feesPaise: number;
+  payoutPaise: number;
+} | null {
+  const channel = CHANNEL_NAMES[booking.source];
+  const gross = booking.grossPaise;
+  if (!channel || gross == null || gross <= 0) return null;
+  const received = booking.receivedPaise ?? 0;
+  const fees = booking.commissionPaise ?? (received > 0 ? Math.max(0, gross - received) : 0);
+  // Booking.com can be pay-at-property, so it counts as paid only once its payout (or the full total) is recorded.
+  const paid = booking.source === 'bookingCom' ? received > 0 && received + fees >= gross : true;
+  if (!paid) return null;
+  return { channel, grossPaise: gross, feesPaise: fees, payoutPaise: Math.max(0, gross - fees) };
+}
 
 export type GuestFileEnquiry = {
   status: string;
@@ -128,11 +154,22 @@ export function stayChecklist(booking: GuestFileBooking | null, enquiry: GuestFi
   rows.push({ label: 'Booked', state: 'done', value: booking.reference ?? booking.source });
   const received = booking.receivedPaise ?? 0;
   const gross = booking.grossPaise;
-  rows.push({
-    label: 'Stay paid',
-    state: gross != null && received >= gross ? 'done' : received > 0 ? 'partial' : 'todo',
-    value: gross != null ? `${rupees(received)} of ${rupees(gross)}` : rupees(received),
-  });
+  const viaChannel = channelPayment(booking);
+  rows.push(
+    viaChannel
+      ? {
+          label: 'Stay paid',
+          state: 'done',
+          value:
+            `${rupees(viaChannel.grossPaise)} via ${viaChannel.channel}` +
+            (viaChannel.feesPaise > 0 ? ` · its fees ${rupees(viaChannel.feesPaise)} · your payout ${rupees(viaChannel.payoutPaise)}` : ''),
+        }
+      : {
+          label: 'Stay paid',
+          state: gross != null && received >= gross ? 'done' : received > 0 ? 'partial' : 'todo',
+          value: gross != null ? `${rupees(received)} of ${rupees(gross)}` : rupees(received),
+        },
+  );
   const ids = booking.verifiedDocs >= Math.max(booking.totalDocs, 1);
   rows.push({
     label: 'IDs verified',

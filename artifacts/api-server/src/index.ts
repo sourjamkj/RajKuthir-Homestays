@@ -1,4 +1,5 @@
 import app from "./app";
+import { backfillChannelCommission } from "./lib/channel-commission";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
 import { startAiRetryCron, startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
@@ -144,6 +145,9 @@ app.listen(port, (err) => {
   startBookPayCron();
   // WhatsApp campaigns the owner started; idle unless WHATSAPP_CAMPAIGNS=on.
   void tablesReady.then(() => startCampaignCron());
+  void tablesReady
+    .then(() => backfillChannelCommission())
+    .catch((error) => logger.error({ err: error }, "Could not fill in channel commission"));
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.

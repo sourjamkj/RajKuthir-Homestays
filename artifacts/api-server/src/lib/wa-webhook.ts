@@ -818,6 +818,8 @@ export type WaCrmContext = {
     status: string;
     grossPaise: number | null;
     receivedPaise: number | null;
+    /** The channel's commission and tax, when recorded. */
+    commissionPaise: number | null;
     depositStatus: "paid" | "refunded" | "pending" | "none";
     onboardingStatus: string | null;
     verifiedDocs: number;
@@ -875,11 +877,12 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
       status: string;
       gross_paise: number | null;
       received_paise: number | null;
+      commission_paise: number | null;
     }>(
       conv?.assigned_booking_id
-        ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+        ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise, commission_paise
              FROM bookings WHERE id = $1 AND status = 'confirmed' LIMIT 1`
-        : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+        : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise, commission_paise
              FROM bookings
             WHERE status <> 'cancelled'
               AND regexp_replace(COALESCE(guest_phone, ''), '\\D', '', 'g') LIKE '%' || $1
@@ -943,6 +946,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
         status: b.status,
         grossPaise: b.gross_paise,
         receivedPaise: b.received_paise,
+        commissionPaise: b.commission_paise,
         depositStatus,
         onboardingStatus,
         verifiedDocs,
