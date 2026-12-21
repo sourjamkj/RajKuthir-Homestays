@@ -27,6 +27,7 @@ GEMINI_OFF_AFTER = 3  # failures in a row (each 30 minutes apart) before Gemini 
 CHEAP = ("nemotron", "gemini")  # routes that answer only safe small talk, with redacted text
 GEMINI_MAIN_MODEL = "gemini-3.6-flash"  # Gemini-first turns (full context, tools); env GEMINI_MAIN_MODEL overrides
 ESCALATE = "ESCALATE"
+_GAVE_UP_PREFIXES = ("API call failed after", "Billing or credits exhausted")  # hermes-agent final error texts
 MAX_CHARS = 300
 COOLDOWN_SECONDS = 30 * 60  # global Nemotron health cooldown after a provider failure
 CHAT_PIN_SECONDS = 24 * 3600  # a chat that moved to Claude stays there (matches the 24 h idle session reset)
@@ -602,7 +603,12 @@ def _is_failure(result, allow_escalate: bool) -> tuple:
     text = str(res.get("final_response") or "").strip()
     if allow_escalate and ESCALATE in text.upper():
         return (True, "escalate")
-    if res.get("failed") or not text or text.startswith("⚠") or text == _HANDOFF_TEXT:
+    # The gateway drops "failed" when the run ended with error text as its final response
+    # ("API call failed after 3 retries: ...", "Billing or credits exhausted: ..."), so a run that
+    # did not complete and carries an error also counts, or the next model never gets the turn.
+    gave_up = res.get("completed") is False and bool(res.get("error"))
+    if (res.get("failed") or gave_up or not text or text.startswith("⚠") or text == _HANDOFF_TEXT
+            or text.startswith(_GAVE_UP_PREFIXES)):
         return (True, "failed")
     return (False, "")
 
