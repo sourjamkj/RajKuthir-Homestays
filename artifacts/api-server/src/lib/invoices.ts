@@ -10,6 +10,7 @@ import { upiIntentUrl } from "./book-pay-rules";
 import { rupees, upiDetails } from "./whatsapp-templates";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { balancePaymentFor } from "./balance-payment";
+import { directExtrasFor } from "./booking-extension-repo";
 import { documentsForRefs, type OtaDocumentMeta } from "./ota-documents";
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_ORIGIN } from "./seo";
@@ -180,6 +181,7 @@ export async function buildInvoice(
     number: row.number,
     issuedOn: row.issued_on,
     email: (await guestEmailFor(booking.id)) ?? row.email_to,
+    extras: await directExtrasFor(booking.id),
   });
   // How the guest paid: Booking.com requires it on the invoice (and the law expects it).
   const paid = OTA_SOURCES.includes(booking.source) || content.paidPaise <= 0 ? null : await paymentSourceForBooking(booking.id).catch(() => null);
@@ -200,6 +202,16 @@ export async function buildInvoice(
   return { ok: true, invoice: { content, pdf, filename: `Invoice-${row.number.replace(/\//g, "-")}.pdf` } };
 }
 
+/** What the booking confirmation would show as still to pay, without building the PDF. */
+export async function confirmationBalance(bookingId: string): Promise<{ ok: true; balancePaise: number; booking: Booking } | { ok: false; status: number; error: string }> {
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  if (!booking) return { ok: false, status: 404, error: "That booking no longer exists." };
+  const problem = confirmationProblem(booking);
+  if (problem) return { ok: false, status: 409, error: problem };
+  const content = invoiceContent({ booking, number: booking.reference ?? "", issuedOn: istDateOf(new Date()), email: null, extras: await directExtrasFor(booking.id) });
+  return { ok: true, balancePaise: content.balancePaise, booking };
+}
+
 /**
  * The booking confirmation: the same layout, titled BOOKING CONFIRMATION,
  * with the booking reference, advance received, the balance due at check-in
@@ -216,7 +228,13 @@ export async function buildConfirmation(
   if (problem) return { ok: false, status: 409, error: problem };
 
   const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();
-  const content = invoiceContent({ booking, number: reference, issuedOn: istDateOf(now), email: await guestEmailFor(booking.id) });
+  const content = invoiceContent({
+    booking,
+    number: reference,
+    issuedOn: istDateOf(now),
+    email: await guestEmailFor(booking.id),
+    extras: await directExtrasFor(booking.id),
+  });
 
   // The balance QR comes from the shared balance link, so the confirmation and the check-in QR never disagree.
   const payment = await balancePaymentFor(reference, content.balancePaise);

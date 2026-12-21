@@ -1,8 +1,5 @@
-import { eq } from "drizzle-orm";
-import { bookings, db } from "@workspace/db";
 import QRCode from "qrcode";
 
-import { owedBalancePaise } from "./balance-reminder-rules";
 import { upiIntentUrl } from "./book-pay-rules";
 import { upiDetails } from "./whatsapp-templates";
 
@@ -23,13 +20,16 @@ export async function balancePaymentFor(reference: string, amountPaise: number):
 }
 
 /**
- * One stay's balance payment link, worked out now from what was received. OTA stays owe
- * nothing here (the platform was paid in full). Generates only: sends nothing, records nothing.
+ * One stay's balance payment link, for the same amount as the confirmation's QR and the console's
+ * Payment link button (confirmationBalance: what is unpaid, channel extras added here included).
+ * Generates only: sends nothing, records nothing.
  */
 export async function balancePaymentLink(bookingId: string): Promise<{ ok: true; payment: BalancePayment } | { ok: false; status: number; error: string }> {
-  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
-  if (!booking) return { ok: false, status: 404, error: "Booking not found." };
-  const owed = owedBalancePaise(booking);
+  // Dynamic: invoices.ts imports this file.
+  const balance = await (await import("./invoices")).confirmationBalance(bookingId);
+  if (!balance.ok) return balance;
+  const { booking } = balance;
+  const owed = balance.balancePaise;
   if (owed <= 0) return { ok: false, status: 409, error: "Nothing is left to pay on this stay." };
   const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();
   const payment = await balancePaymentFor(reference, owed);
