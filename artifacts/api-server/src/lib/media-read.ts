@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { askAboutFiles } from "./id-reader";
+import { askAboutFiles, siteGeminiKey } from "./id-reader";
 import { logger } from "./logger";
 import { downloadWhatsappMedia } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
@@ -25,7 +25,7 @@ const tag = (s: string) => createHash("sha256").update(s).digest("hex").slice(0,
 function geminiModel(): string | null {
   const set = process.env["MEDIA_READER_GEMINI_MODEL"]?.trim();
   if (set?.toLowerCase() === "off") return null;
-  if (!(process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"])?.trim()) return null;
+  if (!siteGeminiKey()) return null;
   return set || DEFAULT_GEMINI_MODEL;
 }
 

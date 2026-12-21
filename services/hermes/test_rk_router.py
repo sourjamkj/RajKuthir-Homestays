@@ -44,6 +44,9 @@ class Base(unittest.TestCase):
         r._gemini_down_until = 0.0
         r._gemini_fails = 0
         r._gemini_off = False
+        r._model_down_since.clear()
+        r._model_last_fail.clear()
+        r._model_down_told.clear()
         r._tell_owner = _REAL_TELL_OWNER  # some tests replace it
         r._console = _REAL_CONSOLE
         r._gemini_first = False
@@ -543,6 +546,17 @@ class Gemini(Base):
         self.assertTrue(r.needs_rerun("e", {"final_response": "ESCALATE"}, clock=clk, env=GEM))
         self.assertGreater(r._claude_until["e"], clk.now)
         self.assertTrue(r.gemini_ready(clk.now, GEM))
+
+    def test_nemotron_down_for_30_minutes_tells_the_owner_once_and_recovery_once(self):
+        sent = []
+        post = lambda path, body: sent.append(body)
+        r.model_health("nemotron", False, 1000.0, post)
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS - 1, post)
+        self.assertEqual(sent, [])
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS, post)
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS + 60, post)
+        r.model_health("nemotron", True, 1000.0 + r.DOWN_ALERT_SECONDS + 120, post)
+        self.assertEqual(sent, [{"state": "model_down", "model": "nemotron"}, {"state": "model_up", "model": "nemotron"}])
 
     def test_three_failures_switch_gemini_off_and_tell_the_owner(self):
         sent = []

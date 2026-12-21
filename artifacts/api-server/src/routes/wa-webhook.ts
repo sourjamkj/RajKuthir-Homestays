@@ -36,6 +36,7 @@ import { staffRole } from "../lib/staff-wa";
 import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
 import { aiRetryDedupeKey, allowAiForward } from "../lib/ai-retry-rules";
 import { notifyOwner } from "../lib/owner-alerts";
+import { isWhatsappPaymentError, whatsappPaymentAlert } from "../lib/reply-watchdog-rules";
 import { noteWhatsappImages } from "../lib/media-read";
 import { annotateImageCaptions } from "../lib/media-read-rules";
 import { waLog } from "../lib/wa-log";
@@ -125,6 +126,9 @@ router.post("/webhooks/whatsapp", async (req, res) => {
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
+      if (isWhatsappPaymentError(st.status, st.errorCode)) {
+        void notifyOwner({ event: "guest_wants_host", ...whatsappPaymentAlert(new Date()), urgent: true, href: "/admin/whatsapp" }).catch(() => undefined);
+      }
     }
     // The owner wrote from the WhatsApp Business app: record it in the thread and hand him the chat, as a console reply does.
     for (const echo of parsed.ownerEchoes ?? []) {

@@ -278,8 +278,23 @@ router.post("/mcp/guest/failover", async (req, res) => {
     return;
   }
   const state = req.body?.state;
-  if (state !== "started" && state !== "ended" && state !== "gemini_off") {
-    res.status(400).json({ error: "state must be started, ended or gemini_off." });
+  if (state !== "started" && state !== "ended" && state !== "gemini_off" && state !== "model_down" && state !== "model_up") {
+    res.status(400).json({ error: "state must be started, ended, gemini_off, model_down or model_up." });
+    return;
+  }
+  if (state === "model_down" || state === "model_up") {
+    const model = req.body?.model === "nemotron" ? "Nemotron (NVIDIA)" : "A backup model";
+    const down = state === "model_down";
+    await notifyOwner({
+      event: "guest_wants_host",
+      title: down ? `🔴 ${model} has been down for 30 minutes` : `${model} is answering again`,
+      body: down
+        ? "Hermes has moved its small-talk replies to the next model in the chain, so guests still get answers. Check the NVIDIA key and status if it stays down."
+        : "The outage is over.",
+      dedupeKey: `hermes-${state}:${String(req.body?.model ?? "")}:${new Date().toISOString().slice(0, 13)}`,
+      href: "/admin/whatsapp",
+    });
+    res.json({ ok: true });
     return;
   }
   if (state === "gemini_off") {
