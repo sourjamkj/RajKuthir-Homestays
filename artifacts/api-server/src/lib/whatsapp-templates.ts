@@ -438,7 +438,7 @@ export function renderTemplatePreview(
     case "rk_balance_due":
       return (
         `Hello ${p(0, "there")}, a gentle reminder that the balance of *₹${p(1)}* for your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) is still due. ` +
-        `Please scan the QR code in the attached booking confirmation to pay it by UPI. ` +
+        `You can scan the UPI QR code in the attached booking confirmation, or reply *UPI* for our UPI details or *ONLINE* for a secure card / net banking payment link. ` +
         `If you have already paid, please reply with the payment screenshot and we will update your booking. ` +
         `The refundable ₹2,500 security deposit is separate. Thank you! Team Raj Kuthir Homestays – Sobuj Potro${attachment}`
       );

@@ -60,7 +60,7 @@ class Classify(Base):
         cases = {
             "price for 2 adults": "digits", "৫ জন আসব": "digits", "how much per night": "price",
             "koto taka lagbe": "price", "किराया कितना है": "price", "ভাড়া কত": "price",
-            "I have paid via gpay": "payment", "টাকা পাঠিয়েছি": "payment", "paisa bhej diya": "payment",
+            "I have paid via gpay": "payment", "টাকা পাঠিয়েছি": "payment", "paisa bhej diya": "payment", "UPI": "payment", "ONLINE": "payment",
             "I want to cancel": "refund", "पैसे वापस चाहिए": "refund", "sending my aadhaar": "id",
             "is it available next weekend": "booking", "can I bring my dog": "policy",
             "I want to talk to the owner": "handoff", "collab for my instagram reels": "collab",

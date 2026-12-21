@@ -225,7 +225,7 @@ def _words(s):
 # Ordered: the first category with a hit wins. Latin terms are word-bounded regexes;
 # Devanagari and Bengali terms are plain substrings (no word boundaries in those scripts).
 _KEYWORDS = [
-    ("payment", re.compile(r"\b(?:pa(?:y|id|ying|yment|yments)|upi|g ?pay|google pay|phone ?pe|paytm|bhim|utr|transaction|txn|screenshot|ss|receipt|advance|deposit|transfer(?:red)?|neft|imps|rtgs|bank|account|a/c|ifsc|card|qr|scanner|link|invoice|bill|cashfree|razorpay|bhej(?:a|i|e| diya)|jama|bhugtan|pathiye(?:chi|chhi)|pathalam|pathano|joma)\b", re.I),
+    ("payment", re.compile(r"\b(?:pa(?:y|id|ying|yment|yments)|upi|g ?pay|google pay|phone ?pe|paytm|bhim|utr|transaction|txn|screenshot|ss|receipt|advance|deposit|transfer(?:red)?|neft|imps|rtgs|bank|account|a/c|ifsc|card|qr|scanner|link|online|invoice|bill|cashfree|razorpay|bhej(?:a|i|e| diya)|jama|bhugtan|pathiye(?:chi|chhi)|pathalam|pathano|joma)\b", re.I),
      _words("भुगतान पेमेंट जमा एडवांस भेज यूपीआई खाता बैंक रसीद পেমেন্ট পাঠিয়ে জমা অগ্রিম অ্যাডভান্স ইউপিআই ব্যাংক রসিদ")),
     ("refund", re.compile(r"\b(?:refund\w*|cancel\w*|money back|return|resched\w*|postpone\w*|prepone\w*|change (?:the |my )?dates?|modif\w*|amend\w*|extend\w*|shift|wap[ai]s|vap[ai]s|radd|fe?r[oa]t|fherot|batil|bodl\w*|badal\w*)\b", re.I),
      _words("रिफंड वापस रद्द कैंसिल बदल ফেরত রিফান্ড বাতিল ক্যান্সেল বদল")),
