@@ -45,13 +45,13 @@ export default function Arrive() {
             <CheckCircleIcon size="md" className="text-olive-ink" />
             <p className="mt-4 text-sm leading-6 text-primary">{done}</p>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              Once the refundable ₹2,500 security deposit is paid, the Wi-Fi, contacts and check-in details follow on WhatsApp.
+              Your stay page has the deposit payment first; once it is paid, the same page shows the Wi-Fi, contacts and house rules until check-out. Scan this QR again any time to get the link.
             </p>
           </div>
         ) : (
           <form onSubmit={(e) => void submit(e)} className="mt-8 space-y-5">
             <p className="text-sm leading-6 text-muted-foreground">
-              Enter your booking reference and the last four digits of the mobile number on your booking. We'll send your security deposit link to that WhatsApp number.
+              Enter your booking reference and the last four digits of the mobile number on your booking. We'll send your link to that WhatsApp number: the security deposit first, then your stay page with the Wi-Fi, contacts and house rules once it is paid.
             </p>
             <label className="block text-sm text-primary">
               Booking reference
@@ -83,7 +83,7 @@ export default function Arrive() {
               className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
               data-testid="button-arrive"
             >
-              {busy && <SpinnerIcon />} Send my deposit link
+              {busy && <SpinnerIcon />} Send my link
             </button>
           </form>
         )}

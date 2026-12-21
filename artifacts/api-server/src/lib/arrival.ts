@@ -1,7 +1,7 @@
 import { eq, and } from "drizzle-orm";
 import { bookings, db, pool, whatsappMessages } from "@workspace/db";
 
-import { arrivalProblem } from "./arrival-rules";
+import { arrivalProblem, portalProblem } from "./arrival-rules";
 import { depositTemplatesOn } from "./deposit-rules";
 import { depositTokenFor } from "./deposit-repo";
 import { stayIdsVerified } from "./guest-onboarding-repo";
@@ -64,5 +64,38 @@ export async function queueDepositOnArrival(bookingId: string, now = new Date())
     [bookingId, now],
   );
   logger.info({ bookingId, requeued: Boolean(existing) }, "Deposit link queued on arrival");
+  return { ok: true, phoneEnd: to!.slice(-4) };
+}
+
+/**
+ * The deposit is cleared: the arrival QR sends the stay portal instead, as the booking's check-in welcome
+ * (its one checkin_welcome row, so the deposit and ID gates in the drain still apply). Sends nothing itself.
+ */
+export async function queueStayPortalOnArrival(bookingId: string, now = new Date()): Promise<ArrivalOutcome> {
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  if (!booking) return { ok: false, status: 404, error: "Booking not found." };
+  const to = toWhatsappNumber(booking.guestPhone);
+  const deposit = await depositTokenFor(bookingId);
+  const [existing] = await db
+    .select({ id: whatsappMessages.id, sentAt: whatsappMessages.sentAt })
+    .from(whatsappMessages)
+    .where(and(eq(whatsappMessages.bookingId, bookingId), eq(whatsappMessages.kind, "checkin_welcome")))
+    .limit(1);
+  const problem = portalProblem(
+    { status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut, depositPaid: Boolean(deposit?.paid), hasPhone: Boolean(to) },
+    todayInIndia(now),
+    existing?.sentAt ?? null,
+    now,
+  );
+  if (problem) return { ok: false, status: 409, error: problem };
+  if (!existing) {
+    const spec = buildTemplate("checkin_welcome", booking);
+    await queueMessage({ bookingId, kind: "checkin_welcome", toPhone: to!, templateName: spec.name, templateParams: spec.params, preview: spec.preview, sendAfter: now, status: "pending" });
+  }
+  await pool.query(
+    "UPDATE whatsapp_messages SET status = 'pending', send_after = $2, owner_edited_at = $2, claim_token = NULL, claimed_until = NULL, updated_at = now() WHERE booking_id = $1 AND kind = 'checkin_welcome'",
+    [bookingId, now],
+  );
+  logger.info({ bookingId, requeued: Boolean(existing) }, "Stay portal queued from the arrival QR");
   return { ok: true, phoneEnd: to!.slice(-4) };
 }

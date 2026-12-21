@@ -19,6 +19,10 @@ import { withinReplyWindow } from "./ig-rules.ts";
 import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requests-rules.ts";
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 import { recordGuestQuote } from "./guest-quotes";
+import { depositTokenFor } from "./deposit-repo";
+import { normalisePhone, todayInIndia } from "./guest-lookup";
+import { SITE_ORIGIN } from "./seo";
+import { sendInteractive, toWhatsappNumber } from "./whatsapp-client";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
 
 const flowResponseSchema = z
@@ -408,6 +412,47 @@ export function buildGuestMcpServer(): McpServer {
       });
       const { newlyCreated: _newlyCreated, ...publicResult } = result;
       return json(publicResult);
+    },
+  );
+
+  server.registerTool(
+    "send_stay_page",
+    {
+      title: "Send the staying guest their stay page button",
+      description:
+        "Use when a guest checking in today or staying now asks for the Wi-Fi, contacts, house rules or their stay page, or taps STAY HELP. Pass messageId (their latest WhatsApp message id); the stay comes from their number, never from you. " +
+        "The server sends them a WhatsApp button to their stay page: the deposit payment until it is paid, then the Wi-Fi, contacts and house rules, which close at the 11 am check-out. " +
+        "It opens on check-in day only. After it is sent, say in one line that the button is just above; never type the Wi-Fi, contacts or link yourself. If it is not sent, pass the reason on kindly.",
+      inputSchema: { messageId: z.string().min(5).max(128) },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ messageId }) => {
+      // The guest's number comes from the stored message, never from the agent (as for holds).
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [messageId],
+      );
+      const last10 = normalisePhone(rows[0]?.phone);
+      const to = toWhatsappNumber(rows[0]?.phone);
+      if (!last10 || !to) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
+      const today = todayInIndia();
+      const { rows: stays } = await pool.query<{ id: string }>(
+        `SELECT id FROM bookings
+          WHERE status = 'confirmed' AND check_in <= $2::date AND check_out >= $2::date
+            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
+          ORDER BY check_in DESC LIMIT 1`,
+        [last10, today],
+      );
+      if (!stays[0]) return json({ sent: false, reason: "No stay checks in today or is under way on this number; the stay page opens on check-in day." });
+      const deposit = await depositTokenFor(stays[0].id);
+      if (!deposit) return { content: [{ type: "text" as const, text: "This stay has no stay page yet; hand off." }], isError: true };
+      const body = deposit.paid
+        ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
+        : "Here is your stay page. Please pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid.";
+      // shortcut: the button message isn't mirrored into the admin inbox; Hermes's own reply after it is.
+      const sent = await sendInteractive({ to, message: { type: "cta_url", body, buttonText: "Open stay page", url: `${SITE_ORIGIN}/deposit/${deposit.token}` } });
+      if (!sent.ok) return { content: [{ type: "text" as const, text: `Could not send the stay page: ${sent.error}. Hand off.` }], isError: true };
+      return json({ sent: true, depositPaid: deposit.paid });
     },
   );
 
