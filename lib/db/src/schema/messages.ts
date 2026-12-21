@@ -48,6 +48,8 @@ export const messageKindEnum = pgEnum("message_kind", [
   "owner_new_booking",
   /** Transactional quote sent from an enquiry. */
   "enquiry_quote",
+  /** Utility: the stay's unpaid balance, with a fresh confirmation PDF whose UPI QR is for that amount. */
+  "balance_due",
 ]);
 
 export const messageStatusEnum = pgEnum("message_status", [

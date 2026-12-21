@@ -5,6 +5,8 @@ import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRef
 import { runNotifications } from "./notifications";
 import { isWhatsappConfigured } from "./whatsapp-client";
 import { refundRowStatus, settlingPayment } from "./deposit-rules";
+import { balanceAlertSlot, balanceRemindersOn, owedBalancePaise } from "./balance-reminder-rules";
+import { rupees } from "./whatsapp-templates";
 import { getRazorpayOrder, getRazorpayOrderPayments, getRazorpayPaymentRefunds, getRazorpayRefund, razorpayConfig } from "./razorpay";
 
 /**
@@ -96,4 +98,34 @@ export async function alertUnpaidDeposits(now = new Date()): Promise<number> {
     });
   }
   return rows.length;
+}
+
+/**
+ * Tells the owner (Telegram/push) when a stay's balance is still unpaid at 9 pm on check-in day
+ * and again at 9 am on check-out day. Same switch as the guest reminders (BALANCE_REMINDERS=on).
+ */
+export async function alertUnpaidBalances(now = new Date()): Promise<number> {
+  if (!balanceRemindersOn(process.env)) return 0;
+  const { rows } = await pool.query<{ id: string; guest_name: string | null; reference: string | null; source: string; status: string; gross_paise: number | null; received_paise: number | null; check_in: string; check_out: string }>(
+    `SELECT id, guest_name, reference, source::text, status::text, gross_paise, received_paise, check_in::text, check_out::text
+       FROM bookings
+      WHERE status = 'confirmed'
+        AND ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date IN (check_in, check_out)`,
+    [now],
+  ).catch(() => ({ rows: [] as never[] }));
+  let raised = 0;
+  for (const row of rows) {
+    const owed = owedBalancePaise({ source: row.source, status: row.status, grossPaise: row.gross_paise, receivedPaise: row.received_paise });
+    const slot = balanceAlertSlot(row.check_in, row.check_out, now);
+    if (!owed || !slot) continue;
+    await notifyOwner({
+      event: "payment_submitted",
+      title: `Balance unpaid: ${row.guest_name ?? "Guest"}`,
+      body: `${row.reference ?? "This stay"} still owes ₹${rupees(owed)}${slot === "checkout" ? " and checks out today at 11 am" : " on check-in day"}. The guest gets balance reminders with the payment QR; record the payment in the console once it comes in.`,
+      href: `/admin/guests#stay-${row.id}`,
+      dedupeKey: `balance-unpaid:${row.id}:${slot}`,
+    });
+    raised += 1;
+  }
+  return raised;
 }
