@@ -3,6 +3,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
+import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -34,7 +35,8 @@ export type MessageKind =
   | "booking_received"
   | "checkin_deposit"
   | "deposit_refunded"
-  | "owner_new_booking";
+  | "owner_new_booking"
+  | "balance_due";
 
 export type TemplateSpec = {
   name: string;
@@ -242,6 +244,18 @@ export function buildTemplate(
       };
     }
 
+    case "balance_due": {
+      // Sent with a freshly built confirmation PDF as its Document header; the amount is worked out again at send time (invoices.ts).
+      const ref = booking.reference ?? "";
+      return {
+        name: BALANCE_TEMPLATE,
+        category: "utility",
+        languageCode: "en",
+        params: [guest, rupees(owedBalancePaise(booking)), ref],
+        preview: renderTemplatePreview(BALANCE_TEMPLATE, [guest, rupees(owedBalancePaise(booking)), ref]),
+      };
+    }
+
     case "review_request":
       // Three variants since Oct 2026 — see review-rules.ts for the choice.
       return reviewTemplate(pickReviewVariant({ pets: booking.pets, nights }).variant, booking);
@@ -419,6 +433,14 @@ export function renderTemplatePreview(
         `Hello ${p(0, "there")} 🌿 Welcome to Raj Kuthir Homestays – Sobuj Potro! The villa is ready for you from 12 noon today. ` +
         `The attached poster has the Wi-Fi QR code (open your phone camera and scan it to connect) and our important contact numbers. ` +
         `Caretaker (arrival, meals, local help): ${p(1, CONTACT.caretakerPhone)}.${attachment}`
+      );
+
+    case "rk_balance_due":
+      return (
+        `Hello ${p(0, "there")}, a gentle reminder that the balance of *₹${p(1)}* for your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) is still due. ` +
+        `Please scan the QR code in the attached booking confirmation to pay it by UPI. ` +
+        `If you have already paid, please reply with the payment screenshot and we will update your booking. ` +
+        `The refundable ₹2,500 security deposit is separate. Thank you! Team Raj Kuthir Homestays – Sobuj Potro${attachment}`
       );
 
     case "rk_checkin_deposit":
