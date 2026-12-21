@@ -88,6 +88,22 @@ class Deposit(unittest.TestCase):
         self.assertIn("queued", d.tap("ntf", "b1"))
         self.assertEqual(self.calls[-1], ("/api/ops/deposits/refund/manual/notice", {"bookingId": "b1"}))
 
+    def test_upi_recorded_deposit_has_no_refund_button_and_never_calls_refund(self):
+        upi = [dict(ALL[0], razorpay=False)]
+        DUE["due"] = upi
+        try:
+            out = d.list_due()
+            self.assertIn("Recorded as paid by UPI", out)
+            rows = json.loads(out.split("@@rk-buttons ")[1])
+            self.assertEqual([r[0][1].split(":")[1] for r in rows], ["mx"])  # only the manual button
+            nid = rows[0][0][1].split(":")[2]
+            self.assertIn("Recorded as paid by UPI", d.tap("ask", nid))  # an old Refund button explains, refunds nothing
+            self.assertIn("Recorded as paid by UPI", d.tap("go", nid))
+            self.assertEqual([c for c in self.calls if c[0] == "/api/ops/deposits/refund"], [])
+            self.assertIn("Recorded", d.tap("mgo", nid))  # the manual record still works after that
+        finally:
+            DUE["due"] = ALL
+
     def test_bad_ids(self):
         self.assertIn("Already handled", d.tap("go", "../x"))
 

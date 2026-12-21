@@ -27,6 +27,9 @@ SITE = os.environ.get("SITE_URL", "https://rajkuthirhomestays.casa").rstrip("/")
 STATE = os.environ.get("RYAN_DEPOSIT_DIR", "/data/ryan/refunds")
 REMIND_EVERY = 3 * 3600 - 300
 REMIND_MAX = 8
+# A deposit recorded without a Razorpay pay_ id (UPI reference, UPI handle, phone...) can't be refunded by the site.
+NO_RZP = ("Recorded as paid by UPI (no Razorpay payment id on the site), so I can't refund it. "
+          "Pay it back yourself (UPI, or the Razorpay dashboard if it came in through Razorpay), then tap \"Already refunded outside Razorpay\".")
 
 
 def call(path, body=None):
@@ -115,10 +118,12 @@ def list_due():
         if remind and old and (time.time() - old.get("at", 0) < REMIND_EVERY or old.get("sent", 1) >= REMIND_MAX):
             continue
         label = f"{d['guestName']} (ref {ref})"
+        by_razorpay = d.get("razorpay", True) is not False
         with open(os.path.join(STATE, nid + ".json"), "w") as f:
-            json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "n": n, "at": time.time(), "sent": old.get("sent", 0) + 1}, f)
-        lines.append(f"• {label} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}")
-        rows.append([[f"Refund {rupees(d['amountPaise'])} · {d['guestName']}"[:40], f"rk:ask:{nid}"]])
+            json.dump({"bookingId": d["bookingId"], "label": label, "amountPaise": d["amountPaise"], "razorpay": by_razorpay, "n": n, "at": time.time(), "sent": old.get("sent", 0) + 1}, f)
+        lines.append(f"• {label} · out {d['checkOut']}{' (cancelled)' if d['status'] == 'cancelled' else ''} · {rupees(d['amountPaise'])}{' (' + str(d['payments']) + ' payments)' if d.get('payments', 1) > 1 else ''}" + ("" if by_razorpay else f"\n  {NO_RZP}"))
+        if by_razorpay:
+            rows.append([[f"Refund {rupees(d['amountPaise'])} · {d['guestName']}"[:40], f"rk:ask:{nid}"]])
         rows.append([["Already refunded outside Razorpay", f"rk:mx:{nid}"]])
     if not rows:
         return "No deposits to refund." if "--list" in sys.argv else ""
@@ -143,7 +148,11 @@ def refund(nid):
     ok = still_due(item, nid)
     if ok is None:
         return "Could not check the deposit just now. Tap again in a minute."
-    if not ok or not claim(nid):
+    if not ok:
+        return f"{item['label']} is already refunded or no longer due. Nothing done."
+    if item.get("razorpay") is False:
+        return f"{item['label']}: {NO_RZP}\n" + buttons([[["Already refunded outside Razorpay", f"rk:mx:{nid}"]]])
+    if not claim(nid):
         return f"{item['label']} is already refunded or no longer due. Nothing done."
     try:
         got = call("/api/ops/deposits/refund", {"bookingId": item["bookingId"]})
@@ -202,6 +211,8 @@ def tap(action, nid):
             return "Could not check the deposit just now. Tap again in a minute."
         if not ok:
             return f"{item['label']} is already refunded or no longer due. Nothing done."
+        if item.get("razorpay") is False:
+            return f"{item['label']}: {NO_RZP}\n" + buttons([[["Already refunded outside Razorpay", f"rk:mx:{nid}"]]])
         return f"Refund {rupees(item['amountPaise'])} to {item['label']}? Full amount back to the same account. This cannot be undone.\n" + buttons([[["Confirm refund", f"rk:go:{nid}"], ["Cancel", f"rk:no:{nid}"]], [["Already refunded outside Razorpay", f"rk:mx:{nid}"]]])
     return refund(nid) if action == "go" else "Unknown action."
 
