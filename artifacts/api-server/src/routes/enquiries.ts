@@ -37,6 +37,7 @@ import { guestApiSendingOn } from "../lib/whatsapp-mode";
 import { autoSendKinds } from "../lib/owner-settings-state";
 import { listStoredCrmGuests, scrapeAndCategorizeGuestsToCrm } from "../lib/guest-crm-sync";
 import { recordOwnerAudit } from "./wa-inbox";
+import { staffRole } from "../lib/staff-wa";
 
 const router: IRouter = Router();
 
@@ -575,7 +576,12 @@ router.delete("/enquiries/:id", requireAdmin, async (req, res) => {
  */
 router.get("/contacts", requireAdmin, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ contacts: await listContacts() });
+  // Staff numbers are often typed on walk-in bookings: show them as staff, not as that guest.
+  const contacts = (await listContacts()).map((c) => {
+    const role = staffRole(c.phone);
+    return role ? { ...c, name: role === "caretaker" ? "Caretaker" : "Sobuj Potro management", category: role, categoryLabel: role === "caretaker" ? "Caretaker" : "Management", marketingOptOut: true } : c;
+  });
+  res.json({ contacts });
 });
 
 router.get("/admin/crm/guests", requireAdmin, async (_req, res) => {
