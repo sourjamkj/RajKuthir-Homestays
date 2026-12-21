@@ -322,7 +322,10 @@ type TemplateSend = {
   preview?: string;
 };
 
-export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
+export async function sendTemplate(given: TemplateSend): Promise<SendResult> {
+  // WHATSAPP_TEMPLATES_V2=on: the 10-step flow's rewritten guest templates go out under their new names (templates-v2.ts).
+  const { v2TemplateName } = await import("./templates-v2");
+  const input = { ...given, templateName: v2TemplateName(given.templateName) };
   const result = await postTemplate(input);
   if (result.ok) {
     const { renderTemplatePreview } = await import("./whatsapp-templates");

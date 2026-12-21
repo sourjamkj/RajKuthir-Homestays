@@ -1,4 +1,5 @@
 import { guestTier } from "../lib/booking-flow-rules";
+import { STAY_DETAILS_TEMPLATE } from "../lib/templates-v2";
 import { Router, type IRouter } from "express";
 import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
@@ -448,7 +449,8 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
   const needsDepositButton =
     finalTemplateName === "rk_checkin_deposit" ||
     finalTemplateName === "rk_checkin_reminder_deposit" ||
-    finalTemplateName === "rk_checkin_welcome_deposit";
+    finalTemplateName === "rk_checkin_welcome_deposit" ||
+    finalTemplateName === STAY_DETAILS_TEMPLATE;
   if (needsDepositButton && !finalUrlButtonParam) {
     if (!resolvedBookingId) {
       res.status(422).json({ error: "Link a booking to this chat first so the security deposit payment link can be attached." });
@@ -512,7 +514,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
     }
 
     // Owner's steps 8-9: the Wi-Fi and contacts poster only to a guest staying now with the deposit paid.
-    if ((finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit")) {
+    if (finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit" || finalTemplateName === STAY_DETAILS_TEMPLATE) {
       const [stay] = resolvedBookingId
         ? await db.select({ status: bookings.status, checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings).where(eq(bookings.id, resolvedBookingId)).limit(1)
         : [];
