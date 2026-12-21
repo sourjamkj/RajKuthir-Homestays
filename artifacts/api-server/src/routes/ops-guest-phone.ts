@@ -50,7 +50,7 @@ router.post("/ops/bookings/phone", async (req, res) => {
     return;
   }
   // updateBooking also wakes the outbox, so the ID request goes out on the next run.
-  await updateBooking(stay.id, { guestPhone: parsed.phone });
+  await updateBooking(stay.id, { guestPhone: parsed.phone }, "Ryan");
   logger.info({ bookingId: stay.id, ending: phoneEnding(parsed.phone) }, "Guest phone added from Agent Ryan");
   res.json({
     reference: stay.reference,

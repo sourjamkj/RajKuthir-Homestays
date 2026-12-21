@@ -37,6 +37,7 @@ import { SOURCE_LABELS, formatRupees, type BookingSource } from '@/lib/ledger-ap
 import { CONFIG, asset } from '@/lib/site';
 import { consentView } from '@/lib/marketing-consent';
 import { useFocusTarget } from '@/hooks/use-focus-target';
+import { BookingEditHistory } from '@/components/BookingEditHistory';
 import { AdminBookPay } from '@/components/AdminBookPay';
 import { EnquiryBookForm } from '@/components/EnquiryBookForm';
 import { EnquiryDetailsForm, EMPTY_ENQUIRY_DETAILS, detailsBody, detailsFrom, type EnquiryDetailsValues } from '@/components/EnquiryDetailsForm';
@@ -2012,6 +2013,7 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
                               )}
                             </div>
                           )}
+                          <BookingEditHistory bookingId={stay.bookingId} />
                         </td>
                       </tr>
                     )}

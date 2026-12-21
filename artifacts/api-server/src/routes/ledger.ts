@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
-import { requireAdmin } from "../lib/admin-auth";
+import { requireAdmin, sessionOf } from "../lib/admin-auth";
+import { listBookingEdits } from "../lib/booking-edits";
 import { bookings, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../lib/logger";
@@ -440,7 +441,7 @@ router.patch("/bookings/:id", async (req, res) => {
     assign("receivedPaise", money(body.received));
     assign("note", text(body.note, 500));
 
-    const updated = await updateBooking(id, patch);
+    const updated = await updateBooking(id, patch, sessionOf(res).via === "app" ? "owner app" : "console");
 
     if (!updated) {
       res.status(404).json({ error: "That booking no longer exists." });
@@ -453,6 +454,17 @@ router.patch("/bookings/:id", async (req, res) => {
       error: error instanceof Error ? error.message : "Could not update booking.",
     });
   }
+});
+
+/** Every recorded change to one booking, newest first: when, who, and each field's old and new value. */
+router.get("/bookings/:id/edits", async (req, res) => {
+  const id = Array.isArray(req.params.id) ? "" : req.params.id;
+  if (!isUuid(id)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ edits: await listBookingEdits(id) });
 });
 
 router.delete("/bookings/:id", async (req, res) => {
