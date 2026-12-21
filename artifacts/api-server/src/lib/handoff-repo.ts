@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { newTicketCode } from "./handoff-rules";
-import { bookingFlowV2On, guestTier, tierLine, type GuestTier } from "./booking-flow-rules";
+import { guestTier, tierLine, type GuestTier } from "./booking-flow-rules";
 
 const MIGRATION = `
 CREATE TABLE IF NOT EXISTS wa_handoff_tickets (
@@ -106,8 +106,7 @@ export async function tierForPhone(phone: string, now = new Date()): Promise<{ t
  */
 export async function bookingLine(phone: string): Promise<{ firstName: string | null; line: string | null; tier?: GuestTier }> {
   const found = await stayLine(phone);
-  if (!bookingFlowV2On()) return found;
-  // Flow v2: Hermes and the owner's alert both see who this is, so contacts and Wi-Fi reach in-house guests only.
+  // Hermes and the owner's alert both see who this is, so contacts and Wi-Fi reach in-house guests only.
   const { tier, checkOut } = await tierForPhone(phone);
   return { ...found, tier, line: [found.line, tierLine(tier, checkOut)].filter(Boolean).join("\n") };
 }

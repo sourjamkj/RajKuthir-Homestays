@@ -25,12 +25,10 @@ test("arrival · the QR form matches the last four digits and a clean reference 
   assert.equal(cleanReference(42), null);
 });
 
-test("arrival · unpaid-deposit escalations: noon once before, 3, 6 and 9 pm with flow v2", () => {
+test("arrival · unpaid-deposit escalations at 3, 6 and 9 pm", () => {
   const ist = (t: string) => new Date(`2026-12-20T${t}:00+05:30`);
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("11:59"), false), null);
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("12:00"), false), "");
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("14:59"), true), null, "the ask has only just gone");
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("15:00"), true), ":15");
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("19:30"), true), ":18");
-  assert.equal(unpaidAlertSlot("2026-12-20", ist("22:00"), true), ":21");
+  assert.equal(unpaidAlertSlot("2026-12-20", ist("14:59")), null, "the ask has only just gone");
+  assert.equal(unpaidAlertSlot("2026-12-20", ist("15:00")), ":15");
+  assert.equal(unpaidAlertSlot("2026-12-20", ist("19:30")), ":18");
+  assert.equal(unpaidAlertSlot("2026-12-20", ist("22:00")), ":21");
 });

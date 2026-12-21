@@ -359,7 +359,7 @@ _in_house: dict = {}  # last 10 digits -> (bool, monotonic time)
 
 
 def lookup_in_house(phone, env=os.environ, post=guest_post, clock=time.monotonic) -> bool:
-    """A guest staying now (website BOOKING_FLOW_V2: deposit paid, check-in day to the 11 am check-out).
+    """A guest staying now (deposit paid, check-in day to the 11 am check-out).
 
     Owner's step 8 (15 Dec 2026): they get Claude on every turn. Cached 5 minutes; any error reads False.
     """

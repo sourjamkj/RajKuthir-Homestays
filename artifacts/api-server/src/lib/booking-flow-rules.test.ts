@@ -1,14 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bookingFlowV2On, guestTier, tierLine } from "./booking-flow-rules.ts";
+import { guestTier, tierLine } from "./booking-flow-rules.ts";
 
-test("booking flow v2 · off unless BOOKING_FLOW_V2=on", () => {
-  assert.equal(bookingFlowV2On({}), false);
-  assert.equal(bookingFlowV2On({ BOOKING_FLOW_V2: "off" }), false);
-  assert.equal(bookingFlowV2On({ BOOKING_FLOW_V2: " ON " }), true);
-});
-
-test("booking flow v2 · only a paid, confirmed stay between check-in day and 11 am check-out is in-house", () => {
+test("booking flow · only a paid, confirmed stay between check-in day and 11 am check-out is in-house", () => {
   const ist = (s: string) => new Date(`${s}+05:30`);
   const stay = { status: "confirmed", checkIn: "2026-12-20", checkOut: "2026-12-22", depositPaid: true };
   assert.equal(guestTier(stay, ist("2026-12-20T09:00:00")), "in_house", "an early arrival with the deposit paid");

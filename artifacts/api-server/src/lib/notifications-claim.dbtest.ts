@@ -102,14 +102,13 @@ if (!url) {
     assert.equal((await repo.claimDueMessages(5)).length, 0);
   });
 
-  test("the confirmation PDF waits for a verified ID, unless the owner's flow v2 sends it at payment", async () => {
+  test("the confirmation PDF waits for a verified ID", async () => {
     await reset();
     await pool.query("DELETE FROM outbox_circuit");
     await queue("919999900009", "booking_confirmed");
-    assert.equal((await repo.claimDueMessages(5)).length, 0, "default: waits for the ID check");
-    assert.equal((await repo.claimDueMessages(5, new Date(), false, false, false)).length, 1, "flow v2: goes at once");
-    const overdue = await pool.query<{ n: string }>(repo.overdueOutboxSql(false, false));
-    assert.equal(overdue.rows[0]!.n, "0", "not yet overdue, it was due a minute ago");
+    assert.equal((await repo.claimDueMessages(5)).length, 0, "waits for the ID check");
+    const overdue = await pool.query<{ n: string }>(repo.overdueOutboxSql(false));
+    assert.equal(overdue.rows[0]!.n, "0", "waiting on its ID is not a stuck outbox");
   });
 
   test("an open circuit holds its messages, alerts once, and lets go when it ends", async () => {
