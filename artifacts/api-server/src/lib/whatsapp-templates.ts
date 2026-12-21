@@ -4,6 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
+import { v2Preview } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -408,6 +409,8 @@ export function renderTemplatePreview(
 ): string {
   const p = (idx: number, fallback = "") => (params[idx] ?? "").trim() || fallback;
   const attachment = headerFilename ? `\n[Attachment: ${headerFilename}]` : "";
+  const v2 = v2Preview(templateName, params);
+  if (v2) return `${v2}${attachment}`;
 
   switch (templateName) {
     case "rk_verification_reminder":
@@ -438,7 +441,7 @@ export function renderTemplatePreview(
     case "rk_balance_due":
       return (
         `Hello ${p(0, "there")}, a gentle reminder that the balance of *₹${p(1)}* for your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) is still due. ` +
-        `Please scan the QR code in the attached booking confirmation to pay it by UPI. ` +
+        `You can scan the UPI QR code in the attached booking confirmation, or reply *UPI* for our UPI details or *ONLINE* for a secure card / net banking payment link. ` +
         `If you have already paid, please reply with the payment screenshot and we will update your booking. ` +
         `The refundable ₹2,500 security deposit is separate. Thank you! Team Raj Kuthir Homestays – Sobuj Potro${attachment}`
       );

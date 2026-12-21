@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { balanceAlertSlot, balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules.ts";
+import { reusableBalanceLink, balanceAlertSlot, balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules.ts";
 
 const at = (iso: string) => new Date(iso);
 const stay = { source: "direct", status: "confirmed", grossPaise: 735000, receivedPaise: 250000 };
@@ -45,4 +45,12 @@ test("owner alert: 9 pm on check-in day, 9 to 11 am on check-out day", () => {
   assert.equal(balanceAlertSlot("2026-12-20", "2026-12-22", at("2026-12-21T12:00:00Z")), null);
   assert.equal(balanceAlertSlot("2026-12-20", "2026-12-22", at("2026-12-22T03:30:00Z")), "checkout");
   assert.equal(balanceAlertSlot("2026-12-20", "2026-12-22", at("2026-12-22T05:30:00Z")), null);
+});
+
+test("online link: shared again only for the same amount with a day to spare", () => {
+  const now = at("2026-12-21T10:00:00Z");
+  const live = { amount_paise: 485000, expires_at: at("2026-12-27T10:00:00Z") };
+  assert.equal(reusableBalanceLink([live], 485000, now), live);
+  assert.equal(reusableBalanceLink([live], 235000, now), undefined, "a new amount needs a new link");
+  assert.equal(reusableBalanceLink([{ ...live, expires_at: at("2026-12-22T09:00:00Z") }], 485000, now), undefined, "about to expire");
 });

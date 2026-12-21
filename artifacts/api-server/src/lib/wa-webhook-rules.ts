@@ -176,6 +176,9 @@ if (msg.type === "reaction") continue;
             const caption = typeof media?.caption === "string" && media.caption.trim() ? media.caption.trim() : null;
             const filename = typeof media?.filename === "string" && media.filename.trim() ? media.filename.trim() : null;
             text = caption ?? filename;
+          } else if (msg.type === "button") {
+            // A quick-reply button on one of our templates: the tap arrives as its label (e.g. "ID HELP").
+            text = (msg["button"] as { text?: unknown } | undefined)?.text?.toString().trim() || null;
           } else if (msg.type === "interactive") {
             const interactive = msg.interactive;
             if (interactive?.type === "button_reply") {

@@ -37,11 +37,16 @@ declare global {
 
 const RAZORPAY_SDK = 'https://checkout.razorpay.com/v1/checkout.js';
 
+/** ?pay=balance: the same link shows the manual UPI QR for what is left to pay on the stay (Hermes sends it). */
+function isBalance(): boolean {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('pay') === 'balance';
+}
+
 function readToken(): string {
   if (typeof window === 'undefined') return '';
   const fromPath = window.location.pathname.match(/^\/deposit\/([A-Za-z0-9_-]{24})\/?$/)?.[1];
   if (fromPath) {
-    window.history.replaceState(null, '', `/deposit#${fromPath}`);
+    window.history.replaceState(null, '', `/deposit${isBalance() ? '?pay=balance' : ''}#${fromPath}`);
     return fromPath;
   }
   return window.location.hash.replace(/^#/, '').trim();
@@ -69,6 +74,7 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
 const pretty = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function Deposit() {
+  const [balanceMode] = useState(isBalance);
   const [token] = useState(readToken);
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,11 +86,11 @@ export default function Deposit() {
       return;
     }
     try {
-      setView(await post<View>('view', { token }));
+      setView(await post<View>(balanceMode ? 'balance-view' : 'view', { token }));
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [token]);
+  }, [token, balanceMode]);
 
   useEffect(() => {
     void load();
@@ -128,6 +134,40 @@ export default function Deposit() {
     }
   };
 
+  if (balanceMode) {
+    return (
+      <Shell>
+        <div className="max-w-[560px]">
+          <p className="eyebrow text-muted-foreground">Balance for your stay</p>
+          {!view && !error && <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><SpinnerIcon /> Opening…</p>}
+          {view && (
+            <>
+              <h1 className="mt-3 font-journal text-4xl text-primary md:text-5xl">{view.paid ? `Thank you, ${view.firstName}.` : `Hello ${view.firstName},`}</h1>
+              <p className="mt-4 text-sm leading-6 text-muted-foreground">
+                Your stay: {pretty(view.checkIn)} to {pretty(view.checkOut)}{view.reference ? ` · ref ${view.reference}` : ''}.
+              </p>
+              {view.paid ? (
+                <p className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7 text-sm leading-6 text-primary" data-testid="text-balance-paid">
+                  Nothing is left to pay on this stay in our records. If you have just paid, please send the screenshot to us on WhatsApp.
+                </p>
+              ) : view.upiUrl ? (
+                <div className="mt-8 space-y-5">
+                  <p className="text-sm leading-6 text-primary">
+                    The balance still to pay is <strong>{formatRupees(view.amountPaise)}</strong>. The refundable security deposit is separate.
+                  </p>
+                  <UpiPay view={view} />
+                </div>
+              ) : (
+                <p className="mt-8 text-sm leading-6 text-primary">UPI payment isn't available just now. Please message us on WhatsApp.</p>
+              )}
+            </>
+          )}
+          {error && <HelpError error={error} />}
+        </div>
+      </Shell>
+    );
+  }
+
   return (
     <Shell>
       <div className="max-w-[560px]">
@@ -159,12 +199,12 @@ export default function Deposit() {
                         {view.stay.wifiPassword && <> · password <span className="font-mono">{view.stay.wifiPassword}</span></>}
                       </p>
                     )}
-                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
                     {view.stay.contacts.map((c) => (
                       <p key={`${c.label}-${c.phone}`}>
                         {c.label}{c.name ? ` (${c.name})` : ''}: <a href={phoneHref(c.phone)} className="underline underline-offset-2">{c.phone}</a>
                       </p>
                     ))}
+                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
                     <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
                   </div>
                 )}
@@ -185,24 +225,7 @@ export default function Deposit() {
                     {busy && <SpinnerIcon />} Pay {formatRupees(view.amountPaise)} securely
                   </button>
                 )}
-                {!view.online && view.upiUrl && (
-                  <section className="space-y-4" aria-label="Pay by UPI">
-                    <a href={view.upiUrl} className="flex w-full items-center justify-center rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground md:hidden">
-                      Open my UPI app to pay {formatRupees(view.amountPaise)}
-                    </a>
-                    {view.qrSvg && (
-                      <div className="hidden flex-col items-center rounded-2xl border border-border bg-white p-5 md:flex">
-                        <div className="h-56 w-56" dangerouslySetInnerHTML={{ __html: view.qrSvg }} />
-                        <p className="mt-3 text-center text-xs text-pine">Scan with any UPI app. The amount fills itself.</p>
-                      </div>
-                    )}
-                    {view.payee && (
-                      <p className="text-center text-xs text-muted-foreground">
-                        Or pay {formatRupees(view.amountPaise)} to <span className="font-mono text-primary">{view.payee.upiId}</span> ({view.payee.name}), then send the screenshot to us on WhatsApp.
-                      </p>
-                    )}
-                  </section>
-                )}
+                {!view.online && view.upiUrl && <UpiPay view={view} />}
                 <p className="text-xs leading-5 text-muted-foreground">
                   Payments are processed by Razorpay. We never see your card details or UPI PIN.
                 </p>
@@ -210,14 +233,41 @@ export default function Deposit() {
             )}
           </>
         )}
-        {error && (
-          <p className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-primary" role="alert">
-            {error} Need help? Call or WhatsApp{' '}
-            <a href={phoneHref(CONFIG.hostPhone)} className="font-semibold underline underline-offset-2">{CONFIG.hostPhone}</a>.
-          </p>
-        )}
+        {error && <HelpError error={error} />}
       </div>
     </Shell>
+  );
+}
+
+/** The manual UPI option: the app button on a phone, the QR on a larger screen, and the UPI ID to pay by hand. */
+function UpiPay({ view }: { view: View }) {
+  if (!view.upiUrl) return null;
+  return (
+    <section className="space-y-4" aria-label="Pay by UPI">
+      <a href={view.upiUrl} className="flex w-full items-center justify-center rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground md:hidden">
+        Open my UPI app to pay {formatRupees(view.amountPaise)}
+      </a>
+      {view.qrSvg && (
+        <div className="hidden flex-col items-center rounded-2xl border border-border bg-white p-5 md:flex">
+          <div className="h-56 w-56" dangerouslySetInnerHTML={{ __html: view.qrSvg }} />
+          <p className="mt-3 text-center text-xs text-pine">Scan with any UPI app. The amount fills itself.</p>
+        </div>
+      )}
+      {view.payee && (
+        <p className="text-center text-xs text-muted-foreground">
+          Or pay {formatRupees(view.amountPaise)} to <span className="font-mono text-primary">{view.payee.upiId}</span> ({view.payee.name}), then send the screenshot to us on WhatsApp.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function HelpError({ error }: { error: string }) {
+  return (
+    <p className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-primary" role="alert">
+      {error} Need help? Call or WhatsApp{' '}
+      <a href={phoneHref(CONFIG.hostPhone)} className="font-semibold underline underline-offset-2">{CONFIG.hostPhone}</a>.
+    </p>
   );
 }
 

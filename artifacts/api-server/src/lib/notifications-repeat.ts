@@ -2,9 +2,9 @@ import { REVIEW_MAX_DAYS, addDays, istDateOf, istMoment } from "./review-rules.t
 
 /**
  * When a repeating guest message goes out again, or null when it is done.
- * Verification: the first reminder is sent with booking confirmation, then
- * every 18 hours while there is still time before arrival. Verification
- * cancels the row.
+ * Verification: the first ID request goes at payment. Repeats start 48 hours before the 12 noon
+ * check-in and go 3 a day at ID_REMINDER_HOURS (10 am, 3 pm, 8 pm IST), the last on the evening
+ * before check-in (owner's rule, 21 Dec 2026). A fully verified party cancels the row.
  * Review request: at most ONE reminder, 6 pm IST two days after the first ask (not rebased on check-out, because the ask now waits for the deposit refund); never after a reminder, never beyond 10 days after check-out.
  */
 export function nextRepeat(kind: "verification_reminder" | "review_request" | "checkin_deposit", checkIn: string, checkOut: string, now: Date, reminderAlreadySent = false): Date | null {
@@ -14,12 +14,27 @@ export function nextRepeat(kind: "verification_reminder" | "review_request" | "c
     const next = new Date(now.getTime() + 3 * 60 * 60 * 1000);
     return next.getTime() <= istMoment(checkIn, 21).getTime() ? next : null;
   }
-  if (kind === "verification_reminder") {
-    const next = new Date(now.getTime() + 18 * 60 * 60 * 1000);
-    const checkInAt = istMoment(checkIn, 0);
-    return next.getTime() < checkInAt.getTime() ? next : null;
-  }
+  if (kind === "verification_reminder") return idReminderSlot(checkIn, new Date(now.getTime() + 60_000));
   if (reminderAlreadySent) return null;
   const reminder = istMoment(addDays(istDateOf(now), 2), 18);
   return reminder.getTime() <= istMoment(addDays(checkOut, REVIEW_MAX_DAYS), 21).getTime() ? reminder : null;
+}
+
+/** ID reminder repeats: 10 am, 3 pm and 8 pm IST (owner's rule, 21 Dec 2026: "from 48 hours at 3 a day"). */
+export const ID_REMINDER_HOURS = [10, 15, 20] as const;
+
+/**
+ * The first ID reminder slot at or after `from`: within the 48 hours before the 12 noon
+ * check-in and before midnight on the night before check-in (owner's step 3). Null once none is left.
+ */
+export function idReminderSlot(checkIn: string, from: Date): Date | null {
+  const windowStart = istMoment(checkIn, 12).getTime() - 48 * 60 * 60 * 1000;
+  const cutoff = istMoment(checkIn, 0).getTime();
+  for (const day of [addDays(checkIn, -2), addDays(checkIn, -1)]) {
+    for (const hour of ID_REMINDER_HOURS) {
+      const slot = istMoment(day, hour).getTime();
+      if (slot >= windowStart && slot < cutoff && slot >= from.getTime()) return new Date(slot);
+    }
+  }
+  return null;
 }

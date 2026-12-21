@@ -50,6 +50,11 @@ class Base(unittest.TestCase):
 
 
 class Classify(Base):
+    def test_template_reply_words_reach_claude(self):
+        # The quick-reply words on our v2 templates (templates-v2.ts) must land in a Claude category, never Nemotron.
+        for word in ["ID HELP", "BOOKING", "CHECK-IN", "DEPOSIT", "STAY HELP", "CHECK-OUT", "REFUND"]:
+            self.assertIn(r.classify(word), r.HARD_CLAUDE, word)
+
     def test_clean_small_talk(self):
         for t in ["hi", "Good morning! Is this Raj Kuthir?", "thank you so much",
                   "What is Santiniketan famous for?", "নমস্কার", "नमस्ते",
@@ -60,7 +65,7 @@ class Classify(Base):
         cases = {
             "price for 2 adults": "digits", "৫ জন আসব": "digits", "how much per night": "price",
             "koto taka lagbe": "price", "किराया कितना है": "price", "ভাড়া কত": "price",
-            "I have paid via gpay": "payment", "টাকা পাঠিয়েছি": "payment", "paisa bhej diya": "payment",
+            "I have paid via gpay": "payment", "টাকা পাঠিয়েছি": "payment", "paisa bhej diya": "payment", "UPI": "payment", "ONLINE": "payment",
             "I want to cancel": "refund", "पैसे वापस चाहिए": "refund", "sending my aadhaar": "id",
             "is it available next weekend": "booking", "can I bring my dog": "policy",
             "I want to talk to the owner": "handoff", "collab for my instagram reels": "collab",
