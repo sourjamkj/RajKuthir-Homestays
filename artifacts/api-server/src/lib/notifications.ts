@@ -1,6 +1,7 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
-import { buildTemplate, buttonTwin, checkoutTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
+import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
+import { bookingFlowV2On } from "./booking-flow-rules";
 import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
@@ -21,6 +22,7 @@ import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
   claimDueMessages,
+  confirmationAlreadySent,
   failUnknownOutcomes,
   hasOptedOutOfMarketing,
   cancelWithReason,
@@ -92,8 +94,9 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules. Held until the guests' ID
-      // is verified (claimDueMessages), so "now" means "as soon as verified".
+      // The confirmation PDF with the house rules. Held until the guests' ID is verified
+      // (claimDueMessages), so "now" means "as soon as verified"; with BOOKING_FLOW_V2 it goes
+      // straight after payment, step 1 of the owner's flow.
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -414,7 +417,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
+  const flowV2 = bookingFlowV2On(process.env);
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), !flowV2);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -425,6 +429,12 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         await cancelWithReason(message.id, `Not sent: ${check.reason}`, message.claimToken);
         continue;
       }
+    }
+
+    // One confirmation per stay: the console may already have sent it by hand.
+    if (message.kind === "booking_confirmed" && message.bookingId && (await confirmationAlreadySent(message.bookingId, message.toPhone, confirmationTemplateName()))) {
+      await cancelWithReason(message.id, "Not sent: the confirmation PDF already went from the console", message.claimToken);
+      continue;
     }
 
     // Sent only while the ID is still unverified, with a freshly issued link.

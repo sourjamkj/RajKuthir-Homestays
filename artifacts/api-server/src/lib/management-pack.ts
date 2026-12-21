@@ -1,3 +1,4 @@
+import { bookingFlowV2On } from "./booking-flow-rules";
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { bookings, db, guestDocuments, guestOnboarding, pool } from "@workspace/db";
@@ -211,7 +212,7 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
     for (const b of rows) {
       const record = records.get(b.id);
       if (record && (record.status === "sent" || record.status === "sending" || record.attempts >= MAX_ATTEMPTS)) continue;
-      if (!packDue(b, isVerified(b), now)) continue;
+      if (!packDue(b, isVerified(b), now, bookingFlowV2On())) continue;
 
       let error: string | null = null;
       try {

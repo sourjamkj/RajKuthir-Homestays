@@ -68,7 +68,7 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
  * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
  * message waiting for a verified ID) does not raise a P1.
  */
-export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
+export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = true): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
   WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'${takeoverHold ? `
     AND NOT (${TAKEOVER_HELD_SQL})` : ""}
     AND m.to_phone <> ''
@@ -78,9 +78,9 @@ export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-    AND (m.kind <> 'booking_confirmed' OR EXISTS (
+${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
-    AND (m.kind <> 'checkin_welcome' OR EXISTS (
+` : ""}    AND (m.kind <> 'checkin_welcome' OR EXISTS (
       SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = m.booking_id AND p.status = 'captured'))`;
 
@@ -106,6 +106,8 @@ export async function claimDueMessages(
   depositGate = false,
   /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
   takeoverHold = false,
+  /** Off with BOOKING_FLOW_V2: the confirmation PDF goes right after payment, before the ID check (owner's rule, 15 Dec 2026). */
+  confirmationWaitsForId = true,
 ): Promise<WhatsappMessage[]> {
   // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
   // replica or an overlapping deploy takes different rows) and stamp them with a lease.
@@ -138,8 +140,10 @@ export async function claimDueMessages(
             ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
             : undefined,
           // The confirmation PDF goes only after a verified ID check, never before one exists.
-          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
-            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+          confirmationWaitsForId
+            ? sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
+                select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`
+            : undefined,
         ),
       )
       .orderBy(asc(whatsappMessages.sendAfter))
@@ -492,4 +496,21 @@ export async function rearmIdReminder(bookingId: string, auto: boolean, now = ne
     ))
     .returning({ id: whatsappMessages.id });
   return rows.length > 0;
+}
+
+/**
+ * The confirmation PDF already reached this guest after the booking was made, by any path
+ * (the console's send-template, the inbox's suggestions): the outbox must not send a second copy
+ * (Sourav Das and Subhoriddhi Chakraborty, 14-15 Dec 2026). Matches the inbox copy on the last ten digits.
+ */
+export async function confirmationAlreadySent(bookingId: string, phone: string, templateName: string): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `SELECT 1 FROM wa_inbound_messages w JOIN bookings b ON b.id = $1
+      WHERE w.direction = 'outbound' AND w.created_at >= b.created_at
+        AND right(regexp_replace(w.phone, '\\D', '', 'g'), 10) = right(regexp_replace($2, '\\D', '', 'g'), 10)
+        AND (w.payload->>'templateName' = $3 OR w.payload->>'kind' = 'booking_confirmed')
+      LIMIT 1`,
+    [bookingId, phone, templateName],
+  ).catch(() => ({ rowCount: 0 }));
+  return Boolean(rowCount);
 }
