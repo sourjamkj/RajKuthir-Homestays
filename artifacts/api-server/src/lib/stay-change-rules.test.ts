@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { changeSummary, guestAppliedText, guestLinkText, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, type StayChangeView } from "./stay-change-rules.ts";
+import { changeSummary, guestAppliedText, guestLinkText, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, stayChangeRefundPaise, type StayChangeView } from "./stay-change-rules.ts";
 
 const kamal: StayChangeView = {
   guestName: "Kamal J",
@@ -61,4 +61,13 @@ test("an approved change holds only its added nights, for 40 minutes", () => {
   ]);
   assert.deepEqual(stayChangeHoldRanges([{ ...row, decidedAt: new Date(now.getTime() - 41 * 60_000) }], now), [], "hold over");
   assert.deepEqual(stayChangeHoldRanges([{ ...row, newCheckIn: "2026-12-26", newCheckOut: "2026-12-29" }], now), [], "an extra guest holds no nights");
+});
+
+test("a failed change refunds only what is left of that payment, never more than quoted", () => {
+  assert.deepEqual(stayChangeRefundPaise({ status: "captured", amount: 150_000, currency: "INR" }, 150_000), { ok: true, amountPaise: 150_000 });
+  assert.deepEqual(stayChangeRefundPaise({ status: "captured", amount: 200_000, currency: "INR" }, 150_000), { ok: true, amountPaise: 150_000 });
+  assert.deepEqual(stayChangeRefundPaise({ status: "captured", amount: 150_000, amount_refunded: 50_000, currency: "INR" }, 150_000), { ok: true, amountPaise: 100_000 });
+  assert.equal(stayChangeRefundPaise({ status: "refunded", amount: 150_000, amount_refunded: 150_000, currency: "INR" }, 150_000).ok, false);
+  assert.equal(stayChangeRefundPaise({ status: "authorized", amount: 150_000, currency: "INR" }, 150_000).ok, false);
+  assert.equal(stayChangeRefundPaise({ status: "captured", amount: 150_000, currency: "USD" }, 150_000).ok, false);
 });

@@ -7,7 +7,7 @@ import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { payLinkProblem, payLinkRequest } from "./pay-link-command-rules";
-import { createRazorpayPaymentLink, getRazorpayPaymentLink, razorpayConfig, RazorpayError } from "./razorpay";
+import { createRazorpayPaymentLink, createRazorpayRefund, getRazorpayPayment, getRazorpayPaymentLink, getRazorpayPaymentRefunds, razorpayConfig, RazorpayError } from "./razorpay";
 import { claimStayChange, createOrReuseStayChange, getStayChange, openStayChanges, type StayChangeRow } from "./stay-change-repo";
 import {
   changeSummary,
@@ -17,6 +17,7 @@ import {
   paidInFull,
   STAY_CHANGE_LINK_MINUTES,
   stayChangeExpired,
+  stayChangeRefundPaise,
   type StayChangeView,
 } from "./stay-change-rules";
 import { sendOwnerTelegramMessage } from "./telegram-owner";
@@ -228,8 +229,12 @@ async function applyPaidChange(row: StayChangeRow, payment: { payment_id: string
   });
   if ("error" in result) {
     if (await claimStayChange(row.id, "link_sent", "failed", { paymentId: payment?.payment_id, error: result.error })) {
+      const amount = `₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")}`;
       await sendOwnerTelegramMessage(
-        `${view.reference} paid ₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")} for a change that can no longer be made: ${result.error} Refund it in Razorpay or arrange it with the guest. Nothing was sent to the guest.`,
+        payment
+          ? `${view.reference} paid ${amount} for a change that can no longer be made: ${result.error} Tap Refund to send that payment back, or arrange it with the guest. Nothing was sent to the guest.`
+          : `${view.reference} paid ${amount} for a change that can no longer be made: ${result.error} Refund it in Razorpay or arrange it with the guest. Nothing was sent to the guest.`,
+        payment ? [[[`Refund ${amount}`, `sc:f:${row.id}`]]] : undefined,
       ).catch(() => undefined);
     }
     return;
@@ -249,4 +254,40 @@ async function applyPaidChange(row: StayChangeRow, payment: { payment_id: string
     `${view.reference} paid ₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")} and the stay is changed: ${changeSummary(view)}. The confirmation now shows it.${sent.ok ? " The guest was told on WhatsApp." : ` The guest wasn't told (${sent.error}).`}`,
   ).catch(() => undefined);
   logger.info({ changeId: row.id, bookingId: row.bookingId }, "Paid stay change applied");
+}
+
+/**
+ * The owner's confirmed Refund tap (sc:g) on a paid change that could not be
+ * made. Refunds that one Razorpay payment, once: the row moves failed ->
+ * refunding before any money moves, so a double tap refunds nothing more.
+ */
+export async function refundStayChange(id: string): Promise<{ status: number; text: string }> {
+  const row = await getStayChange(id);
+  if (!row) return { status: 404, text: "That change request no longer exists." };
+  if (row.status === "refunded" || row.status === "refunding") return { status: 200, text: "Already refunded (or being refunded). Nothing more was sent back." };
+  if (row.status !== "failed" || !row.paymentId) return { status: 200, text: "There is no paid change to refund here. Nothing was refunded." };
+  const config = razorpayConfig();
+  if (!config) return { status: 409, text: "Razorpay isn't set up on the site, so nothing was refunded. Refund it in the Razorpay dashboard." };
+  if (!(await claimStayChange(id, "failed", "refunding"))) return { status: 200, text: "Already handled. Nothing more was refunded." };
+  const back = (text: string) => claimStayChange(id, "refunding", "failed").then(() => ({ status: 200, text }));
+  try {
+    const existing = (await getRazorpayPaymentRefunds(config, row.paymentId)).filter((r) => r.status !== "failed");
+    if (existing.length) {
+      await claimStayChange(id, "refunding", "refunded");
+      return { status: 200, text: "Razorpay already shows a refund on that payment, so nothing more was sent back." };
+    }
+    const payment = await getRazorpayPayment(config, row.paymentId);
+    const due = stayChangeRefundPaise(payment, row.quotedPaise);
+    if (!due.ok) return await back(`Not refunded: ${due.error}. Check it in the Razorpay dashboard.`);
+    const refund = await createRazorpayRefund(config, row.paymentId, { amountPaise: due.amountPaise, receipt: `SC-${row.id}`, note: "Stay change that could not be made" });
+    await claimStayChange(id, "refunding", "refunded");
+    return {
+      status: 200,
+      text: `Refund of ₹${Math.round(due.amountPaise / 100).toLocaleString("en-IN")} started on Razorpay (${refund.status}). It goes back to the account the guest paid from, usually in 5 to 7 working days. Nothing was sent to the guest; tell them in the WhatsApp inbox if you want.`,
+    };
+  } catch (error) {
+    const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer";
+    logger.warn({ err: message, changeId: id }, "Stay change refund failed");
+    return await back(`Razorpay refused the refund (${message}). Nothing was refunded; the Refund button still works, or use the Razorpay dashboard.`);
+  }
 }

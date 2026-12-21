@@ -7,7 +7,7 @@ import { createRazorpayPaymentLink, razorpayConfig, RazorpayError } from "../lib
 import { logger } from "../lib/logger";
 import { requireAdmin } from "../lib/admin-auth";
 import { confirmationBalance } from "../lib/invoices";
-import { reviewStayChange } from "../lib/stay-change-service";
+import { refundStayChange, reviewStayChange } from "../lib/stay-change-service";
 import { recordOwnerAudit } from "./wa-inbox";
 
 /**
@@ -140,13 +140,13 @@ router.post("/ops/stay-changes/review", async (req, res) => {
   }
   res.setHeader("Cache-Control", "no-store");
   const id = typeof req.body?.id === "string" ? req.body.id : "";
-  const action = req.body?.action === "approve" ? "approve" : req.body?.action === "reject" ? "reject" : null;
+  const action = req.body?.action === "approve" ? "approve" : req.body?.action === "reject" ? "reject" : req.body?.action === "refund" ? "refund" : null;
   if (!/^[0-9a-f-]{36}$/i.test(id) || !action) {
     res.status(400).json({ error: "Invalid stay change review." });
     return;
   }
   try {
-    const result = await reviewStayChange(id, action);
+    const result = action === "refund" ? await refundStayChange(id) : await reviewStayChange(id, action);
     res.status(result.status === 200 ? 200 : result.status).json(result.status === 200 ? { text: result.text } : { error: result.text });
   } catch (error) {
     logger.error({ err: error, changeId: id }, "Stay change review failed");

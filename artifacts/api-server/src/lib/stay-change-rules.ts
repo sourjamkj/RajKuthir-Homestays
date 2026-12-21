@@ -7,7 +7,7 @@
  * link; the stay changes only once that link is paid. Pure rules here.
  */
 
-export const STAY_CHANGE_STATUSES = ["pending", "rejected", "link_sent", "applied", "failed", "expired"] as const;
+export const STAY_CHANGE_STATUSES = ["pending", "rejected", "link_sent", "applied", "failed", "expired", "refunding", "refunded"] as const;
 export type StayChangeStatus = (typeof STAY_CHANGE_STATUSES)[number];
 
 /** How long a payment link for an approved change stays payable (Sourja, 21 Dec: 30 minutes, so two guests can't pay for the same nights). */
@@ -111,4 +111,20 @@ export function stayChangeHoldRanges(
       if (r.newCheckOut > r.oldCheckOut) out.push({ startDate: r.oldCheckOut, endDate: r.newCheckOut, bookingId: r.bookingId });
       return out;
     });
+}
+
+/**
+ * What goes back when a paid change could not be made: what is left of that
+ * one Razorpay payment, never more than the change was quoted at (Sourja, 21
+ * Dec: refunds only after their tap, and only that payment).
+ */
+export function stayChangeRefundPaise(
+  payment: { status: string; amount: number; amount_refunded?: number | null; currency: string },
+  quotedPaise: number,
+): { ok: true; amountPaise: number } | { ok: false; error: string } {
+  if (payment.currency !== "INR") return { ok: false, error: `the payment is in ${payment.currency}, not rupees` };
+  const left = payment.amount - (payment.amount_refunded ?? 0);
+  if (payment.status === "refunded" || left <= 0) return { ok: false, error: "Razorpay shows it as already refunded" };
+  if (payment.status !== "captured") return { ok: false, error: `Razorpay shows the payment as ${payment.status}` };
+  return { ok: true, amountPaise: Math.min(left, quotedPaise) };
 }

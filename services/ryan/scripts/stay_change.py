@@ -3,6 +3,9 @@
 patch_buttons.py runs `stay_change.py --tap <a|r> <id>` for an `sc:` tap from the owner.
 a = approve: the site re-checks the nights, makes a Razorpay payment link and sends it to the guest
 r = reject: nothing is sent to the guest
+f = refund (step 1): asks "Confirm?" and changes nothing
+g = refund confirmed: the site refunds exactly that change's payment, once, in full
+n = refund cancelled: nothing is refunded
 The booking itself changes only once the link is paid. The server moves a request on only once from
 `pending`, so a double tap is harmless.
 """
@@ -13,7 +16,7 @@ import urllib.error
 import urllib.request
 
 SITE = os.environ.get("SITE_URL", "https://rajkuthirhomestays.casa").rstrip("/")
-ACTIONS = {"a": "approve", "r": "reject"}
+ACTIONS = {"a": "approve", "r": "reject", "g": "refund"}
 
 
 def post(body):
@@ -39,11 +42,21 @@ def post(body):
         return "No answer from the site. Check the console before tapping again: a link may already have gone."
 
 
+def buttons(rows):
+    return "@@rk-buttons " + json.dumps(rows)
+
+
 def tap(code, cid):
-    action = ACTIONS.get(code)
-    if not action or not cid.replace("-", "").isalnum():
+    if code not in ("a", "r", "f", "g", "n") or not cid.replace("-", "").isalnum():
         return "Invalid button."
-    return post({"id": cid, "action": action})
+    if code == "f":
+        return (
+            "Refund this stay-change payment in full, back to the account the guest paid from? This cannot be undone.\n"
+            + buttons([[["Confirm refund", f"sc:g:{cid}"], ["Cancel", f"sc:n:{cid}"]]])
+        )
+    if code == "n":
+        return "Cancelled. Nothing was refunded; the Refund button above still works."
+    return post({"id": cid, "action": ACTIONS[code]})
 
 
 if __name__ == "__main__":
