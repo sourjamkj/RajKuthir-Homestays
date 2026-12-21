@@ -43,7 +43,7 @@ export function payLinkProblem(stay: { status: string; checkOut: string; referen
  * and notes, which is how the mail sync and webhook file the payment on the stay.
  * Razorpay sends nothing itself: the owner forwards the link.
  */
-export function payLinkRequest(input: { reference: string; amountPaise: number; note: string; now: Date }) {
+export function payLinkRequest(input: { reference: string; amountPaise: number; note: string; now: Date; hours?: number; tag?: string }) {
   return {
     amount: input.amountPaise,
     currency: "INR",
@@ -51,9 +51,9 @@ export function payLinkRequest(input: { reference: string; amountPaise: number; 
     description: `${input.reference}: ${input.note}`.slice(0, 200),
     // Must be unique per link on the account, at most 40 characters.
     reference_id: `${input.reference}-${input.now.getTime().toString(36)}`.slice(0, 40),
-    expire_by: Math.floor(input.now.getTime() / 1000) + PAY_LINK_DAYS * 86_400,
+    expire_by: Math.floor(input.now.getTime() / 1000) + (input.hours ? input.hours * 3_600 : PAY_LINK_DAYS * 86_400),
     notify: { sms: false, email: false },
     reminder_enable: false,
-    notes: { booking_reference: input.reference, purpose: input.note },
+    notes: { booking_reference: input.reference, purpose: input.note, ...(input.tag ? { request: input.tag } : {}) },
   };
 }

@@ -271,7 +271,10 @@ export async function directExtrasFor(bookingId: string): Promise<{ owedPaise: n
       `WITH ext AS (SELECT sum(amount_paise) AS owed, min(created_at) AS since FROM booking_extensions WHERE booking_id = $1)
        SELECT ext.owed::text AS owed,
               (SELECT sum(p.amount_paise) FROM guest_payments p
-                 WHERE p.booking_id = $1 AND p.status = 'recorded' AND p.created_at >= ext.since)::text AS paid
+                 WHERE p.booking_id = $1 AND p.status = 'recorded'
+                   AND (p.created_at >= ext.since
+                        -- a paid stay-change link can be filed by the mail sync before the change is applied
+                        OR p.razorpay_payment_id IN (SELECT payment_id FROM stay_change_requests WHERE booking_id = $1 AND payment_id IS NOT NULL)))::text AS paid
          FROM ext`,
       [bookingId],
     );

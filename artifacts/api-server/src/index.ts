@@ -12,6 +12,7 @@ import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
 import { ensureBookingExtensionsTable } from "./lib/booking-extension-repo";
+import { ensureStayChangesTable } from "./lib/stay-change-repo";
 import { startReviewsCron } from "./lib/reviews-cron";
 import { startKnowledgeCron } from "./lib/knowledge-cron";
 import { startBookingHygiene } from "./lib/booking-dedupe";
@@ -133,6 +134,7 @@ app.listen(port, (err) => {
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
+    .then(ensureStayChangesTable)
     .then(ensureGuestConsentColumns)
     .then(ensureCampaignTables)
     .catch(() => false);
