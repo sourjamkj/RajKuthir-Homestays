@@ -26,6 +26,9 @@ RUN python /opt/ryan/patch_phone.py
 # The owner's typed /depositpaid <booking ID> <pay_ id or UPI ref> records a deposit paid outside the deposit page (no AI).
 COPY patch_depositpaid.py /opt/ryan/patch_depositpaid.py
 RUN python /opt/ryan/patch_depositpaid.py
+# The owner's typed /paylink <booking ID> <₹> <what for> returns a Razorpay payment link to forward (no AI).
+COPY patch_paylink.py /opt/ryan/patch_paylink.py
+RUN python /opt/ryan/patch_paylink.py
 # Owner approvals (deposit refunds) arrive as Telegram tap buttons; the tests run at build time.
 COPY patch_buttons.py /opt/ryan/patch_buttons.py
 COPY tests/ /opt/ryan/tests/
@@ -34,7 +37,8 @@ RUN python /opt/ryan/patch_buttons.py \
  && python /opt/ryan/tests/test_patch_buttons.py \
  && python /opt/ryan/tests/test_deposit.py \
  && python /opt/ryan/tests/test_guestphone.py \
- && python /opt/ryan/tests/test_depositpaid.py
+ && python /opt/ryan/tests/test_depositpaid.py \
+ && python /opt/ryan/tests/test_paylink.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \
