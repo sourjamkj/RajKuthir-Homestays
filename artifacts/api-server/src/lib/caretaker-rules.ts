@@ -5,13 +5,14 @@
  *   new_booking   as soon as a booking appears, at any hour
  *   checkin_eve   10 am IST the day before check-in
  *   checkout_eve  10 am IST the day before check-out
+ *   checkout_day  9 am IST on check-out day (flow v2, owner's step 10; automatic sender only)
  *   cancelled     when a booking the caretaker was told about is cancelled
  *
  * Every alert goes to the caretaker and to the owner. Each (booking, kind,
  * recipient) is sent at most once; caretaker-alerts.ts records it.
  */
 
-export type AlertKind = "new_booking" | "checkin_eve" | "checkout_eve" | "cancelled";
+export type AlertKind = "new_booking" | "checkin_eve" | "checkout_eve" | "checkout_day" | "cancelled";
 
 export type AlertBooking = {
   id: string;
@@ -118,6 +119,10 @@ export function alertText(kind: AlertKind, b: AlertBooking): string {
       return `Raj Kuthir – Sobuj Potro: guest CHECKS OUT TOMORROW\n${lines(b, [
         "• Check-out by 11 am. Please check the rooms, collect the keys, and report any damage.",
       ])}`;
+    case "checkout_day":
+      return `Raj Kuthir – Sobuj Potro: guest CHECKS OUT TODAY\n${lines(b, [
+        "• Check-out by 11 am. Please check the villa with the guest, collect the keys, and tell us at once if anything is damaged, so the deposit can be refunded.",
+      ])}`;
     case "cancelled":
       return `Raj Kuthir – Sobuj Potro: booking CANCELLED\n• Guest: ${b.guestName ?? "Name not known"}\n• Was: ${day(b.checkIn)} to ${day(b.checkOut)} (${SOURCE_LABEL[b.source] ?? b.source})\n• No need to prepare for these dates.`;
   }
@@ -127,6 +132,7 @@ const HEADLINE: Record<AlertKind, string> = {
   new_booking: "NEW BOOKING",
   checkin_eve: "guest ARRIVES TOMORROW",
   checkout_eve: "guest CHECKS OUT TOMORROW",
+  checkout_day: "guest CHECKS OUT TODAY",
   cancelled: "booking CANCELLED",
 };
 
@@ -134,6 +140,7 @@ const ACTION: Record<AlertKind, string> = {
   new_booking: "Please note the dates.",
   checkin_eve: "Please get the villa ready today: cleaning, fresh linen and towels, drinking water, AC and Wi-Fi working.",
   checkout_eve: "Check-out by 11 am. Please check the rooms, collect the keys, and report any damage.",
+  checkout_day: "Check-out by 11 am. Please check the villa with the guest, collect the keys, and tell us at once if anything is damaged, so the deposit can be refunded.",
   cancelled: "No need to prepare for these dates.",
 };
 
@@ -175,7 +182,7 @@ export function dueAlerts(
   bookings: AlertBooking[],
   sent: ReadonlySet<string>,
   now: Date,
-  options: { manual?: boolean } = {},
+  options: { manual?: boolean; checkoutDay?: boolean } = {},
 ): DueAlert[] {
   // No quiet hours: the caretaker hears about a booking whatever the hour.
   // Manual mode is the owner's own queue in the console: a new booking stays
@@ -210,6 +217,11 @@ export function dueAlerts(
     const checkoutAt = istAt(b.checkOut, 11);
     if (now >= checkoutEve && now < checkoutAt) {
       push(b, "checkout_eve");
+    }
+
+    // Flow v2 (owner's step 10): the caretaker is reminded on the morning of check-out too.
+    if (options.checkoutDay && now >= istAt(b.checkOut, 9) && now < checkoutAt) {
+      push(b, "checkout_day");
     }
   }
 
@@ -260,6 +272,7 @@ export const KIND_LABEL: Record<AlertKind, string> = {
   new_booking: "New booking",
   checkin_eve: "Arriving tomorrow",
   checkout_eve: "Leaving tomorrow",
+  checkout_day: "Leaving today",
   cancelled: "Cancelled",
 };
 

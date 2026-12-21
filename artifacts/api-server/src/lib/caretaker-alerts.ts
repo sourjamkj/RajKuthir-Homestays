@@ -1,3 +1,4 @@
+import { bookingFlowV2On } from "./booking-flow-rules";
 import { gte } from "drizzle-orm";
 import { bookings, db, pool } from "@workspace/db";
 
@@ -128,7 +129,7 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
     // "Done" for the rules = every recipient has it sent or has given up.
     const done = new Set<string>();
     for (const b of rows) {
-      for (const kind of ["new_booking", "checkin_eve", "checkout_eve", "cancelled"]) {
+      for (const kind of ["new_booking", "checkin_eve", "checkout_eve", "checkout_day", "cancelled"]) {
         const finished = recipients.every((to) => {
           const r = byKey.get(`${b.id}:${kind}:${to}`);
           return r && (r.status === "sent" || r.attempts >= MAX_ATTEMPTS);
@@ -137,7 +138,7 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
       }
     }
 
-    for (const alert of dueAlerts(rows, done, now)) {
+    for (const alert of dueAlerts(rows, done, now, { checkoutDay: bookingFlowV2On() })) {
       for (const to of recipients) {
         const record = byKey.get(`${alert.bookingId}:${alert.kind}:${to}`);
         if (record && (record.status === "sent" || record.attempts >= MAX_ATTEMPTS)) continue;
@@ -248,7 +249,7 @@ export async function caretakerQueue(now = new Date()): Promise<CaretakerQueueIt
     const b = byId.get(alert.bookingId)!;
     return {
       bookingId: alert.bookingId,
-      kind: alert.kind,
+      kind: alert.kind as ManualKind, // checkout_day comes only from the automatic sender
       guestName: b.guestName,
       checkIn: b.checkIn,
       checkOut: b.checkOut,
