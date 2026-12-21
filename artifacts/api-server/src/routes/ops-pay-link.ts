@@ -7,6 +7,7 @@ import { createRazorpayPaymentLink, razorpayConfig, RazorpayError } from "../lib
 import { logger } from "../lib/logger";
 import { requireAdmin } from "../lib/admin-auth";
 import { confirmationBalance } from "../lib/invoices";
+import { refundStayChange, reviewStayChange } from "../lib/stay-change-service";
 import { recordOwnerAudit } from "./wa-inbox";
 
 /**
@@ -128,6 +129,28 @@ router.post("/admin/bookings/:id/payment-link", requireAdmin, async (req, res) =
     const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer.";
     logger.warn({ bookingId: booking.id, err: message }, "Payment link from the console failed");
     res.status(502).json({ error: `Razorpay refused the link: ${message}` });
+  }
+});
+
+/** Agent Ryan's Telegram buttons on a guest's stay-change card (`sc:a:<id>` / `sc:r:<id>`). Bearer RYAN_TOKEN; 404 otherwise. */
+router.post("/ops/stay-changes/review", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  const action = req.body?.action === "approve" ? "approve" : req.body?.action === "reject" ? "reject" : req.body?.action === "refund" ? "refund" : null;
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !action) {
+    res.status(400).json({ error: "Invalid stay change review." });
+    return;
+  }
+  try {
+    const result = action === "refund" ? await refundStayChange(id) : await reviewStayChange(id, action);
+    res.status(result.status === 200 ? 200 : result.status).json(result.status === 200 ? { text: result.text } : { error: result.text });
+  } catch (error) {
+    logger.error({ err: error, changeId: id }, "Stay change review failed");
+    res.status(500).json({ error: "Could not handle the change. Check the console before tapping again." });
   }
 });
 

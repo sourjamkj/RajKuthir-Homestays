@@ -131,8 +131,10 @@ async function check(
   if (booking.status !== "confirmed") return { error: "Only a confirmed booking can be changed.", status: 409 };
   const problem = extensionProblem(booking, next, todayInIndia(now), options.chargeOnly);
   if (problem) return { error: problem, status: 400 };
+  // A held stay change of this same booking (its paid link being applied now) never blocks itself.
+  const others = taken.filter((r) => (r as { bookingId?: string }).bookingId !== booking.id);
   for (const range of addedRanges(booking, next)) {
-    const clash = clashesWith(range, taken);
+    const clash = clashesWith(range, others);
     if (clash) return { error: `Those nights are no longer free (${clash.startDate} to ${clash.endDate} is taken).`, status: 409 };
   }
   const quote = await priceFor(booking, next, options.extraGuestNightPaise);
@@ -271,7 +273,10 @@ export async function directExtrasFor(bookingId: string): Promise<{ owedPaise: n
       `WITH ext AS (SELECT sum(amount_paise) AS owed, min(created_at) AS since FROM booking_extensions WHERE booking_id = $1)
        SELECT ext.owed::text AS owed,
               (SELECT sum(p.amount_paise) FROM guest_payments p
-                 WHERE p.booking_id = $1 AND p.status = 'recorded' AND p.created_at >= ext.since)::text AS paid
+                 WHERE p.booking_id = $1 AND p.status = 'recorded'
+                   AND (p.created_at >= ext.since
+                        -- a paid stay-change link can be filed by the mail sync before the change is applied
+                        OR p.razorpay_payment_id IN (SELECT payment_id FROM stay_change_requests WHERE booking_id = $1 AND payment_id IS NOT NULL)))::text AS paid
          FROM ext`,
       [bookingId],
     );

@@ -203,7 +203,7 @@ export async function sendInteractive(input: {
     interactive = {
       type: "cta_url",
       body: { text: input.message.body },
-      action: { name: "cta_url", parameters: { display_text: input.message.buttonText, url: input.message.url } },
+      action: { name: "cta_url", parameters: { display_text: input.message.buttonText.slice(0, 20), url: input.message.url } },
     };
   } else {
     interactive = {

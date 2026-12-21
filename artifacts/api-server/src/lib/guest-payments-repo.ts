@@ -227,3 +227,29 @@ export async function fileWebhookPayment(p: WebhookPayment, today: string): Prom
   if (rowCount) logger.info({ paymentId: p.paymentId }, "Razorpay payment waiting to be matched to a booking");
   return rowCount ? "unmatched" : "duplicate";
 }
+
+/**
+ * A paid stay-change link's payment, on its booking: recorded once whether the
+ * mail sync filed it first (recorded, or unmatched when Razorpay left the link's
+ * notes off the payment) or not at all.
+ */
+export async function fileStayChangePayment(bookingId: string, p: { paymentId: string; amountPaise: number; phone: string | null; paidOn: string; note: string }): Promise<void> {
+  await ensureGuestPaymentsTable();
+  const { rows } = await pool.query<{ id: string; status: string }>(`SELECT id, status FROM guest_payments WHERE razorpay_payment_id = $1`, [p.paymentId]);
+  const existing = rows[0];
+  if (existing?.status === "unmatched") {
+    await attachPayment(existing.id, bookingId);
+    return;
+  }
+  if (existing) return;
+  await insertRecorded(bookingId, {
+    amountPaise: p.amountPaise,
+    method: "razorpay",
+    reference: p.paymentId,
+    paidOn: p.paidOn,
+    phone: p.phone,
+    source: "razorpay",
+    razorpayPaymentId: p.paymentId,
+    note: p.note,
+  });
+}

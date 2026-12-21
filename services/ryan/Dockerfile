@@ -38,7 +38,8 @@ RUN python /opt/ryan/patch_buttons.py \
  && python /opt/ryan/tests/test_deposit.py \
  && python /opt/ryan/tests/test_guestphone.py \
  && python /opt/ryan/tests/test_depositpaid.py \
- && python /opt/ryan/tests/test_paylink.py
+ && python /opt/ryan/tests/test_paylink.py \
+ && python /opt/ryan/tests/test_stay_change.py
 
 ENV HERMES_HOME=/data/hermes \
     GH_CONFIG_DIR=/data/gh \

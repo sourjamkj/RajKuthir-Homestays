@@ -45,7 +45,8 @@ const flowResponseSchema = z
  * Unlike the owner's connector (mcp-tools.ts), it exposes only guest-safe
  * capabilities: live availability/pricing and a temporary Book & Pay hold
  * for the guest's own accepted dates. It never exposes the owner's tools,
- * guest lists, existing bookings, cancellations or modifications.
+ * guest lists, existing bookings or cancellations. A change to the guest's
+ * own stay is only ever a request the owner approves (request_stay_change).
  */
 
 const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
@@ -504,6 +505,39 @@ export function buildGuestMcpServer(): McpServer {
       if ("error" in result) return { content: [{ type: "text" as const, text: result.error }], isError: true };
       const open = await listGuestRequests(guestKey);
       return json({ tracked: true, requestId: result.id, created: result.created, open: open.map(({ id, kind, status, note }) => ({ id, kind, status, note })) });
+    },
+  );
+
+  server.registerTool(
+    "request_stay_change",
+    {
+      title: "Ask the host to extend a confirmed stay or add guests or pets",
+      description:
+        "Use when a guest with a confirmed booking asks for more nights (free nights right before or after their stay), more guests or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking, prices the change and sends it to the host for approval. It never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. Tell the guest the price and that the host will confirm; never say it is approved or confirmed. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128),
+        reference: z.string().trim().min(5).max(40).optional(),
+        checkIn: ISO.optional(),
+        checkOut: ISO.optional(),
+        guests: z.number().int().min(1).max(20).optional(),
+        pets: z.number().int().min(0).max(6).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ messageId, ...input }) => {
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
+        [messageId],
+      );
+      const phone = rows[0]?.phone;
+      if (!phone || !shouldAutoReply(phone)) {
+        return { content: [{ type: "text" as const, text: "No recent WhatsApp message from this guest was found. Hand off to the host." }], isError: true };
+      }
+      // Dynamic import, like the other send paths: the service pulls in Razorpay and the WhatsApp sender.
+      const { requestStayChange } = await import("./stay-change-service");
+      const result = await requestStayChange({ phone, ...input });
+      if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
+      return json({ sentToHost: true, approved: false, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
     },
   );
 

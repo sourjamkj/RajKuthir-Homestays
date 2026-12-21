@@ -15,6 +15,7 @@ import { retryConfirmations } from "./invoices";
 import { closeStaleBalanceLinks } from "./balance-payment";
 import { reconcileDepositRefunds, reconcileDeposits, alertUnpaidBalances, alertUnpaidDeposits } from "./deposit-reconcile";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
+import { reconcileStayChanges } from "./stay-change-service";
 
 /**
  * Every five minutes: close unpaid Book & Pay holds whose time is up and tell
@@ -71,6 +72,8 @@ export async function runBookPayExpiry(now = new Date()): Promise<number> {
     await alertUnpaidBalances(now);
     await closeStaleBalanceLinks(now);
     await reconcileDepositRefunds();
+    // Guest stay changes asked through Hermes: apply the paid ones (off unless HERMES_STAY_CHANGES=on).
+    await reconcileStayChanges(now);
 
     // Booking confirmation PDFs that reached nobody because a send failed.
     await retryConfirmations(now);
