@@ -30,6 +30,7 @@ import { ensureCouponTables } from "./lib/coupons-repo";
 import { ensureCollabTables } from "./lib/collab-repo";
 import { ensureCollabNegotiationTables } from "./lib/collab-negotiate";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
+import { ensureBookingEditsTable } from "./lib/booking-edits";
 import { ensureEnquiryHoldColumn } from "./lib/enquiries-repo";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
@@ -137,6 +138,8 @@ app.listen(port, (err) => {
     .then(ensureStayChangesTable)
     .then(ensureGuestConsentColumns)
     .then(ensureCampaignTables)
+    // Booking edit history: a trigger records every change to a booking, with who made it (Sourja, 21 Dec 2026).
+    .then(ensureBookingEditsTable)
     .catch(() => false);
   startBookPayCron();
   // WhatsApp campaigns the owner started; idle unless WHATSAPP_CAMPAIGNS=on.

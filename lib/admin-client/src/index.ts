@@ -309,6 +309,10 @@ export type DeskPerson = {
 export type DeskMovement = { day: string; kind: 'arriving' | 'leaving' | 'staying'; name: string; personKey: string; note: string; tone: DeskTone };
 export type DeskView = { movements: DeskMovement[]; people: DeskPerson[]; loose: NeedsYouItem[]; counts: Record<DeskFilter, number> };
 export const getDesk = () => adminFetch<DeskView>('/api/admin/desk');
+
+/** One recorded change to a booking: when, who made it, and each field's old and new value. */
+export type BookingEdit = { at: string; via: 'console' | 'owner app' | 'Claude' | 'Ryan' | 'site'; lines: { field: string; from: string; to: string }[] };
+export const getBookingEdits = (bookingId: string) => adminFetch<{ edits: BookingEdit[] }>(`/api/bookings/${encodeURIComponent(bookingId)}/edits`);
 export const confirmDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/confirm`, json('POST'));
 export const markChatIdDone = (id: string) => adminFetch<{ ok: true }>(`/api/admin/chat-ids/${id}/done`, json('POST'));
 export const dismissDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/dismiss`, json('POST'));

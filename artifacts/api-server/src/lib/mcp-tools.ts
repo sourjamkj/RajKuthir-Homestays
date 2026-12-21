@@ -493,7 +493,7 @@ export function buildMcpServer(): McpServer {
       const shown = { guest: current.guestName, reference: current.reference, checkIn: current.checkIn, checkOut: current.checkOut, receivedRupees: (current.receivedPaise ?? 0) / 100 };
       const after = { status: "cancelled", keptRupees, note };
       if (!apply) return preview(shown, after);
-      const updated = await updateBooking(id, { status: "cancelled", receivedPaise: Math.round(keptRupees * 100), note });
+      const updated = await updateBooking(id, { status: "cancelled", receivedPaise: Math.round(keptRupees * 100), note }, "Claude");
       if (!updated) return fail("That booking no longer exists.");
       await logChange("booking.cancelled", { bookingId: id, ...after });
       return json({ cancelled: true, ...shown, keptRupees, note });
@@ -549,7 +549,7 @@ export function buildMcpServer(): McpServer {
       }
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, current[k as keyof typeof current]]));
       if (!apply) return preview({ reference: current.reference, ...before }, patch);
-      const updated = await updateBooking(id, patch);
+      const updated = await updateBooking(id, patch, "Claude");
       if (!updated) return fail("That booking no longer exists.");
       await logChange("booking.updated", { bookingId: id, before, after: patch });
       return json({ saved: true, reference: current.reference, changed: patch });
@@ -665,7 +665,7 @@ export function buildMcpServer(): McpServer {
       if (phone) {
         mobile = normaliseMobile(phone);
         if (!mobile) return fail("That does not look like a mobile number we can reach.");
-        const updated = await updateBooking(bookingId, { guestPhone: mobile });
+        const updated = await updateBooking(bookingId, { guestPhone: mobile }, "Claude");
         if (!updated) return fail("No booking has that id. list_bookings shows them.");
       }
       const onboarding = await createOrRefreshOnboarding(bookingId);
