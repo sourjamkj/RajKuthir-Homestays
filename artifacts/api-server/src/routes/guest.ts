@@ -8,7 +8,7 @@ import {
   setGuestInfo,
 } from "../lib/guest-info-repo";
 import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
-import { bookingFlowV2On, guestTier } from "../lib/booking-flow-rules";
+import { guestTier } from "../lib/booking-flow-rules";
 import { depositPaidAtFor } from "../lib/deposit-repo";
 import { PACK_CANDIDATES, findPackPdf } from "../lib/arrival-pack";
 
@@ -62,11 +62,10 @@ const MESSAGES = {
 } as const;
 
 /**
- * Flow v2 (owner's steps 8-9, 15 Dec 2026): the arrival pack only for a guest staying now, with the
- * deposit paid, until the 11 am check-out, and only with the mobile number on the booking. Off: as before.
+ * Owner's steps 8-9 (15 Dec 2026): the arrival pack only for a guest staying now, with the
+ * deposit paid, until the 11 am check-out, and only with the mobile number on the booking.
  */
 async function packClosed(result: { bookingId: string; phoneOnFile: boolean; booking: { checkIn: string; checkOut: string } }): Promise<boolean> {
-  if (!bookingFlowV2On()) return false;
   if (!result.phoneOnFile) return true;
   const paid = (await depositPaidAtFor(result.bookingId).catch(() => null)) !== null;
   return guestTier({ status: "confirmed", checkIn: result.booking.checkIn, checkOut: result.booking.checkOut, depositPaid: paid }, new Date()) !== "in_house";

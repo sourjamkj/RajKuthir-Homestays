@@ -1,4 +1,4 @@
-import { bookingFlowV2On, guestTier } from "../lib/booking-flow-rules";
+import { guestTier } from "../lib/booking-flow-rules";
 import { Router, type IRouter } from "express";
 import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
@@ -511,8 +511,8 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       markInvoiceSent = true;
     }
 
-    // Flow v2 (owner's steps 8-9): the Wi-Fi and contacts poster only to a guest staying now with the deposit paid.
-    if (bookingFlowV2On() && (finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit")) {
+    // Owner's steps 8-9: the Wi-Fi and contacts poster only to a guest staying now with the deposit paid.
+    if ((finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit")) {
       const [stay] = resolvedBookingId
         ? await db.select({ status: bookings.status, checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings).where(eq(bookings.id, resolvedBookingId)).limit(1)
         : [];

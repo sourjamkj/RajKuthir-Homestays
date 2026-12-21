@@ -38,13 +38,12 @@ export function cleanReference(raw: unknown): string | null {
 }
 
 /**
- * Owner escalations for an unpaid deposit on check-in day. Flow v2: one after each unanswered
- * Pay deposit message (3 pm, 6 pm, 9 pm IST, the ask going at 12 noon); before: once at noon.
+ * Owner escalations for an unpaid deposit on check-in day: one after each unanswered
+ * Pay deposit message (3 pm, 6 pm, 9 pm IST, the ask going at 12 noon).
  * Returns the slot's dedupe suffix, or null when no alert is due yet.
  */
-export function unpaidAlertSlot(checkIn: string, now: Date, v2: boolean): string | null {
+export function unpaidAlertSlot(checkIn: string, now: Date): string | null {
   const at = (hour: number) => Date.parse(`${checkIn}T${String(hour).padStart(2, "0")}:00:00+05:30`);
-  if (!v2) return now.getTime() >= at(12) ? "" : null;
   for (const hour of [21, 18, 15]) if (now.getTime() >= at(hour)) return `:${hour}`;
   return null;
 }

@@ -1,7 +1,6 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
-import { bookingFlowV2On } from "./booking-flow-rules";
 import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
@@ -16,13 +15,14 @@ import {
   type SendResult,
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
-import { checkinTemplateFor, depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
+import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
+  ensureFlowCutover,
   failUnknownOutcomes,
   hasOptedOutOfMarketing,
   cancelWithReason,
@@ -94,9 +94,7 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules. Held until the guests' ID is verified
-      // (claimDueMessages), so "now" means "as soon as verified"; with BOOKING_FLOW_V2 it goes
-      // straight after payment, step 1 of the owner's flow.
+      // The confirmation PDF with the house rules, straight after payment: step 1 of the owner's flow.
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -110,8 +108,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
 
     case "checkin_deposit":
-      // Flow v2 (owner's step 6): at the 12 noon check-in time, or sooner from "Guest arrived" / the arrival QR (arrival.ts).
-      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, bookingFlowV2On(process.env) ? 12 : 9) : null;
+      // Owner's step 6: at the 12 noon check-in time, or sooner from "Guest arrived" / the arrival QR (arrival.ts).
+      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 12) : null;
 
     case "balance_due":
       // Website/direct stays that still owe part of the total; the send re-checks the balance (drainOutbox).
@@ -418,8 +416,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  const flowV2 = bookingFlowV2On(process.env);
-  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), !flowV2);
+  await ensureFlowCutover();
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -477,16 +475,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       }
     }
 
-    // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.
-    let checkinTemplate = message.templateName;
-    // Flow v2: the day-before message is the caretaker and check-in reminder only; the deposit is asked at check-in (step 6).
-    if (message.kind === "checkin_reminder" && message.bookingId && depositTemplatesOn(process.env) && !flowV2) {
-      const deposit = await depositTokenFor(message.bookingId);
-      if (deposit && !deposit.paid) {
-        checkinTemplate = checkinTemplateFor("checkin_reminder", false, true);
-        idLinkToken = deposit.token;
-      }
-    }
+    // The day-before message is the caretaker and check-in reminder only; the deposit is asked at check-in (owner's step 6).
+    const checkinTemplate = message.templateName;
 
     // Link-free twin templates (static button) once WHATSAPP_BUTTON_TEMPLATES=on. The Pay-deposit variant already has its buttons.
     let sendName = checkinTemplate;
@@ -641,6 +631,7 @@ export function runNotifications(): Promise<DrainResult> {
 async function runOnce(): Promise<DrainResult> {
   // The outbox table and any message kinds added since it was created.
   await ensureReviewTables();
+  await ensureFlowCutover(); // before scheduling, so stays booked from now on get the new flow
   await scheduleUpcoming();
   await promoteDrafts();
   await expireArrivalMessages();

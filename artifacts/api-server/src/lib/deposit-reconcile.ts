@@ -1,4 +1,3 @@
-import { bookingFlowV2On } from "./booking-flow-rules";
 import { unpaidAlertSlot } from "./arrival-rules";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
@@ -90,11 +89,10 @@ export async function alertUnpaidDeposits(now = new Date()): Promise<number> {
         AND NOT EXISTS (SELECT 1 FROM security_deposit_payments p WHERE p.deposit_id = d.id AND p.status = 'captured')`,
     [now],
   ).catch(() => ({ rows: [] as Array<{ booking_id: string; guest_name: string | null; reference: string | null }> }));
-  const v2 = bookingFlowV2On();
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
   for (const row of rows) {
-    // Flow v2 (owner's step 7): an escalation after each unanswered Pay deposit message, not just one at noon.
-    const slot = unpaidAlertSlot(today, now, v2);
+    // Owner's step 7: an escalation after each unanswered Pay deposit message, not just one at noon.
+    const slot = unpaidAlertSlot(today, now);
     if (slot === null) continue;
     await notifyOwner({
       event: "payment_submitted",

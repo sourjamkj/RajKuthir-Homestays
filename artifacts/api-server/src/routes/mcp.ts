@@ -23,7 +23,6 @@ import { audit } from "../lib/owner-devices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
 import { guestHasConverted, handoffContext, ticketForPhone, tierForPhone } from "../lib/handoff-repo";
-import { bookingFlowV2On } from "../lib/booking-flow-rules";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
 import { completeAiRetriesForTarget, queueWaErrorRetry } from "../lib/ai-retry-queue";
 
@@ -222,8 +221,8 @@ router.post("/mcp/guest/stage", async (req, res) => {
     return;
   }
   try {
-    // inHouse (flow v2): Hermes gives guests staying now its top model on every turn (owner's step 8).
-    const inHouse = bookingFlowV2On() && (await tierForPhone(phone)).tier === "in_house";
+    // inHouse: Hermes gives guests staying now its top model on every turn (owner's step 8).
+    const inHouse = (await tierForPhone(phone)).tier === "in_house";
     res.json({ converted: await guestHasConverted(phone), inHouse });
   } catch (error) {
     logger.error({ err: error }, "Guest stage lookup failed");

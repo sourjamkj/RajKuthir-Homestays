@@ -68,7 +68,7 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
  * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
  * message waiting for a verified ID) does not raise a P1.
  */
-export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = true): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
+export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
   WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'${takeoverHold ? `
     AND NOT (${TAKEOVER_HELD_SQL})` : ""}
     AND m.to_phone <> ''
@@ -78,9 +78,9 @@ export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = 
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
+    AND (m.kind <> 'booking_confirmed' OR m.created_at >= (SELECT value::timestamptz FROM app_settings WHERE key = 'booking_flow_since') OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
-` : ""}    AND (m.kind <> 'checkin_welcome' OR EXISTS (
+    AND (m.kind <> 'checkin_welcome' OR EXISTS (
       SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = m.booking_id AND p.status = 'captured'))`;
 
@@ -106,8 +106,6 @@ export async function claimDueMessages(
   depositGate = false,
   /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
   takeoverHold = false,
-  /** Off with BOOKING_FLOW_V2: the confirmation PDF goes right after payment, before the ID check (owner's rule, 15 Dec 2026). */
-  confirmationWaitsForId = true,
 ): Promise<WhatsappMessage[]> {
   // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
   // replica or an overlapping deploy takes different rows) and stamp them with a lease.
@@ -139,11 +137,11 @@ export async function claimDueMessages(
           takeoverHold
             ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
             : undefined,
-          // The confirmation PDF goes only after a verified ID check, never before one exists.
-          confirmationWaitsForId
-            ? sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
-                select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`
-            : undefined,
+          // The confirmation PDF goes right after payment (owner's step 1, 15 Dec 2026). Stays queued before
+          // the switch-over (booking_flow_since) keep the old rule and wait for the verified ID, so the deploy
+          // doesn't send a burst of confirmations to guests who were told it follows their ID check.
+          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or ${whatsappMessages.createdAt} >= (select value::timestamptz from app_settings where key = 'booking_flow_since') or exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
         ),
       )
       .orderBy(asc(whatsappMessages.sendAfter))
@@ -513,4 +511,15 @@ export async function confirmationAlreadySent(bookingId: string, phone: string, 
     [bookingId, phone, templateName],
   ).catch(() => ({ rowCount: 0 }));
   return Boolean(rowCount);
+}
+
+let flowCutoverSet = false;
+
+/** Records once when the owner's 10-step flow took over (app_settings booking_flow_since); later boots keep the first time. */
+export async function ensureFlowCutover(): Promise<void> {
+  if (flowCutoverSet) return;
+  await pool.query(
+    "INSERT INTO app_settings (key, value, updated_at) VALUES ('booking_flow_since', now()::text, now()) ON CONFLICT (key) DO NOTHING",
+  );
+  flowCutoverSet = true;
 }

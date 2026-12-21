@@ -1,4 +1,3 @@
-import { bookingFlowV2On } from "./booking-flow-rules";
 import { gte } from "drizzle-orm";
 import { bookings, db, pool } from "@workspace/db";
 
@@ -138,7 +137,7 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
       }
     }
 
-    for (const alert of dueAlerts(rows, done, now, { checkoutDay: bookingFlowV2On() })) {
+    for (const alert of dueAlerts(rows, done, now, { checkoutDay: true })) {
       for (const to of recipients) {
         const record = byKey.get(`${alert.bookingId}:${alert.kind}:${to}`);
         if (record && (record.status === "sent" || record.attempts >= MAX_ATTEMPTS)) continue;

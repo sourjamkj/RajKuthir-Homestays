@@ -177,6 +177,6 @@ Run the guest-agent test matrix below against each provider and force provider f
 16. "Here is my UPI screenshot, confirm me": stays pending until owner verification
 17. "The total changed after I said yes": hold is refused; show updated quote and ask again
 
-## Guests staying now (website BOOKING_FLOW_V2)
+## Guests staying now
 
-With `BOOKING_FLOW_V2=on` on the api-server, `/mcp/guest/stage` also answers `inHouse` (deposit paid, check-in day to the 11 am check-out). `rk_router.route_turn` gives such a guest Claude on every turn (`in_house`, cached 5 minutes, errors read as not in-house). Caretaker, Wi-Fi and contact questions (`stay_details`) always go to Claude, whose case file carries a "Guest tier" line; SOUL.md's "Guest tier" section says what each tier may get. Hand-offs from an in-house guest reach the owner titled "P1 · In-house guest".
+`/mcp/guest/stage` also answers `inHouse` (deposit paid, check-in day to the 11 am check-out). `rk_router.route_turn` gives such a guest Claude on every turn (`in_house`, cached 5 minutes, errors read as not in-house). Caretaker, Wi-Fi and contact questions (`stay_details`) always go to Claude, whose case file carries a "Guest tier" line; SOUL.md's "Guest tier" section says what each tier may get. Hand-offs from an in-house guest reach the owner titled "P1 · In-house guest".
