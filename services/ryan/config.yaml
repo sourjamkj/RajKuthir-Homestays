@@ -71,6 +71,9 @@ approvals:
     # A deposit marked paid only through the owner's typed /depositpaid (patch_depositpaid.py), never by the AI.
     - "*deposits/paid*"
     - "*depositpaid.py*"
+    # A payment link only through the owner's typed /paylink (patch_paylink.py), never by the AI.
+    - "*payments/link*"
+    - "*paylink.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"

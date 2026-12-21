@@ -16,6 +16,7 @@ const KIND_LABELS: Record<string, string> = {
   booking_received: "Booking received",
   checkin_deposit: "Deposit request",
   deposit_refunded: "Deposit refunded",
+  balance_due: "Balance reminder",
   enquiry_quote: "Quote",
 };
 

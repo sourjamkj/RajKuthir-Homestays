@@ -205,6 +205,8 @@ export type DueDeposit = {
   status: string;
   amountPaise: number;
   payments: number;
+  /** Every payment has a Razorpay pay_ id, so it can be refunded through Razorpay. False: recorded as paid by UPI (or with a non-pay_ reference). */
+  razorpay: boolean;
 };
 
 /** Online-paid deposits with at least one captured payment that has no live refund, one row per booking. Never creates tables. */
@@ -214,7 +216,8 @@ export async function dueDeposits(): Promise<DueDeposit[]> {
   const { rows } = await pool.query<DueDeposit>(
     `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.reference,
             b.check_in::text AS "checkIn", b.check_out::text AS "checkOut", b.status::text AS status,
-            SUM(p.amount_paise)::int AS "amountPaise", COUNT(*)::int AS payments
+            SUM(p.amount_paise)::int AS "amountPaise", COUNT(*)::int AS payments,
+            bool_and(p.payment_id ~ '^pay_[A-Za-z0-9]{8,30}$') AS razorpay
        FROM booking_security_deposits d
        JOIN bookings b ON b.id = d.booking_id
        JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured' AND p.payment_id IS NOT NULL
