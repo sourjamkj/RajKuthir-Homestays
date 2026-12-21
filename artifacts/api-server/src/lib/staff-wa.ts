@@ -1,5 +1,5 @@
 import { caretakerWhatsappNumber } from "./owner-settings-state";
-import { getOrCreateConversation, setAssignedBooking, storeOutbound } from "./wa-webhook";
+import { getOrCreateConversation, storeOutbound } from "./wa-webhook";
 import { toWhatsappNumber } from "./whatsapp-client";
 import { staffRoleOf, staffSendText, type StaffContact, type StaffRole } from "./staff-wa-rules";
 import { logger } from "./logger";
@@ -30,9 +30,8 @@ export async function logStaffSend(input: { to: string; providerMessageId: strin
       phone,
       type: "template",
       text: staffSendText(input.templateName, input.params, input.note),
-      payload: { template: input.templateName },
+      payload: { template: input.templateName, ...(input.bookingId ? { bookingId: input.bookingId } : {}) },
     });
-    if (input.bookingId) await setAssignedBooking(phone, input.bookingId);
   } catch (error) {
     logger.warn({ err: error }, "Could not log a staff WhatsApp message");
   }
