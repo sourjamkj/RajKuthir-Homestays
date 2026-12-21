@@ -25,7 +25,7 @@ export function extraPaymentText(input: { name: string | null; amountPaise: numb
 
 /** The template's {{1}} name, {{2}} amount and {{3}} reference. */
 export function extraPaymentParams(input: { name: string | null; amountPaise: number; reference: string }): string[] {
-  return [firstNameOf(input.name), Math.round(input.amountPaise / 100).toLocaleString("en-IN"), input.reference];
+  return [firstNameOf(input.name), input.reference, Math.round(input.amountPaise / 100).toLocaleString("en-IN")];
 }
 
 /** The template's URL button opens the stay's payment page in balance mode: /deposit/<token>?pay=balance. */

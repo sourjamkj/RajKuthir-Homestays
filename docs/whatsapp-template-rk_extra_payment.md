@@ -11,10 +11,12 @@ needed for guests who haven't written in the last 24 hours.
 **Body**
 
 ```
-Hello {{1}}, the change to your stay at Raj Kuthir Homestays – Sobuj Potro (ref {{3}}) comes to *₹{{2}}*, payable directly to us. Tap Pay now below to complete it securely. If you have already paid, please reply with the payment screenshot. Thank you! Team Raj Kuthir Homestays – Sobuj Potro
+Hello {{1}}, the change to your stay at Raj Kuthir Homestays – Sobuj Potro (ref {{2}}) comes to *₹{{3}}*, payable directly to us. Tap Pay now below to complete it securely. If you have already paid, please reply with the payment screenshot. Thank you! Team Raj Kuthir Homestays – Sobuj Potro
 ```
 
-Samples for Meta: {{1}} `Kamal`, {{2}} `2,450`, {{3}} `RK-26DEC-A9JDH`.
+Samples for Meta: {{1}} `Asha`, {{2}} `RK-26DEC-AB12C`, {{3}} `2,450`.
+
+Submitted in WhatsApp Manager on 21 Dec 2026 (Utility, English); in review.
 
 **Button:** Visit website, dynamic URL
 

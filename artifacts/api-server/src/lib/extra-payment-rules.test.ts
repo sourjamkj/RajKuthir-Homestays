@@ -14,7 +14,7 @@ test("a direct booking's balance reads as the balance", () => {
 });
 
 test("template parameters and the button's page", () => {
-  assert.deepEqual(extraPaymentParams({ name: "Kamal J", amountPaise: 245000, reference: "RK-26DEC-A9JDH" }), ["Kamal", "2,450", "RK-26DEC-A9JDH"]);
+  assert.deepEqual(extraPaymentParams({ name: "Kamal J", amountPaise: 245000, reference: "RK-26DEC-A9JDH" }), ["Kamal", "RK-26DEC-A9JDH", "2,450"]);
   assert.equal(extraPaymentButtonParam("tok123"), "tok123?pay=balance");
   assert.equal(firstNameOf("  "), "there");
 });
