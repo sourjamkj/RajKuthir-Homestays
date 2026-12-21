@@ -5,7 +5,7 @@ import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
-import { nextRepeat } from "./notifications-repeat";
+import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
 import { readFile } from "node:fs/promises";
 import {
@@ -125,8 +125,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return booking.source !== "direct" && booking.checkOut >= istDateOf(now) ? now : null;
 
     case "verification_reminder":
-      // The initial ID request accompanies booking confirmation. Later
-      // repeats are scheduled by nextSendOf: first at T-48h, then every 18h.
+      // The initial ID request goes at payment. Later repeats are scheduled by
+      // nextSendOf: 3 a day (10 am, 3 pm, 8 pm IST) in the 48 hours before check-in.
       if (booking.checkIn < istDateOf(now)) return null;
       return new Date(now.getTime() + 60_000); // a minute after booking_received, which sorts first
 
@@ -335,7 +335,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
 
 /**
  * When a message that repeats goes out again, or null when it is done.
- *  - ID reminder: every 18 hours, the last one on the day before check-in.
+ *  - ID reminder: 10 am, 3 pm and 8 pm IST in the 48 hours before check-in, the last on the evening before.
  *    (Verification stops it sooner: the send is cancelled once verified.)
  *  - Review request: at most one reminder, 6 pm two days after the first
  *    ask (a row that has already been sent once is the reminder).
@@ -351,6 +351,12 @@ async function nextSendOf(message: { kind: string; bookingId: string | null; sen
     [message.bookingId],
   );
   return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
+}
+
+/** The ID reminder slot due now or next for this stay (a slot up to 10 minutes past still counts as due). */
+async function idReminderSlotFor(bookingId: string, now: Date): Promise<Date | null> {
+  const { rows } = await pool.query<{ check_in: string }>("SELECT check_in::text FROM bookings WHERE id = $1", [bookingId]);
+  return rows[0] ? idReminderSlot(rows[0].check_in, new Date(now.getTime() - 10 * 60_000)) : null;
 }
 
 /** Sweeps recent and upcoming bookings, queueing anything still missing. */
@@ -440,6 +446,18 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     // Sent only while the ID is still unverified, with a freshly issued link.
     let idLinkToken: string | undefined;
     if (message.kind === "verification_reminder") {
+      // A repeat queued under the old every-18-hours schedule waits for the next slot in the 48-hour window.
+      if (message.sentAt && message.bookingId) {
+        const slot = await idReminderSlotFor(message.bookingId, now);
+        if (!slot) {
+          await cancelWithReason(message.id, "Not sent: no ID reminder slot left before check-in", message.claimToken);
+          continue;
+        }
+        if (slot.getTime() > now.getTime() + 10 * 60_000) {
+          await requeueMessage(message.id, slot);
+          continue;
+        }
+      }
       const issued = message.bookingId ? await issueIdLinkIfUnverified(message.bookingId) : null;
       if (!issued) {
         await setMessageStatus(message.id, "cancelled");
