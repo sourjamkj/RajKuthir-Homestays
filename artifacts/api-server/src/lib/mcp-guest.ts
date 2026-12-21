@@ -21,6 +21,8 @@ import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } fr
 import { recordGuestQuote } from "./guest-quotes";
 import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
 import { normalisePhone, todayInIndia } from "./guest-lookup";
+import { depositTokenFor } from "./deposit-repo";
+import { SITE_ORIGIN } from "./seo";
 import { rupees } from "./whatsapp-templates";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
 
@@ -499,7 +501,9 @@ export function buildGuestMcpServer(): McpServer {
           const out = await balancePaymentLink(stay.id);
           if (out.ok) {
             const p = out.payment;
-            return json({ method, amountRupees: rupees(p.amountPaise), upiId: p.upiId, payeeName: p.payeeName, paymentNote: p.note, note: "Share the UPI ID, name and exact amount, ask them to put the payment note in the remarks, and say the QR in their booking confirmation PDF is for the same amount. Ask them to send the payment screenshot here once paid." });
+            const deposit = await depositTokenFor(stay.id);
+            const upiPage = deposit ? `${SITE_ORIGIN}/deposit/${deposit.token}?pay=balance` : null;
+            return json({ method, amountRupees: rupees(p.amountPaise), upiId: p.upiId, payeeName: p.payeeName, paymentNote: p.note, upiPage, note: "Share upiPage (our UPI payment page with the QR for exactly this amount; on a phone it opens their UPI app), plus the UPI ID, name, exact amount and payment note for paying by hand. Ask them to send the payment screenshot here once paid." });
           }
           if (out.status !== 409) return { content: [{ type: "text" as const, text: out.error }], isError: true };
         }

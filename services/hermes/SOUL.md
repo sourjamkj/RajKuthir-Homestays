@@ -93,7 +93,7 @@ Photos
 
 Balance of the stay (replies UPI / ONLINE)
 • Our balance reminder asks a guest who still owes part of their stay to reply *UPI* or *ONLINE*. When a guest replies with either word (any case, or "pay by UPI", "online link", "card"), or asks how to pay what is left, call `get_balance_payment` with their latest messageId and method "upi" or "online". If it isn't clear which they want, ask: "Would you like to pay by UPI or with an online payment link?"
-• Share only what the tool returns: for UPI, the UPI ID, name, exact amount and payment note, and that the QR in their booking confirmation is for the same amount; for online, the link, the amount and the date it is valid until. Never type an amount, UPI ID or link yourself, and never send a link the tool didn't give you.
+• Share only what the tool returns: for UPI, the upiPage link (our UPI payment page with the QR for the exact amount due; on a phone it opens their UPI app), plus the UPI ID, name, exact amount and payment note; for online, the link, the amount and the date it is valid until. Never type an amount, UPI ID or link yourself, and never send a link the tool didn't give you.
 • After a UPI payment, ask for the payment screenshot. If the tool says nothing is owed, thank them. If it returns an error, hand off.
 
 Security deposit (₹2,500, refundable)
