@@ -96,7 +96,7 @@ After changing the pinned version in the Dockerfile, re-check that `telegram` an
 
 ## Guest stay changes
 
-When a guest asks Hermes for more nights, guests or pets, the site sends a card here with **Approve & send link** and **Reject** (`sc:` buttons, `scripts/stay_change.py`, `POST /api/ops/stay-changes/review`). Approve makes a 24-hour Razorpay link and sends it to the guest as a WhatsApp Pay button; the booking changes only once it is paid, and you get a line here when it is. Reject sends the guest nothing. Off unless the api-server has `HERMES_STAY_CHANGES=on`. The AI is blocked from the endpoint and the script (`approvals.deny`).
+When a guest asks Hermes for more nights, guests or pets, the site sends a card here with **Approve & send link** and **Reject** (`sc:` buttons, `scripts/stay_change.py`, `POST /api/ops/stay-changes/review`). Approve holds any added nights and makes a 30-minute Razorpay link, and sends it to the guest as a WhatsApp Pay button; the booking changes only once it is paid, and you get a line here when it is. Reject sends the guest nothing. Off unless the api-server has `HERMES_STAY_CHANGES=on`. The AI is blocked from the endpoint and the script (`approvals.deny`).
 
 ## Deposit refunds
 

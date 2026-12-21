@@ -131,8 +131,10 @@ async function check(
   if (booking.status !== "confirmed") return { error: "Only a confirmed booking can be changed.", status: 409 };
   const problem = extensionProblem(booking, next, todayInIndia(now), options.chargeOnly);
   if (problem) return { error: problem, status: 400 };
+  // A held stay change of this same booking (its paid link being applied now) never blocks itself.
+  const others = taken.filter((r) => (r as { bookingId?: string }).bookingId !== booking.id);
   for (const range of addedRanges(booking, next)) {
-    const clash = clashesWith(range, taken);
+    const clash = clashesWith(range, others);
     if (clash) return { error: `Those nights are no longer free (${clash.startDate} to ${clash.endDate} is taken).`, status: 409 };
   }
   const quote = await priceFor(booking, next, options.extraGuestNightPaise);

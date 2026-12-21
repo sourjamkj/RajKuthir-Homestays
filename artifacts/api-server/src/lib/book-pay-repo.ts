@@ -29,6 +29,7 @@ import { findCouponById, recordRedemption, redemptionFor, usesLeft } from "./cou
 import { holdCouponProblem } from "./coupon-rules";
 import { holdExpiryOf } from "./enquiry-hold";
 import { logger } from "./logger";
+import { STAY_CHANGE_HOLD_MINUTES, stayChangeHoldRanges } from "./stay-change-rules";
 
 /**
  * Database side of Book & Pay. Every decision is in book-pay-rules.ts; this
@@ -107,8 +108,27 @@ export async function readLiveHolds(now = new Date()): Promise<Array<DateRange &
 }
 
 /** Everything a new guest cannot book over, read through the given executor. */
+/**
+ * Added nights of a guest's approved stay change while its 30-minute payment link
+ * is live (stay-change-rules.ts). Each carries its bookingId, so that booking's own
+ * change is not refused by its own hold. Empty until the table exists.
+ */
+async function stayChangeHolds(executor: Executor, now: Date): Promise<Array<DateRange & { bookingId: string }>> {
+  const exists = await executor.execute(sql`select to_regclass('public.stay_change_requests') is not null as ok`);
+  if (!(exists.rows[0] as { ok?: boolean } | undefined)?.ok) return [];
+  const since = new Date(now.getTime() - STAY_CHANGE_HOLD_MINUTES * 60_000);
+  const { rows } = await executor.execute(sql`
+    select booking_id as "bookingId", old_check_in::text as "oldCheckIn", old_check_out::text as "oldCheckOut",
+           new_check_in::text as "newCheckIn", new_check_out::text as "newCheckOut", decided_at as "decidedAt"
+      from stay_change_requests where status = 'link_sent' and decided_at > ${since}`);
+  return stayChangeHoldRanges(
+    (rows as Array<{ bookingId: string; oldCheckIn: string; oldCheckOut: string; newCheckIn: string; newCheckOut: string; decidedAt: string | Date }>).map((r) => ({ ...r, decidedAt: new Date(r.decidedAt) })),
+    now,
+  );
+}
+
 async function takenRanges(executor: Executor, now: Date): Promise<DateRange[]> {
-  const [events, confirmed, holds] = await Promise.all([
+  const [events, confirmed, holds, changes] = await Promise.all([
     executor
       .select({ startDate: calendarEvents.startDate, endDate: calendarEvents.endDate })
       .from(calendarEvents)
@@ -118,9 +138,10 @@ async function takenRanges(executor: Executor, now: Date): Promise<DateRange[]> 
       .from(bookings)
       .where(eq(bookings.status, "confirmed")),
     holdRows(executor),
+    stayChangeHolds(executor, now),
   ]);
 
-  return [...events, ...confirmed, ...liveHoldRanges(holds, now)];
+  return [...events, ...confirmed, ...liveHoldRanges(holds, now), ...changes];
 }
 
 /** The Postgres-backed store for startHold: one transaction, one lock. */
@@ -337,7 +358,7 @@ export function offerStartStore(enquiryId: string): StartStore<Tx> {
 export async function readTakenRanges(now = new Date()): Promise<DateRange[]> {
   // Holds via readLiveHolds, which never throws: a price check must keep
   // working before the Book & Pay migration has run.
-  const [events, confirmed, holds] = await Promise.all([
+  const [events, confirmed, holds, changes] = await Promise.all([
     db
       .select({ startDate: calendarEvents.startDate, endDate: calendarEvents.endDate })
       .from(calendarEvents)
@@ -347,8 +368,12 @@ export async function readTakenRanges(now = new Date()): Promise<DateRange[]> {
       .from(bookings)
       .where(eq(bookings.status, "confirmed")),
     readLiveHolds(now),
+    stayChangeHolds(db, now).catch((error) => {
+      logger.error({ err: error }, "Could not read stay-change holds; treating as none");
+      return [];
+    }),
   ]);
-  return [...events, ...confirmed, ...holds];
+  return [...events, ...confirmed, ...holds, ...changes];
 }
 
 /* ------------------------------ lookups -------------------------------- */

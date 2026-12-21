@@ -10,8 +10,10 @@
 export const STAY_CHANGE_STATUSES = ["pending", "rejected", "link_sent", "applied", "failed", "expired"] as const;
 export type StayChangeStatus = (typeof STAY_CHANGE_STATUSES)[number];
 
-/** How long a payment link for an approved change stays payable. */
-export const STAY_CHANGE_LINK_HOURS = 24;
+/** How long a payment link for an approved change stays payable (Sourja, 21 Dec: 30 minutes, so two guests can't pay for the same nights). */
+export const STAY_CHANGE_LINK_MINUTES = 30;
+/** The added nights stay held for everyone else this long after Approve: the link's 30 minutes plus two Book & Pay cron runs to apply a last-minute payment. */
+export const STAY_CHANGE_HOLD_MINUTES = 40;
 /** A request nobody decided on is dropped after this. */
 export const STAY_CHANGE_PENDING_HOURS = 48;
 
@@ -60,7 +62,7 @@ export function ownerCardText(view: StayChangeView): string {
     `Stay change asked on WhatsApp: ${firstName(view.guestName)}, ${view.reference} (${CHANNEL[view.source] ?? view.source}).`,
     changeSummary(view),
     `Suggested ${rupees(view.quotedPaise)}${breakdown.length ? ` (${breakdown.join(", ")})` : ""}.`,
-    `Approve sends the guest a ${rupees(view.quotedPaise)} payment link, valid ${STAY_CHANGE_LINK_HOURS} hours. The stay changes only once it is paid. Reject sends the guest nothing. For another amount, reject and use Change in the console.`,
+    `Approve holds any added nights and sends the guest a ${rupees(view.quotedPaise)} payment link, valid ${STAY_CHANGE_LINK_MINUTES} minutes. The stay changes only once it is paid. Reject sends the guest nothing. For another amount, reject and use Change in the console.`,
   ].join("\n");
 }
 
@@ -68,7 +70,7 @@ export function ownerCardText(view: StayChangeView): string {
 export function guestLinkText(view: StayChangeView): string {
   return [
     `Hello ${firstName(view.guestName)}, our host has approved your change: ${changeSummary(view)}.`,
-    `The extra is *${rupees(view.quotedPaise)}*. Please pay it with the button below within ${STAY_CHANGE_LINK_HOURS} hours; your booking is updated as soon as it is paid.`,
+    `The extra is *${rupees(view.quotedPaise)}*. Please pay it with the button below within ${STAY_CHANGE_LINK_MINUTES} minutes; we are holding the dates for you until then, and your booking is updated as soon as it is paid.`,
     "Team Raj Kuthir Homestays – Sobuj Potro",
   ].join("\n\n");
 }
@@ -91,7 +93,22 @@ export function paidInFull(link: { status: string; amount: number; amount_paid?:
 export function stayChangeExpired(row: { status: StayChangeStatus; createdAt: Date; decidedAt: Date | null }, now: Date): boolean {
   const hours = (from: Date) => (now.getTime() - from.getTime()) / 3_600_000;
   if (row.status === "pending") return hours(row.createdAt) > STAY_CHANGE_PENDING_HOURS;
-  // A link expires at 24 h; one more hour lets a payment made at the last minute be picked up.
-  if (row.status === "link_sent") return row.decidedAt !== null && hours(row.decidedAt) > STAY_CHANGE_LINK_HOURS + 1;
+  // The link dies at 30 minutes; the hold's 40 lets a last-minute payment be picked up before the request is dropped.
+  if (row.status === "link_sent") return row.decidedAt !== null && hours(row.decidedAt) * 60 > STAY_CHANGE_HOLD_MINUTES;
   return false;
+}
+
+/** The nights an approved, unpaid change holds for others while its link is live: only the added nights. */
+export function stayChangeHoldRanges(
+  rows: Array<{ bookingId: string; oldCheckIn: string; oldCheckOut: string; newCheckIn: string; newCheckOut: string; decidedAt: Date | null }>,
+  now: Date,
+): Array<{ startDate: string; endDate: string; bookingId: string }> {
+  return rows
+    .filter((r) => r.decidedAt !== null && now.getTime() - r.decidedAt.getTime() <= STAY_CHANGE_HOLD_MINUTES * 60_000)
+    .flatMap((r) => {
+      const out: Array<{ startDate: string; endDate: string; bookingId: string }> = [];
+      if (r.newCheckIn < r.oldCheckIn) out.push({ startDate: r.newCheckIn, endDate: r.oldCheckIn, bookingId: r.bookingId });
+      if (r.newCheckOut > r.oldCheckOut) out.push({ startDate: r.oldCheckOut, endDate: r.newCheckOut, bookingId: r.bookingId });
+      return out;
+    });
 }

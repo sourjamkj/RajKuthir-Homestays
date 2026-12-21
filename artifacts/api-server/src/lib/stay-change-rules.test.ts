@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { changeSummary, guestAppliedText, guestLinkText, ownerCardText, paidInFull, stayChangeExpired, type StayChangeView } from "./stay-change-rules.ts";
+import { changeSummary, guestAppliedText, guestLinkText, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, type StayChangeView } from "./stay-change-rules.ts";
 
 const kamal: StayChangeView = {
   guestName: "Kamal J",
@@ -22,6 +22,7 @@ test("the owner's card says the price, its parts and what each button does", () 
   const card = ownerCardText(kamal);
   assert.match(card, /Kamal, RK-26DEC-A9JDH \(Booking\.com\)/);
   assert.match(card, /Suggested ₹1,500 \(1 added guest × ₹500 a night ₹1,500\)/);
+  assert.match(card, /valid 30 minutes/);
   assert.match(card, /changes only once it is paid/);
   assert.match(card, /Reject sends the guest nothing/);
 });
@@ -41,12 +42,23 @@ test("only a paid link for at least the quote applies the change", () => {
   assert.equal(paidInFull({ status: "created", amount: 150_000 }, 150_000), false);
 });
 
-test("an undecided request drops after 48 h, an unpaid link after 25 h", () => {
+test("an undecided request drops after 48 h, an unpaid link after its 40-minute hold", () => {
   const now = new Date("2026-12-22T12:00:00Z");
   const at = (h: number) => new Date(now.getTime() - h * 3_600_000);
   assert.equal(stayChangeExpired({ status: "pending", createdAt: at(47), decidedAt: null }, now), false);
   assert.equal(stayChangeExpired({ status: "pending", createdAt: at(49), decidedAt: null }, now), true);
-  assert.equal(stayChangeExpired({ status: "link_sent", createdAt: at(30), decidedAt: at(24.5) }, now), false);
-  assert.equal(stayChangeExpired({ status: "link_sent", createdAt: at(30), decidedAt: at(26) }, now), true);
+  assert.equal(stayChangeExpired({ status: "link_sent", createdAt: at(1), decidedAt: at(35 / 60) }, now), false);
+  assert.equal(stayChangeExpired({ status: "link_sent", createdAt: at(1), decidedAt: at(41 / 60) }, now), true);
   assert.equal(stayChangeExpired({ status: "applied", createdAt: at(99), decidedAt: at(99) }, now), false);
+});
+
+test("an approved change holds only its added nights, for 40 minutes", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const row = { bookingId: "b", oldCheckIn: "2026-12-26", oldCheckOut: "2026-12-29", newCheckIn: "2026-12-25", newCheckOut: "2026-12-30", decidedAt: new Date(now.getTime() - 20 * 60_000) };
+  assert.deepEqual(stayChangeHoldRanges([row], now), [
+    { startDate: "2026-12-25", endDate: "2026-12-26", bookingId: "b" },
+    { startDate: "2026-12-29", endDate: "2026-12-30", bookingId: "b" },
+  ]);
+  assert.deepEqual(stayChangeHoldRanges([{ ...row, decidedAt: new Date(now.getTime() - 41 * 60_000) }], now), [], "hold over");
+  assert.deepEqual(stayChangeHoldRanges([{ ...row, newCheckIn: "2026-12-26", newCheckOut: "2026-12-29" }], now), [], "an extra guest holds no nights");
 });

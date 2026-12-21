@@ -15,7 +15,7 @@ import {
   guestLinkText,
   ownerCardText,
   paidInFull,
-  STAY_CHANGE_LINK_HOURS,
+  STAY_CHANGE_LINK_MINUTES,
   stayChangeExpired,
   type StayChangeView,
 } from "./stay-change-rules";
@@ -168,7 +168,7 @@ export async function reviewStayChange(id: string, action: "approve" | "reject")
   try {
     link = await createRazorpayPaymentLink(
       config,
-      payLinkRequest({ reference: view.reference, amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), hours: STAY_CHANGE_LINK_HOURS, tag: `SC-${row.id}` }),
+      payLinkRequest({ reference: view.reference, amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), minutes: STAY_CHANGE_LINK_MINUTES, tag: `SC-${row.id}` }),
     );
   } catch (error) {
     const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer";
@@ -182,8 +182,8 @@ export async function reviewStayChange(id: string, action: "approve" | "reject")
   return {
     status: 200,
     text: sent.ok
-      ? `Approved ${view.reference}: ${amount} payment link sent to the guest on WhatsApp. The stay changes once it is paid; you'll hear here.`
-      : `Approved ${view.reference}, but the WhatsApp message didn't go (${sent.error}). Forward this link yourself: ${link.short_url}`,
+      ? `Approved ${view.reference}: ${amount} payment link sent to the guest on WhatsApp, valid ${STAY_CHANGE_LINK_MINUTES} minutes, with any added nights held until then. The stay changes once it is paid; you'll hear here.`
+      : `Approved ${view.reference}, but the WhatsApp message didn't go (${sent.error}). Forward this link yourself within ${STAY_CHANGE_LINK_MINUTES} minutes: ${link.short_url}`,
   };
 }
 
