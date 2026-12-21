@@ -28,7 +28,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_payment_received_id', use: 'Website payment received: booking confirmed + Upload ID button (immediately, any hour)' },
   { name: 'rk_booking_received', use: 'OTA bookings: sent the moment the booking exists, with the refundable ₹2,500 deposit in bold (once ticked)' },
   { name: 'rk_verification_reminder / rk_verification_reminder_deposit', use: 'ID still pending: every 18 hours until the day before check-in (deposit wording once WHATSAPP_VERIFICATION_TEMPLATE is set)' },
-  { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, right after payment, never twice (stays booked before the switch-over still wait for the ID check)' },
+  { name: 'rk_booking_confirmation_pdf', use: 'Confirmation PDF with house rules, once the ID is verified, never twice (goes at payment once a template without "ID verified" is approved)' },
   { name: 'rk_checkin_reminder', use: 'Day before check-in, 10 am (after verification)' },
   { name: 'rk_deposit_refunded', use: 'After you approve the deposit refund in Ryan and Razorpay processes it: tells the guest it is on its way back (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },
   { name: 'rk_checkin_deposit', use: 'Check-in day, 12 noon, or at once from Guest arrived / the arrival QR: welcome + Pay deposit button, every 3 h until paid (once WHATSAPP_DEPOSIT_TEMPLATES is on)' },

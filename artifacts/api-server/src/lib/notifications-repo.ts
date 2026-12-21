@@ -78,7 +78,7 @@ export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-    AND (m.kind <> 'booking_confirmed' OR m.created_at >= (SELECT value::timestamptz FROM app_settings WHERE key = 'booking_flow_since') OR EXISTS (
+    AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
     AND (m.kind <> 'checkin_welcome' OR EXISTS (
       SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
@@ -137,10 +137,10 @@ export async function claimDueMessages(
           takeoverHold
             ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
             : undefined,
-          // The confirmation PDF goes right after payment (owner's step 1, 15 Dec 2026). Stays queued before
-          // the switch-over (booking_flow_since) keep the old rule and wait for the verified ID, so the deploy
-          // doesn't send a burst of confirmations to guests who were told it follows their ID check.
-          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or ${whatsappMessages.createdAt} >= (select value::timestamptz from app_settings where key = 'booking_flow_since') or exists (
+          // The confirmation PDF waits for a verified ID: the approved template's wording may say the ID is verified,
+          // so it can't go at payment until a template without that line is approved (21 Dec 2026). At payment the
+          // guest already gets the booking confirmation (rk_payment_received_id / rk_booking_received).
+          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
             select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
         ),
       )
@@ -511,15 +511,4 @@ export async function confirmationAlreadySent(bookingId: string, phone: string, 
     [bookingId, phone, templateName],
   ).catch(() => ({ rowCount: 0 }));
   return Boolean(rowCount);
-}
-
-let flowCutoverSet = false;
-
-/** Records once when the owner's 10-step flow took over (app_settings booking_flow_since); later boots keep the first time. */
-export async function ensureFlowCutover(): Promise<void> {
-  if (flowCutoverSet) return;
-  await pool.query(
-    "INSERT INTO app_settings (key, value, updated_at) VALUES ('booking_flow_since', now()::text, now()) ON CONFLICT (key) DO NOTHING",
-  );
-  flowCutoverSet = true;
 }

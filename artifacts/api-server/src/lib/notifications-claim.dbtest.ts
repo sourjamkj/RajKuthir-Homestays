@@ -19,8 +19,6 @@ if (!url) {
   }
   // claimDueMessages gates on the ID check; an empty table is enough for these tests.
   await pool.query("CREATE TABLE IF NOT EXISTS guest_onboarding (booking_id uuid, status text)");
-  // The confirmation gate reads the flow switch-over time from app_settings.
-  await pool.query("CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value text, updated_at timestamptz NOT NULL DEFAULT now())");
   // The welcome waits for a paid deposit, so the claim and overdue queries read the deposit tables
   // (which reference bookings; a bare table is enough here).
   await pool.query("CREATE TABLE IF NOT EXISTS bookings (id uuid PRIMARY KEY DEFAULT gen_random_uuid())");
@@ -104,18 +102,13 @@ if (!url) {
     assert.equal((await repo.claimDueMessages(5)).length, 0);
   });
 
-  test("the confirmation PDF goes at payment; one queued before the switch-over still waits for the ID", async () => {
+  test("the confirmation PDF waits for a verified ID", async () => {
     await reset();
     await pool.query("DELETE FROM outbox_circuit");
-    await pool.query("DELETE FROM app_settings WHERE key = 'booking_flow_since'");
-    const old = await queue("919999900008", "booking_confirmed");
-    await pool.query("UPDATE whatsapp_messages SET created_at = now() - interval '1 day' WHERE id = $1", [old]);
-    await repo.ensureFlowCutover();
-    const fresh = await queue("919999900009", "booking_confirmed");
-    assert.deepEqual((await repo.claimDueMessages(5)).map((m) => m.id), [fresh], "only the new stay's confirmation goes");
-    assert.notEqual(fresh, old);
+    await queue("919999900009", "booking_confirmed");
+    assert.equal((await repo.claimDueMessages(5)).length, 0, "waits for the ID check");
     const overdue = await pool.query<{ n: string }>(repo.overdueOutboxSql(false));
-    assert.equal(overdue.rows[0]!.n, "0", "the older one waiting on its ID is not a stuck outbox");
+    assert.equal(overdue.rows[0]!.n, "0", "waiting on its ID is not a stuck outbox");
   });
 
   test("an open circuit holds its messages, alerts once, and lets go when it ends", async () => {

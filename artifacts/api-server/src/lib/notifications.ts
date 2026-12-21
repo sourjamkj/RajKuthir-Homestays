@@ -22,7 +22,6 @@ import {
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
-  ensureFlowCutover,
   failUnknownOutcomes,
   hasOptedOutOfMarketing,
   cancelWithReason,
@@ -94,7 +93,8 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules, straight after payment: step 1 of the owner's flow.
+      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until a
+      // confirmation template that doesn't say "ID verified" is approved; then it can go at payment (owner's step 1).
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -416,7 +416,6 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  await ensureFlowCutover();
   const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
 
   for (const message of due) {
@@ -631,7 +630,6 @@ export function runNotifications(): Promise<DrainResult> {
 async function runOnce(): Promise<DrainResult> {
   // The outbox table and any message kinds added since it was created.
   await ensureReviewTables();
-  await ensureFlowCutover(); // before scheduling, so stays booked from now on get the new flow
   await scheduleUpcoming();
   await promoteDrafts();
   await expireArrivalMessages();
