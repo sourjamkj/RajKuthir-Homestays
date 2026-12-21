@@ -20,21 +20,22 @@ export function owedBalancePaise(b: { source: string; status: string; grossPaise
   return Math.max(0, b.grossPaise - Math.max(0, b.receivedPaise ?? 0));
 }
 
-const FIRST_HOUR = 14; // check-in day, after the 9 am / noon deposit messages
+const FIRST_HOUR = 10; // the day before check-in, so guests can pay before they travel (owner, 21 Dec 2026)
+const CHECKIN_DAY_HOUR = 14; // check-in day, after the 9 am / noon deposit messages
 const EVENING_HOUR = 19;
 const CHECKOUT_HOUR = 8; // before the 10 am checkout reminder and the 11 am check-out
 const LAST_SEND_HOUR = 11;
 
-/** When the first reminder goes: 2 pm on check-in day, or now if that has passed and the guest hasn't left. */
+/** When the first reminder goes: 10 am the day before check-in, or now if that has passed and the guest hasn't left. */
 export function firstBalanceReminder(checkIn: string, checkOut: string, now: Date): Date | null {
-  const first = istMoment(checkIn, FIRST_HOUR);
+  const first = istMoment(addDays(checkIn, -1), FIRST_HOUR);
   if (now.getTime() < first.getTime()) return first;
   return now.getTime() < istMoment(checkOut, LAST_SEND_HOUR).getTime() ? now : null;
 }
 
-/** The next reminder after one sent at `now`: 7 pm each evening of the stay, then 8 am on check-out day; null after that. */
+/** The next reminder after one sent at `now`: 2 pm on check-in day, 7 pm each evening of the stay, then 8 am on check-out day; null after that. */
 export function nextBalanceReminder(checkIn: string, checkOut: string, now: Date): Date | null {
-  const slots: Date[] = [];
+  const slots: Date[] = [istMoment(checkIn, CHECKIN_DAY_HOUR)];
   for (let day = checkIn; day < checkOut; day = addDays(day, 1)) slots.push(istMoment(day, EVENING_HOUR));
   slots.push(istMoment(checkOut, CHECKOUT_HOUR));
   // At least an hour apart, so a catch-up send at 6:30 pm isn't followed by another at 7.

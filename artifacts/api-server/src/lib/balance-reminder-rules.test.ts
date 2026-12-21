@@ -20,14 +20,16 @@ test("only direct stays owe a balance; OTA gaps are commission", () => {
   assert.equal(owedBalancePaise({ ...stay, receivedPaise: null }), 735000);
 });
 
-test("first reminder: 2 pm IST on check-in day, or at once mid-stay, never after 11 am check-out", () => {
-  assert.equal(firstBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-19T00:00:00Z"))?.toISOString(), "2026-12-20T08:30:00.000Z");
+test("first reminder: 10 am IST the day before check-in, or at once later, never after 11 am check-out", () => {
+  assert.equal(firstBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-18T00:00:00Z"))?.toISOString(), "2026-12-19T04:30:00.000Z");
   const mid = at("2026-12-21T05:00:00Z");
   assert.equal(firstBalanceReminder("2026-12-20", "2026-12-22", mid)?.toISOString(), mid.toISOString());
   assert.equal(firstBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-22T05:30:00Z")), null);
 });
 
-test("repeats 7 pm each evening, then 8 am on check-out day, then stops", () => {
+test("repeats 2 pm on check-in day, 7 pm each evening, then 8 am on check-out day, then stops", () => {
+  // Sent 10 am IST Dec 19 -> 2 pm Dec 20.
+  assert.equal(nextBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-19T04:30:00Z"))?.toISOString(), "2026-12-20T08:30:00.000Z");
   // Sent 2 pm IST Dec 20 -> 7 pm Dec 20 -> 7 pm Dec 21 -> 8 am Dec 22 -> done.
   assert.equal(nextBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-20T08:30:00Z"))?.toISOString(), "2026-12-20T13:30:00.000Z");
   assert.equal(nextBalanceReminder("2026-12-20", "2026-12-22", at("2026-12-20T13:30:00Z"))?.toISOString(), "2026-12-21T13:30:00.000Z");
