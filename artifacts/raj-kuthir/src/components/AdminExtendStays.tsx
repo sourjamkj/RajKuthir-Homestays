@@ -7,10 +7,14 @@ import { adminFetch, CALENDAR_EVENTS_KEY } from '@/lib/admin-api';
 import { BOOKINGS_KEY, formatRupees } from '@/lib/ledger-api';
 
 /**
- * Stays with free nights right before or after them. "Extend" opens a window
- * to pick the extra nights, prices them on today's rate card, and on confirm
- * moves the booking's dates (the guest's reminders follow). Nothing is sent
- * to the guest; the added amount is collected with the balance.
+ * Current and upcoming stays. "Change" opens a window to add nights (where
+ * the nights next to the stay are free), guests or pets, or an extra charge
+ * alone. It suggests a price by your rule: added nights at the stay's own
+ * price per night (never below the rate card), ₹500 per added guest per night
+ * (editable), pets by the pet charge; you can change the amount. On confirm
+ * the booking changes (the guest's reminders follow) and the confirmation
+ * shows what is left to pay with a fresh QR, channel bookings included.
+ * Nothing is sent to the guest.
  */
 
 export const EXTENSIONS_KEY = ['/api/admin/extensions'];
@@ -37,6 +41,9 @@ type Quote = {
   addedNights: number;
   perNight: Array<{ date: string; paise: number }>;
   roomPaise: number;
+  ownNightPaise: number;
+  addedGuests: number;
+  extraGuestNightPaise: number;
   extraGuestPaise: number;
   petPaise: number;
   totalPaise: number;
@@ -76,12 +83,12 @@ export function AdminExtendStays() {
   if (query.isLoading || (stays.length === 0 && !done)) return null;
 
   return (
-    <section id="extend" className="mb-8 scroll-mt-6 rounded-2xl border border-border bg-card p-5" aria-label="Stays you can extend" data-testid="section-extend">
+    <section id="extend" className="mb-8 scroll-mt-6 rounded-2xl border border-border bg-card p-5" aria-label="Change a stay" data-testid="section-extend">
       <div className="flex items-center gap-2">
         <CalendarPlus size={16} className="text-primary" />
-        <h2 className="font-journal text-2xl text-primary">Stays you can extend · {stays.length}</h2>
+        <h2 className="font-journal text-2xl text-primary">Change a stay · {stays.length}</h2>
       </div>
-      <p className="mt-1 text-[12px] text-muted-foreground">The nights next to these stays are free. Extend prices the extra nights and moves the booking's dates.</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">Add nights, guests or pets, or an extra charge. The price is suggested; you can change it. Nothing is sent to the guest.</p>
       {done && (
         <p className="mt-3 flex items-center gap-1 text-[12px] text-primary" data-testid="text-extend-done">
           <Check size={13} /> {done}
@@ -102,7 +109,7 @@ export function AdminExtendStays() {
                   stay.freeBefore > 0 && `${stay.freeBefore} free before`,
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
+                  .join(' · ') || 'No free nights next to it'}
               </p>
             </div>
             <button
@@ -114,7 +121,7 @@ export function AdminExtendStays() {
               className="flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground"
               data-testid="button-extend-open"
             >
-              <CalendarPlus size={13} /> Extend
+              <CalendarPlus size={13} /> Change
             </button>
           </li>
         ))}
@@ -127,20 +134,25 @@ export function AdminExtendStays() {
 function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => void; onDone: (text: string) => void }) {
   const queryClient = useQueryClient();
   const [before, setBefore] = useState(0);
-  const [after, setAfter] = useState(stay.freeAfter > 0 ? 1 : 0);
+  const [after, setAfter] = useState(0);
+  const [guests, setGuests] = useState(stay.guests ?? 1);
+  const [pets, setPets] = useState(stay.pets ?? 0);
+  const [guestRate, setGuestRate] = useState('500');
+  const [what, setWhat] = useState('');
   const [amount, setAmount] = useState('');
   const checkIn = addDays(stay.checkIn, -before);
   const checkOut = addDays(stay.checkOut, after);
-  const adding = before + after > 0;
+  const guestRateValid = /^\d+$/.test(guestRate);
+  const adding = before + after > 0 || guests !== (stay.guests ?? 1) || pets !== (stay.pets ?? 0);
 
   const quote = useQuery({
-    queryKey: ['extension-quote', stay.id, checkIn, checkOut],
+    queryKey: ['extension-quote', stay.id, checkIn, checkOut, guests, pets, guestRate],
     queryFn: () =>
       adminFetch<{ quote: Quote }>(`/api/admin/bookings/${stay.id}/extension/quote`, {
         method: 'POST',
-        body: JSON.stringify({ checkIn, checkOut }),
+        body: JSON.stringify({ checkIn, checkOut, guests, pets, extraGuestNightRupees: Number(guestRate) }),
       }),
-    enabled: adding,
+    enabled: guestRateValid,
     retry: false,
   });
   const priced = quote.data?.quote;
@@ -158,6 +170,10 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
         body: JSON.stringify({
           checkIn,
           checkOut,
+          guests,
+          pets,
+          extraGuestNightRupees: Number(guestRate),
+          what: what.trim() || undefined,
           expectedCheckIn: stay.checkIn,
           expectedCheckOut: stay.checkOut,
           amountRupees: Number(amount),
@@ -167,7 +183,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
       for (const key of [EXTENSIONS_KEY, CALENDAR_EVENTS_KEY, BOOKINGS_KEY]) {
         void queryClient.invalidateQueries({ queryKey: key });
       }
-      onDone(`${stay.guestName ?? 'Guest'} now stays ${day(checkIn)} → ${day(checkOut)}, ${formatRupees(result.amountPaise)} added to collect.`);
+      onDone(`${stay.guestName ?? 'Guest'}: ${day(checkIn)} → ${day(checkOut)}, ${guests} guest${guests === 1 ? '' : 's'}, ${formatRupees(result.amountPaise)} added to collect. The confirmation now shows it with a QR.`);
     },
   });
 
@@ -180,10 +196,10 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
     <Dialog open onOpenChange={(value) => !value && onClose()}>
       <DialogContent className="max-w-md" data-testid="dialog-extend">
         <DialogHeader>
-          <DialogTitle>Extend {stay.guestName ?? 'this stay'}</DialogTitle>
+          <DialogTitle>Change {stay.guestName ?? 'this stay'}</DialogTitle>
           <DialogDescription>
-            Now {day(stay.checkIn)} → {day(stay.checkOut)}. Pick the extra nights; the price is today's rate card for {stay.guests ?? '?'} guest{stay.guests === 1 ? '' : 's'}
-            {stay.pets ? ` and ${stay.pets} pet${stay.pets === 1 ? '' : 's'}` : ''}.
+            Now {day(stay.checkIn)} → {day(stay.checkOut)}, {stay.guests ?? '?'} guest{stay.guests === 1 ? '' : 's'}
+            {stay.pets ? ` and ${stay.pets} pet${stay.pets === 1 ? '' : 's'}` : ''}. Added nights cost the stay's own price per night, never less than the rate card.
           </DialogDescription>
         </DialogHeader>
 
@@ -210,21 +226,51 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
           )}
         </div>
 
-        <p className="text-sm text-primary">New stay: {day(checkIn)} → {day(checkOut)}</p>
+        <div className="grid grid-cols-3 gap-3 text-sm">
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">Guests</span>
+            <select value={guests} onChange={(e) => { setGuests(Number(e.target.value)); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="select-change-guests">
+              {Array.from({ length: Math.min(20, (stay.guests ?? 1) + 6) - (stay.guests ?? 1) + 1 }, (_, n) => (stay.guests ?? 1) + n).map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">Pets</span>
+            <select value={pets} onChange={(e) => { setPets(Number(e.target.value)); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="select-change-pets">
+              {Array.from({ length: 6 - (stay.pets ?? 0) + 1 }, (_, n) => (stay.pets ?? 0) + n).map((p) => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">₹ per added guest a night</span>
+            <input inputMode="numeric" value={guestRate} onChange={(e) => { setGuestRate(e.target.value.trim()); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="input-change-guest-rate" />
+          </label>
+        </div>
 
-        {adding && quote.isLoading && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">What it is for (optional)</span>
+          <input value={what} maxLength={80} onChange={(e) => setWhat(e.target.value)} placeholder="e.g. 4th guest, late checkout" className="rounded-lg border border-border bg-background px-2 py-2" data-testid="input-change-what" />
+        </label>
+
+        <p className="text-sm text-primary">New stay: {day(checkIn)} → {day(checkOut)}, {guests} guest{guests === 1 ? '' : 's'}{pets ? `, ${pets} pet${pets === 1 ? '' : 's'}` : ''}</p>
+
+        {quote.isLoading && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
         {quote.error && <p className="text-[12px] text-[#A65E45]">{(quote.error as Error).message}</p>}
-        {adding && priced && (
+        {priced && (
           <div className="space-y-2 rounded-xl border border-border bg-background p-3 text-[13px]">
             <ul className="space-y-0.5">
               {priced.perNight.map((n) => (
                 <li key={n.date} className="flex justify-between"><span>{day(n.date)}</span><span>{formatRupees(n.paise)}</span></li>
               ))}
-              {priced.extraGuestPaise > 0 && <li className="flex justify-between"><span>Extra guests</span><span>{formatRupees(priced.extraGuestPaise)}</span></li>}
+              {priced.extraGuestPaise > 0 && (
+                <li className="flex justify-between"><span>{priced.addedGuests} added guest{priced.addedGuests === 1 ? '' : 's'} × {formatRupees(priced.extraGuestNightPaise)} a night</span><span>{formatRupees(priced.extraGuestPaise)}</span></li>
+              )}
               {priced.petPaise > 0 && <li className="flex justify-between"><span>Pets</span><span>{formatRupees(priced.petPaise)}</span></li>}
             </ul>
             <p className="flex justify-between border-t border-border pt-2 font-bold text-primary">
-              <span>Rate card, {nightsWord(priced.addedNights)}</span><span>{formatRupees(priced.totalPaise)}</span>
+              <span>Suggested{priced.addedNights ? `, ${nightsWord(priced.addedNights)}` : ''}</span><span>{formatRupees(priced.totalPaise)}</span>
             </p>
             <label className="flex items-center justify-between gap-2">
               <span>Amount to add (₹)</span>
@@ -242,8 +288,10 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
             <p className="text-[11px] text-muted-foreground">
               {newGross === null
                 ? 'The booking amount is not filled in yet, so the added amount goes in the booking note.'
-                : `Booking total ${formatRupees(stay.grossPaise)} → ${formatRupees(newGross)}; balance to collect ${formatRupees(newGross - (stay.receivedPaise ?? 0))}.`}
-              {isOta && ` Extra nights are a direct sale: they block every channel's calendar, ${SOURCE[stay.source]} included.`}
+                : isOta
+                  ? `${formatRupees(amountPaise)} is owed to you directly, on top of what ${SOURCE[stay.source]} collected; the confirmation shows it with a QR.`
+                  : `Booking total ${formatRupees(stay.grossPaise)} → ${formatRupees(newGross)}; balance to collect ${formatRupees(newGross - (stay.receivedPaise ?? 0))}.`}
+              {isOta && before + after > 0 && ` Extra nights are a direct sale: they block every channel's calendar, ${SOURCE[stay.source]} included.`}
             </p>
           </div>
         )}
@@ -255,12 +303,12 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
           </button>
           <button
             type="button"
-            disabled={!adding || !priced || !amountValid || confirm.isPending}
+            disabled={!priced || !amountValid || (!adding && amountPaise <= 0) || confirm.isPending}
             onClick={() => confirm.mutate()}
             className="flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground disabled:opacity-50"
             data-testid="button-extend-confirm"
           >
-            {confirm.isPending && <Loader2 size={13} className="animate-spin" />} Extend stay
+            {confirm.isPending && <Loader2 size={13} className="animate-spin" />} Save change
           </button>
         </div>
       </DialogContent>

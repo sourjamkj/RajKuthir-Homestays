@@ -22,6 +22,22 @@ function stayOf(body: Record<string, unknown>, prefix = "") {
   return isDate(checkIn) && isDate(checkOut) ? { checkIn, checkOut } : null;
 }
 
+const wholeIn = (raw: unknown, min: number, max: number): number | undefined | null =>
+  raw === undefined || raw === null ? undefined : Number.isInteger(raw) && (raw as number) >= min && (raw as number) <= max ? (raw as number) : null;
+
+/** The new dates plus any new guest and pet counts, and the owner's rate per added guest per night. */
+function changeOf(body: Record<string, unknown>) {
+  const stay = stayOf(body);
+  const guests = wholeIn(body.guests, 1, 20);
+  const pets = wholeIn(body.pets, 0, 6);
+  const guestRupees = wholeIn(body.extraGuestNightRupees, 0, 10_000);
+  if (!stay || guests === null || pets === null || guestRupees === null) return null;
+  return {
+    next: { ...stay, ...(guests !== undefined ? { guests } : {}), ...(pets !== undefined ? { pets } : {}) },
+    extraGuestNightPaise: guestRupees === undefined ? undefined : guestRupees * 100,
+  };
+}
+
 router.get("/admin/extensions", requireAdmin, async (_req, res) => {
   try {
     res.json({ stays: await listExtendable() });
@@ -32,13 +48,14 @@ router.get("/admin/extensions", requireAdmin, async (_req, res) => {
 });
 
 router.post("/admin/bookings/:id/extension/quote", requireAdmin, async (req, res) => {
-  const next = stayOf(req.body ?? {});
-  if (!isId(req.params.id) || !next) {
-    res.status(400).json({ error: "Choose the new check-in and check-out." });
+  const change = changeOf(req.body ?? {});
+  if (!isId(req.params.id) || !change) {
+    res.status(400).json({ error: "Choose the new check-in and check-out, and guests and pets as whole numbers." });
     return;
   }
   try {
-    const result = await quoteExtension(req.params.id, next);
+    // A quote never refuses "nothing changed": the owner may be pricing an extra charge alone.
+    const result = await quoteExtension(req.params.id, change.next, { chargeOnly: true, extraGuestNightPaise: change.extraGuestNightPaise });
     if ("error" in result) {
       res.status(result.status).json({ error: result.error });
       return;
@@ -52,20 +69,24 @@ router.post("/admin/bookings/:id/extension/quote", requireAdmin, async (req, res
 
 router.post("/admin/bookings/:id/extension", requireAdmin, async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const next = stayOf(body);
+  const change = changeOf(body);
   const expected = stayOf(body, "expected");
   const rupees = body.amountRupees;
   const amountOk = rupees === undefined || (Number.isInteger(rupees) && (rupees as number) >= 0 && (rupees as number) <= 1_000_000);
-  if (!isId(req.params.id) || !next || !expected || !amountOk) {
-    res.status(400).json({ error: "Choose the new dates, and an amount in whole rupees." });
+  const what = typeof body.what === "string" ? body.what.replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
+  if (!isId(req.params.id) || !change || !expected || !amountOk) {
+    res.status(400).json({ error: "Choose the new dates, guests and pets, and an amount in whole rupees." });
     return;
   }
+  const next = change.next;
   try {
     const result = await confirmExtension({
       bookingId: req.params.id,
       expected,
       next,
       amountPaise: rupees === undefined ? undefined : (rupees as number) * 100,
+      extraGuestNightPaise: change.extraGuestNightPaise,
+      what,
     });
     if ("error" in result) {
       res.status(result.status).json({ error: result.error });
@@ -81,7 +102,7 @@ router.post("/admin/bookings/:id/extension", requireAdmin, async (req, res) => {
     res.json({ booking: result.booking, amountPaise: result.amountPaise });
   } catch (error) {
     logger.error({ err: error, bookingId: req.params.id }, "Extension failed");
-    res.status(500).json({ error: "Could not extend the stay. Nothing was changed." });
+    res.status(500).json({ error: "Could not change the stay. Nothing was changed." });
   }
 });
 
