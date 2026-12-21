@@ -438,6 +438,12 @@ export function renderTemplatePreview(
         `Caretaker (arrival, meals, local help): ${p(1, CONTACT.caretakerPhone)}.${attachment}`
       );
 
+    case "rk_extra_payment":
+      return (
+        `Hello ${p(0, "there")}, the change to your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) comes to *₹${p(1)}*, payable directly to us. ` +
+        `Tap Pay now below to complete it securely. If you have already paid, please reply with the payment screenshot. Thank you! Team Raj Kuthir Homestays – Sobuj Potro`
+      );
+
     case "rk_balance_due":
       return (
         `Hello ${p(0, "there")}, a gentle reminder that the balance of *₹${p(1)}* for your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) is still due. ` +

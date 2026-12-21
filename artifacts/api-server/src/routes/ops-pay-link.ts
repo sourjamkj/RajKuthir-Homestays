@@ -9,6 +9,7 @@ import { requireAdmin } from "../lib/admin-auth";
 import { confirmationBalance } from "../lib/invoices";
 import { refundStayChange, reviewStayChange } from "../lib/stay-change-service";
 import { recordOwnerAudit } from "./wa-inbox";
+import { askToPayOnWhatsapp } from "../lib/extra-payment";
 
 /**
  * Agent Ryan's /paylink: the owner types "/paylink <booking ID or RK ref> <₹> <what for>" on
@@ -130,6 +131,26 @@ router.post("/admin/bookings/:id/payment-link", requireAdmin, async (req, res) =
     logger.warn({ bookingId: booking.id, err: message }, "Payment link from the console failed");
     res.status(502).json({ error: `Razorpay refused the link: ${message}` });
   }
+});
+
+/**
+ * The console's "Ask to pay on WhatsApp" on a stay: sends the guest what the confirmation shows as still to
+ * pay, with a Pay button. On a channel booking that is the extras added here (an extra guest), charged directly.
+ */
+router.post("/admin/bookings/:id/payment-request", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.params.id === "string" ? req.params.id : "";
+  if (!/^[0-9a-f-]{36}$/i.test(bookingId)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  const out = await askToPayOnWhatsapp(bookingId);
+  if (!out.ok) {
+    res.status(out.status).json({ error: out.error });
+    return;
+  }
+  recordOwnerAudit(res, "payment_request.sent", { bookingId, amountPaise: out.amountPaise, how: out.how });
+  res.json({ amountPaise: out.amountPaise, how: out.how, to: out.to, url: out.url });
 });
 
 /** Agent Ryan's Telegram buttons on a guest's stay-change card (`sc:a:<id>` / `sc:r:<id>`). Bearer RYAN_TOKEN; 404 otherwise. */

@@ -1954,6 +1954,11 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
                                 Changing dates here updates your records and your own calendar only — change them on the channel too.
                               </p>
                             )}
+                            {(stay.source === 'bookingCom' || stay.source === 'airbnb' || stay.source === 'makeMyTrip') && (
+                              <p className="text-[11px] leading-5 text-muted-foreground sm:col-span-4" data-testid={`hint-ota-extra-${stay.bookingId}`}>
+                                This is a channel booking. To charge an extra guest, pet or night directly, use Change a stay (on the Front desk's Stays tab or the Calendar page), then Ask to pay on WhatsApp. Edit details only corrects the booking and charges nothing.
+                              </p>
+                            )}
                             <button type="submit" disabled={saveDetails.isPending} className="flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground disabled:opacity-40" data-testid={`button-save-guest-${stay.bookingId}`}>
                               {saveDetails.isPending ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Save
                             </button>

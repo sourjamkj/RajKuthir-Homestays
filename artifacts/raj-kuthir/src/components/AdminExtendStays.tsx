@@ -70,7 +70,8 @@ const addDays = (iso: string, days: number) => {
 
 const nightsWord = (n: number) => `${n} night${n === 1 ? '' : 's'}`;
 
-export function AdminExtendStays() {
+/** "Change a stay": every stay, or with `bookingId` that one stay only (the Front desk's record). */
+export function AdminExtendStays({ bookingId }: { bookingId?: string } = {}) {
   const query = useQuery({
     queryKey: EXTENSIONS_KEY,
     queryFn: () => adminFetch<{ stays: Stay[] }>('/api/admin/extensions'),
@@ -79,7 +80,7 @@ export function AdminExtendStays() {
   const [open, setOpen] = useState<Stay | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  const stays = query.data?.stays ?? [];
+  const stays = (query.data?.stays ?? []).filter((s) => !bookingId || s.id === bookingId);
   if (query.isLoading || (stays.length === 0 && !done)) return null;
 
   return (

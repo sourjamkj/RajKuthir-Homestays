@@ -9,6 +9,7 @@ import { AdminWhatsAppInbox } from '@/components/AdminWhatsAppInbox';
 import { AdminInstagramInbox } from '@/components/AdminInstagramInbox';
 import { NeedsYou } from '@/components/NeedsYou';
 import { GuestsView } from '@/pages/AdminGuests';
+import { AdminExtendStays } from '@/components/AdminExtendStays';
 import { AdminWhatsAppOutbox } from '@/components/AdminWhatsAppOutbox';
 import { AdminCampaigns } from '@/components/AdminCampaigns';
 import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
@@ -503,7 +504,14 @@ function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: bool
             <p className="p-6 text-sm text-muted-foreground">No number or Instagram account for this guest yet.</p>
           )
         ) : person.phone ? (
-          <GuestsView key={`${person.phone}-${tab}`} phone={person.phone} part={tab} />
+          <>
+            {tab === 'stays' && person.stayId && (
+              <div className="px-4 pt-4 md:px-5">
+                <AdminExtendStays key={person.stayId} bookingId={person.stayId} />
+              </div>
+            )}
+            <GuestsView key={`${person.phone}-${tab}`} phone={person.phone} part={tab} />
+          </>
         ) : (
           <p className="p-6 text-sm text-muted-foreground">
             Stays and enquiries are matched by phone number, and this guest has none yet. The{' '}

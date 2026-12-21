@@ -38,7 +38,7 @@ import {
 } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
-import { balancePaymentFor } from "../lib/balance-payment";
+import { balanceOnlineLink, balancePaymentFor } from "../lib/balance-payment";
 import { confirmationBalance } from "../lib/invoices";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
@@ -112,6 +112,8 @@ router.post("/deposit/balance-view", async (req, res) => {
     const balance = await confirmationBalance(deposit.bookingId);
     const owed = balance.ok ? balance.balancePaise : 0;
     const payment = owed > 0 ? await balancePaymentFor(deposit.reference ?? deposit.bookingId.slice(0, 8).toUpperCase(), owed) : null;
+    // Pay online (card, net banking or UPI on Razorpay's page) for the same amount, when online links are on.
+    const online = owed > 0 ? await balanceOnlineLink(deposit.bookingId).catch(() => null) : null;
     res.json({
       firstName: firstName(deposit.guestName),
       reference: deposit.reference,
@@ -122,6 +124,7 @@ router.post("/deposit/balance-view", async (req, res) => {
       upiUrl: payment?.url ?? null,
       qrSvg: payment ? await QRCode.toString(payment.url, { type: "svg", errorCorrectionLevel: "M", margin: 1 }) : null,
       payee: payment ? { upiId: payment.upiId, name: payment.payeeName } : null,
+      onlineUrl: online?.ok ? online.link.url : null,
     });
   } catch (error) {
     logger.error({ err: error }, "Balance page failed");
