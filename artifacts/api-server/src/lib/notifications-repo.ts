@@ -68,7 +68,7 @@ export async function queueMessage(input: QueueInput): Promise<boolean> {
  * waiting on purpose (no phone number yet, paused, its template on hold, an arrival
  * message waiting for a verified ID) does not raise a P1.
  */
-export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
+export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = true): string => `SELECT count(*)::text AS n FROM whatsapp_messages m
   WHERE m.status = 'pending' AND m.send_after < now() - interval '15 minutes'${takeoverHold ? `
     AND NOT (${TAKEOVER_HELD_SQL})` : ""}
     AND m.to_phone <> ''
@@ -78,9 +78,9 @@ export const overdueOutboxSql = (takeoverHold = false): string => `SELECT count(
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-    AND (m.kind <> 'booking_confirmed' OR EXISTS (
+${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
-    AND (m.kind <> 'checkin_welcome' OR EXISTS (
+` : ""}    AND (m.kind <> 'checkin_welcome' OR EXISTS (
       SELECT 1 FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = m.booking_id AND p.status = 'captured'))`;
 
@@ -106,6 +106,8 @@ export async function claimDueMessages(
   depositGate = false,
   /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
   takeoverHold = false,
+  /** The confirmation PDF waits for a verified ID; false once WHATSAPP_TEMPLATES_V2=on (its wording claims no verification). */
+  confirmationWaitsForId = true,
 ): Promise<WhatsappMessage[]> {
   // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another
   // replica or an overlapping deploy takes different rows) and stamp them with a lease.
@@ -138,10 +140,12 @@ export async function claimDueMessages(
             ? sql`not exists (select 1 from whatsapp_messages m where m.id = ${whatsappMessages.id} and ${sql.raw(TAKEOVER_HELD_SQL)})`
             : undefined,
           // The confirmation PDF waits for a verified ID: the approved template's wording may say the ID is verified,
-          // so it can't go at payment until a template without that line is approved (21 Dec 2026). At payment the
-          // guest already gets the booking confirmation (rk_payment_received_id / rk_booking_received).
-          sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
-            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`,
+          // so it can't go at payment until the v2 confirmation without that line is switched on (21 Dec 2026). At payment
+          // the guest already gets the booking confirmation (rk_payment_received_id / rk_booking_received).
+          confirmationWaitsForId
+            ? sql`(${whatsappMessages.kind} <> 'booking_confirmed' or exists (
+                select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status = 'verified'))`
+            : undefined,
         ),
       )
       .orderBy(asc(whatsappMessages.sendAfter))

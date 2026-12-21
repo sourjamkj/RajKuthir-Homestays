@@ -16,6 +16,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
+import { STAY_DETAILS_TEMPLATE, stayDetailsParams, templatesV2On } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
@@ -93,8 +94,8 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until a
-      // confirmation template that doesn't say "ID verified" is approved; then it can go at payment (owner's step 1).
+      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until
+      // WHATSAPP_TEMPLATES_V2=on, whose confirmation doesn't say "ID verified"; then it goes at payment (owner's step 1).
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -416,7 +417,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
+  // The confirmation PDF waits for a verified ID until the v2 confirmation (no "ID verified" line) is switched on.
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), !templatesV2On());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -491,7 +493,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     result.attempted += 1;
 
     const outcome =
-      message.kind === "checkin_welcome"
+      message.kind === "checkin_welcome" && templatesV2On()
+        ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
+        : message.kind === "checkin_welcome"
         ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
@@ -569,6 +573,17 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   }
 
   return result;
+}
+
+/**
+ * The check-in welcome once WHATSAPP_TEMPLATES_V2=on: no poster (a PDF stays in the chat for good) but a
+ * "Stay details" button to the booking's deposit page, which shows the Wi-Fi and contacts only while the
+ * guest is staying with the deposit paid, and stops at the 11 am check-out (owner's step 8).
+ */
+async function sendStayDetails(send: typeof sendTemplate, to: string, bookingId: string | null, params: string[]): Promise<SendResult> {
+  const deposit = bookingId ? await depositTokenFor(bookingId) : null;
+  if (!deposit) return { ok: false, error: "Not sent: the booking has no deposit page for the Stay details button.", retryable: false };
+  return send({ to, templateName: STAY_DETAILS_TEMPLATE, languageCode: "en", params: stayDetailsParams(params), urlButtonParam: deposit.token });
 }
 
 /**
