@@ -49,3 +49,8 @@ export function balanceAlertSlot(checkIn: string, checkOut: string, now: Date): 
   if (today === checkOut && now.getTime() >= istMoment(checkOut, 9).getTime() && now.getTime() < istMoment(checkOut, LAST_SEND_HOUR).getTime()) return "checkout";
   return null;
 }
+
+/** A stay's live online link that can be shared again: same amount, and valid for at least another day. */
+export function reusableBalanceLink<T extends { amount_paise: number; expires_at: Date }>(open: T[], amountPaise: number, now: Date): T | undefined {
+  return open.find((row) => row.amount_paise === amountPaise && row.expires_at.getTime() > now.getTime() + 86_400_000);
+}

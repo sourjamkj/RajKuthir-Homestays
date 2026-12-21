@@ -19,6 +19,11 @@ import { withinReplyWindow } from "./ig-rules.ts";
 import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requests-rules.ts";
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 import { recordGuestQuote } from "./guest-quotes";
+import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
+import { normalisePhone, todayInIndia } from "./guest-lookup";
+import { depositTokenFor } from "./deposit-repo";
+import { SITE_ORIGIN } from "./seo";
+import { rupees } from "./whatsapp-templates";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
 
 const flowResponseSchema = z
@@ -457,6 +462,53 @@ export function buildGuestMcpServer(): McpServer {
       if ("error" in result) return { content: [{ type: "text" as const, text: result.error }], isError: true };
       const open = await listGuestRequests(guestKey);
       return json({ tracked: true, requestId: result.id, created: result.created, open: open.map(({ id, kind, status, note }) => ({ id, kind, status, note })) });
+    },
+  );
+
+  server.registerTool(
+    "get_balance_payment",
+    {
+      title: "How the guest pays the balance of their stay",
+      description:
+        "Use when a guest replies UPI or ONLINE (or asks how to pay what is left of their stay) after our balance reminder. Pass messageId (the latest guest message id) and method: \"upi\" for our UPI details, \"online\" for a secure Razorpay link (card, net banking or UPI on Razorpay's page). The guest's stay and the amount come from our records, never from you or the guest. Share exactly what it returns; never type an amount, UPI ID or link yourself. If it says nothing is owed, thank them. If it returns an error, hand off to the host.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128),
+        method: z.enum(["upi", "online"]),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ messageId, method }) => {
+      // The guest's number comes from the stored message, never from the agent (as for holds).
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [messageId],
+      );
+      const phone = normalisePhone(rows[0]?.phone);
+      if (!phone) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
+      const { rows: stays } = await pool.query<{ id: string }>(
+        `SELECT id FROM bookings
+          WHERE status = 'confirmed' AND check_out >= $2::date
+            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
+          ORDER BY check_in ASC LIMIT 3`,
+        [phone, todayInIndia()],
+      );
+      for (const stay of stays) {
+        if (method === "online") {
+          const out = await balanceOnlineLink(stay.id);
+          if (out.ok) return json({ method, amountRupees: rupees(out.link.amountPaise), reference: out.link.reference, payLink: out.link.url, linkValidUntil: out.link.expiresAt.toISOString().slice(0, 10), note: "Share the link and amount. The payment is matched to the stay by itself." });
+          if (out.status !== 409) return { content: [{ type: "text" as const, text: out.error }], isError: true };
+        } else {
+          const out = await balancePaymentLink(stay.id);
+          if (out.ok) {
+            const p = out.payment;
+            const deposit = await depositTokenFor(stay.id);
+            const upiPage = deposit ? `${SITE_ORIGIN}/deposit/${deposit.token}?pay=balance` : null;
+            return json({ method, amountRupees: rupees(p.amountPaise), upiId: p.upiId, payeeName: p.payeeName, paymentNote: p.note, upiPage, note: "Share upiPage (our UPI payment page with the QR for exactly this amount; on a phone it opens their UPI app), plus the UPI ID, name, exact amount and payment note for paying by hand. Ask them to send the payment screenshot here once paid." });
+          }
+          if (out.status !== 409) return { content: [{ type: "text" as const, text: out.error }], isError: true };
+        }
+      }
+      return json({ owed: false, note: "No balance is due on this guest's stays in our records. Thank them; if they insist they still owe something, hand off." });
     },
   );
 

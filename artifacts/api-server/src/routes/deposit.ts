@@ -38,6 +38,8 @@ import {
 } from "../lib/razorpay";
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
+import { balancePaymentFor } from "../lib/balance-payment";
+import { confirmationBalance } from "../lib/invoices";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 
@@ -91,6 +93,39 @@ router.post("/deposit/view", async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Deposit page failed");
     res.status(500).json({ error: "Could not open the deposit page just now. Please try again." });
+  }
+});
+
+/**
+ * The same page's manual UPI QR for the stay's balance (owner, 21 Dec 2026): /deposit/<token>?pay=balance,
+ * which Hermes sends when a guest replies UPI. The amount is worked out now from what was received,
+ * exactly as the confirmation PDF does; the guest sends the screenshot on WhatsApp.
+ */
+router.post("/deposit/balance-view", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const deposit = await openDeposit(req.body?.token);
+    if (!deposit) {
+      res.status(404).json({ error: "This payment link has expired or is not valid. Please message us on WhatsApp." });
+      return;
+    }
+    const balance = await confirmationBalance(deposit.bookingId);
+    const owed = balance.ok ? balance.balancePaise : 0;
+    const payment = owed > 0 ? await balancePaymentFor(deposit.reference ?? deposit.bookingId.slice(0, 8).toUpperCase(), owed) : null;
+    res.json({
+      firstName: firstName(deposit.guestName),
+      reference: deposit.reference,
+      checkIn: deposit.checkIn,
+      checkOut: deposit.checkOut,
+      amountPaise: owed,
+      paid: owed <= 0,
+      upiUrl: payment?.url ?? null,
+      qrSvg: payment ? await QRCode.toString(payment.url, { type: "svg", errorCorrectionLevel: "M", margin: 1 }) : null,
+      payee: payment ? { upiId: payment.upiId, name: payment.payeeName } : null,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "Balance page failed");
+    res.status(500).json({ error: "Could not open the payment page just now. Please try again." });
   }
 });
 
