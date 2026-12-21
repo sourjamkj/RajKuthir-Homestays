@@ -7,7 +7,9 @@ import {
   extraPaymentParams,
   extraPaymentText,
 } from "./extra-payment-rules";
+import { pool } from "@workspace/db";
 import { SITE_ORIGIN } from "./seo";
+import { renderTemplatePreview } from "./whatsapp-templates";
 import { logger } from "./logger";
 import { getOrCreateConversation, storeOutbound } from "./wa-webhook";
 import { isWithin24h } from "./wa-webhook-rules";
@@ -70,4 +72,35 @@ export async function askToPayOnWhatsapp(bookingId: string): Promise<ExtraPaymen
     };
   }
   return { ok: true, amountPaise, how: "template", to, url: page };
+}
+
+export type PaymentRequestPreview =
+  | { ok: true; amountPaise: number; to: string; guestName: string | null; how: "chat" | "template"; text: string }
+  | { ok: false; status: number; error: string };
+
+/**
+ * What "Ask to pay on WhatsApp" would send, shown in the console before the owner presses Send
+ * (Sourja, 21 Dec 2026: a clear form with a Send button, not a button pressed twice). Reads only:
+ * makes no payment link and opens no chat.
+ */
+export async function previewPaymentRequest(bookingId: string): Promise<PaymentRequestPreview> {
+  if (!isWhatsappEnabled()) return { ok: false, status: 503, error: "WhatsApp sending is off on the site." };
+  const balance = await (await import("./invoices")).confirmationBalance(bookingId);
+  if (!balance.ok) return balance;
+  const { booking } = balance;
+  const amountPaise = balance.balancePaise;
+  if (amountPaise < 100) return { ok: false, status: 409, error: "Nothing is left to pay on this stay." };
+  if (!booking.reference) return { ok: false, status: 409, error: "This booking has no RK reference yet." };
+  const to = toWhatsappNumber(booking.guestPhone);
+  if (!to) return { ok: false, status: 409, error: "This booking has no WhatsApp number. Add the guest's phone in Edit details first." };
+  const { rows } = await pool
+    .query<{ last_inbound_at: Date | null }>("SELECT last_inbound_at FROM wa_conversations WHERE phone = $1", [to])
+    .catch(() => ({ rows: [] as Array<{ last_inbound_at: Date | null }> }));
+  const how = isWithin24h(rows[0]?.last_inbound_at ?? null) ? "chat" : "template";
+  const params = extraPaymentParams({ name: booking.guestName, amountPaise, reference: booking.reference });
+  const text =
+    how === "chat"
+      ? extraPaymentText({ name: booking.guestName, amountPaise, reference: booking.reference, channel: OTA_CHANNELS.includes(booking.source) })
+      : renderTemplatePreview(EXTRA_PAYMENT_TEMPLATE, params);
+  return { ok: true, amountPaise, to, guestName: booking.guestName, how, text };
 }
