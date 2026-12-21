@@ -241,3 +241,23 @@ test("a complimentary direct stay can have a confirmation, but not an invoice", 
   assert.equal(content.balancePaise, 0);
   assert.ok((await renderInvoicePdf(content, { kind: "confirmation" })).length > 500);
 });
+
+test("a channel stay's extras added here are owed directly, with their own line and balance", async () => {
+  const { invoiceContent } = await import("./invoice-rules.ts");
+  // Kamal: ₹13,784 on Booking.com for 3 nights, then ₹1,500 for a 4th guest added in the console.
+  const kamal = { id: "k", reference: "RK-26DEC-A9JDH", source: "bookingCom", status: "confirmed", guestName: "Kamal J", guestPhone: null, checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 4, pets: 0, grossPaise: 1_528_400, receivedPaise: 1_378_400 };
+  const owed = invoiceContent({ booking: kamal, number: "RK-26DEC-A9JDH", issuedOn: "2026-12-21", email: null, extras: { owedPaise: 150_000, paidPaise: 0 } });
+  assert.equal(owed.totalPaise, 1_528_400);
+  assert.equal(owed.lines.at(-1)!.amountPaise, 150_000);
+  assert.equal(owed.lines.slice(0, -1).reduce((sum, l) => sum + l.amountPaise, 0), 1_378_400, "the channel's part keeps its GST split");
+  assert.equal(owed.balancePaise, 150_000);
+  const paid = invoiceContent({ booking: kamal, number: "X", issuedOn: "2026-12-21", email: null, extras: { owedPaise: 150_000, paidPaise: 150_000 } });
+  assert.equal(paid.balancePaise, 0);
+  const none = invoiceContent({ booking: { ...kamal, grossPaise: 1_378_400 }, number: "X", issuedOn: "2026-12-21", email: null, extras: { owedPaise: 0, paidPaise: 0 } });
+  assert.equal(none.balancePaise, 0);
+  assert.equal(none.lines.length, 2);
+  // A direct stay's extras are already in its total and received; the extras input changes nothing.
+  const direct = invoiceContent({ booking: { ...kamal, source: "direct", receivedPaise: 1_378_400 }, number: "X", issuedOn: "2026-12-21", email: null, extras: { owedPaise: 150_000, paidPaise: 0 } });
+  assert.equal(direct.balancePaise, 150_000);
+  assert.equal(direct.lines.length, 1);
+});

@@ -18,6 +18,7 @@ owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approv
              /prices → market check (no AI); every Monday 08:47 IST the same report arrives by itself
              reply to a "Guest wants to talk to you" alert (Ref #CODE) → your text goes to the guest on WhatsApp, no AI (patch_handoff.py, handoff_reply.py); reply "resume" hands the guest back to Hermes
              /phone <booking ID or RK ref> <mobile> → adds a guest's number to that one stay (no AI)
+             /paylink <booking ID or RK ref> <₹> <what for> → a Razorpay payment link for an extra charge, for you to forward (no AI; api-server RYAN_PAYLINKS=on)
              /refunds → deposits due back, one Refund button each, then Confirm (no AI); /refundok = typed fallback; 12:13 IST daily list
 ```
 
@@ -88,6 +89,10 @@ AI runs only when the watchdog finds something new (at most 6 times a day) or yo
 ## Upgrading Hermes
 
 After changing the pinned version in the Dockerfile, re-check that `telegram` and `cron` still resolve to exactly `clarify, delegation, file, terminal, todo` (cron without `clarify`), and that the deny rules still block `git push origin main` and `gh pr merge`.
+
+## Payment links
+
+`/paylink <booking ID or RK reference> <amount in ₹> <what it is for>` (e.g. `/paylink RK-26DEC-A9JDH 1500 4th guest`): the site makes a Razorpay Payment Link with its own keys (`POST /api/ops/payments/link`, Bearer `RYAN_TOKEN`) and Ryan replies with the link, the stay and the amount. Off until the api-server has `RYAN_PAYLINKS=on`. Only a confirmed stay that has not ended, ₹1 to ₹50,000, valid 7 days. Razorpay sends no SMS or email and Ryan sends nothing to the guest: you forward the link. The RK reference is in the link's description and notes, so the mail sync files the payment on that stay (if it can't, it waits in Needs you). `patch_paylink.py` hands the typed text to `scripts/paylink.py`. The AI is blocked from the endpoint and the script (`approvals.deny`).
 
 ## Deposit refunds
 

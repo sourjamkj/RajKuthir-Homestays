@@ -26,7 +26,7 @@ export type OutboxRow = {
   onboarding: string | null;
 };
 
-const ARRIVAL_KINDS = new Set(["checkin_reminder", "checkin_welcome", "checkin_deposit"]);
+const ARRIVAL_KINDS = new Set(["checkin_reminder", "checkin_welcome", "checkin_deposit", "balance_due"]);
 
 /** Same holds, in the same order, as claimDueMessages; the first that applies is the reason. */
 export function holdReason(r: OutboxRow, now: Date): string {

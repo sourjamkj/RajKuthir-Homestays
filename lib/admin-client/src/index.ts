@@ -129,7 +129,7 @@ export type ConversationCategory = 'converted' | 'collab' | 'lead' | 'other';
 
 export type CollabOfferStatus = 'pending' | 'approved' | 'rejected' | 'sent' | 'send_failed';
 export type WhatsappMode = 'manual' | 'api';
-export type AutoSendKind = 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'dates_available' | 'enquiry_quote' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'deposit_refunded' | 'owner_new_booking';
+export type AutoSendKind = 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'dates_available' | 'enquiry_quote' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'deposit_refunded' | 'owner_new_booking' | 'balance_due';
 
 export type SettingsView = {
   contacts: {
@@ -227,7 +227,7 @@ export type OutboxMessage = {
   id: string;
   bookingId: string | null;
   enquiryId: string | null;
-  kind: 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'deposit_refunded' | 'owner_new_booking' | 'enquiry_quote';
+  kind: 'booking_confirmed' | 'checkin_reminder' | 'checkin_welcome' | 'checkout_today' | 'review_request' | 'verification_reminder' | 'booking_received' | 'checkin_deposit' | 'deposit_refunded' | 'owner_new_booking' | 'enquiry_quote' | 'balance_due';
   status: 'draft' | 'pending' | 'sent' | 'failed' | 'cancelled';
   toPhone: string;
   preview: string;
