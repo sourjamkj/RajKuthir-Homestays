@@ -4,7 +4,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { bookings, db } from "@workspace/db";
 
 import { requireAdmin } from "../lib/admin-auth";
-import { queueDepositOnArrival } from "../lib/arrival";
+import { queueDepositOnArrival, queueStayPortalOnArrival } from "../lib/arrival";
+import { depositPaidAtFor } from "../lib/deposit-repo";
 import { cleanReference, phoneEndsWith } from "../lib/arrival-rules";
 import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
@@ -37,7 +38,7 @@ router.post("/admin/bookings/:bookingId/arrived", requireAdmin, async (req, res)
 });
 
 const arriveLimiter = createLimiter(10, 60 * 60 * 1000);
-const SAME_ANSWER = "If these details match a stay checking in, your deposit link is on its way to the WhatsApp number on your booking.";
+const SAME_ANSWER = "If these details match a stay checking in, your link is on its way to the WhatsApp number on your booking: the deposit link, or your stay page once the deposit is paid.";
 
 router.post("/arrive", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -53,9 +54,11 @@ router.post("/arrive", async (req, res) => {
       .where(and(sql`upper(${bookings.reference}) = ${reference}`, eq(bookings.status, "confirmed")))
       .limit(1);
     if (booking && phoneEndsWith(booking.guestPhone, req.body?.phoneLast4)) {
-      const out = await queueDepositOnArrival(booking.id);
+      // One QR for both (owner, 21 Dec 2026): the deposit link until it's paid, then the stay portal.
+      const paid = (await depositPaidAtFor(booking.id).catch(() => null)) !== null;
+      const out = paid ? await queueStayPortalOnArrival(booking.id) : await queueDepositOnArrival(booking.id);
       if (out.ok) send();
-      logger.info({ bookingId: booking.id, queued: out.ok }, "Arrival QR used");
+      logger.info({ bookingId: booking.id, queued: out.ok, portal: paid }, "Arrival QR used");
     }
   }
   res.json({ ok: true, message: SAME_ANSWER });
