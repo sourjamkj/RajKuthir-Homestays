@@ -34,6 +34,7 @@ import inboxConvertRouter from "./inbox-convert";
 import guestPaymentsRouter from "./guest-payments";
 import campaignsRouter from "./campaigns";
 import extensionsRouter from "./extensions";
+import deskRouter from "./desk";
 
 const router: IRouter = Router();
 
@@ -58,6 +59,7 @@ router.use(bookRouter);
 router.use(depositRouter);
 router.use(arrivalRouter);
 router.use(guestPaymentsRouter);
+router.use(deskRouter);
 router.use(campaignsRouter);
 router.use(extensionsRouter);
 router.use(opsGuestPhoneRouter);
