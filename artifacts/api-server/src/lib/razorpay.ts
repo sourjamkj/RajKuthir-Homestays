@@ -67,11 +67,28 @@ export function createRazorpayOrder(
   });
 }
 
-export type RazorpayPaymentLink = { id: string; short_url: string; amount: number; status: string; expire_by?: number };
+export type RazorpayPaymentLink = {
+  id: string;
+  short_url: string;
+  amount: number;
+  amount_paid?: number;
+  status: string;
+  expire_by?: number;
+  payments?: Array<{ payment_id: string; amount: number; status: string }> | null;
+};
 
 /** A Razorpay Payment Link (Agent Ryan's /paylink). The body comes from pay-link-command-rules. */
 export function createRazorpayPaymentLink(config: RazorpayConfig, body: Record<string, unknown>): Promise<RazorpayPaymentLink> {
   return call(config, "POST", "/payment_links", body);
+}
+
+export function getRazorpayPaymentLink(config: RazorpayConfig, id: string): Promise<RazorpayPaymentLink> {
+  return call(config, "GET", `/payment_links/${encodeURIComponent(id)}`);
+}
+
+/** Closes a payment link so it can no longer be paid (a superseded balance link). */
+export function cancelRazorpayPaymentLink(config: RazorpayConfig, id: string): Promise<RazorpayPaymentLink> {
+  return call(config, "POST", `/payment_links/${encodeURIComponent(id)}/cancel`, {});
 }
 
 export function getRazorpayOrder(config: RazorpayConfig, id: string): Promise<RazorpayOrder> {

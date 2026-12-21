@@ -19,6 +19,12 @@ import { withinReplyWindow } from "./ig-rules.ts";
 import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requests-rules.ts";
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 import { recordGuestQuote } from "./guest-quotes";
+import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
+import { normalisePhone, todayInIndia } from "./guest-lookup";
+import { depositTokenFor } from "./deposit-repo";
+import { SITE_ORIGIN } from "./seo";
+import { rupees } from "./whatsapp-templates";
+import { sendInteractive, toWhatsappNumber } from "./whatsapp-client";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
 
 const flowResponseSchema = z
@@ -39,7 +45,8 @@ const flowResponseSchema = z
  * Unlike the owner's connector (mcp-tools.ts), it exposes only guest-safe
  * capabilities: live availability/pricing and a temporary Book & Pay hold
  * for the guest's own accepted dates. It never exposes the owner's tools,
- * guest lists, existing bookings, cancellations or modifications.
+ * guest lists, existing bookings or cancellations. A change to the guest's
+ * own stay is only ever a request the owner approves (request_stay_change).
  */
 
 const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
@@ -412,6 +419,47 @@ export function buildGuestMcpServer(): McpServer {
   );
 
   server.registerTool(
+    "send_stay_page",
+    {
+      title: "Send the staying guest their stay page button",
+      description:
+        "Use when a guest checking in today or staying now asks for the Wi-Fi, contacts, house rules or their stay page, or taps STAY HELP. Pass messageId (their latest WhatsApp message id); the stay comes from their number, never from you. " +
+        "The server sends them a WhatsApp button to their stay page: the deposit payment until it is paid, then the Wi-Fi, contacts and house rules, which close at the 11 am check-out. " +
+        "It opens on check-in day only. After it is sent, say in one line that the button is just above; never type the Wi-Fi, contacts or link yourself. If it is not sent, pass the reason on kindly.",
+      inputSchema: { messageId: z.string().min(5).max(128) },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ messageId }) => {
+      // The guest's number comes from the stored message, never from the agent (as for holds).
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [messageId],
+      );
+      const last10 = normalisePhone(rows[0]?.phone);
+      const to = toWhatsappNumber(rows[0]?.phone);
+      if (!last10 || !to) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
+      const today = todayInIndia();
+      const { rows: stays } = await pool.query<{ id: string }>(
+        `SELECT id FROM bookings
+          WHERE status = 'confirmed' AND check_in <= $2::date AND check_out >= $2::date
+            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
+          ORDER BY check_in DESC LIMIT 1`,
+        [last10, today],
+      );
+      if (!stays[0]) return json({ sent: false, reason: "No stay checks in today or is under way on this number; the stay page opens on check-in day." });
+      const deposit = await depositTokenFor(stays[0].id);
+      if (!deposit) return { content: [{ type: "text" as const, text: "This stay has no stay page yet; hand off." }], isError: true };
+      const body = deposit.paid
+        ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
+        : "Here is your stay page. Please pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid.";
+      // shortcut: the button message isn't mirrored into the admin inbox; Hermes's own reply after it is.
+      const sent = await sendInteractive({ to, message: { type: "cta_url", body, buttonText: "Open stay page", url: `${SITE_ORIGIN}/deposit/${deposit.token}` } });
+      if (!sent.ok) return { content: [{ type: "text" as const, text: `Could not send the stay page: ${sent.error}. Hand off.` }], isError: true };
+      return json({ sent: true, depositPaid: deposit.paid });
+    },
+  );
+
+  server.registerTool(
     "get_business_knowledge",
     {
       title: "Retrieve approved Raj Kuthir policies",
@@ -457,6 +505,86 @@ export function buildGuestMcpServer(): McpServer {
       if ("error" in result) return { content: [{ type: "text" as const, text: result.error }], isError: true };
       const open = await listGuestRequests(guestKey);
       return json({ tracked: true, requestId: result.id, created: result.created, open: open.map(({ id, kind, status, note }) => ({ id, kind, status, note })) });
+    },
+  );
+
+  server.registerTool(
+    "request_stay_change",
+    {
+      title: "Ask the host to extend a confirmed stay or add guests or pets",
+      description:
+        "Use when a guest with a confirmed booking asks for more nights (free nights right before or after their stay), more guests or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking, prices the change and sends it to the host for approval. It never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. Tell the guest the price and that the host will confirm; never say it is approved or confirmed. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128),
+        reference: z.string().trim().min(5).max(40).optional(),
+        checkIn: ISO.optional(),
+        checkOut: ISO.optional(),
+        guests: z.number().int().min(1).max(20).optional(),
+        pets: z.number().int().min(0).max(6).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ messageId, ...input }) => {
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
+        [messageId],
+      );
+      const phone = rows[0]?.phone;
+      if (!phone || !shouldAutoReply(phone)) {
+        return { content: [{ type: "text" as const, text: "No recent WhatsApp message from this guest was found. Hand off to the host." }], isError: true };
+      }
+      // Dynamic import, like the other send paths: the service pulls in Razorpay and the WhatsApp sender.
+      const { requestStayChange } = await import("./stay-change-service");
+      const result = await requestStayChange({ phone, ...input });
+      if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
+      return json({ sentToHost: true, approved: false, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
+    },
+  );
+
+  server.registerTool(
+    "get_balance_payment",
+    {
+      title: "How the guest pays the balance of their stay",
+      description:
+        "Use when a guest replies UPI or ONLINE (or asks how to pay what is left of their stay) after our balance reminder. Pass messageId (the latest guest message id) and method: \"upi\" for our UPI details, \"online\" for a secure Razorpay link (card, net banking or UPI on Razorpay's page). The guest's stay and the amount come from our records, never from you or the guest. Share exactly what it returns; never type an amount, UPI ID or link yourself. If it says nothing is owed, thank them. If it returns an error, hand off to the host.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128),
+        method: z.enum(["upi", "online"]),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ messageId, method }) => {
+      // The guest's number comes from the stored message, never from the agent (as for holds).
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [messageId],
+      );
+      const phone = normalisePhone(rows[0]?.phone);
+      if (!phone) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
+      const { rows: stays } = await pool.query<{ id: string }>(
+        `SELECT id FROM bookings
+          WHERE status = 'confirmed' AND check_out >= $2::date
+            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
+          ORDER BY check_in ASC LIMIT 3`,
+        [phone, todayInIndia()],
+      );
+      for (const stay of stays) {
+        if (method === "online") {
+          const out = await balanceOnlineLink(stay.id);
+          if (out.ok) return json({ method, amountRupees: rupees(out.link.amountPaise), reference: out.link.reference, payLink: out.link.url, linkValidUntil: out.link.expiresAt.toISOString().slice(0, 10), note: "Share the link and amount. The payment is matched to the stay by itself." });
+          if (out.status !== 409) return { content: [{ type: "text" as const, text: out.error }], isError: true };
+        } else {
+          const out = await balancePaymentLink(stay.id);
+          if (out.ok) {
+            const p = out.payment;
+            const deposit = await depositTokenFor(stay.id);
+            const upiPage = deposit ? `${SITE_ORIGIN}/deposit/${deposit.token}?pay=balance` : null;
+            return json({ method, amountRupees: rupees(p.amountPaise), upiId: p.upiId, payeeName: p.payeeName, paymentNote: p.note, upiPage, note: "Share upiPage (our UPI payment page with the QR for exactly this amount; on a phone it opens their UPI app), plus the UPI ID, name, exact amount and payment note for paying by hand. Ask them to send the payment screenshot here once paid." });
+          }
+          if (out.status !== 409) return { content: [{ type: "text" as const, text: out.error }], isError: true };
+        }
+      }
+      return json({ owed: false, note: "No balance is due on this guest's stays in our records. Thank them; if they insist they still owe something, hand off." });
     },
   );
 

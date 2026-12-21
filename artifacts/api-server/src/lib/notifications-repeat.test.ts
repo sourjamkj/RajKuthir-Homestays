@@ -1,14 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { nextRepeat } from "./notifications-repeat.ts";
+import { idReminderSlot, nextRepeat } from "./notifications-repeat.ts";
 
 const at = (iso: string) => new Date(iso);
 
-test("verification reminder repeats every 18 hours until check-in", () => {
-  // Check-in is 23 Dec: first send 15 Dec 10:00 IST, then every 18 hours, none at or after check-in.
-  assert.equal(nextRepeat("verification_reminder", "2026-12-23", "2026-12-25", at("2026-12-15T04:30:00Z"))?.toISOString(), "2026-12-15T22:30:00.000Z");
-  assert.equal(nextRepeat("verification_reminder", "2026-12-23", "2026-12-25", at("2026-12-22T06:30:00Z")), null, "do not schedule beyond check-in");
+test("ID reminder repeats 3 a day in the 48 hours before check-in (owner's rule, 21 Dec 2026)", () => {
+  // Check-in 23 Dec at 12 noon: the window opens 21 Dec 12 noon IST, and the last slot is 22 Dec 8 pm.
+  const next = (iso: string) => nextRepeat("verification_reminder", "2026-12-23", "2026-12-25", at(iso))?.toISOString() ?? null;
+  assert.equal(next("2026-12-15T10:00:00+05:30"), at("2026-12-21T15:00:00+05:30").toISOString(), "first request at payment; repeats wait for the window");
+  assert.equal(next("2026-12-21T15:00:00+05:30"), at("2026-12-21T20:00:00+05:30").toISOString());
+  assert.equal(next("2026-12-21T20:00:00+05:30"), at("2026-12-22T10:00:00+05:30").toISOString());
+  assert.equal(next("2026-12-22T10:00:00+05:30"), at("2026-12-22T15:00:00+05:30").toISOString());
+  assert.equal(next("2026-12-22T15:00:00+05:30"), at("2026-12-22T20:00:00+05:30").toISOString());
+  assert.equal(next("2026-12-22T20:00:00+05:30"), null, "none after the evening before check-in");
+});
+
+test("a full stay gets at most 5 ID reminder repeats, and a late booking fewer", () => {
+  const count = (from: string) => {
+    let n = 0;
+    for (let t: Date | null = at(from); (t = nextRepeat("verification_reminder", "2026-12-23", "2026-12-25", t)); ) n += 1;
+    return n;
+  };
+  assert.equal(count("2026-12-10T10:00:00+05:30"), 5);
+  assert.equal(count("2026-12-22T12:00:00+05:30"), 2, "an MMT phone revealed 24 hours before: request at once, then 3 pm and 8 pm");
+});
+
+test("idReminderSlot counts a slot that is due now, and never one before the 48-hour window", () => {
+  assert.equal(idReminderSlot("2026-12-23", at("2026-12-21T15:00:00+05:30"))?.toISOString(), at("2026-12-21T15:00:00+05:30").toISOString());
+  assert.equal(idReminderSlot("2026-12-23", at("2026-12-21T09:00:00+05:30"))?.toISOString(), at("2026-12-21T15:00:00+05:30").toISOString(), "21 Dec 10 am is before the noon window opens");
+  assert.equal(idReminderSlot("2026-12-23", at("2026-12-22T20:30:00+05:30")), null);
 });
 
 test("review: one reminder, 6 pm two days after the first ask, never a second", () => {

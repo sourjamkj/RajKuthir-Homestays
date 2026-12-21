@@ -47,3 +47,18 @@ export function unpaidAlertSlot(checkIn: string, now: Date): string | null {
   for (const hour of [21, 18, 15]) if (now.getTime() >= at(hour)) return `:${hour}`;
   return null;
 }
+
+/**
+ * The stay portal (the booking's deposit page) once the deposit is cleared (owner, 21 Dec 2026): the on-site QR
+ * and Hermes send it to a guest staying now. Why it can't go, or null. `lastSentAt` is the welcome's last send,
+ * so repeated scans don't send it again and again.
+ */
+export function portalProblem(b: Omit<ArrivalFacts, "idsVerified">, todayIst: string, lastSentAt: Date | null, now: Date): string | null {
+  if (b.status !== "confirmed") return "This stay isn't confirmed.";
+  if (todayIst < b.checkIn) return "The stay page opens on check-in day.";
+  if (todayIst > b.checkOut) return "This stay has checked out.";
+  if (!b.depositPaid) return "The deposit isn't paid yet.";
+  if (!b.hasPhone) return "The booking has no WhatsApp number.";
+  if (lastSentAt && now.getTime() - lastSentAt.getTime() < 10 * 60_000) return "The stay page was sent a few minutes ago.";
+  return null;
+}

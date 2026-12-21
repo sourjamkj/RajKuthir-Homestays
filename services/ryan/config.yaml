@@ -74,6 +74,9 @@ approvals:
     # A payment link only through the owner's typed /paylink (patch_paylink.py), never by the AI.
     - "*payments/link*"
     - "*paylink.py*"
+    # A guest's stay change only through the owner's Approve/Reject buttons (patch_buttons.py), never by the AI.
+    - "*stay-changes*"
+    - "*stay_change.py*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"

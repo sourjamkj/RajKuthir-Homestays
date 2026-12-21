@@ -171,7 +171,9 @@ export type InteractiveListSection = { title: string; rows: InteractiveListRow[]
 
 export type InteractiveMessage =
   | { type: "button"; body: string; buttons: InteractiveButton[] }
-  | { type: "list"; body: string; buttonText: string; sections: InteractiveListSection[] };
+  | { type: "list"; body: string; buttonText: string; sections: InteractiveListSection[] }
+  /** One link button (owner's rule: never a bare link in WhatsApp text). Inside the 24-hour window only. */
+  | { type: "cta_url"; body: string; buttonText: string; url: string };
 
 export async function sendInteractive(input: {
   to: string;
@@ -196,6 +198,12 @@ export async function sendInteractive(input: {
           reply: { id: b.id, title: b.title },
         })),
       },
+    };
+  } else if (input.message.type === "cta_url") {
+    interactive = {
+      type: "cta_url",
+      body: { text: input.message.body },
+      action: { name: "cta_url", parameters: { display_text: input.message.buttonText.slice(0, 20), url: input.message.url } },
     };
   } else {
     interactive = {
