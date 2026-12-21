@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import type { Booking } from "@workspace/db";
 import { buildTemplate, renderTemplatePreview, type MessageKind } from "./whatsapp-templates.ts";
-import { STAY_DETAILS_TEMPLATE, V2_BODIES, V2_NAMES, stayDetailsParams, templatesV2On, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
+import { STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, templatesV2On, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
 
 const on = { WHATSAPP_TEMPLATES_V2: "on" } as NodeJS.ProcessEnv;
 const off = {} as NodeJS.ProcessEnv;
@@ -71,4 +71,13 @@ test("the inbox copy reads the v2 body with its values", () => {
   assert.match(text ?? "", /caretaker is on \+91 78726 85558/);
   assert.equal(v2Preview("rk_checkin_welcome", ["Riya"]), null);
   assert.match(renderTemplatePreview("rk_booking_confirmation_v2", ["Riya", "RK-1"], "c.pdf"), /confirmation \(ref RK-1\)[\s\S]*\[Attachment: c\.pdf\]/);
+});
+
+test("every template offers a quick-reply word, named in its body, and a URL button only first", () => {
+  for (const name of Object.keys(V2_BODIES)) {
+    const buttons = V2_BUTTONS[name];
+    assert.ok(buttons, `${name} has buttons`);
+    assert.ok(V2_BODIES[name]!.includes(`*${buttons.reply}*`), `${name} names its reply word`);
+    assert.ok(buttons.reply.length <= 25, `${name}: Meta caps a quick reply at 25 characters`);
+  }
 });

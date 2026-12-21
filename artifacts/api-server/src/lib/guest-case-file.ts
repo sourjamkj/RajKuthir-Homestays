@@ -18,7 +18,9 @@ export async function waCaseLines(phone: string, limit = 12): Promise<CaseLine[]
     .reverse()
     .filter((r) => r.body_text?.trim())
     .map((r) => ({
-      who: r.direction === "inbound" ? "guest" : r.source === "owner_inbox" || r.source === "admin_template" || r.source === "owner_app" ? "host" : "assistant",
+      // A template we sent (ID reminder, deposit link...) is not the assistant's reply: it stays in "since your last
+      // reply", so a guest's tap on its button ("ID HELP") reaches Hermes with the message it answers.
+      who: r.direction === "inbound" ? "guest" : r.source === "owner_inbox" || r.source === "admin_template" || r.source === "owner_app" ? "host" : r.source === "send_template" ? "template" : "assistant",
       text: r.body_text!,
     }));
 }

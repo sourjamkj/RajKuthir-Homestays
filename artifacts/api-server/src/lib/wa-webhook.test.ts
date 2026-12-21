@@ -157,6 +157,16 @@ describe("parseWebhookPayload", () => {
     assert.equal(result.messages[0]!.text, "CHECK_DATES");
   });
 
+  it("reads a template quick-reply tap as its label", () => {
+    const result = parseWebhookPayload({
+      entry: [{ changes: [{ value: { messaging_product: "whatsapp", messages: [
+        { id: "wamid.qr1", from: "919876543210", timestamp: "1700000002", type: "button", button: { text: "ID HELP", payload: "ID HELP" } },
+      ] } }] }],
+    });
+    assert.equal(result.messages[0]!.type, "button");
+    assert.equal(result.messages[0]!.text, "ID HELP");
+  });
+
   it("parses status callbacks", () => {
     const payload = {
       entry: [
