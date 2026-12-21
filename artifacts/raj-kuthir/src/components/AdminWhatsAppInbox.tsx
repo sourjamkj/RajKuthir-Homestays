@@ -32,7 +32,8 @@ type CrmTab =
   | 'lead'
   | 'collab'
   | 'converted'
-  | 'window_closed';
+  | 'window_closed'
+  | 'staff';
 
 type StayStage = 'upcoming' | 'in_house' | 'past';
 
@@ -259,8 +260,11 @@ function isBooked(row: Conversation): boolean {
 }
 
 // Mirrors matchesCrmThread in api-server/src/lib/wa-crm-rules.ts, which carries the tests.
-function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string): boolean {
-  if (!row) return tab === 'all' && !query.trim();
+function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string, staffRole: Conversation['staffRole'] = null): boolean {
+  if (!row) return (tab === 'all' || (tab === 'staff' && Boolean(staffRole))) && !query.trim();
+  // The caretaker and management are never guests: they show under All and Staff only.
+  if (tab === 'staff' && !row.staffRole) return false;
+  if (row.staffRole && tab !== 'all' && tab !== 'staff') return false;
   if (tab === 'needs_reply' && !row.needsReply) return false;
   if (tab === 'unread' && !row.unread) return false;
   if (tab === 'ai_queued' && !row.aiQueued) return false;
@@ -398,10 +402,18 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
       collab: 0,
       converted: 0,
       window_closed: 0,
+      staff: 0,
     };
     for (const phone of allPhones) {
       const r = rows.find((x) => x.phone === phone);
-      if (!r) continue;
+      if (!r) {
+        if (roleOf(phone)) c.staff += 1;
+        continue;
+      }
+      if (r.staffRole) {
+        c.staff += 1;
+        continue;
+      }
       if (r.needsReply) c.needs_reply += 1;
       if (r.unread) c.unread += 1;
       if (r.aiQueued) c.ai_queued += 1;
@@ -415,17 +427,17 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
       if (!r.replyWindowOpen && !r.staffRole) c.window_closed += 1;
     }
     return c;
-  }, [allPhones, rows]);
+  }, [allPhones, rows, staff]);
 
   const phones = useMemo(() => {
-    const matched = allPhones.filter((phone) => matchesFilter(rows.find((x) => x.phone === phone), filter, search));
+    const matched = allPhones.filter((phone) => matchesFilter(rows.find((x) => x.phone === phone), filter, search, roleOf(phone)));
     // Stay views read best in arrival order: soonest check-in first.
     if (filter === 'upcoming' || filter === 'in_house') {
       const checkInOf = (phone: string) => rows.find((x) => x.phone === phone)?.stayCheckIn ?? '9999-12-31';
       return [...matched].sort((a, b) => checkInOf(a).localeCompare(checkInOf(b)));
     }
     return matched;
-  }, [allPhones, rows, filter, search]);
+  }, [allPhones, rows, staff, filter, search]);
 
   const sync = useMutation({
     mutationFn: async () => {
@@ -465,7 +477,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
   const crmContext = useQuery({
     queryKey: ['wa-crm-context', selectedPhone],
     queryFn: () => adminFetch<CrmContext>('/api/admin/whatsapp/conversations/' + encodeURIComponent(selectedPhone) + '/context'),
-    enabled: enabled && Boolean(selectedPhone),
+    enabled: enabled && Boolean(selectedPhone) && !roleOf(selectedPhone),
     retry: false,
   });
 
@@ -1150,6 +1162,15 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                       Hermes will retry this reply ({crmContext.data.aiQueue.attempts} tries so far, next at {time(crmContext.data.aiQueue.nextRetryAt)}).
                     </p>
                   )}
+                  {roleOf(selectedPhone) ? (
+                    <div className="text-sm">
+                      <h2 className="font-serif text-xl text-primary">{ROLE_LABEL[roleOf(selectedPhone)!]}</h2>
+                      <p className="mt-2 text-muted-foreground">
+                        This number is staff, not a guest. Hermes doesn't reply here, and it never counts as a guest, a lead or a booking. Caretaker alerts and ID packs sent to it show in the chat.
+                      </p>
+                      <p className="mt-2 text-muted-foreground">The number comes from Settings (caretaker) and the MANAGEMENT_WHATSAPP variable (management).</p>
+                    </div>
+                  ) : (
                   <AdminGuestFile
                     phone={selectedPhone}
                     ctx={crmContext.data}
@@ -1164,6 +1185,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                     onInsertDraft={setDraft}
                     onNotice={setNotice}
                   />
+                  )}
                 </>
               )}
             </aside>
@@ -1288,6 +1310,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                     ['collab', `Collab ${counts.collab}`],
                     ['converted', `Booked ${counts.converted}`],
                     ['window_closed', `24h closed ${counts.window_closed}`],
+                    ['staff', `Staff ${counts.staff}`],
                   ] as [CrmTab, string][]).map(([tab, label]) => (
                     <button
                       key={tab}

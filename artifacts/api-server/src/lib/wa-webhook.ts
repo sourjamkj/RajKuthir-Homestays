@@ -679,9 +679,12 @@ export async function listWaConversations(limit = 200, phone?: string): Promise<
       staffRole: role,
       now,
     });
+    // A staff number typed on a walk-in booking must not show that guest's name or stay.
+    const guestRow = role ? null : row;
+    const guestHistory = role ? undefined : historicalBooking;
     return {
       phone: row.phone,
-      guestName: row.contact_name ?? row.booking_guest_name ?? historicalBooking?.guest_name ?? null,
+      guestName: role ? null : row.contact_name ?? row.booking_guest_name ?? historicalBooking?.guest_name ?? null,
       contactName: row.contact_name,
       tags: normalizeCrmTags(row.tags),
       hostNotes: row.host_notes,
@@ -697,12 +700,12 @@ export async function listWaConversations(limit = 200, phone?: string): Promise<
       lastMessageDirection: row.last_message_direction,
       lastMessageText: row.last_message_text,
       lastMessageType: row.last_message_type,
-      assignedBookingId: row.assigned_booking_id ?? historicalBooking?.booking_id ?? null,
-      bookingReference: row.booking_reference ?? historicalBooking?.reference ?? null,
-      bookingStatus: row.booking_status ?? historicalBooking?.status ?? null,
-      bookingCheckIn: row.booking_check_in ?? historicalBooking?.check_in ?? null,
-      bookingCheckOut: row.booking_check_out ?? historicalBooking?.check_out ?? null,
-      category: row.category,
+      assignedBookingId: guestRow?.assigned_booking_id ?? guestHistory?.booking_id ?? null,
+      bookingReference: guestRow?.booking_reference ?? guestHistory?.reference ?? null,
+      bookingStatus: guestRow?.booking_status ?? guestHistory?.status ?? null,
+      bookingCheckIn: guestRow?.booking_check_in ?? guestHistory?.check_in ?? null,
+      bookingCheckOut: guestRow?.booking_check_out ?? guestHistory?.check_out ?? null,
+      category: role ?? row.category,
       draftReply: row.draft_reply,
       stayStage: picked?.stage ?? null,
       stayReference: picked?.stay.reference ?? null,
