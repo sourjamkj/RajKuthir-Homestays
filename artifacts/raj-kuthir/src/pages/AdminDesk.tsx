@@ -9,6 +9,7 @@ import { AdminWhatsAppInbox } from '@/components/AdminWhatsAppInbox';
 import { AdminInstagramInbox } from '@/components/AdminInstagramInbox';
 import { NeedsYou } from '@/components/NeedsYou';
 import { GuestsView } from '@/pages/AdminGuests';
+import { AdminExtendStays } from '@/components/AdminExtendStays';
 import { BookingEditHistory } from '@/components/BookingEditHistory';
 import { AdminWhatsAppOutbox } from '@/components/AdminWhatsAppOutbox';
 import { AdminCampaigns } from '@/components/AdminCampaigns';
@@ -505,6 +506,11 @@ function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: bool
           )
         ) : person.phone ? (
           <>
+            {tab === 'stays' && person.stayId && (
+              <div className="px-4 pt-4 md:px-5">
+                <AdminExtendStays key={person.stayId} bookingId={person.stayId} />
+              </div>
+            )}
             <GuestsView key={`${person.phone}-${tab}`} phone={person.phone} part={tab} />
             {tab === 'stays' && person.stayId && (
               <div className="px-4 pb-5 md:px-5">

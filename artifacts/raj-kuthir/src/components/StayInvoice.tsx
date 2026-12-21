@@ -127,6 +127,24 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
     onError: (error) => setMessage(error instanceof Error ? error.message : 'Could not make the payment link.'),
   });
 
+  // Sends the guest what is still to pay, with a Pay button (Sourja, 21 Dec 2026). Two presses: the first one asks.
+  const [confirmAsk, setConfirmAsk] = useState(false);
+  const askToPay = useMutation({
+    mutationFn: () =>
+      adminFetch<{ amountPaise: number; how: 'chat' | 'template'; to: string }>(`/api/admin/bookings/${bookingId}/payment-request`, { method: 'POST', body: '{}' }),
+    onSuccess: (data) => {
+      setConfirmAsk(false);
+      setMessage(
+        `Asked +${data.to} to pay ₹${(data.amountPaise / 100).toLocaleString('en-IN')} on WhatsApp, ${data.how === 'chat' ? 'in the chat with a Pay button' : 'with the payment template and its Pay button'}.`,
+      );
+      refresh();
+    },
+    onError: (error) => {
+      setConfirmAsk(false);
+      setMessage(error instanceof Error ? error.message : 'Could not send the payment request.');
+    },
+  });
+
   const paid = useMutation({
     mutationFn: () =>
       adminFetch<{ emailed: string | null; note?: string }>(`/api/admin/bookings/${bookingId}/paid-in-full`, { method: 'POST', body: '{}' }),
@@ -168,6 +186,21 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
           >
             {payLink.isPending ? <Loader2 size={11} className="animate-spin" /> : <Link2 size={11} />} Payment link
           </button>
+          <button
+            type="button"
+            className={PILL + (confirmAsk ? ' border-primary' : '')}
+            disabled={askToPay.isPending}
+            onClick={() => (confirmAsk ? askToPay.mutate() : setConfirmAsk(true))}
+            title="Sends the guest what is still to pay, with a Pay button, on WhatsApp"
+            data-testid={`button-ask-to-pay-${bookingId}`}
+          >
+            {askToPay.isPending ? <Loader2 size={11} className="animate-spin" /> : <Link2 size={11} />} {confirmAsk ? 'Tap again to send on WhatsApp' : 'Ask to pay on WhatsApp'}
+          </button>
+          {confirmAsk && (
+            <button type="button" className={PILL} onClick={() => setConfirmAsk(false)}>
+              Cancel
+            </button>
+          )}
         </div>
       )}
       {status.otaDocuments.length > 0 && (

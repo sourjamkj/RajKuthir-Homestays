@@ -22,6 +22,8 @@ type View = {
   upiUrl: string | null;
   qrSvg: string | null;
   payee: { upiId: string; name: string } | null;
+  /** Balance mode: a Razorpay link for the same amount, when online links are on. */
+  onlineUrl?: string | null;
   /** Sent only while the guest is staying (deposit paid, check-in day to the 11 am check-out). */
   stay?: { wifiSsid: string; wifiPassword: string; arrival: string; contacts: { label: string; name: string; phone: string }[] } | null;
 };
@@ -150,11 +152,20 @@ export default function Deposit() {
                 <p className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7 text-sm leading-6 text-primary" data-testid="text-balance-paid">
                   Nothing is left to pay on this stay in our records. If you have just paid, please send the screenshot to us on WhatsApp.
                 </p>
-              ) : view.upiUrl ? (
+              ) : view.upiUrl || view.onlineUrl ? (
                 <div className="mt-8 space-y-5">
                   <p className="text-sm leading-6 text-primary">
-                    The balance still to pay is <strong>{formatRupees(view.amountPaise)}</strong>. The refundable security deposit is separate.
+                    The amount still to pay is <strong>{formatRupees(view.amountPaise)}</strong>. The refundable security deposit is separate.
                   </p>
+                  {view.onlineUrl && (
+                    <a
+                      href={view.onlineUrl}
+                      className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground"
+                      data-testid="button-pay-balance-online"
+                    >
+                      Pay {formatRupees(view.amountPaise)} online (card, UPI or net banking)
+                    </a>
+                  )}
                   <UpiPay view={view} />
                 </div>
               ) : (
