@@ -204,3 +204,17 @@ describe("buildCrmTemplateOptions", () => {
     assert.equal(byName.get("rk_review_pet")?.category, "marketing");
   });
 });
+
+describe("staff threads", () => {
+  const staff = { phone: "917872685558", replyWindowOpen: true, staffRole: "caretaker", category: "converted", hasBooking: true, needsReply: true };
+  it("show only under All and Staff", () => {
+    assert.equal(matchesCrmThread(staff, "all", ""), true);
+    assert.equal(matchesCrmThread(staff, "staff", ""), true);
+    for (const tab of ["needs_reply", "upcoming", "converted", "lead", "window_closed"] as const) {
+      assert.equal(matchesCrmThread(staff, tab, ""), false, tab);
+    }
+  });
+  it("Staff holds no guest", () => {
+    assert.equal(matchesCrmThread({ phone: "919800000000", replyWindowOpen: true, staffRole: null }, "staff", ""), false);
+  });
+});

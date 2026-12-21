@@ -129,7 +129,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   deposit_refunded: { label: "Deposit refunded", description: "After you approve the refund in Ryan and Razorpay has processed it: tells the guest the refundable ₹2,500 is on its way back to their original payment method. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_deposit_refunded approved." },
   verification_reminder: {
     label: "ID verification reminder",
-    description: "Right after booking, then every 18 hours until the day before check-in, while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
+    description: "Right after payment, then at 10 am, 3 pm and 8 pm in the 48 hours before the 12 noon check-in (the last on the evening before), while the guests' ID is not yet verified, with a fresh upload link. The arrival reminder and check-in welcome wait until you verify the ID, then go out by themselves.",
   },
   enquiry_quote: {
     label: "Enquiry quote",

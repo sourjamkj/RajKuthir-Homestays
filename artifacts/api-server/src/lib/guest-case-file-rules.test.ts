@@ -39,3 +39,14 @@ test("only what the assistant hasn't seen is resent: the messages after its own 
   assert.equal(sinceAssistant(chat).length, 4);
 });
 
+
+test("a template we sent stays in what the assistant hasn't seen, so a button tap arrives with the message it answers", () => {
+  const lines: CaseLine[] = [
+    { who: "assistant", text: "Happy to help." },
+    { who: "template", text: "Hello Riya, we still need a photo ID for every guest... Tap *ID HELP* below" },
+    { who: "guest", text: "ID HELP" },
+  ];
+  assert.deepEqual(sinceAssistant(lines).map((l) => l.who), ["template", "guest"]);
+  assert.match(formatCaseFile({ stay: null, lines, includeChat: true }), /Our automated message: Hello Riya/);
+  assert.match(formatCaseFile({ stay: null, lines, includeChat: false }), /Last reply from us: our automated message/);
+});

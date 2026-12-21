@@ -12,6 +12,7 @@ import { sendEmail, sendWhatsappTemplate } from "./book-pay-notify";
 import { SITE_ORIGIN } from "./seo";
 import { reconcileOnlinePayments } from "./cashfree-service";
 import { retryConfirmations } from "./invoices";
+import { closeStaleBalanceLinks } from "./balance-payment";
 import { reconcileDepositRefunds, reconcileDeposits, alertUnpaidBalances, alertUnpaidDeposits } from "./deposit-reconcile";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { reconcileStayChanges } from "./stay-change-service";
@@ -69,6 +70,7 @@ export async function runBookPayExpiry(now = new Date()): Promise<number> {
     await reconcileDeposits();
     await alertUnpaidDeposits(now);
     await alertUnpaidBalances(now);
+    await closeStaleBalanceLinks(now);
     await reconcileDepositRefunds();
     // Guest stay changes asked through Hermes: apply the paid ones (off unless HERMES_STAY_CHANGES=on).
     await reconcileStayChanges(now);

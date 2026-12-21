@@ -5,7 +5,7 @@ import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
-import { nextRepeat } from "./notifications-repeat";
+import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
 import { readFile } from "node:fs/promises";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
+import { STAY_DETAILS_TEMPLATE, stayDetailsParams, templatesV2On } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
@@ -93,8 +94,8 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until a
-      // confirmation template that doesn't say "ID verified" is approved; then it can go at payment (owner's step 1).
+      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until
+      // WHATSAPP_TEMPLATES_V2=on, whose confirmation doesn't say "ID verified"; then it goes at payment (owner's step 1).
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -124,8 +125,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return booking.source !== "direct" && booking.checkOut >= istDateOf(now) ? now : null;
 
     case "verification_reminder":
-      // The initial ID request accompanies booking confirmation. Later
-      // repeats are scheduled by nextSendOf: first at T-48h, then every 18h.
+      // The initial ID request goes at payment. Later repeats are scheduled by
+      // nextSendOf: 3 a day (10 am, 3 pm, 8 pm IST) in the 48 hours before check-in.
       if (booking.checkIn < istDateOf(now)) return null;
       return new Date(now.getTime() + 60_000); // a minute after booking_received, which sorts first
 
@@ -334,7 +335,7 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
 
 /**
  * When a message that repeats goes out again, or null when it is done.
- *  - ID reminder: every 18 hours, the last one on the day before check-in.
+ *  - ID reminder: 10 am, 3 pm and 8 pm IST in the 48 hours before check-in, the last on the evening before.
  *    (Verification stops it sooner: the send is cancelled once verified.)
  *  - Review request: at most one reminder, 6 pm two days after the first
  *    ask (a row that has already been sent once is the reminder).
@@ -350,6 +351,12 @@ async function nextSendOf(message: { kind: string; bookingId: string | null; sen
     [message.bookingId],
   );
   return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
+}
+
+/** The ID reminder slot due now or next for this stay (a slot up to 10 minutes past still counts as due). */
+async function idReminderSlotFor(bookingId: string, now: Date): Promise<Date | null> {
+  const { rows } = await pool.query<{ check_in: string }>("SELECT check_in::text FROM bookings WHERE id = $1", [bookingId]);
+  return rows[0] ? idReminderSlot(rows[0].check_in, new Date(now.getTime() - 10 * 60_000)) : null;
 }
 
 /** Sweeps recent and upcoming bookings, queueing anything still missing. */
@@ -416,7 +423,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
-  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn());
+  // The confirmation PDF waits for a verified ID until the v2 confirmation (no "ID verified" line) is switched on.
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), !templatesV2On());
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -438,6 +446,18 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     // Sent only while the ID is still unverified, with a freshly issued link.
     let idLinkToken: string | undefined;
     if (message.kind === "verification_reminder") {
+      // A repeat queued under the old every-18-hours schedule waits for the next slot in the 48-hour window.
+      if (message.sentAt && message.bookingId) {
+        const slot = await idReminderSlotFor(message.bookingId, now);
+        if (!slot) {
+          await cancelWithReason(message.id, "Not sent: no ID reminder slot left before check-in", message.claimToken);
+          continue;
+        }
+        if (slot.getTime() > now.getTime() + 10 * 60_000) {
+          await requeueMessage(message.id, slot);
+          continue;
+        }
+      }
       const issued = message.bookingId ? await issueIdLinkIfUnverified(message.bookingId) : null;
       if (!issued) {
         await setMessageStatus(message.id, "cancelled");
@@ -491,7 +511,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     result.attempted += 1;
 
     const outcome =
-      message.kind === "checkin_welcome"
+      message.kind === "checkin_welcome" && templatesV2On()
+        ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
+        : message.kind === "checkin_welcome"
         ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
@@ -569,6 +591,17 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   }
 
   return result;
+}
+
+/**
+ * The check-in welcome once WHATSAPP_TEMPLATES_V2=on: no poster (a PDF stays in the chat for good) but a
+ * "Stay details" button to the booking's deposit page, which shows the Wi-Fi and contacts only while the
+ * guest is staying with the deposit paid, and stops at the 11 am check-out (owner's step 8).
+ */
+async function sendStayDetails(send: typeof sendTemplate, to: string, bookingId: string | null, params: string[]): Promise<SendResult> {
+  const deposit = bookingId ? await depositTokenFor(bookingId) : null;
+  if (!deposit) return { ok: false, error: "Not sent: the booking has no deposit page for the Stay details button.", retryable: false };
+  return send({ to, templateName: STAY_DETAILS_TEMPLATE, languageCode: "en", params: stayDetailsParams(params), urlButtonParam: deposit.token });
 }
 
 /**

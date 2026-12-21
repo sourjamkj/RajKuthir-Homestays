@@ -86,6 +86,11 @@ export function getRazorpayPaymentLink(config: RazorpayConfig, id: string): Prom
   return call(config, "GET", `/payment_links/${encodeURIComponent(id)}`);
 }
 
+/** Closes a payment link so it can no longer be paid (a superseded balance link). */
+export function cancelRazorpayPaymentLink(config: RazorpayConfig, id: string): Promise<RazorpayPaymentLink> {
+  return call(config, "POST", `/payment_links/${encodeURIComponent(id)}/cancel`, {});
+}
+
 export function getRazorpayOrder(config: RazorpayConfig, id: string): Promise<RazorpayOrder> {
   return call(config, "GET", `/orders/${encodeURIComponent(id)}`);
 }

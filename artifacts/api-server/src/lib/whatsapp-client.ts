@@ -172,7 +172,7 @@ export type InteractiveListSection = { title: string; rows: InteractiveListRow[]
 export type InteractiveMessage =
   | { type: "button"; body: string; buttons: InteractiveButton[] }
   | { type: "list"; body: string; buttonText: string; sections: InteractiveListSection[] }
-  /** One button that opens a link (Meta's cta_url), so the text itself carries no raw link. */
+  /** One link button (owner's rule: never a bare link in WhatsApp text). Inside the 24-hour window only. */
   | { type: "cta_url"; body: string; buttonText: string; url: string };
 
 export async function sendInteractive(input: {
@@ -330,7 +330,10 @@ type TemplateSend = {
   preview?: string;
 };
 
-export async function sendTemplate(input: TemplateSend): Promise<SendResult> {
+export async function sendTemplate(given: TemplateSend): Promise<SendResult> {
+  // WHATSAPP_TEMPLATES_V2=on: the 10-step flow's rewritten guest templates go out under their new names (templates-v2.ts).
+  const { v2TemplateName } = await import("./templates-v2");
+  const input = { ...given, templateName: v2TemplateName(given.templateName) };
   const result = await postTemplate(input);
   if (result.ok) {
     const { renderTemplatePreview } = await import("./whatsapp-templates");

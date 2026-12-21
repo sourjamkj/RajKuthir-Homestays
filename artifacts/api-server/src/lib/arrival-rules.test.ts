@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { arrivalProblem, cleanReference, phoneEndsWith, unpaidAlertSlot } from "./arrival-rules.ts";
+import { arrivalProblem, cleanReference, phoneEndsWith, portalProblem, unpaidAlertSlot } from "./arrival-rules.ts";
 
 const stay = { status: "confirmed", checkIn: "2026-12-20", checkOut: "2026-12-22", depositPaid: false, hasPhone: true, idsVerified: true };
 
@@ -31,4 +31,16 @@ test("arrival · unpaid-deposit escalations at 3, 6 and 9 pm", () => {
   assert.equal(unpaidAlertSlot("2026-12-20", ist("15:00")), ":15");
   assert.equal(unpaidAlertSlot("2026-12-20", ist("19:30")), ":18");
   assert.equal(unpaidAlertSlot("2026-12-20", ist("22:00")), ":21");
+});
+
+test("the stay portal goes from check-in day, once the deposit is cleared, and not twice in ten minutes", () => {
+  const now = new Date("2026-12-20T07:00:00Z");
+  const paid = { ...stay, depositPaid: true };
+  assert.equal(portalProblem(paid, "2026-12-20", null, now), null);
+  assert.equal(portalProblem(paid, "2026-12-22", null, now), null, "check-out morning still works; the page itself closes at 11 am");
+  assert.match(portalProblem(paid, "2026-12-19", null, now) ?? "", /opens on check-in day/);
+  assert.match(portalProblem(paid, "2026-12-23", null, now) ?? "", /checked out/);
+  assert.match(portalProblem(stay, "2026-12-20", null, now) ?? "", /deposit isn't paid/);
+  assert.match(portalProblem(paid, "2026-12-20", new Date("2026-12-20T06:55:00Z"), now) ?? "", /few minutes ago/);
+  assert.equal(portalProblem(paid, "2026-12-20", new Date("2026-12-20T06:40:00Z"), now), null);
 });
