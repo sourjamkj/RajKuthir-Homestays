@@ -9,6 +9,7 @@ import { withHouseRules } from "./house-rules";
 import { upiIntentUrl } from "./book-pay-rules";
 import { rupees, upiDetails } from "./whatsapp-templates";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
+import { balancePaymentFor } from "./balance-payment";
 import { documentsForRefs, type OtaDocumentMeta } from "./ota-documents";
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_ORIGIN } from "./seo";
@@ -217,17 +218,8 @@ export async function buildConfirmation(
   const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();
   const content = invoiceContent({ booking, number: reference, issuedOn: istDateOf(now), email: await guestEmailFor(booking.id) });
 
-  const upi = upiDetails();
-  let payment = null;
-  if (upi && content.balancePaise > 0) {
-    const url = upiIntentUrl({ upiId: upi.id, payeeName: upi.name, amountPaise: content.balancePaise, note: reference });
-    payment = {
-      upiId: upi.id,
-      payeeName: upi.name,
-      note: reference,
-      qrPng: new Uint8Array(await QRCode.toBuffer(url, { type: "png", errorCorrectionLevel: "M", margin: 1, width: 360 })),
-    };
-  }
+  // The balance QR comes from the shared balance link, so the confirmation and the check-in QR never disagree.
+  const payment = await balancePaymentFor(reference, content.balancePaise);
   // How the advance came in: online through Cashfree, or a UPI transfer with a UTR.
   const source = await paymentSourceForBooking(booking.id);
   const receipt =
