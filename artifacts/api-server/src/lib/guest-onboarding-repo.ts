@@ -748,7 +748,7 @@ const PARTY_RECHECK_KEY = "ids.recheck.partyCoverage.v1";
  * Once, on the first start with the every-guest rule: stays already marked
  * verified while a listed guest has no verified ID go back to waiting on the
  * guest. Sends nothing. The ID reminder is put back on its usual schedule (the
- * next one 18 hours on), so the guest hears at the normal time, with their link.
+ * next 10 am, 3 pm or 8 pm slot in the 48 hours before check-in), so the guest hears at the normal time, with their link.
  */
 export async function recheckPartyCoverageOnce(now = new Date()): Promise<void> {
   try {

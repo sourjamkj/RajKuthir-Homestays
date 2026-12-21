@@ -387,7 +387,7 @@ export async function retryMessage(id: string): Promise<WhatsappMessage | null> 
 /**
  * Meta accepted this message, then reported a passing failure: queue it once more. Only on the
  * first send (attempts below 2), so a failure that keeps coming back is left to the owner.
- * A repeating ID reminder is already pending again; it just goes now instead of in 18 hours.
+ * A repeating ID reminder is already pending again; it just goes now instead of at its next slot.
  */
 export async function resendAfterTransientFailure(providerMessageId: string): Promise<string | null> {
   const now = new Date();
