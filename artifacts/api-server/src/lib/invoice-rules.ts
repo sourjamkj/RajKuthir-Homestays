@@ -200,11 +200,18 @@ export function invoiceContent(input: {
   number: string;
   issuedOn: string;
   email: string | null;
+  /** A channel stay's extras added from the console (in its total) and what the guest paid us for them. */
+  extras?: { owedPaise: number; paidPaise: number };
 }): InvoiceContent {
   const { booking } = input;
   const total = booking.grossPaise ?? 0;
+  const ota = OTA_SOURCES.includes(booking.source);
+  // Extras are owed to us directly, on top of what the channel collected.
+  const extrasOwed = ota ? Math.min(total, Math.max(0, input.extras?.owedPaise ?? 0)) : 0;
+  const extrasPaid = Math.min(extrasOwed, Math.max(0, input.extras?.paidPaise ?? 0));
+  const channelTotal = total - extrasOwed;
   // A channel guest paid the channel in full; what reached us is the payout, not what they paid.
-  const paid = OTA_SOURCES.includes(booking.source) ? total : Math.min(total, Math.max(0, booking.receivedPaise ?? 0));
+  const paid = ota ? channelTotal + extrasPaid : Math.min(total, Math.max(0, booking.receivedPaise ?? 0));
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
   const pets = booking.pets ?? 0;
   const party = [
@@ -215,9 +222,10 @@ export function invoiceContent(input: {
     .join(", ");
 
   const stayDetail = `${prettyDate(booking.checkIn)} to ${prettyDate(booking.checkOut)} · ${nights} night${nights === 1 ? "" : "s"}${party ? ` · ${party}` : ""}`;
-  const platformGst = PLATFORM_GST_SOURCES.includes(booking.source) ? platformGstSplit(total, nights) : null;
-  const lines = (): InvoiceLine[] =>
-    platformGst
+  const platformGst = PLATFORM_GST_SOURCES.includes(booking.source) ? platformGstSplit(channelTotal, nights) : null;
+  const extrasLine: InvoiceLine[] = extrasOwed > 0 ? [{ description: "Changes to the stay, paid directly", detail: "Extra guests, pets or nights added with the host", amountPaise: extrasOwed }] : [];
+  const lines = (): InvoiceLine[] => [
+    ...(platformGst
       ? [
           { description: "Accommodation – entire two-bedroom villa", detail: stayDetail, amountPaise: platformGst.basePaise },
           {
@@ -226,7 +234,9 @@ export function invoiceContent(input: {
             amountPaise: platformGst.gstPaise,
           },
         ]
-      : [{ description: "Accommodation – entire two-bedroom villa", detail: stayDetail, amountPaise: total }];
+      : [{ description: "Accommodation – entire two-bedroom villa", detail: stayDetail, amountPaise: channelTotal }]),
+    ...extrasLine,
+  ];
 
   return {
     number: input.number,

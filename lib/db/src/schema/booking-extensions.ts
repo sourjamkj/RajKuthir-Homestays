@@ -21,6 +21,11 @@ export const bookingExtensions = pgTable(
     /** The rate-card price shown, in paise, when the owner changed the amount. */
     quotedPaise: integer("quoted_paise").notNull(),
     note: text("note"),
+    /** Guests and pets before and after, when the change added any (null for a dates-only extension). */
+    oldGuests: integer("old_guests"),
+    newGuests: integer("new_guests"),
+    oldPets: integer("old_pets"),
+    newPets: integer("new_pets"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("booking_extensions_booking_idx").on(table.bookingId)],
