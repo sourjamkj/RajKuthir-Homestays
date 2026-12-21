@@ -18,6 +18,8 @@ import {
   recordOutsideDepositPayment,
 } from "../lib/deposit-repo";
 import { requireAdmin } from "../lib/admin-auth";
+import { bookingFlowV2On, guestTier } from "../lib/booking-flow-rules";
+import { getGuestInfo } from "../lib/guest-info-repo";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
@@ -80,6 +82,11 @@ router.post("/deposit/view", async (req, res) => {
       upiUrl: razorpayConfig() ? null : upiUrl,
       qrSvg: !razorpayConfig() && upiUrl ? await QRCode.toString(upiUrl, { type: "svg", errorCorrectionLevel: "M", margin: 1 }) : null,
       payee: !razorpayConfig() && upi ? { upiId: upi.id, name: upi.name } : null,
+      // Flow v2 (owner's step 8): once paid, this same link carries the Wi-Fi, contacts and arrival
+      // notes, from check-in day until the 11 am check-out, then they are gone.
+      stay: bookingFlowV2On() && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house"
+        ? await getGuestInfo()
+        : null,
     });
   } catch (error) {
     logger.error({ err: error }, "Deposit page failed");

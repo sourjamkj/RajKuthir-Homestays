@@ -8,6 +8,8 @@ import {
   setGuestInfo,
 } from "../lib/guest-info-repo";
 import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
+import { bookingFlowV2On, guestTier } from "../lib/booking-flow-rules";
+import { depositPaidAtFor } from "../lib/deposit-repo";
 import { PACK_CANDIDATES, findPackPdf } from "../lib/arrival-pack";
 
 const router: IRouter = Router();
@@ -55,7 +57,20 @@ const MESSAGES = {
     "That booking shows as cancelled. If that is wrong, please message the host.",
   phone_mismatch:
     "That mobile number does not match the one on this booking. Use the number you booked with, or message the host.",
+  not_open:
+    "The Wi-Fi, contacts and arrival details open on your check-in day once the refundable security deposit is paid, and close at the 11 am check-out.",
 } as const;
+
+/**
+ * Flow v2 (owner's steps 8-9, 15 Dec 2026): the arrival pack only for a guest staying now, with the
+ * deposit paid, until the 11 am check-out, and only with the mobile number on the booking. Off: as before.
+ */
+async function packClosed(result: { bookingId: string; phoneOnFile: boolean; booking: { checkIn: string; checkOut: string } }): Promise<boolean> {
+  if (!bookingFlowV2On()) return false;
+  if (!result.phoneOnFile) return true;
+  const paid = (await depositPaidAtFor(result.bookingId).catch(() => null)) !== null;
+  return guestTier({ status: "confirmed", checkIn: result.booking.checkIn, checkOut: result.booking.checkOut, depositPaid: paid }, new Date()) !== "in_house";
+}
 
 /**
  * Public. A guest enters the reservation number from their confirmation and
@@ -90,6 +105,11 @@ router.post("/guest/lookup", async (req, res) => {
   if (!result.ok) {
     recordMiss(key);
     res.status(404).json({ error: MESSAGES[result.reason], reason: result.reason });
+    return;
+  }
+
+  if (await packClosed(result)) {
+    res.status(403).json({ error: MESSAGES.not_open, reason: "not_open" });
     return;
   }
 
@@ -139,6 +159,11 @@ router.post("/guest/pack.pdf", async (req, res) => {
   if (!result.ok) {
     recordMiss(key);
     res.status(404).json({ error: MESSAGES[result.reason], reason: result.reason });
+    return;
+  }
+
+  if (await packClosed(result)) {
+    res.status(403).json({ error: MESSAGES.not_open, reason: "not_open" });
     return;
   }
 

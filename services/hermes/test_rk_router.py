@@ -662,3 +662,36 @@ class GeminiFirst(Base):
         self.assertFalse(r._gemini_first)
 if __name__ == "__main__":
     unittest.main()
+
+
+class InHouse(Base):
+    def test_in_house_guest_always_gets_claude(self):
+        clk = Clock()
+        stay = lambda phone, env: True  # noqa: E731
+        self.assertIsNone(r.route_turn("k", "ih1", "919876543210", "hi", [], Decide.fake_runtime, None, ON, C_ON, clock=clk, in_house=stay))
+        self.assertEqual(r._turn_state["ih1"]["route"], "claude")
+
+    def test_lookup_in_house_reads_stage_and_caches_and_fails_closed(self):
+        r._in_house.clear()
+        clk, calls = Clock(), []
+
+        def post(path, body, env):
+            calls.append(path)
+            return {"converted": True, "inHouse": True}
+
+        self.assertTrue(r.lookup_in_house("919876543210", {}, post, clk))
+        self.assertTrue(r.lookup_in_house("+91 98765 43210", {}, post, clk))
+        self.assertEqual(calls, ["/stage"], "cached for the same number")
+
+        def down(path, body, env):
+            raise RuntimeError("down")
+
+        r._in_house.clear()
+        self.assertFalse(r.lookup_in_house("919876543210", {}, down, clk))
+
+
+class StayDetails(Base):
+    def test_caretaker_and_wifi_questions_go_to_claude(self):
+        for text in ("what is the wifi password", "is the caretaker there", "Sushrita?"):
+            self.assertEqual(r.classify(text), "stay_details", text)
+        self.assertIn("stay_details", r.HARD_CLAUDE)

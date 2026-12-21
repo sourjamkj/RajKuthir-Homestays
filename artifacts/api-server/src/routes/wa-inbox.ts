@@ -1,3 +1,4 @@
+import { bookingFlowV2On, guestTier } from "../lib/booking-flow-rules";
 import { Router, type IRouter } from "express";
 import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
@@ -33,7 +34,7 @@ import { bookings, db, pool } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { buildConfirmation, buildInvoice } from "../lib/invoices";
 import { confirmationProblem, invoiceProblem } from "../lib/invoice-rules";
-import { depositRefundReference, depositTokenFor } from "../lib/deposit-repo";
+import { depositPaidAtFor, depositRefundReference, depositTokenFor } from "../lib/deposit-repo";
 import { depositTemplatesOn } from "../lib/deposit-rules";
 import { reviewTemplatesLegacy } from "../lib/review-rules";
 
@@ -508,6 +509,18 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       const fallbackFirst = built.invoice.content.billedTo.name.split(/\s+/)[0] || "there";
       finalParams = [finalParams[0]?.trim() || fallbackFirst, built.invoice.content.number];
       markInvoiceSent = true;
+    }
+
+    // Flow v2 (owner's steps 8-9): the Wi-Fi and contacts poster only to a guest staying now with the deposit paid.
+    if (bookingFlowV2On() && (finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit")) {
+      const [stay] = resolvedBookingId
+        ? await db.select({ status: bookings.status, checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings).where(eq(bookings.id, resolvedBookingId)).limit(1)
+        : [];
+      const paid = resolvedBookingId ? (await depositPaidAtFor(resolvedBookingId).catch(() => null)) !== null : false;
+      if (!stay || guestTier({ ...stay, depositPaid: paid }, new Date()) !== "in_house") {
+        res.status(422).json({ error: "The Wi-Fi and contacts go only to a guest staying now whose ₹2,500 deposit is paid. Link their booking, or record the deposit first." });
+        return;
+      }
     }
 
     // Check-in welcome: upload Wi-Fi poster + house rules PDF as document header

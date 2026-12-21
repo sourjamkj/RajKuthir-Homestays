@@ -27,7 +27,7 @@ export type GuestBooking = {
 };
 
 export type LookupResult =
-  | { ok: true; booking: GuestBooking }
+  | { ok: true; booking: GuestBooking; bookingId: string; phoneOnFile: boolean }
   | {
       ok: false;
       reason: "not_found" | "ended" | "cancelled" | "phone_mismatch";
@@ -127,6 +127,7 @@ export async function lookupBooking(
 
   const byReference = (wanted: string) => db
     .select({
+      id: bookings.id,
       reference: bookings.reference,
       guestName: bookings.guestName,
       guestPhone: bookings.guestPhone,
@@ -158,6 +159,7 @@ export async function lookupBooking(
   if (rows.length === 0 && channelRef) {
     rows = await db
       .select({
+        id: bookings.id,
         reference: bookings.reference,
         guestName: bookings.guestName,
         guestPhone: bookings.guestPhone,
@@ -193,6 +195,8 @@ export async function lookupBooking(
 
   return {
     ok: true,
+    bookingId: current.id,
+    phoneOnFile: onFile !== null,
     booking: {
       reference: current.reference ?? reference,
       guestName: current.guestName,
