@@ -8,6 +8,21 @@ import { useAdminSession } from '@/lib/admin-api';
 import { AdminWhatsAppInbox } from '@/components/AdminWhatsAppInbox';
 import { AdminInstagramInbox } from '@/components/AdminInstagramInbox';
 import { NeedsYou } from '@/components/NeedsYou';
+import { GuestsView } from '@/pages/AdminGuests';
+import { AdminWhatsAppOutbox } from '@/components/AdminWhatsAppOutbox';
+import { AdminCampaigns } from '@/components/AdminCampaigns';
+import { AdminWhatsAppKnowledge } from '@/components/AdminWhatsAppKnowledge';
+import { AdminBookPay } from '@/components/AdminBookPay';
+import { AdminAutoSend } from '@/components/AdminAutoSend';
+
+type Space = 'guests' | 'outbox' | 'offers' | 'knowledge' | 'settings';
+const SPACES: { id: Space; label: string }[] = [
+  { id: 'guests', label: 'Guests' },
+  { id: 'outbox', label: 'Outbox' },
+  { id: 'offers', label: 'Offers' },
+  { id: 'knowledge', label: 'What Hermes knows' },
+  { id: 'settings', label: 'Settings' },
+];
 
 const DESK_KEY = ['admin-desk'];
 const THEME_KEY = 'rk-desk-theme';
@@ -161,6 +176,7 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
   const [query, setQuery] = useState('');
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [showAllNeeds, setShowAllNeeds] = useState(false);
+  const [space, setSpace] = useState<Space>('guests');
 
   const people = desk.data?.people ?? [];
   const visible = useMemo(() => people.filter((p) => matches(p, filter, query)), [people, filter, query]);
@@ -187,11 +203,18 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
       <header className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-card px-5 py-3 md:px-7">
         <Link href="/admin" className="text-xs font-bold text-muted-foreground hover:text-foreground">Console</Link>
         <h1 className="text-[19px] font-extrabold">Front desk</h1>
-        <nav aria-label="Classic pages" className="flex flex-wrap gap-1 text-[13px] font-semibold">
-          <span className="rounded-lg bg-secondary px-3 py-1.5 text-secondary-foreground" aria-current="page">Guests</span>
-          <Link href="/admin/guests" className="rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-secondary">Classic guests page</Link>
-          <Link href="/admin/whatsapp" className="rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-secondary">WhatsApp page</Link>
-          <Link href="/admin/instagram" className="rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-secondary">Instagram page</Link>
+        <nav aria-label="Front desk" className="flex flex-wrap gap-1 text-[13px] font-semibold">
+          {SPACES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={space === s.id}
+              onClick={() => setSpace(s.id)}
+              className={'rounded-lg px-3 py-1.5 ' + (space === s.id ? 'bg-secondary text-secondary-foreground' : 'text-muted-foreground hover:bg-secondary/60')}
+            >
+              {s.label}
+            </button>
+          ))}
         </nav>
         <label className="relative ml-auto w-full max-w-[300px] md:w-[280px]">
           <span className="sr-only">Find a guest</span>
@@ -229,7 +252,31 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
         </p>
       )}
 
-      {(desk.data?.movements.length ?? 0) > 0 && (
+      {space !== 'guests' && (
+        <main className="mx-auto max-w-[1180px] px-5 py-6 md:px-7">
+          {space === 'outbox' && <AdminWhatsAppOutbox enabled={enabled} />}
+          {space === 'offers' && <AdminCampaigns enabled={enabled} />}
+          {space === 'knowledge' && <AdminWhatsAppKnowledge enabled={enabled} />}
+          {space === 'settings' && (
+            <div className="space-y-8">
+              <AdminBookPay />
+              <section aria-label="Messages that send themselves">
+                <h2 className="text-lg font-bold">Messages that send themselves</h2>
+                <p className="mb-3 text-[13px] text-muted-foreground">Ticked kinds go out without waiting for you. Changing this asks for your admin password.</p>
+                <AdminAutoSend />
+              </section>
+              <p className="text-[13px] text-muted-foreground">
+                WhatsApp sending status, the Meta templates in use and which Railway variables are set stay on the{' '}
+                <Link href="/admin/whatsapp" className="font-semibold text-primary underline">WhatsApp page</Link>. The{' '}
+                <Link href="/admin/guests" className="font-semibold text-primary underline">classic guests page</Link> and{' '}
+                <Link href="/admin/instagram" className="font-semibold text-primary underline">Instagram page</Link> also stay as they are.
+              </p>
+            </div>
+          )}
+        </main>
+      )}
+
+      {space === 'guests' && (desk.data?.movements.length ?? 0) > 0 && (
         <section aria-label="Coming and going" className="px-5 pt-4 md:px-7">
           <h2 className="mb-2 text-[15px] font-bold">Coming and going</h2>
           <ul className="flex gap-2.5 overflow-x-auto pb-1">
@@ -255,6 +302,7 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
         </section>
       )}
 
+      {space === 'guests' && (
       <div className="grid gap-4 px-5 pb-8 pt-4 md:px-7 lg:grid-cols-[340px_minmax(0,1fr)]">
         <aside aria-label="Guests" className={(open ? 'hidden lg:block' : 'block') + ' min-w-0'}>
           <div className="rounded-2xl border border-border bg-card p-1.5">
@@ -291,7 +339,8 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
             </div>
 
             {desk.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading guests…</p>}
-            {desk.data && visible.length === 0 && (
+            {desk.data && !query && !desk.data.loose.length && !people.some((p) => p.group === 'now') && (filter === 'all' || filter === 'needs_you') && <AllCaughtUp />}
+            {desk.data && visible.length === 0 && filter !== 'needs_you' && (
               <p className="p-4 text-sm text-muted-foreground">{query ? 'No guest matches that search.' : 'Nobody here right now.'}</p>
             )}
             {GROUPS.map((g) => {
@@ -317,7 +366,7 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
                             <span className="flex items-center justify-between gap-2">
                               <strong className={'truncate ' + (p.waiting ? 'font-extrabold' : 'font-semibold')}>{p.name}</strong>
                               <span className="flex flex-none items-center gap-1.5">
-                                {p.waiting && <span className="h-2 w-2 rounded-full bg-primary" aria-label="Waiting for your reply" />}
+                                {p.waiting && <span className="desk-dot-in h-2 w-2 rounded-full bg-primary" aria-label="Waiting for your reply" />}
                                 <span className="text-xs text-muted-foreground">{when(p.at)}</span>
                               </span>
                             </span>
@@ -343,11 +392,29 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
           )}
         </section>
       </div>
+      )}
     </>
   );
 }
 
-type RecordTab = 'conversation' | 'file';
+/** The one drawn moment: shown when nothing waits on the owner. */
+function AllCaughtUp() {
+  return (
+    <div className="m-2 flex items-center gap-3 rounded-xl border border-dashed border-border p-3.5">
+      <svg className="desk-tick flex-none" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="18" className="fill-secondary" />
+        <path d="M12 20.5l5.5 5.5L28 15" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-primary" />
+      </svg>
+      <p className="text-sm">
+        <strong>Nothing needs you right now.</strong>
+        <br />
+        <span className="text-muted-foreground">New messages and anything due will show here.</span>
+      </p>
+    </div>
+  );
+}
+
+type RecordTab = 'conversation' | 'stays' | 'enquiries';
 
 function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: boolean; onBack: () => void }) {
   const [tab, setTab] = useState<RecordTab>('conversation');
@@ -358,7 +425,7 @@ function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: bool
     .join(' · ');
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-border bg-card">
+    <article className="desk-rec-in overflow-hidden rounded-2xl border border-border bg-card">
       <div className="flex flex-wrap items-center gap-3.5 border-b border-border px-5 py-4">
         <button type="button" onClick={onBack} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary lg:hidden" aria-label="Back to the list">
           <ArrowLeft size={18} />
@@ -393,8 +460,9 @@ function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: bool
       <div className="flex flex-wrap items-center gap-x-6 px-5 pt-2" role="tablist" aria-label="Guest record">
         {(
           [
-            ['conversation', 'Conversation'],
-            ['file', 'Stay, money and notes'],
+            ['conversation', 'Conversation and guest file'],
+            ['stays', 'Stays and check-in'],
+            ['enquiries', 'Enquiries and quotes'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -435,10 +503,11 @@ function Record({ person, enabled, onBack }: { person: DeskPerson; enabled: bool
             <p className="p-6 text-sm text-muted-foreground">No number or Instagram account for this guest yet.</p>
           )
         ) : person.phone ? (
-          <AdminWhatsAppInbox key={`${person.phone}-file`} enabled={enabled} phone={person.phone} pane="file" />
+          <GuestsView key={`${person.phone}-${tab}`} phone={person.phone} part={tab} />
         ) : (
           <p className="p-6 text-sm text-muted-foreground">
-            The guest file needs a phone number. For bookings and enquiries without one, use the <Link href="/admin/guests" className="font-semibold text-primary underline">classic guests page</Link>.
+            Stays and enquiries are matched by phone number, and this guest has none yet. The{' '}
+            <Link href="/admin/guests" className="font-semibold text-primary underline">classic guests page</Link> lists everyone.
           </p>
         )}
       </div>

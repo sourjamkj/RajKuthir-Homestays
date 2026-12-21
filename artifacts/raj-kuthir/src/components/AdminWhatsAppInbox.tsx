@@ -290,9 +290,10 @@ function matchesFilter(row: Conversation | undefined, tab: CrmTab, query: string
 
 /**
  * The WhatsApp inbox. With `phone` it shows one guest only (the Front desk's record): `pane` "chat" is the
- * conversation and composer, "file" the guest file. Every action works the same as in the full inbox.
+ * conversation and composer, "file" the guest file, "both" the two side by side. Every action works the same as
+ * in the full inbox.
  */
-export function AdminWhatsAppInbox({ enabled, phone, pane = 'chat' }: { enabled: boolean; phone?: string; pane?: 'chat' | 'file' }) {
+export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled: boolean; phone?: string; pane?: 'chat' | 'file' | 'both' }) {
   const queryClient = useQueryClient();
   const embedded = phone !== undefined;
   const [view, setView] = useState<'conversations' | 'scheduled' | 'knowledge'>('conversations');
@@ -1171,14 +1172,26 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'chat' }: { enabled:
 
   if (embedded) {
     return (
-      <section aria-label="WhatsApp" className="flex h-[min(78vh,820px)] min-h-[560px] min-w-0 flex-col">
+      <section
+        aria-label="WhatsApp"
+        className={'flex min-w-0 flex-col ' + (pane === 'both' ? 'xl:h-[min(78vh,820px)] xl:min-h-[560px]' : 'h-[min(78vh,820px)] min-h-[560px]')}
+      >
         {notice && (
           <p role="status" className="m-3 flex items-start justify-between gap-3 rounded-xl bg-secondary p-3 text-[13px] text-primary">
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">✕</button>
           </p>
         )}
-        {pane === 'file' ? filePane : centerPane}
+        {pane === 'both' ? (
+          <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[min(72vh,680px)_auto] xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)] xl:grid-rows-[minmax(0,1fr)]">
+            {centerPane}
+            {filePane}
+          </div>
+        ) : pane === 'file' ? (
+          filePane
+        ) : (
+          centerPane
+        )}
       </section>
     );
   }

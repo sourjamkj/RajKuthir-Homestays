@@ -420,3 +420,16 @@ html:not([data-daylight="night"]) .hero-lantern--day { display: none; }
   --desk-bad-ink: #ef8080;
   --desk-warn-ink: #e3a35c;
 }
+/* Front desk motion: short and quiet, and nothing moves for people who ask their device to reduce motion. */
+@keyframes desk-rec-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes desk-dot-in { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes desk-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@keyframes desk-pop { from { opacity: 0; transform: translateY(4px) rotate(-8deg); } to { opacity: 1; transform: none; } }
+.desk-rec-in { animation: desk-rec-in .18s ease-out both; }
+.desk-dot-in { animation: desk-dot-in .4s ease-out both; }
+.desk-tick { animation: desk-pop .5s ease-out .15s both; }
+.desk-tick path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: desk-draw .6s ease-out .4s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .desk-rec-in, .desk-dot-in, .desk-tick { animation: none; }
+  .desk-tick path { animation: none; stroke-dashoffset: 0; }
+}
