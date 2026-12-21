@@ -566,6 +566,17 @@ export default function AdminGuests() {
     onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not record the deposit.'),
   });
 
+  // The guest has arrived: the Pay deposit message goes now instead of at 12 noon (owner's flow, step 6).
+  const guestArrived = useMutation({
+    mutationFn: async (bookingId: string) =>
+      adminFetch<{ ok: boolean; phoneEnd: string }>(`/api/admin/bookings/${bookingId}/arrived`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+      window.alert(`The deposit link is going to the guest's WhatsApp (number ending ${result.phoneEnd}).`);
+    },
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not send the deposit link.'),
+  });
+
   // Refund from the 11 am check-out, after the caretaker's check; damages come off at the house-rules amounts.
   const refundDeposit = useMutation({
     mutationFn: async (input: { bookingId: string; deductRupees: number; deductReason: string; upiRef?: string }) =>
@@ -1798,6 +1809,31 @@ export default function AdminGuests() {
                             >
                               <CreditCard size={12} /> Deposit paid
                             </button>
+                          )}
+                          {(stay.depositStatus === 'pending' || stay.depositStatus === 'none' || !stay.depositStatus) && stay.status !== 'cancelled' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (window.confirm('Guest arrived? This sends the ₹2,500 deposit link to their WhatsApp now.')) guestArrived.mutate(stay.bookingId);
+                                }}
+                                disabled={guestArrived.isPending}
+                                className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40"
+                                data-testid={`button-guest-arrived-${stay.bookingId}`}
+                                title="Send the Pay deposit message now, instead of at 12 noon"
+                              >
+                                <Send size={12} /> Guest arrived
+                              </button>
+                              <a
+                                href="/api/arrive/qr.svg"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary"
+                                title="The QR to print for the villa: guests scan it on arrival to get their deposit link"
+                              >
+                                Arrival QR
+                              </a>
+                            </>
                           )}
                           {stay.depositStatus === 'paid' && (
                             <button

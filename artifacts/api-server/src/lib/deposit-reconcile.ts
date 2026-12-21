@@ -1,3 +1,5 @@
+import { bookingFlowV2On } from "./booking-flow-rules";
+import { unpaidAlertSlot } from "./arrival-rules";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -88,13 +90,18 @@ export async function alertUnpaidDeposits(now = new Date()): Promise<number> {
         AND NOT EXISTS (SELECT 1 FROM security_deposit_payments p WHERE p.deposit_id = d.id AND p.status = 'captured')`,
     [now],
   ).catch(() => ({ rows: [] as Array<{ booking_id: string; guest_name: string | null; reference: string | null }> }));
+  const v2 = bookingFlowV2On();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
   for (const row of rows) {
+    // Flow v2 (owner's step 7): an escalation after each unanswered Pay deposit message, not just one at noon.
+    const slot = unpaidAlertSlot(today, now, v2);
+    if (slot === null) continue;
     await notifyOwner({
       event: "payment_submitted",
       title: `Deposit unpaid at check-in: ${row.guest_name ?? "Guest"}`,
-      body: `${row.reference ?? "This stay"} checks in today and the ₹2,500 deposit isn't paid. Wi-Fi and contacts are held back until it is. The guest gets a Pay deposit reminder every 3 hours today.`,
+      body: `${row.reference ?? "This stay"} checks in today and the ₹2,500 deposit isn't paid. Wi-Fi, contacts and the welcome are held back until it is. The guest gets a Pay deposit reminder every 3 hours today.`,
       href: `/admin/guests#stay-${row.booking_id}`,
-      dedupeKey: `deposit-unpaid:${row.booking_id}`,
+      dedupeKey: `deposit-unpaid:${row.booking_id}${slot}`,
     });
   }
   return rows.length;

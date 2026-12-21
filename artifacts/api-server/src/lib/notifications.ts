@@ -110,7 +110,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
 
     case "checkin_deposit":
-      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 9) : null;
+      // Flow v2 (owner's step 6): at the 12 noon check-in time, or sooner from "Guest arrived" / the arrival QR (arrival.ts).
+      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, bookingFlowV2On(process.env) ? 12 : 9) : null;
 
     case "balance_due":
       // Website/direct stays that still owe part of the total; the send re-checks the balance (drainOutbox).
@@ -478,7 +479,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
     // Deposit still unpaid and the _deposit templates switched on: send the variant with a "Pay deposit" button.
     let checkinTemplate = message.templateName;
-    if (message.kind === "checkin_reminder" && message.bookingId && depositTemplatesOn(process.env)) {
+    // Flow v2: the day-before message is the caretaker and check-in reminder only; the deposit is asked at check-in (step 6).
+    if (message.kind === "checkin_reminder" && message.bookingId && depositTemplatesOn(process.env) && !flowV2) {
       const deposit = await depositTokenFor(message.bookingId);
       if (deposit && !deposit.paid) {
         checkinTemplate = checkinTemplateFor("checkin_reminder", false, true);
