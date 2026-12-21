@@ -56,7 +56,7 @@ router.post("/ops/handoff/reply", async (req, res) => {
       action: "instagram.owner_reply",
       detail: { igsid: found.target, providerMessageId: result.mid, characterCount: text.length, actor: "ryan-telegram" },
     });
-    res.json({ message: relayAnswer(true, 'Sent on Instagram, exactly as you typed it. Hermes is paused for this chat and takes it back an hour after your last reply, or reply "resume" to this alert.') });
+    res.json({ message: relayAnswer(true, 'Sent on Instagram, exactly as you typed it. Hermes answers their next message, knowing what you said; reply "resume" to this alert to have it answer now.') });
     return;
   }
   const phone = found.target;
@@ -85,7 +85,7 @@ router.post("/ops/handoff/reply", async (req, res) => {
     action: "whatsapp.owner_reply",
     detail: { phone, providerMessageId: result.providerMessageId, characterCount: text.length, actor: "ryan-telegram" },
   });
-  res.json({ message: relayAnswer(true, `Sent to +${phone} on WhatsApp, exactly as you typed it. Hermes is paused for this guest and takes it back an hour after your last reply, or reply "resume" to this alert. You get a red alert if WhatsApp later reports it undelivered.`) });
+  res.json({ message: relayAnswer(true, `Sent to +${phone} on WhatsApp, exactly as you typed it. Hermes answers their next message, knowing what you said; reply "resume" to this alert to have it answer now. You get a red alert if WhatsApp later reports it undelivered.`) });
 });
 
 export default router;
