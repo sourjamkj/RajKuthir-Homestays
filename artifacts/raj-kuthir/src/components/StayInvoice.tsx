@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, FileText, Loader2, Mail, MessageCircle, Share2 } from 'lucide-react';
+import { Check, FileText, Link2, Loader2, Mail, MessageCircle, Share2 } from 'lucide-react';
 
 import { adminFetch } from '@/lib/admin-api';
 import { preferredWhatsappUrl } from '@/lib/whatsapp-link';
@@ -117,6 +117,16 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
     onError: (error) => setMessage(error instanceof Error ? error.message : 'Could not prepare the WhatsApp message.'),
   });
 
+  // A Razorpay link for what the confirmation shows as still to pay. Nothing goes to the guest: you forward it.
+  const payLink = useMutation({
+    mutationFn: () => adminFetch<{ url: string; amountPaise: number }>(`/api/admin/bookings/${bookingId}/payment-link`, { method: 'POST', body: '{}' }),
+    onSuccess: (data) => {
+      void navigator.clipboard?.writeText(data.url).catch(() => undefined);
+      setMessage(`Payment link for ₹${(data.amountPaise / 100).toLocaleString('en-IN')} (copied, valid 7 days): ${data.url}`);
+    },
+    onError: (error) => setMessage(error instanceof Error ? error.message : 'Could not make the payment link.'),
+  });
+
   const paid = useMutation({
     mutationFn: () =>
       adminFetch<{ emailed: string | null; note?: string }>(`/api/admin/bookings/${bookingId}/paid-in-full`, { method: 'POST', body: '{}' }),
@@ -147,6 +157,16 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
             onClick={() => void sharePdf(`/api/admin/bookings/${bookingId}/confirmation.pdf`, 'Booking-Confirmation.pdf')}
           >
             <Share2 size={11} />
+          </button>
+          <button
+            type="button"
+            className={PILL}
+            disabled={payLink.isPending}
+            onClick={() => payLink.mutate()}
+            title="A Razorpay payment link for the balance on the confirmation, to forward to the guest"
+            data-testid={`button-payment-link-${bookingId}`}
+          >
+            {payLink.isPending ? <Loader2 size={11} className="animate-spin" /> : <Link2 size={11} />} Payment link
           </button>
         </div>
       )}

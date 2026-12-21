@@ -12,6 +12,7 @@ import {
   freeNightsBefore,
   priceExtension,
   type ExtensionQuote,
+  type Party,
   type Stay,
 } from "./booking-extension-rules";
 import type { MergedEvent } from "./calendar-bookings";
@@ -33,7 +34,11 @@ export const BOOKING_EXTENSIONS_SQL = `CREATE TABLE IF NOT EXISTS booking_extens
   note          text,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS booking_extensions_booking_idx ON booking_extensions (booking_id);`;
+CREATE INDEX IF NOT EXISTS booking_extensions_booking_idx ON booking_extensions (booking_id);
+ALTER TABLE booking_extensions ADD COLUMN IF NOT EXISTS old_guests integer;
+ALTER TABLE booking_extensions ADD COLUMN IF NOT EXISTS new_guests integer;
+ALTER TABLE booking_extensions ADD COLUMN IF NOT EXISTS old_pets integer;
+ALTER TABLE booking_extensions ADD COLUMN IF NOT EXISTS new_pets integer;`;
 
 export async function ensureBookingExtensionsTable(): Promise<void> {
   await pool.query(BOOKING_EXTENSIONS_SQL);
@@ -59,7 +64,7 @@ export type ExtendableStay = {
   freeAfter: number;
 };
 
-/** Current and upcoming confirmed stays with at least one free night next to them. */
+/** Current and upcoming confirmed stays: any can take more guests or pets, and free nights next to them. */
 export async function listExtendable(now = new Date()): Promise<ExtendableStay[]> {
   const today = todayInIndia(now);
   const [rows, taken] = await Promise.all([
@@ -91,46 +96,58 @@ export async function listExtendable(now = new Date()): Promise<ExtendableStay[]
       receivedPaise: b.receivedPaise,
       freeBefore: b.checkIn > today ? freeNightsBefore(b.checkIn, taken, today) : 0,
       freeAfter: freeNightsAfter(b.checkOut, taken),
-    }))
-    .filter((s) => s.freeBefore > 0 || s.freeAfter > 0);
+    }));
 }
 
 type Loaded = { booking: Booking; quote: ExtensionQuote };
 
 type Executor = Pick<typeof db, "select">;
 
-async function priceFor(booking: Booking, next: Stay): Promise<ExtensionQuote> {
+export type Change = Stay & Partial<Party>;
+
+async function priceFor(booking: Booking, next: Change, extraGuestNightPaise?: number): Promise<ExtensionQuote> {
   const plan = await getRatePlan();
-  return priceExtension(booking, next, booking, {
-    nightPrices: (nights, guests) => stayNightPrices(plan, nights, guests),
-    minimumStay: (nights) => minimumStay(plan, nights),
-  });
+  return priceExtension(
+    booking,
+    next,
+    {
+      nightPrices: (nights, guests) => stayNightPrices(plan, nights, guests),
+      minimumStay: (nights) => minimumStay(plan, nights),
+    },
+    extraGuestNightPaise,
+  );
 }
 
 async function check(
   executor: Executor,
   bookingId: string,
-  next: Stay,
+  next: Change,
   taken: Array<{ startDate: string; endDate: string }>,
   now: Date,
+  options: { chargeOnly?: boolean; extraGuestNightPaise?: number } = {},
 ): Promise<Loaded | { error: string; status: number }> {
   const [booking] = await executor.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   if (!booking) return { error: "No booking has that id.", status: 404 };
-  if (booking.status !== "confirmed") return { error: "Only a confirmed booking can be extended.", status: 409 };
-  const problem = extensionProblem(booking, next, todayInIndia(now));
+  if (booking.status !== "confirmed") return { error: "Only a confirmed booking can be changed.", status: 409 };
+  const problem = extensionProblem(booking, next, todayInIndia(now), options.chargeOnly);
   if (problem) return { error: problem, status: 400 };
   for (const range of addedRanges(booking, next)) {
     const clash = clashesWith(range, taken);
     if (clash) return { error: `Those nights are no longer free (${clash.startDate} to ${clash.endDate} is taken).`, status: 409 };
   }
-  const quote = await priceFor(booking, next);
+  const quote = await priceFor(booking, next, options.extraGuestNightPaise);
   if (!quote.ok) return { error: quote.reason, status: 400 };
   return { booking, quote };
 }
 
-/** The price of the added nights, checked against what is free now. Changes nothing. */
-export async function quoteExtension(bookingId: string, next: Stay, now = new Date()) {
-  return check(db, bookingId, next, await readTakenRanges(now), now);
+/** The price of the change, checked against what is free now. Changes nothing. */
+export async function quoteExtension(
+  bookingId: string,
+  next: Change,
+  options: { chargeOnly?: boolean; extraGuestNightPaise?: number } = {},
+  now = new Date(),
+) {
+  return check(db, bookingId, next, await readTakenRanges(now), now, options);
 }
 
 /**
@@ -142,28 +159,37 @@ export async function quoteExtension(bookingId: string, next: Stay, now = new Da
 export async function confirmExtension(input: {
   bookingId: string;
   expected: Stay;
-  next: Stay;
-  /** The owner's amount in paise; the rate-card price when absent. */
+  next: Change;
+  /** The owner's amount in paise; the suggested price when absent. */
   amountPaise?: number;
+  /** The owner's rate for each added guest per night, when they changed it. */
+  extraGuestNightPaise?: number;
+  /** What the change is for, in the owner's words (goes in the note). */
+  what?: string;
   now?: Date;
 }) {
   const now = input.now ?? new Date();
   const result = await pgStartStore.withLock(async (tx) => {
     const taken = await pgStartStore.takenRanges(tx, now);
-    const loaded = await check(tx, input.bookingId, input.next, taken, now);
+    const chargeOnly = (input.amountPaise ?? 0) > 0;
+    const loaded = await check(tx, input.bookingId, input.next, taken, now, { chargeOnly, extraGuestNightPaise: input.extraGuestNightPaise });
     if ("error" in loaded) return loaded;
     const { booking, quote } = loaded;
     if (!quote.ok) return { error: quote.reason, status: 400 };
     if (booking.checkIn !== input.expected.checkIn || booking.checkOut !== input.expected.checkOut) {
-      return { error: "This booking's dates changed since you opened it. Close and open Extend again.", status: 409 };
+      return { error: "This booking's dates changed since you opened it. Close and open Change again.", status: 409 };
     }
     const amountPaise = input.amountPaise ?? quote.totalPaise;
-    const note = extensionNote(booking, input.next, amountPaise, todayInIndia(now));
+    const note = extensionNote(booking, input.next, amountPaise, todayInIndia(now), input.what);
+    const guests = input.next.guests ?? booking.guests;
+    const pets = input.next.pets ?? booking.pets;
     const [updated] = await tx
       .update(bookings)
       .set({
         checkIn: input.next.checkIn,
         checkOut: input.next.checkOut,
+        guests,
+        pets,
         // Unknown stays unknown (an OTA booking not yet filled in); the note and the extension row keep the amount.
         grossPaise: booking.grossPaise === null ? null : booking.grossPaise + amountPaise,
         note: [booking.note, note].filter(Boolean).join(" · "),
@@ -180,6 +206,10 @@ export async function confirmExtension(input: {
       amountPaise,
       quotedPaise: quote.totalPaise,
       note,
+      oldGuests: booking.guests,
+      newGuests: guests,
+      oldPets: booking.pets,
+      newPets: pets,
     });
     return { booking: updated!, quote, amountPaise };
   });
@@ -225,5 +255,29 @@ export async function extensionsAsEvents(): Promise<MergedEvent[]> {
   } catch (error) {
     if (!isNotMigrated(error)) logger.error({ err: error }, "Could not read booking extensions; treating as none");
     return [];
+  }
+}
+
+/**
+ * For a channel booking (paid in full on the channel), what the owner added
+ * here and what the guest has paid towards it directly: the confirmation's
+ * balance and QR. Payments count only once the first change was made, so the
+ * channel's own payout, if ever recorded by hand earlier, is not mistaken for
+ * the extra. Never throws: no table yet means nothing owed.
+ */
+export async function directExtrasFor(bookingId: string): Promise<{ owedPaise: number; paidPaise: number }> {
+  try {
+    const { rows } = await pool.query<{ owed: string | null; paid: string | null }>(
+      `WITH ext AS (SELECT sum(amount_paise) AS owed, min(created_at) AS since FROM booking_extensions WHERE booking_id = $1)
+       SELECT ext.owed::text AS owed,
+              (SELECT sum(p.amount_paise) FROM guest_payments p
+                 WHERE p.booking_id = $1 AND p.status = 'recorded' AND p.created_at >= ext.since)::text AS paid
+         FROM ext`,
+      [bookingId],
+    );
+    return { owedPaise: Number(rows[0]?.owed ?? 0), paidPaise: Number(rows[0]?.paid ?? 0) };
+  } catch (error) {
+    if (!isNotMigrated(error)) logger.error({ err: error, bookingId }, "Could not read a stay's direct extras; treating as none");
+    return { owedPaise: 0, paidPaise: 0 };
   }
 }

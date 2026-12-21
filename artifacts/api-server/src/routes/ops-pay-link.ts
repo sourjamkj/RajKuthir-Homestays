@@ -2,9 +2,12 @@ import { Router, type IRouter } from "express";
 import { pool } from "@workspace/db";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
-import { parsePayLinkCommand, payLinkProblem, payLinkRequest } from "../lib/pay-link-command-rules";
+import { PAY_LINK_MAX_PAISE, parsePayLinkCommand, payLinkProblem, payLinkRequest } from "../lib/pay-link-command-rules";
 import { createRazorpayPaymentLink, razorpayConfig, RazorpayError } from "../lib/razorpay";
 import { logger } from "../lib/logger";
+import { requireAdmin } from "../lib/admin-auth";
+import { confirmationBalance } from "../lib/invoices";
+import { recordOwnerAudit } from "./wa-inbox";
 
 /**
  * Agent Ryan's /paylink: the owner types "/paylink <booking ID or RK ref> <₹> <what for>" on
@@ -74,6 +77,56 @@ router.post("/ops/payments/link", async (req, res) => {
   } catch (error) {
     const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer.";
     logger.warn({ bookingId: stay.id, err: message }, "Payment link from Agent Ryan failed");
+    res.status(502).json({ error: `Razorpay refused the link: ${message}` });
+  }
+});
+
+/**
+ * The console's "Payment link" on a stay: a Razorpay link for what the
+ * confirmation shows as still to pay (or the owner's amount). Same switch and
+ * same link rules as /paylink; nothing is sent to the guest.
+ */
+router.post("/admin/bookings/:id/payment-link", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.params.id === "string" ? req.params.id : "";
+  if (!/^[0-9a-f-]{36}$/i.test(bookingId)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  if (process.env["RYAN_PAYLINKS"]?.trim() !== "on") {
+    res.status(503).json({ error: "Payment links are switched off (Railway variable RYAN_PAYLINKS on the api-server)." });
+    return;
+  }
+  const config = razorpayConfig();
+  if (!config) {
+    res.status(503).json({ error: "Razorpay is not set up on the site." });
+    return;
+  }
+  const balance = await confirmationBalance(bookingId);
+  if (!balance.ok) {
+    res.status(balance.status).json({ error: balance.error });
+    return;
+  }
+  const { booking } = balance;
+  const problem = payLinkProblem({ status: booking.status, checkOut: booking.checkOut, reference: booking.reference }, todayInIndia());
+  if (problem) {
+    res.status(409).json({ error: problem });
+    return;
+  }
+  const rupees = req.body?.amountRupees;
+  const amountPaise = rupees === undefined ? balance.balancePaise : Number.isInteger(rupees) ? (rupees as number) * 100 : 0;
+  if (amountPaise < 100 || amountPaise > PAY_LINK_MAX_PAISE) {
+    res.status(400).json({ error: rupees === undefined ? "Nothing is left to pay on this stay." : "The amount must be between ₹1 and ₹50,000." });
+    return;
+  }
+  const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.replace(/[^\p{L}\p{N} .,'&()/+-]/gu, "").trim().slice(0, 80) || "Balance for your stay" : "Balance for your stay";
+  try {
+    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference: booking.reference!, amountPaise, note, now: new Date() }));
+    recordOwnerAudit(res, "payment_link.created", { bookingId: booking.id, linkId: link.id, amountPaise: link.amount });
+    res.json({ url: link.short_url, amountPaise: link.amount, expiresBy: link.expire_by ?? null });
+  } catch (error) {
+    const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer.";
+    logger.warn({ bookingId: booking.id, err: message }, "Payment link from the console failed");
     res.status(502).json({ error: `Razorpay refused the link: ${message}` });
   }
 });

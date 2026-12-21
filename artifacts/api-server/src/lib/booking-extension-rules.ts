@@ -56,13 +56,38 @@ export function addedRanges(old: Stay, next: Stay): DateRange[] {
   return out;
 }
 
-/** Why these new dates cannot extend this stay, or null. */
-export function extensionProblem(old: Stay, next: Stay, today: string): string | null {
+export type Party = { guests: number | null; pets: number | null };
+
+/** Sourja's suggested rate (21 Dec 2026, from 49 past stays): each added guest, per night of the stay. */
+// shortcut: the default lives in code and is editable per change in the console; move it to Settings if it changes often.
+export const EXTRA_GUEST_NIGHT_PAISE = 50_000;
+
+/**
+ * Why this change cannot be made here, or null. A change only adds: nights,
+ * guests or pets (fewer is an edit of the booking, and nothing is refunded
+ * here). With `chargeOnly` the owner adds an extra charge with nothing else
+ * changing (a guest already added by hand, a late checkout).
+ */
+export function extensionProblem(
+  old: Stay & Partial<Party>,
+  next: Stay & Partial<Party>,
+  today: string,
+  chargeOnly = false,
+): string | null {
   if (!ISO.test(next.checkIn) || !ISO.test(next.checkOut)) return "Choose valid dates.";
   if (next.checkIn > old.checkIn || next.checkOut < old.checkOut) {
-    return "An extension can only add nights; to shorten a stay, edit the booking.";
+    return "A change can only add nights; to shorten a stay, edit the booking.";
   }
-  if (next.checkIn === old.checkIn && next.checkOut === old.checkOut) return "Add at least one night.";
+  const guests = next.guests ?? old.guests ?? null;
+  const pets = next.pets ?? old.pets ?? 0;
+  if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 20)) return "Choose between 1 and 20 guests.";
+  if (!Number.isInteger(pets) || pets < 0 || pets > 6) return "Choose between 0 and 6 pets.";
+  if ((old.guests != null && guests !== null && guests < old.guests) || pets < (old.pets ?? 0)) {
+    return "A change can only add guests or pets; for fewer, edit the booking (nothing is refunded here).";
+  }
+  const sameDates = next.checkIn === old.checkIn && next.checkOut === old.checkOut;
+  const sameParty = guests === (old.guests ?? null) && pets === (old.pets ?? 0);
+  if (sameDates && sameParty && !chargeOnly) return "Add a night, a guest or a pet, or enter an extra charge.";
   if (next.checkIn < old.checkIn && next.checkIn < today) return "The new check-in cannot be in the past.";
   if (old.checkOut < today) return "This stay has already ended.";
   const added = addedRanges(old, next).reduce((n, r) => n + nightsOf(r.startDate, r.endDate).length, 0);
@@ -82,6 +107,10 @@ export type ExtensionQuote =
       addedNights: number;
       perNight: Array<{ date: string; paise: number }>;
       roomPaise: number;
+      /** The stay's own price per night (its total over its nights), the floor for added nights. */
+      ownNightPaise: number;
+      addedGuests: number;
+      extraGuestNightPaise: number;
       extraGuestPaise: number;
       petPaise: number;
       totalPaise: number;
@@ -89,40 +118,56 @@ export type ExtensionQuote =
   | { ok: false; reason: string };
 
 /**
- * The price of the added nights. Guests are the booking's head count, all
- * treated as adults (the ledger does not split out children); pets pay the
- * difference between the pet charge for the new and the old length.
+ * The price of a change, by Sourja's rule (21 Dec 2026): each added night at
+ * the stay's own price per night, never below today's rate card for the party;
+ * each added guest at `extraGuestNightPaise` for every night of the new stay;
+ * pets pay the difference in the pet charge. Guests are all treated as adults
+ * (the ledger does not split out children). The owner can change the total.
  */
 export function priceExtension(
-  old: Stay,
-  next: Stay,
-  party: { guests: number | null; pets: number | null },
+  old: Stay & Party & { grossPaise?: number | null },
+  next: Stay & Partial<Party>,
   pricing: ExtensionPricing,
+  extraGuestNightPaise = EXTRA_GUEST_NIGHT_PAISE,
 ): ExtensionQuote {
-  const breakdown = breakdownOf({ adults: party.guests, children: 0, pets: party.pets });
-  if (breakdown.heads < 1) return { ok: false, reason: "Add the number of guests to this booking first." };
+  const before = breakdownOf({ adults: old.guests, children: 0, pets: old.pets });
+  if (before.heads < 1) return { ok: false, reason: "Add the number of guests to this booking first." };
+  const after = breakdownOf({ adults: next.guests ?? old.guests, children: 0, pets: next.pets ?? old.pets });
 
   const nights = nightsOf(next.checkIn, next.checkOut);
-  const minimum = pricing.minimumStay(nights);
-  if (minimum && nights.length < minimum.minNights) {
-    return { ok: false, reason: `${minimum.label} has a ${minimum.minNights}-night minimum stay.` };
+  const oldNights = nightsOf(old.checkIn, old.checkOut).length;
+  const added = new Set(addedRanges(old, next).flatMap((r) => nightsOf(r.startDate, r.endDate)));
+  if (added.size > 0) {
+    const minimum = pricing.minimumStay(nights);
+    if (minimum && nights.length < minimum.minNights) {
+      return { ok: false, reason: `${minimum.label} has a ${minimum.minNights}-night minimum stay.` };
+    }
   }
 
-  const prices = pricing.nightPrices(nights, breakdown.ratedGuests);
-  const added = new Set(addedRanges(old, next).flatMap((r) => nightsOf(r.startDate, r.endDate)));
-  const perNight = nights.flatMap((date, i) => (added.has(date) ? [{ date, paise: prices[i] ?? 0 }] : []));
-  if (perNight.some((n) => n.paise <= 0)) return { ok: false, reason: "No rate is set for one of those nights." };
+  const ownNightPaise = old.grossPaise && oldNights > 0 ? Math.round(old.grossPaise / oldNights) : 0;
+  const card = pricing.nightPrices(nights, before.ratedGuests);
+  const surcharge = surchargePerNight(before);
+  const perNight: Array<{ date: string; paise: number }> = [];
+  for (const [i, date] of nights.entries()) {
+    if (!added.has(date)) continue;
+    const rate = card[i] ?? 0;
+    if (rate <= 0) return { ok: false, reason: "No rate is set for one of those nights." };
+    perNight.push({ date, paise: Math.max(rate + surcharge, ownNightPaise) });
+  }
 
   const roomPaise = perNight.reduce((sum, n) => sum + n.paise, 0);
-  const extraGuestPaise = surchargePerNight(breakdown) * perNight.length;
-  const oldNights = nightsOf(old.checkIn, old.checkOut).length;
-  const petPaise = Math.max(0, petCharge(breakdown, nights.length) - petCharge(breakdown, oldNights));
+  const addedGuests = Math.max(0, after.heads - before.heads);
+  const extraGuestPaise = addedGuests * extraGuestNightPaise * nights.length;
+  const petPaise = Math.max(0, petCharge(after, nights.length) - petCharge(before, oldNights));
 
   return {
     ok: true,
     addedNights: perNight.length,
     perNight,
     roomPaise,
+    ownNightPaise,
+    addedGuests,
+    extraGuestNightPaise,
     extraGuestPaise,
     petPaise,
     totalPaise: roomPaise + extraGuestPaise + petPaise,
@@ -130,7 +175,14 @@ export function priceExtension(
 }
 
 /** The line added to the booking's note, so the ledger says what changed and when. */
-export function extensionNote(old: Stay, next: Stay, amountPaise: number, onDate: string): string {
+export function extensionNote(old: Stay & Partial<Party>, next: Stay & Partial<Party>, amountPaise: number, onDate: string, what?: string): string {
   const rupees = `₹${(amountPaise / 100).toLocaleString("en-IN")}`;
-  return `Extended ${old.checkIn}–${old.checkOut} → ${next.checkIn}–${next.checkOut} (${rupees} added) on ${onDate}`;
+  const dates = next.checkIn !== old.checkIn || next.checkOut !== old.checkOut ? `${old.checkIn}–${old.checkOut} → ${next.checkIn}–${next.checkOut}` : null;
+  const others = [
+    next.guests != null && next.guests !== old.guests ? `guests ${old.guests ?? "?"} → ${next.guests}` : null,
+    next.pets != null && next.pets !== (old.pets ?? 0) ? `pets ${old.pets ?? 0} → ${next.pets}` : null,
+    what?.trim().slice(0, 80) || null,
+  ].filter(Boolean);
+  const verb = dates && others.length === 0 ? "Extended" : "Changed";
+  return `${verb} ${[dates, ...others].filter(Boolean).join(", ") || "stay"} (${rupees} added) on ${onDate}`;
 }
