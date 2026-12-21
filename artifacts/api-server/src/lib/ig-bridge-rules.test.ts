@@ -132,3 +132,34 @@ test("an unsent message is neither history nor an answer, so the guest's message
   assert.deepEqual(buildChat(rows), [{ role: "user", content: "Lemme know for 20-22 Dec" }]);
 });
 
+
+test("after the holding line the guest's message is still open, with the whole chat and a note that the line went out", async () => {
+  const { HERMES_ERROR_HANDOFF_TEXT } = await import("./ai-retry-rules.ts");
+  const { HOLDING_NOTE } = await import("./ig-bridge-rules.ts");
+  const at = new Date("2026-12-21T15:00:00Z");
+  const row = (direction: string, bodyText: string) => ({ direction, msgType: "text", bodyText, media: null, createdAt: at });
+  const chat = buildChat([row("in", "hi"), row("echo", "Hello! How can I help?"), row("in", "how do I pay the deposit?"), row("echo", HERMES_ERROR_HANDOFF_TEXT)]);
+  assert.deepEqual(chat, [
+    { role: "user", content: "hi" },
+    { role: "assistant", content: "Hello! How can I help?" },
+    { role: "user", content: `how do I pay the deposit?\n\n${HOLDING_NOTE}` },
+  ]);
+  // Once a real answer follows, nothing is pending.
+  assert.equal(buildChat([row("in", "how do I pay?"), row("echo", HERMES_ERROR_HANDOFF_TEXT), row("echo", "Here is the link.")]), null);
+});
+
+test("a gave-up error from the engine is never sent to an Instagram guest, as on WhatsApp", () => {
+  assert.deepEqual(sanitizeIgModelReply("API call failed after 3 retries: signature mismatch"), { ok: false, reason: "error" });
+  assert.deepEqual(sanitizeIgModelReply("Billing or credits exhausted: top up"), { ok: false, reason: "error" });
+});
+
+test("when Hermes takes an Instagram chat back, our host's reply is in the chat it reads", () => {
+  const at = new Date("2026-12-21T15:00:00Z");
+  const row = (direction: string, bodyText: string) => ({ direction, msgType: "text", bodyText, media: null, createdAt: at });
+  const chat = buildChat([row("in", "Can we check in early?"), row("echo", "Yes, from 10 AM for Rs 300."), row("in", "Great, how do I pay that?")]);
+  assert.deepEqual(chat, [
+    { role: "user", content: "Can we check in early?" },
+    { role: "assistant", content: "Yes, from 10 AM for Rs 300." },
+    { role: "user", content: "Great, how do I pay that?" },
+  ]);
+});

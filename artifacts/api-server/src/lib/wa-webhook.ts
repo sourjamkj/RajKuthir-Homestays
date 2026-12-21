@@ -187,8 +187,13 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
            EXCLUDED.last_inbound_at
          ),
          contact_name = COALESCE(NULLIF(wa_conversations.contact_name, ''), EXCLUDED.contact_name),
-         -- switch waTakeoverHold: an owner chat goes back to Hermes when the guest writes RETURN_HOURS after his last message
-         state = CASE WHEN $8::boolean AND wa_conversations.state = 'human'
+         -- The guest's next message after the owner replied goes to Hermes at once (Sourja, 21 Dec 2026: "ai should
+         -- resume from the next message"); a chat he took over without replying yet stays his.
+         -- switch waTakeoverHold: it also goes back when the guest writes RETURN_HOURS after his last message.
+         state = CASE WHEN wa_conversations.state = 'human'
+                           AND ${lastOwnerMessageSql("wa_conversations.phone")} > COALESCE(wa_conversations.last_inbound_at, '-infinity')
+                      THEN 'bot'
+                      WHEN $8::boolean AND wa_conversations.state = 'human'
                            AND ${lastOwnerMessageSql("wa_conversations.phone")} < now() - interval '${RETURN_HOURS} hours'
                       THEN 'bot' ELSE wa_conversations.state END,
          updated_at = now()

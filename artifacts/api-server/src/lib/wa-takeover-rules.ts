@@ -4,6 +4,7 @@
  *  - the guest's scheduled messages wait while he is writing, but only until HOLD_HOURS after his last message;
  *  - the chat returns to Hermes when the guest writes RETURN_HOURS or more after his last message
  *    (the same rule Instagram has, #256).
+ * Without the switch too, the guest's next message after his reply goes to Hermes at once (21 Dec 2026, storeInbound).
  * The owner's messages are console replies (Telegram relays included) and console template sends.
  */
 export const HOLD_HOURS = 1;

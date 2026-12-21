@@ -10,6 +10,7 @@ import { pool } from "@workspace/db";
 import {
   aiRetryDedupeKey,
   buildWaReplayWebhookBody,
+  HERMES_ERROR_HANDOFF_TEXT,
   INFLIGHT_TIMEOUT_MS,
   isSubstantiveOutboundReply,
   missedByHermes,
@@ -455,9 +456,10 @@ async function processIgQueueItem(row: QueueRow, getProbe: () => Promise<AiEngin
     [igsid],
   );
   const conv = convRes.rows[0];
+  // The fixed "couldn't reply" line is not an answer (same rule as WhatsApp's isSubstantiveOutboundReply).
   const echoRes = await pool.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM ig_messages WHERE igsid = $1 AND direction = 'echo' AND created_at > $2`,
-    [igsid, row.created_at],
+    `SELECT count(*)::int AS n FROM ig_messages WHERE igsid = $1 AND direction = 'echo' AND created_at > $2 AND coalesce(trim(body_text), '') <> $3`,
+    [igsid, row.created_at, HERMES_ERROR_HANDOFF_TEXT],
   );
   const drop = retryDropReason({
     conversationState: conv?.state ?? null,
@@ -484,8 +486,8 @@ async function processIgQueueItem(row: QueueRow, getProbe: () => Promise<AiEngin
 
   // Confirm whether maybeAutoReply actually recorded an echo after row.created_at.
   const check = await pool.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM ig_messages WHERE igsid = $1 AND direction = 'echo' AND created_at > $2`,
-    [igsid, row.created_at],
+    `SELECT count(*)::int AS n FROM ig_messages WHERE igsid = $1 AND direction = 'echo' AND created_at > $2 AND coalesce(trim(body_text), '') <> $3`,
+    [igsid, row.created_at, HERMES_ERROR_HANDOFF_TEXT],
   );
   if ((check.rows[0]?.n ?? 0) > 0) {
     await markQueueState(row.id, "completed");

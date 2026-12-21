@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { looksLikeCollab, profilesIn, codeFromAlertText, handoffTelegramBody, newTicketCode, safeGuestText } from "./handoff-rules.ts";
+import { looksLikeCollab, profilesIn, codeFromAlertText, handoffTelegramBody, newTicketCode, ownerReplyFailedAlert, relayAnswer, safeGuestText } from "./handoff-rules.ts";
 
 test("ticket codes are 6 safe characters", () => {
   assert.match(newTicketCode(), /^[A-HJ-NP-Z2-9]{6}$/);
@@ -73,4 +73,22 @@ test("creator outreach is still recognised", () => {
     "I can promote your homestay",
     "instagram.com/trailsofbengal",
   ]) assert.equal(looksLikeCollab([t]), true, t);
+});
+
+test("every guest alert, WhatsApp or Instagram, carries the Ref a Telegram reply is routed by", () => {
+  const code = newTicketCode();
+  const wa = handoffTelegramBody({ phone: "918335003295", firstName: "Satavisha", stay: null, questions: ["How do I pay the deposit?"], code });
+  const ig = handoffTelegramBody({ channel: "instagram", guestLabel: "Instagram: @guest", firstName: null, stay: null, questions: ["Price for 2 nights?"], code });
+  for (const body of [wa, ig]) assert.equal(codeFromAlertText(body), code);
+  assert.match(wa, /answer them on WhatsApp/);
+  assert.match(ig, /answer them on Instagram/);
+});
+
+test("Telegram shows a green tick when the reply went and a red one when it didn't", () => {
+  assert.equal(relayAnswer(true, "Sent to +91 on WhatsApp."), "✅ Sent to +91 on WhatsApp.");
+  assert.equal(relayAnswer(false, "Not sent: window closed."), "🔴 Not sent: window closed.");
+  const failed = ownerReplyFailedAlert({ phone: "918335003295", error: "Message undeliverable", waId: "wamid.1" });
+  assert.match(failed.title, /^🔴/);
+  assert.match(failed.body, /\+918335003295.*Message undeliverable/);
+  assert.equal(failed.dedupeKey, "owner-reply-failed:wamid.1");
 });

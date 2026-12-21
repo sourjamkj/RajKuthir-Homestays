@@ -1,6 +1,6 @@
 import { tierLine } from "./booking-flow-rules";
 import { pool } from "@workspace/db";
-import { formatCaseFile, formatChatLines, sinceAssistant, type CaseLine } from "./guest-case-file-rules";
+import { formatCaseFile, formatChatLines, sinceAssistant, whoSent, type CaseLine } from "./guest-case-file-rules";
 import { formatRequests, guestKeyFromPhone } from "./guest-requests-rules";
 import { guestKeyForIg, listGuestRequests } from "./guest-requests";
 import { bookingLine } from "./handoff-repo";
@@ -17,12 +17,7 @@ export async function waCaseLines(phone: string, limit = 12): Promise<CaseLine[]
   return rows
     .reverse()
     .filter((r) => r.body_text?.trim())
-    .map((r) => ({
-      // A template we sent (ID reminder, deposit link...) is not the assistant's reply: it stays in "since your last
-      // reply", so a guest's tap on its button ("ID HELP") reaches Hermes with the message it answers.
-      who: r.direction === "inbound" ? "guest" : r.source === "owner_inbox" || r.source === "admin_template" || r.source === "owner_app" ? "host" : r.source === "send_template" ? "template" : "assistant",
-      text: r.body_text!,
-    }));
+    .map((r) => ({ who: whoSent(r.direction, r.source, r.body_text), text: r.body_text! }));
 }
 
 /** The guest's request threads, when that switch is on; one list whichever channel they write on. */
