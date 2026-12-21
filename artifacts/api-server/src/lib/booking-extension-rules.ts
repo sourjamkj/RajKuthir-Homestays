@@ -83,7 +83,7 @@ export function extensionProblem(
   if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 20)) return "Choose between 1 and 20 guests.";
   if (!Number.isInteger(pets) || pets < 0 || pets > 6) return "Choose between 0 and 6 pets.";
   if ((old.guests != null && guests !== null && guests < old.guests) || pets < (old.pets ?? 0)) {
-    return "A change can only add guests or pets; for fewer, edit the booking (nothing is refunded here).";
+    return "A change can only add guests or pets. To take back a change you just made, press Undo on this stay; for fewer than booked, edit the booking.";
   }
   const sameDates = next.checkIn === old.checkIn && next.checkOut === old.checkOut;
   const sameParty = guests === (old.guests ?? null) && pets === (old.pets ?? 0);
@@ -185,4 +185,54 @@ export function extensionNote(old: Stay & Partial<Party>, next: Stay & Partial<P
   ].filter(Boolean);
   const verb = dates && others.length === 0 ? "Extended" : "Changed";
   return `${verb} ${[dates, ...others].filter(Boolean).join(", ") || "stay"} (${rupees} added) on ${onDate}`;
+}
+
+/** The latest change recorded on a stay, as Undo needs it. */
+export type RecordedChange = Stay & {
+  newCheckIn: string;
+  newCheckOut: string;
+  oldCheckIn: string;
+  oldCheckOut: string;
+  oldGuests: number | null;
+  newGuests: number | null;
+  oldPets: number | null;
+  newPets: number | null;
+  amountPaise: number;
+};
+
+export type UndoPlan =
+  | { ok: false; reason: string }
+  /** restore is null when the booking was already put back by hand: only the extra charge goes. */
+  | { ok: true; restore: { checkIn: string; checkOut: string; guests: number | null; pets: number | null; grossPaise: number | null } | null };
+
+/**
+ * How to take back the latest Change a stay (Sourja, 21 Dec 2026: a change
+ * saved by mistake could not be put back). Refused once the guest has paid
+ * anything directly since the change, since that money would need a refund.
+ * When the booking still shows what the change made it, the old dates, party
+ * and total come back; when someone already put it back by hand, only the
+ * recorded extra goes, so the guest is no longer shown as owing it.
+ */
+export function undoPlan(
+  current: { checkIn: string; checkOut: string; guests: number | null; pets: number | null; grossPaise: number | null },
+  change: Omit<RecordedChange, "checkIn" | "checkOut">,
+  paidSincePaise: number,
+): UndoPlan {
+  if (paidSincePaise > 0) {
+    return { ok: false, reason: "The guest has already paid for a change on this stay, so it can't be undone here. Refund that payment first, then edit the booking." };
+  }
+  const sameDates = current.checkIn === change.newCheckIn && current.checkOut === change.newCheckOut;
+  const sameGuests = change.newGuests === null || current.guests === change.newGuests;
+  const samePets = change.newPets === null || (current.pets ?? 0) === change.newPets;
+  if (!(sameDates && sameGuests && samePets)) return { ok: true, restore: null };
+  return {
+    ok: true,
+    restore: {
+      checkIn: change.oldCheckIn,
+      checkOut: change.oldCheckOut,
+      guests: change.newGuests === null ? current.guests : change.oldGuests,
+      pets: change.newPets === null ? current.pets : change.oldPets,
+      grossPaise: current.grossPaise === null ? null : Math.max(0, current.grossPaise - change.amountPaise),
+    },
+  };
 }

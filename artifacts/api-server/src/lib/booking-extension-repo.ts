@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, notInArray } from "drizzle-orm";
 import { bookingExtensions, bookings, db, pool, type Booking } from "@workspace/db";
 
 import { clashesWith, isNotMigrated } from "./book-pay-rules";
@@ -11,6 +11,7 @@ import {
   freeNightsAfter,
   freeNightsBefore,
   priceExtension,
+  undoPlan,
   type ExtensionQuote,
   type Party,
   type Stay,
@@ -62,6 +63,8 @@ export type ExtendableStay = {
   freeBefore: number;
   /** Free nights straight after check-out. */
   freeAfter: number;
+  /** The latest Change a stay on this booking, which Undo takes back; null when there is none. */
+  lastChange: { amountPaise: number; at: string; note: string | null } | null;
 };
 
 /** Current and upcoming confirmed stays: any can take more guests or pets, and free nights next to them. */
@@ -81,6 +84,7 @@ export async function listExtendable(now = new Date()): Promise<ExtendableStay[]
       .orderBy(asc(bookings.checkIn)),
     readTakenRanges(now),
   ]);
+  const last = await lastChanges(rows.map((b) => b.id));
 
   return rows
     .map((b) => ({
@@ -96,7 +100,59 @@ export async function listExtendable(now = new Date()): Promise<ExtendableStay[]
       receivedPaise: b.receivedPaise,
       freeBefore: b.checkIn > today ? freeNightsBefore(b.checkIn, taken, today) : 0,
       freeAfter: freeNightsAfter(b.checkOut, taken),
+      lastChange: last.get(b.id) ?? null,
     }));
+}
+
+/** The latest change of each stay. Never throws: no table yet means none. */
+async function lastChanges(bookingIds: string[]): Promise<Map<string, ExtendableStay["lastChange"]>> {
+  const out = new Map<string, ExtendableStay["lastChange"]>();
+  if (bookingIds.length === 0) return out;
+  try {
+    const { rows } = await pool.query<{ booking_id: string; amount_paise: number; created_at: Date; note: string | null }>(
+      `SELECT DISTINCT ON (booking_id) booking_id, amount_paise, created_at, note
+         FROM booking_extensions WHERE booking_id = ANY($1::uuid[])
+        ORDER BY booking_id, created_at DESC`,
+      [bookingIds],
+    );
+    for (const r of rows) out.set(r.booking_id, { amountPaise: r.amount_paise, at: new Date(r.created_at).toISOString(), note: r.note });
+  } catch (error) {
+    if (!isNotMigrated(error)) logger.error({ err: error }, "Could not read the latest stay changes; treating as none");
+  }
+  return out;
+}
+
+/**
+ * Takes back the latest Change a stay on a booking: puts the old dates, party
+ * and total back when the booking still shows the change, and removes the
+ * recorded extra either way, so the guest is no longer shown as owing it.
+ * Refused once the guest has paid anything directly since the change.
+ */
+export async function undoLastExtension(bookingId: string, now = new Date()) {
+  const paid = await directExtrasFor(bookingId);
+  type UndoResult = { error: string; status: number } | { restored: boolean; amountPaise: number };
+  const result = await pgStartStore.withLock(async (tx): Promise<UndoResult> => {
+    const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+    if (!booking) return { error: "No booking has that id.", status: 404 };
+    const [change] = await tx
+      .select()
+      .from(bookingExtensions)
+      .where(eq(bookingExtensions.bookingId, bookingId))
+      .orderBy(desc(bookingExtensions.createdAt))
+      .limit(1);
+    if (!change) return { error: "This stay has no change to undo.", status: 404 };
+    const plan = undoPlan(booking, change, paid.paidPaise);
+    if (!plan.ok) return { error: plan.reason, status: 409 };
+    const note = `Change of ${change.createdAt.toISOString().slice(0, 10)} (${Math.round(change.amountPaise / 100).toLocaleString("en-IN")} rupees) undone ${todayInIndia(now)}`;
+    await tx
+      .update(bookings)
+      .set({ ...(plan.restore ?? {}), note: [booking.note, note].filter(Boolean).join(" · "), updatedAt: now })
+      .where(eq(bookings.id, bookingId));
+    await tx.delete(bookingExtensions).where(eq(bookingExtensions.id, change.id));
+    return { restored: plan.restore !== null, amountPaise: change.amountPaise };
+  });
+  if (!("error" in result) && result.restored) scheduleMessagesNow();
+  return result;
 }
 
 type Loaded = { booking: Booking; quote: ExtensionQuote };
