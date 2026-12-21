@@ -4,6 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
+import { v2Preview } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -408,6 +409,8 @@ export function renderTemplatePreview(
 ): string {
   const p = (idx: number, fallback = "") => (params[idx] ?? "").trim() || fallback;
   const attachment = headerFilename ? `\n[Attachment: ${headerFilename}]` : "";
+  const v2 = v2Preview(templateName, params);
+  if (v2) return `${v2}${attachment}`;
 
   switch (templateName) {
     case "rk_verification_reminder":
