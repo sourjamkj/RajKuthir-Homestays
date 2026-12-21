@@ -37,6 +37,8 @@ import { demoteInflightToPending, enqueueAiRetry } from "../lib/ai-retry-queue";
 import { aiRetryDedupeKey, allowAiForward } from "../lib/ai-retry-rules";
 import { notifyOwner } from "../lib/owner-alerts";
 import { isWhatsappPaymentError, whatsappPaymentAlert } from "../lib/reply-watchdog-rules";
+import { ownerReplyFailedAlert } from "../lib/handoff-rules";
+import { pool } from "@workspace/db";
 import { noteWhatsappImages } from "../lib/media-read";
 import { annotateImageCaptions } from "../lib/media-read-rules";
 import { waLog } from "../lib/wa-log";
@@ -126,6 +128,7 @@ router.post("/webhooks/whatsapp", async (req, res) => {
     }
     for (const st of parsed.statuses) {
       await updateMessageStatus(st.waId, st.status, st.timestamp, st.errorCode, st.errorTitle);
+      if (st.status === "failed") void alertIfOwnerReplyFailed(st.waId, st.errorTitle ?? st.errorCode ?? null);
       if (isWhatsappPaymentError(st.status, st.errorCode)) {
         void notifyOwner({ event: "guest_wants_host", ...whatsappPaymentAlert(new Date()), urgent: true, href: "/admin/whatsapp" }).catch(() => undefined);
       }
@@ -339,3 +342,17 @@ async function forwardToHermes(
 }
 
 export default router;
+
+/** The owner's own reply (console or Telegram) that Meta later failed to deliver: tell him in red, once. */
+async function alertIfOwnerReplyFailed(waId: string, error: string | null): Promise<void> {
+  try {
+    const { rows } = await pool.query<{ phone: string }>(
+      `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'outbound' AND payload->>'source' = 'owner_inbox' LIMIT 1`,
+      [waId],
+    );
+    if (!rows[0]) return;
+    await notifyOwner({ event: "guest_wants_host", ...ownerReplyFailedAlert({ phone: rows[0].phone, error, waId }), urgent: true, href: "/admin/whatsapp" });
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : "unknown" }, "Owner reply failure check skipped");
+  }
+}

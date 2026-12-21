@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatCaseFile, sinceAssistant, unansweredGuestCount, whoSent, type CaseLine } from "./guest-case-file-rules.ts";
+import { formatCaseFile, formatChatLines, sinceAssistant, unansweredGuestCount, whoSent, type CaseLine } from "./guest-case-file-rules.ts";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 
 const chat: CaseLine[] = [
@@ -64,4 +64,15 @@ test("the fixed holding line is not the assistant's reply, so the next model sti
     { who: whoSent("outbound", "send_text", HERMES_ERROR_HANDOFF_TEXT), text: HERMES_ERROR_HANDOFF_TEXT },
   ];
   assert.deepEqual(sinceAssistant(lines).map((l) => l.who), ["guest", "template"]);
+});
+
+test("when Hermes takes the chat back, it sees our host's Telegram reply and the guest's words after it", () => {
+  const lines: CaseLine[] = [
+    { who: "assistant", text: "Welcome!" },
+    { who: "guest", text: "Can we check in early?" },
+    { who: whoSent("outbound", "owner_inbox", "Yes, from 10 AM for Rs 300."), text: "Yes, from 10 AM for Rs 300." },
+    { who: "guest", text: "Great, how do I pay that?" },
+  ];
+  const gap = formatChatLines(sinceAssistant(lines), "Since your last reply:");
+  assert.match(gap, /Guest: Can we check in early\?\nOur host: Yes, from 10 AM for Rs 300\.\nGuest: Great, how do I pay that\?/);
 });

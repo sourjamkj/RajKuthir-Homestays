@@ -192,7 +192,8 @@ router.post("/mcp/guest/handoff", async (req, res) => {
   const alert = handoffAlert({ phone, reason, lastText: ctx.questions.at(-1) ?? null, now: new Date() });
   // With a ticket the Telegram text is the guest's own words plus "reply to this message" (see /ops/handoff/reply).
   const collab = reason === "handoff" && looksLikeCollab(ctx.questions) ? { profiles: profilesIn(ctx.questions), attachments: ctx.attachments } : undefined;
-  if (code && reason === "handoff") alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
+  // Error alerts too (as on Instagram), so the owner can answer any of them by replying on Telegram.
+  if (code) alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
   if (collab) alert.title = "Collab request (creator message)";
   // A guest staying now comes first (owner's step 8: P1).
   if (ctx.tier === "in_house") alert.title = `P1 · In-house guest · ${alert.title}`;
