@@ -2,7 +2,7 @@ import { pool } from "@workspace/db";
 
 import { listActivity } from "./activity-repo";
 import { logger } from "./logger";
-import { outboxButtons } from "./outbox-rules";
+import { failedMessageAlert, KIND_LABELS, outboxButtons } from "./outbox-rules";
 import { TAKEOVER_HELD_SQL } from "./notifications-repo";
 import { waTakeoverHoldOn } from "./owner-settings-state";
 import { HOLD_HOURS, heldButtons, heldCard, lastOwnerMessageSql } from "./wa-takeover-rules";
@@ -36,6 +36,8 @@ async function writeCursor(at: Date): Promise<void> {
   );
 }
 
+type FailedRow = { id: string; kind: string; to_phone: string; error: string | null; attempts: number; guest_name: string | null; reference: string | null };
+
 export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
   // Owner Telegram is an outbox too: retry failed sends without blocking the
   // activity cursor or losing alerts while Telegram/Railway is unavailable.
@@ -58,18 +60,28 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
 
   // 2. WhatsApp messages that failed since the cursor.
   const failed = await pool
-    .query<{ id: string; kind: string; to_phone: string; error: string | null; attempts: number }>(
-      `SELECT id, kind::text, to_phone, error, attempts FROM whatsapp_messages WHERE status = 'failed' AND updated_at > $1 ORDER BY updated_at LIMIT 20`,
+    .query<FailedRow>(
+      `SELECT m.id, m.kind::text, m.to_phone, m.error, m.attempts, b.guest_name, b.reference
+         FROM whatsapp_messages m LEFT JOIN bookings b ON b.id = m.booking_id
+        WHERE m.status = 'failed' AND m.updated_at > $1 ORDER BY m.updated_at LIMIT 20`,
       [cursor],
     )
-    .catch(() => ({ rows: [] as Array<{ id: string; kind: string; to_phone: string; error: string | null; attempts: number }> }));
+    .catch(() => ({ rows: [] as FailedRow[] }));
   for (const m of failed.rows) {
+    // Who and why in plain words (Sourja, 21 Dec 2026: "booking confirmed to +91…" was easy to miss).
+    const { title, body } = failedMessageAlert({
+      label: KIND_LABELS[m.kind] ?? "WhatsApp message",
+      phone: m.to_phone,
+      guestName: m.guest_name,
+      reference: m.reference,
+      error: m.error,
+    });
     await notifyOwner(
       {
         event: "message_failed",
-        title: "WhatsApp message not delivered",
-        body: `${m.kind.replace(/_/g, " ")} to +${m.to_phone}${m.error ? `: ${m.error.slice(0, 120)}` : ""}`,
-        href: "/admin/whatsapp",
+        title,
+        body,
+        href: m.error?.startsWith("Not sent: Add ") ? "/admin/guests" : "/admin/whatsapp",
         // Per attempt: a retry that fails again alerts again.
         dedupeKey: `failed:${m.id}:${m.attempts}`,
         buttons: outboxButtons(m.id, false),
@@ -90,7 +102,7 @@ export async function runOwnerAlertWatch(now = new Date()): Promise<void> {
     await notifyOwner(
       {
         event: "message_failed",
-        title: "WhatsApp message not delivered",
+        title: "🔴 WhatsApp message not delivered",
         body: `${m.kind.replace(/_/g, " ")} to +${m.to_phone} was accepted by Meta but not delivered${m.error ? `: ${m.error.slice(0, 120)}` : ""}`,
         href: "/admin/whatsapp",
         dedupeKey: `undelivered:${m.id}`,

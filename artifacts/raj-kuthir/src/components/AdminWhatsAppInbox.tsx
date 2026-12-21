@@ -722,14 +722,18 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                       if (!timeline.length && !messages.isLoading) return <p className="text-sm text-muted-foreground">No message history yet.</p>;
                       return timeline.map((item) => {
                         const mediaUrl = item.waId && item.media ? `/api/admin/whatsapp/media/${encodeURIComponent(item.waId)}` : null;
+                        // Not sent, or sent and not delivered: red, never mistaken for a sent message.
+                        const failed =
+                          item.direction === 'outbound' &&
+                          (item.outbox?.status === 'failed' || item.outbox?.deliveryStatus === 'failed' || item.status === 'failed');
                         return (
                           <div key={item.key} className={'flex ' + (item.direction === 'outbound' ? 'justify-end' : 'justify-start')}>
                             <div
                               className={
                                 'max-w-[88%] rounded-2xl px-3 py-2 ' +
                                 (item.direction === 'outbound'
-                                  ? item.outbox?.status === 'failed'
-                                    ? 'border border-destructive/40 bg-destructive/5 text-foreground'
+                                  ? failed
+                                    ? 'border-2 border-destructive bg-destructive/10 text-foreground'
                                     : item.outbox?.status === 'draft'
                                       ? 'border border-amber-500/40 bg-amber-50 text-foreground'
                                       : item.outbox?.status === 'pending'
@@ -739,7 +743,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                               }
                             >
                               {item.outbox && (
-                                <p className="mb-1 text-[10px] font-bold uppercase tracking-wide">
+                                <p className={'mb-1 text-[10px] font-bold uppercase tracking-wide' + (failed ? ' text-destructive' : '')}>
                                   {item.kind?.replaceAll('_', ' ')} ·{' '}
                                   {item.outbox.status === 'pending'
                                     ? idHeld(item.outbox)
@@ -752,8 +756,10 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                                     : item.outbox.status === 'draft'
                                       ? 'Needs approval'
                                       : item.outbox.status === 'failed'
-                                        ? 'Failed'
-                                        : item.outbox.deliveryStatus ?? 'Sent'}
+                                        ? 'Not sent'
+                                        : item.outbox.deliveryStatus === 'failed'
+                                          ? 'Not delivered'
+                                          : item.outbox.deliveryStatus ?? 'Sent'}
                                 </p>
                               )}
 
@@ -788,12 +794,12 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                               )}
 
                               {item.text && <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>}
-                              <p className="mt-1 text-[10px] opacity-70">
+                              <p className={'mt-1 text-[10px] ' + (failed ? 'font-semibold text-destructive' : 'opacity-70')}>
                                 {time(item.at)}
                                 {item.sentBy && SENT_BY[item.sentBy] ? ' · ' + SENT_BY[item.sentBy] : ''}
                                 {item.receipt ?? (item.status ? ' · ' + item.status : '')}
                               </p>
-                              {item.outbox?.error && <p className="mt-1 text-[11px] text-destructive">{item.outbox.error}</p>}
+                              {item.outbox?.error && <p className="mt-1 text-[12px] font-medium text-destructive">{item.outbox.error}</p>}
 
                               {item.outbox && (item.outbox.status === 'draft' || item.outbox.status === 'failed') && (
                                 <button
