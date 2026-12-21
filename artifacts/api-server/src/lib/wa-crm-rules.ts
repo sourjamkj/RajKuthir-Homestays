@@ -187,7 +187,8 @@ export type CrmFilterTab =
   | "lead"
   | "collab"
   | "converted"
-  | "window_closed";
+  | "window_closed"
+  | "staff";
 
 export type FilterableThread = {
   phone: string;
@@ -213,6 +214,9 @@ export function isBookedThread(thread: Pick<FilterableThread, "category" | "hasB
 }
 
 export function matchesCrmThread(thread: FilterableThread, filter: CrmFilterTab, query: string): boolean {
+  // The caretaker and management are never guests: they show under All and Staff only.
+  if (filter === "staff" && !thread.staffRole) return false;
+  if (thread.staffRole && filter !== "all" && filter !== "staff") return false;
   if (filter === "needs_reply" && !thread.needsReply) return false;
   if (filter === "unread" && !thread.unread) return false;
   if (filter === "ai_queued" && !thread.aiQueued) return false;
