@@ -1173,8 +1173,11 @@ export default function AdminGuests() {
   const rows = enquiries.data?.enquiries ?? [];
   const quotingReady = enquiries.data?.quotingReady ?? false;
   const list = contacts.data?.contacts ?? [];
+  // The caretaker and management are listed under their own filter, never counted as guests.
+  const isStaff = (c: Contact) => c.category === 'caretaker' || c.category === 'management';
+  const guestCount = list.filter((c) => !isStaff(c)).length;
   const newCount = rows.filter((row) => row.status === 'new').length;
-  const reachable = list.filter((c) => !c.marketingOptOut).length;
+  const reachable = list.filter((c) => !c.marketingOptOut && !isStaff(c)).length;
   const categoryCounts = new Map<string, number>();
   for (const c of list) {
     const cat = c.category ?? 'general';
@@ -2190,7 +2193,7 @@ export default function AdminGuests() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <Heading
               icon={<Users size={15} />}
-              title={`Guest CRM · ${list.length} guests · ${reachable} agreed to offers`}
+              title={`Guest CRM · ${guestCount} guests · ${reachable} agreed to offers`}
               description="Categorized automatically across bookings, enquiries, KYC IDs, deposits, reviews, WhatsApp, and Instagram."
             />
             <button

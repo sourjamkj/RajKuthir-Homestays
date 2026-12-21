@@ -199,12 +199,12 @@ export default function Deposit() {
                         {view.stay.wifiPassword && <> · password <span className="font-mono">{view.stay.wifiPassword}</span></>}
                       </p>
                     )}
-                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
                     {view.stay.contacts.map((c) => (
                       <p key={`${c.label}-${c.phone}`}>
                         {c.label}{c.name ? ` (${c.name})` : ''}: <a href={phoneHref(c.phone)} className="underline underline-offset-2">{c.phone}</a>
                       </p>
                     ))}
+                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
                     <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
                   </div>
                 )}

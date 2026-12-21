@@ -3,11 +3,11 @@
  * so the bot never loses what was said while the host had the chat. Pure; the repo fills it.
  */
 
-export type CaseLine = { who: "guest" | "host" | "assistant"; text: string };
+export type CaseLine = { who: "guest" | "host" | "assistant" | "template"; text: string };
 
 const LINE_MAX = 300;
 const CHAT_MAX = 12;
-const LABEL: Record<CaseLine["who"], string> = { guest: "Guest", host: "Our host", assistant: "Assistant" };
+const LABEL: Record<CaseLine["who"], string> = { guest: "Guest", host: "Our host", assistant: "Assistant", template: "Our automated message" };
 
 /**
  * The part of the chat the assistant has not seen: everything after its own last reply (our host's replies and the
@@ -30,7 +30,7 @@ export function unansweredGuestCount(linesOldestFirst: CaseLine[]): number {
 function lastReplyBy(linesOldestFirst: CaseLine[]): string {
   for (let i = linesOldestFirst.length - 1; i >= 0; i -= 1) {
     const who = linesOldestFirst[i]!.who;
-    if (who !== "guest") return who === "host" ? "our host" : "the assistant";
+    if (who !== "guest") return who === "host" ? "our host" : who === "template" ? "our automated message" : "the assistant";
   }
   return "nobody yet";
 }

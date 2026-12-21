@@ -33,6 +33,7 @@ test("holds follow claimDueMessages order", () => {
   assert.match(holdReason(row({ circuitOpen: true }), now), /on hold/);
   assert.match(holdReason(row({ kind: "checkin_reminder" }), now), /ID check \(now pending\)/);
   assert.match(holdReason(row({ kind: "booking_confirmed" }), now), /confirmation PDF/);
+  assert.match(holdReason(row({ kind: "booking_confirmed" }), now, false), /Sendable and due/);
   assert.match(holdReason(row({ sendAfter: new Date("2026-12-14T00:00:00Z") }), now), /Not due yet/);
   assert.match(holdReason(row({ claimedUntil: new Date("2026-12-13T12:05:00Z"), lastAttemptAt: now }), now), /Being sent/);
   assert.match(holdReason(row(), now), /Sendable and due/);

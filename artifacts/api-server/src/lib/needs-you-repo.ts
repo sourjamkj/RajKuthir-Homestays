@@ -5,6 +5,7 @@ import { listUnmatched } from "./guest-payments-repo";
 import { openDepositClaims } from "./deposit-claim";
 import { openChatIds } from "./wa-id-intake";
 import type { NeedsYouInput } from "./needs-you-rules";
+import { staffRole } from "./staff-wa";
 
 const KIND_LABELS: Record<string, string> = {
   booking_confirmed: "Confirmation PDF",
@@ -89,10 +90,15 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
     today,
     failed: failed.map((f) => ({ id: f.id, phone: f.phone, name: f.name, label: KIND_LABELS[f.kind] ?? "Message" })),
     unmatched,
-    upcoming,
-    refundsDue,
-    lapsingQuotes: lapsingQuotes.map((q) => ({ ...q, holdExpiresAt: new Date(q.holdExpiresAt).toISOString() })),
+    // A staff number typed on a walk-in booking must not open the staff chat as the guest's.
+    upcoming: upcoming.map((u) => ({ ...u, phone: guestPhone(u.phone) })),
+    refundsDue: refundsDue.map((r) => ({ ...r, phone: guestPhone(r.phone) })),
+    lapsingQuotes: lapsingQuotes.map((q) => ({ ...q, phone: guestPhone(q.phone), holdExpiresAt: new Date(q.holdExpiresAt).toISOString() })),
     depositClaims,
     chatIds,
   };
+}
+
+function guestPhone(phone: string | null): string | null {
+  return phone && staffRole(phone) ? null : phone;
 }

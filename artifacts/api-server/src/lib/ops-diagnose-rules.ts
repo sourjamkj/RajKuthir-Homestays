@@ -29,7 +29,7 @@ export type OutboxRow = {
 const ARRIVAL_KINDS = new Set(["checkin_reminder", "checkin_welcome", "checkin_deposit", "balance_due"]);
 
 /** Same holds, in the same order, as claimDueMessages; the first that applies is the reason. */
-export function holdReason(r: OutboxRow, now: Date): string {
+export function holdReason(r: OutboxRow, now: Date, confirmationWaitsForId = true): string {
   if (r.status === "draft") return "Draft: waits for the owner (its kind is not ticked for auto-send, or approval is required).";
   if (r.status === "failed") return `Failed after ${r.attempts} attempt(s): ${r.error ? sanitize(r.error).slice(0, 240) : "no error recorded"}.`;
   if (r.status !== "pending") return `Status ${r.status}${r.deliveryStatus ? `, Meta delivery ${r.deliveryStatus}` : ""}.`;
@@ -39,7 +39,7 @@ export function holdReason(r: OutboxRow, now: Date): string {
   if (r.takeoverHeld) return "Held: the owner is writing to this guest; it goes 1 hour after the owner's last message, or at once on Send now.";
   if (r.circuitOpen) return "Held: Meta refused this template or the account recently, so its kind is on hold (outbox_circuit).";
   if (ARRIVAL_KINDS.has(r.kind) && r.onboarding !== null && r.onboarding !== "verified") return `Waits for the guests' ID check (now ${r.onboarding}).`;
-  if (r.kind === "booking_confirmed" && r.onboarding !== "verified") return "The confirmation PDF waits for a verified ID check.";
+  if (confirmationWaitsForId && r.kind === "booking_confirmed" && r.onboarding !== "verified") return "The confirmation PDF waits for a verified ID check.";
   if (r.sendAfter && r.sendAfter > now) return "Not due yet.";
   if (r.claimedUntil && r.claimedUntil > now) {
     return r.lastAttemptAt ? "Being sent now (Meta call in progress)." : "Claimed by the drain, not sent yet.";

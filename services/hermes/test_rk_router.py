@@ -50,6 +50,11 @@ class Base(unittest.TestCase):
 
 
 class Classify(Base):
+    def test_template_reply_words_reach_claude(self):
+        # The quick-reply words on our v2 templates (templates-v2.ts) must land in a Claude category, never Nemotron.
+        for word in ["ID HELP", "BOOKING", "CHECK-IN", "DEPOSIT", "STAY HELP", "CHECK-OUT", "REFUND"]:
+            self.assertIn(r.classify(word), r.HARD_CLAUDE, word)
+
     def test_clean_small_talk(self):
         for t in ["hi", "Good morning! Is this Raj Kuthir?", "thank you so much",
                   "What is Santiniketan famous for?", "নমস্কার", "नमस्ते",
