@@ -9,6 +9,7 @@ import {
   type Payout,
 } from "@workspace/db";
 import { buildReference } from "./booking-reference";
+import { editVia, type EditVia } from "./booking-edits-rules";
 import { calendarEvents } from "@workspace/db";
 import {
   ASSUMED_CHECKOUT_NOTE,
@@ -272,15 +273,27 @@ export async function upsertImportedBooking(
   return saved!;
 }
 
+/**
+ * `via` names who is making the change ("console", "owner app", "Claude") for the booking edit history,
+ * which a trigger writes; without it the change is recorded as made by the site.
+ */
 export async function updateBooking(
   id: string,
   patch: Partial<BookingInput>,
+  via?: EditVia,
 ): Promise<Booking | null> {
-  const [updated] = await db
-    .update(bookings)
-    .set({ ...patch, updatedAt: new Date() })
-    .where(eq(bookings.id, id))
-    .returning();
+  const write = (tx: Pick<typeof db, "update">) =>
+    tx
+      .update(bookings)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(bookings.id, id))
+      .returning();
+  const [updated] = via
+    ? await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT set_config('rk.edit_via', ${editVia(via)}, true)`);
+        return write(tx);
+      })
+    : await write(db);
 
   if (updated) scheduleMessagesNow();
   return updated ?? null;
