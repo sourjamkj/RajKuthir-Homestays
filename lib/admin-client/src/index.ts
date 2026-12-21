@@ -285,6 +285,30 @@ export type NeedsYouItem = {
   chatIdId?: string;
 };
 export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/admin/needs-you');
+
+/** The Front desk: every guest once, whichever way they reached us, and who is coming and going this week. */
+export type DeskStage = 'enquiry' | 'quoted' | 'arriving' | 'staying' | 'past' | 'collab' | 'other';
+export type DeskFilter = 'needs_you' | 'enquiries' | 'quoted' | 'arriving' | 'staying' | 'past' | 'all';
+export type DeskTone = 'bad' | 'warn' | null;
+export type DeskPerson = {
+  key: string;
+  name: string;
+  phone: string | null;
+  igsid: string | null;
+  igHandle: string | null;
+  channels: string[];
+  stage: DeskStage;
+  group: 'now' | 'week' | 'older';
+  line: string;
+  tone: DeskTone;
+  at: string | null;
+  waiting: boolean;
+  needs: NeedsYouItem[];
+  stayId: string | null;
+};
+export type DeskMovement = { day: string; kind: 'arriving' | 'leaving' | 'staying'; name: string; personKey: string; note: string; tone: DeskTone };
+export type DeskView = { movements: DeskMovement[]; people: DeskPerson[]; loose: NeedsYouItem[]; counts: Record<DeskFilter, number> };
+export const getDesk = () => adminFetch<DeskView>('/api/admin/desk');
 export const confirmDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/confirm`, json('POST'));
 export const markChatIdDone = (id: string) => adminFetch<{ ok: true }>(`/api/admin/chat-ids/${id}/done`, json('POST'));
 export const dismissDepositClaim = (id: string) => adminFetch<{ ok: true }>(`/api/admin/deposit-claims/${id}/dismiss`, json('POST'));

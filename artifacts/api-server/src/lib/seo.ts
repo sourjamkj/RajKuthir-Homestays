@@ -589,6 +589,7 @@ const CLIENT_ROUTES = new Set([
   "/admin/login",
   "/admin/earnings",
   "/admin/rates",
+  "/admin/desk",
   "/admin/guests",
   "/admin/reviews",
   "/admin/whatsapp",

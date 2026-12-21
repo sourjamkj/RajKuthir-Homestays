@@ -431,7 +431,19 @@ const ACT_BTN = 'inline-flex shrink-0 items-center gap-1 rounded-lg border borde
 const ACT_PRIMARY = 'inline-flex shrink-0 items-center gap-1 rounded-lg border border-primary bg-primary px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-[.07em] text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40';
 const ICON_BTN = 'grid h-8 w-8 shrink-0 place-items-center rounded-full border border-border text-primary transition-colors hover:border-primary';
 
+const lastTen = (phone: string | null | undefined) => (phone ?? '').replace(/\D/g, '').slice(-10);
+
+/**
+ * The Guests page. With `phone` it shows one guest only, for the Front desk's record: `part` "enquiries" is
+ * their enquiries and quotes, "stays" their stays and check-in readiness. Every button works as on the page.
+ */
 export default function AdminGuests() {
+  return <GuestsView />;
+}
+
+export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries' | 'stays' }) {
+  const embedded = phone !== undefined;
+  const guestKey = lastTen(phone);
   const [, navigate] = useLocation();
   const session = useAdminSession();
   const logout = useLogout();
@@ -840,7 +852,11 @@ export default function AdminGuests() {
    * move availability and the ledger, and stay on the Earnings page.
    */
   const [stayOrder, setStayOrder] = useState<{ key: StaySortKey; dir: 'asc' | 'desc' }>({ key: 'stay', dir: 'asc' });
-  const sortedStays = sortStays(guestStays.data?.stays ?? [], stayOrder.key, stayOrder.dir);
+  const sortedStays = sortStays(
+    (guestStays.data?.stays ?? []).filter((stay) => !embedded || (guestKey.length === 10 && lastTen(stay.guestPhone) === guestKey)),
+    stayOrder.key,
+    stayOrder.dir,
+  );
   // Deep links from the dashboard tile (#stays) and the activity bell
   // (#stay-<id>, #enquiry-<id>) land on the exact row.
   useFocusTarget((id) =>
@@ -1164,13 +1180,13 @@ export default function AdminGuests() {
 
   if (session.isLoading || (session.isSuccess && !signedIn)) {
     return (
-      <div className="grid min-h-[100dvh] place-items-center bg-background">
+      <div className={(embedded ? 'min-h-[200px]' : 'min-h-[100dvh]') + ' grid place-items-center bg-background'}>
         <Loader2 className="h-6 w-6 animate-spin text-primary" />
       </div>
     );
   }
 
-  const rows = enquiries.data?.enquiries ?? [];
+  const rows = (enquiries.data?.enquiries ?? []).filter((row) => !embedded || (guestKey.length === 10 && lastTen(row.phone) === guestKey));
   const quotingReady = enquiries.data?.quotingReady ?? false;
   const list = contacts.data?.contacts ?? [];
   // The caretaker and management are listed under their own filter, never counted as guests.
@@ -1263,14 +1279,15 @@ export default function AdminGuests() {
     'general',
   ];
 
-  return (
-    <div className="min-h-[100dvh] bg-background text-foreground">
-      <AdminHeader eyebrow="Guests" title="Enquiries & contacts" />
+  const showEnquiries = !embedded || part === 'enquiries';
+  const showStays = !embedded || part === 'stays';
 
-      <main className="mx-auto max-w-[1180px] px-5 py-8 md:px-8 md:py-10">
-        <AdminBookPay />
+  const content = (
+    <>
+        {!embedded && <AdminBookPay />}
 
-        <section id="enquiries" className="mt-10 scroll-mt-6" aria-label="Enquiries">
+        {showEnquiries && (
+        <section id="enquiries" className={(embedded ? '' : 'mt-10 ') + 'scroll-mt-6'} aria-label="Enquiries">
           <Heading
             icon={<Inbox size={15} />}
             title={`Enquiries${newCount ? ` · ${newCount} new` : ''}`}
@@ -1660,7 +1677,10 @@ export default function AdminGuests() {
           </div>
         </section>
 
-        <section id="stays" className="mt-10 scroll-mt-6" aria-label="Upcoming guest stays">
+        )}
+
+        {showStays && (
+        <section id="stays" className={(embedded ? '' : 'mt-10 ') + 'scroll-mt-6'} aria-label="Upcoming guest stays">
           <Heading
             icon={<Users size={15} />}
             title="Guest check-in readiness"
@@ -2189,6 +2209,9 @@ export default function AdminGuests() {
           </div>
         </section>
 
+        )}
+
+        {!embedded && (
         <section className="mt-10 pb-6" aria-label="Guest contacts">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <Heading
@@ -2415,7 +2438,16 @@ export default function AdminGuests() {
             </table>
           </div>
         </section>
-      </main>
+        )}
+    </>
+  );
+
+  if (embedded) return <div className="min-w-0 p-4 text-foreground md:p-5">{content}</div>;
+
+  return (
+    <div className="min-h-[100dvh] bg-background text-foreground">
+      <AdminHeader eyebrow="Guests" title="Enquiries & contacts" />
+      <main className="mx-auto max-w-[1180px] px-5 py-8 md:px-8 md:py-10">{content}</main>
     </div>
   );
 }

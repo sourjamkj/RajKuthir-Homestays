@@ -500,7 +500,8 @@ export type WaInboxConversation = {
   hasBooking: boolean;
 };
 
-export async function listWaConversations(limit = 200): Promise<WaInboxConversation[]> {
+/** Newest chats first; with `phone`, only that one chat (the Front desk opens one guest at a time). */
+export async function listWaConversations(limit = 200, phone?: string): Promise<WaInboxConversation[]> {
   await ensureWaInboundTables();
   const safeLimit = Math.max(1, Math.min(300, Math.floor(limit)));
   const { rows } = await pool.query<{
@@ -552,9 +553,10 @@ export async function listWaConversations(limit = 200): Promise<WaInboxConversat
        ORDER BY created_at DESC
        LIMIT 1
      ) sub ON true
+     WHERE ($3::text IS NULL OR c.phone = $3)
      ORDER BY COALESCE(m.created_at, c.updated_at) DESC
      LIMIT $1`,
-    [safeLimit, HERMES_ERROR_HANDOFF_TEXT],
+    [safeLimit, HERMES_ERROR_HANDOFF_TEXT, phone ?? null],
   );
   // Best-effort lookup of active AI recovery queue entries per phone.
   const queueByPhone = new Map<string, string | null>();
