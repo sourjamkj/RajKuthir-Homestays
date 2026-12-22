@@ -63,3 +63,17 @@ export function handoffTelegramBody(input: {
     `Ref #${input.code}`,
   ].filter((line) => line !== null).join("\n");
 }
+
+/** The one line Telegram shows after the owner replies to a guest alert: a green tick when it went, red when it didn't. */
+export function relayAnswer(ok: boolean, message: string): string {
+  return `${ok ? "✅" : "🔴"} ${message}`;
+}
+
+/** Red alert when Meta reports that an owner's reply (console or Telegram) did not reach the guest after all. */
+export function ownerReplyFailedAlert(input: { phone: string; error: string | null; waId: string }) {
+  return {
+    title: "🔴 Your WhatsApp reply was not delivered",
+    body: `Your reply to +${input.phone} failed after sending${input.error ? `: ${input.error}` : ""}. Open the chat to resend it, or call the guest.`,
+    dedupeKey: `owner-reply-failed:${input.waId}`,
+  };
+}
