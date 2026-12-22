@@ -90,3 +90,9 @@ test("the newest logged quote wins over an older enquiry quote", () => {
   assert.equal(nextStep({ booking: null, enquiry, failed: [], today, quote: chatQuote }).detail, "₹3,675 advance on ₹7,350.");
   assert.equal(stayChecklist(null, { ...enquiry, quotedTotalPaise: null, quotedAdvancePaise: null }, chatQuote)[0]!.state, "done");
 });
+
+test("a channel stay paid in full shows the channel's fees and the payout, not part paid", () => {
+  const rows = stayChecklist(booking({ source: "airbnb", grossPaise: 1_260_000, receivedPaise: 1_014_000 }), null);
+  assert.equal(rows[1]!.state, "done");
+  assert.equal(rows[1]!.value, "₹12,600 via Airbnb · its fees ₹2,460 · your payout ₹10,140");
+});

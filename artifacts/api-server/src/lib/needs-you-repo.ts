@@ -47,7 +47,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
     ),
     listUnmatched().catch(() => []),
     rows<NeedsYouInput["upcoming"][number]>(
-      `SELECT b.id, b.reference, b.guest_name AS name, b.guest_phone AS phone, b.check_in::text AS "checkIn", b.guests,
+      `SELECT b.id, b.reference, b.guest_name AS name, b.guest_phone AS phone, b.check_in::text AS "checkIn", b.guests, b.source,
               b.gross_paise AS "grossPaise", b.received_paise AS "receivedPaise",
               (SELECT count(*)::int FROM guest_documents g WHERE g.booking_id = b.id AND g.deleted_at IS NULL AND g.status = 'verified') AS "verifiedDocs",
               ${DEPOSIT_PAID} AS "depositPaid"
