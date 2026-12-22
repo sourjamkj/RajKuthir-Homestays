@@ -87,8 +87,16 @@ async function askClaude(content: Array<Record<string, unknown>>, schema: unknow
 }
 
 /** The same question to Gemini (Google AI Studio, paid key): same files, prompt and JSON schema. */
+/**
+ * The site's own Gemini key for reading IDs and chat images. GEMINI_MEDIA_API_KEY (from a separate Google project)
+ * keeps these reads off Hermes's daily quota; Google counts free-tier requests per project, not per key.
+ */
+export function siteGeminiKey(): string | undefined {
+  return (process.env["GEMINI_MEDIA_API_KEY"] || process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"])?.trim() || undefined;
+}
+
 async function askGemini(files: IdFile[], labels: string[], prompt: string, schema: unknown, what: string, requestedModel: string): Promise<Asked> {
-  const key = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"])?.trim();
+  const key = siteGeminiKey();
   if (!key) {
     logger.warn({ model: requestedModel }, `${what}: no GEMINI_API_KEY on this service, using Claude`);
     return { ok: false };
@@ -221,4 +229,26 @@ export async function checkIdFiles(files: Array<IdFile & { expected: ExpectedFil
       .catch(() => undefined);
   }
   return checks;
+}
+
+/**
+ * One structured question over text and files that are not IDs (Ryan's booking updates). Claude only:
+ * BOOKING_READER_MODEL, else Sonnet. Null when the model failed or a file is too large to send.
+ */
+export async function askClaudeAbout(
+  files: Array<{ filename: string; mimeType: string; fileData: Buffer }>,
+  prompt: string,
+  schema: unknown,
+  what: string,
+): Promise<unknown | null> {
+  const content: Array<Record<string, unknown>> = [];
+  for (const [i, file] of files.entries()) {
+    const part = block(file);
+    if (!part) return null;
+    content.push({ type: "text", text: `File ${i + 1}:` }, part);
+  }
+  content.push({ type: "text", text: prompt });
+  const model = process.env["BOOKING_READER_MODEL"]?.trim() || "claude-sonnet-5-5";
+  const asked = await askClaude(content, schema, what, model, false, files.length);
+  return asked.ok ? asked.value : null;
 }

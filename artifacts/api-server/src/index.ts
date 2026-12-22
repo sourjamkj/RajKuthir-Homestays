@@ -1,4 +1,5 @@
 import app from "./app";
+import { backfillChannelCommission } from "./lib/channel-commission";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
 import { startAiRetryCron, startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
@@ -31,6 +32,7 @@ import { ensureCollabTables } from "./lib/collab-repo";
 import { ensureCollabNegotiationTables } from "./lib/collab-negotiate";
 import { ensureEnquiryOffersTable } from "./lib/enquiry-offers";
 import { ensureBookingEditsTable } from "./lib/booking-edits";
+import { ensureRyanBookingUpdatesTable } from "./lib/booking-update-repo";
 import { ensureEnquiryHoldColumn } from "./lib/enquiries-repo";
 import { ensureFlowMigration } from "./lib/wa-flow-enquiry";
 import { ensureGuestDocumentSlots } from "./lib/guest-id-slots";
@@ -140,10 +142,14 @@ app.listen(port, (err) => {
     .then(ensureCampaignTables)
     // Booking edit history: a trigger records every change to a booking, with who made it (Sourja, 21 Dec 2026).
     .then(ensureBookingEditsTable)
+    .then(ensureRyanBookingUpdatesTable)
     .catch(() => false);
   startBookPayCron();
   // WhatsApp campaigns the owner started; idle unless WHATSAPP_CAMPAIGNS=on.
   void tablesReady.then(() => startCampaignCron());
+  void tablesReady
+    .then(() => backfillChannelCommission())
+    .catch((error) => logger.error({ err: error }, "Could not fill in channel commission"));
 
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.

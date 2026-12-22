@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarPlus, Check, Loader2 } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ConfirmBox } from '@/components/ConfirmBox';
 import { adminFetch } from '@/lib/admin-api';
 import { formatRupees } from '@/lib/ledger-api';
 
@@ -328,10 +329,11 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
   );
 }
 
-/** Takes back the latest change on a stay, after a second press. */
+/** Takes back the latest change on a stay, from a box that says what will happen. */
 function UndoButton({ stay, onDone }: { stay: Stay; onDone: (text: string) => void }) {
   const queryClient = useQueryClient();
   const [sure, setSure] = useState(false);
+  const change = stay.lastChange;
   const undo = useMutation({
     mutationFn: () =>
       adminFetch<{ restored: boolean; amountPaise: number }>(`/api/admin/bookings/${stay.id}/extension/undo`, { method: 'POST', body: '{}' }),
@@ -344,20 +346,45 @@ function UndoButton({ stay, onDone }: { stay: Stay; onDone: (text: string) => vo
           : `${stay.guestName ?? 'Guest'}: the booking was already put back, so only the ${formatRupees(result.amountPaise)} extra was removed. It is no longer due.`,
       );
     },
-    onError: () => setSure(false),
   });
   return (
-    <span className="flex flex-col items-end">
+    <>
       <button
         type="button"
-        onClick={() => (sure ? undo.mutate() : setSure(true))}
+        onClick={() => {
+          undo.reset();
+          setSure(true);
+        }}
         disabled={undo.isPending}
         className="flex items-center gap-1.5 rounded-full border border-border px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary"
         data-testid="button-extend-undo"
       >
-        {undo.isPending && <Loader2 size={13} className="animate-spin" />} {sure ? 'Tap again to undo' : 'Undo last change'}
+        Undo last change
       </button>
-      {undo.error && <span className="mt-1 max-w-[16rem] text-right text-[11px] text-[#A65E45]">{(undo.error as Error).message}</span>}
-    </span>
+      <ConfirmBox
+        open={sure}
+        title={`Undo ${stay.guestName ?? 'this guest'}'s last change?`}
+        description="Nothing is sent to the guest."
+        confirmLabel="Undo change"
+        onConfirm={() => undo.mutate()}
+        onCancel={() => setSure(false)}
+        pending={undo.isPending}
+        error={undo.error instanceof Error ? undo.error.message : null}
+        testId="confirm-extend-undo"
+      >
+        {change && (
+          <>
+            <p>
+              <span className="font-bold">Removes:</span> {formatRupees(change.amountPaise)} recorded on{' '}
+              {new Date(change.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, so it is no longer due.
+            </p>
+            {change.note && <p className="text-[12px] text-muted-foreground">{change.note}</p>}
+            <p className="text-[12px] text-muted-foreground">
+              If the booking still shows this change, its dates, guests and total go back to before it. If it was already put back by hand, only the {formatRupees(change.amountPaise)} is removed.
+            </p>
+          </>
+        )}
+      </ConfirmBox>
+    </>
   );
 }

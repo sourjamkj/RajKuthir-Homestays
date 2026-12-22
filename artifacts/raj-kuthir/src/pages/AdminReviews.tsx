@@ -60,6 +60,7 @@ type Stay = {
   checkOut: string;
   issue: { note: string | null; flaggedAt: string; resolvedAt: string | null } | null;
   hasReviewRequest: boolean;
+  canAsk: boolean;
 };
 
 type Review = {
@@ -256,10 +257,7 @@ function RequestQueue({ data, act }: { data: Data; act: Act }) {
           <span className="rounded-full bg-secondary px-3 py-1 text-[10px] font-bold uppercase tracking-[.08em] text-primary">{STATUS_LABEL[row.status]}</span>
         </div>
 
-        {row.ota && open && (
-          <p className="mt-2 flex items-start gap-1.5 text-[12px] text-[#8a6320]"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> OTA booking — draft only. Check the channel's guest-contact rules before sending.</p>
-        )}
-        {row.note && (!row.ota || row.status === 'failed') && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
+        {row.note && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
 
         <details className="mt-3">
           <summary className="cursor-pointer text-[12px] font-bold text-accent">Message</summary>
@@ -333,13 +331,12 @@ function RequestQueue({ data, act }: { data: Data; act: Act }) {
 function RecentStays({ data, act }: { data: Data; act: Act }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   if (!data.stays.length) return null;
-  const today = todayIst();
   return (
     <section aria-label="Recent stays">
       <p className="eyebrow flex items-center gap-2 text-accent"><Flag size={15} /> Issues during a stay</p>
       <h2 className="mt-1 font-journal text-2xl text-primary">Recent stays</h2>
       <p className="mt-1 max-w-[640px] text-[13px] text-muted-foreground">
-        Flag a stay that had a problem: it gets no review request, and you get a reminder to call the guest.
+        Flag a stay that had a problem: it gets no review request, and you get a reminder to call the guest. A guest who never got the review link (the last 90 days) has an Ask for a review button.
       </p>
       <ul className="mt-4 divide-y divide-border rounded-2xl border border-border bg-card">
         {data.stays.map((stay) => {
@@ -370,9 +367,9 @@ function RecentStays({ data, act }: { data: Data; act: Act }) {
                     <X size={13} /> Remove flag
                   </button>
                 )}
-                {stay.issue?.resolvedAt && !stay.hasReviewRequest && stay.checkOut <= today && (
-                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued as a draft.' })}>
-                    <Star size={13} /> Queue review request anyway
+                {stay.canAsk && (
+                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued. It goes out between 9 am and 9 pm.' })}>
+                    <Star size={13} /> Ask for a review
                   </button>
                 )}
               </div>

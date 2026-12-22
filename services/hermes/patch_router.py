@@ -76,7 +76,7 @@ async def _rk_run_agent(self, *args, **kwargs):
     while runs < 3 and rk_router.needs_rerun(sid, result):
         result = await _rk_run_agent_orig(self, *args, **kwargs)
         runs += 1
-    return result
+    return rk_router.settle(result)
 
 
 GatewayRunner._run_agent = _rk_run_agent

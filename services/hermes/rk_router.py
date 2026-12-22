@@ -27,6 +27,7 @@ GEMINI_OFF_AFTER = 3  # failures in a row (each 30 minutes apart) before Gemini 
 CHEAP = ("nemotron", "gemini")  # routes that answer only safe small talk, with redacted text
 GEMINI_MAIN_MODEL = "gemini-3.6-flash"  # Gemini-first turns (full context, tools); env GEMINI_MAIN_MODEL overrides
 ESCALATE = "ESCALATE"
+_GAVE_UP_PREFIXES = ("API call failed after", "Billing or credits exhausted")  # hermes-agent final error texts
 MAX_CHARS = 300
 COOLDOWN_SECONDS = 30 * 60  # global Nemotron health cooldown after a provider failure
 CHAT_PIN_SECONDS = 24 * 3600  # a chat that moved to Claude stays there (matches the 24 h idle session reset)
@@ -125,10 +126,10 @@ def enabled(env=os.environ, console=None) -> bool:
     return (console or _console)(env)
 
 
-def _tell_owner(state, post=None):
+def _tell_owner(state, post=None, model=None):
     """Owner alert on failover start/end. Never raises. shortcut: blocking 3 s call, fine at this volume."""
     try:
-        (post or guest_post)("/failover", {"state": state})
+        (post or guest_post)("/failover", {"state": state, **({"model": model} if model else {})})
     except Exception:
         log.warning("RK_FAILOVER alert not sent (%s)", state)
 
@@ -171,6 +172,30 @@ def gemini_result(ok, now, post=None) -> None:
         _gemini_off = True
         log.warning("RK_GEMINI off: %d failures in a row", _gemini_fails)
         _tell_owner("gemini_off", post)
+
+
+DOWN_ALERT_SECONDS = 30 * 60  # a cheap model failing this long, unbroken, is worth a red alert
+_model_down_since: dict = {}
+_model_last_fail: dict = {}
+_model_down_told: set = set()
+
+
+def model_health(name, ok, now, post=None) -> None:
+    """A Nemotron outage reaches the owner like Claude's (Gemini has its own "gemini_off"): once after 30 minutes, once on recovery."""
+    if ok:
+        _model_down_since.pop(name, None)
+        if name in _model_down_told:
+            _model_down_told.discard(name)
+            _tell_owner("model_up", post, name)
+        return
+    if now - _model_last_fail.get(name, now) > DOWN_ALERT_SECONDS:
+        _model_down_since.pop(name, None)  # stale run: it may have recovered unseen
+    _model_last_fail[name] = now
+    since = _model_down_since.setdefault(name, now)
+    if name not in _model_down_told and now - since >= DOWN_ALERT_SECONDS:
+        _model_down_told.add(name)
+        log.warning("RK_MODEL_DOWN %s", name)
+        _tell_owner("model_down", post, name)
 
 
 def claude_down(now, post=None) -> None:
@@ -602,9 +627,25 @@ def _is_failure(result, allow_escalate: bool) -> tuple:
     text = str(res.get("final_response") or "").strip()
     if allow_escalate and ESCALATE in text.upper():
         return (True, "escalate")
-    if res.get("failed") or not text or text.startswith("⚠") or text == _HANDOFF_TEXT:
+    # The gateway drops "failed" when the run ended with error text as its final response
+    # ("API call failed after 3 retries: ...", "Billing or credits exhausted: ..."), so a run that
+    # did not complete and carries an error also counts, or the next model never gets the turn.
+    gave_up = res.get("completed") is False and bool(res.get("error"))
+    if (res.get("failed") or gave_up or not text or text.startswith("⚠") or text == _HANDOFF_TEXT
+            or text.startswith(_GAVE_UP_PREFIXES)):
         return (True, "failed")
     return (False, "")
+
+
+def settle(result):
+    """A turn no model managed to answer is marked failed, so the gateway keeps only the guest's message in the chat
+    history, never the error text: the next model (a later turn, the website's retry) sees the open question, not a
+    reply that never went out. The gateway drops "failed" when the error is the final response."""
+    if isinstance(result, dict) and not result.get("failed"):
+        text = str(result.get("final_response") or "").strip()
+        if (result.get("completed") is False and result.get("error")) or text.startswith(_GAVE_UP_PREFIXES):
+            result["failed"] = True
+    return result
 
 
 def _rerun(session_id, turn, route, reason) -> bool:
@@ -642,6 +683,8 @@ def needs_rerun(session_id, result, clock=time.monotonic, env=os.environ) -> boo
     if route == "nemotron":
         if _probe_session == session_id:
             _probe_session = ""
+        if fail_kind != "escalate":
+            model_health("nemotron", not failed, now)
         if not failed:
             if turn["is_probe"] or _nemotron_down_until:
                 _nemotron_down_until = 0.0
@@ -768,9 +811,12 @@ def ig_turn_done(session_key, route, result, clock=time.monotonic) -> None:
         elif gemini:
             gemini_result(not failed, now)
         elif failed:
+            model_health("nemotron", False, now)
             _nemotron_down_until = now + COOLDOWN_SECONDS
-        elif _nemotron_down_until and now >= _nemotron_down_until:
-            _nemotron_down_until = 0.0
+        else:
+            model_health("nemotron", True, now)
+            if _nemotron_down_until and now >= _nemotron_down_until:
+                _nemotron_down_until = 0.0
         return
     if not failed:
         _claude_until[sid] = now + CHAT_PIN_SECONDS

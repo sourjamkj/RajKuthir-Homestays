@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { db, bookings, type CalendarEvent } from "@workspace/db";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * Bringing ledger bookings onto the availability calendar.
@@ -43,11 +44,9 @@ export async function bookingsAsEvents(
   existing: Array<Pick<CalendarEvent, "source" | "startDate" | "endDate">>,
   excludeSource?: CalendarEvent["source"],
 ): Promise<MergedEvent[]> {
-  const rows = await db
-    .select()
-    .from(bookings)
-    .where(eq(bookings.status, "confirmed"))
-    .orderBy(asc(bookings.checkIn));
+  const rows = await withoutTestStays(
+    await db.select().from(bookings).where(eq(bookings.status, "confirmed")).orderBy(asc(bookings.checkIn)),
+  );
 
   const out: MergedEvent[] = [];
 

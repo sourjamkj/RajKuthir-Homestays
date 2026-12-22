@@ -187,8 +187,13 @@ export async function storeInbound(msg: _InboundMessage): Promise<boolean> {
            EXCLUDED.last_inbound_at
          ),
          contact_name = COALESCE(NULLIF(wa_conversations.contact_name, ''), EXCLUDED.contact_name),
-         -- switch waTakeoverHold: an owner chat goes back to Hermes when the guest writes RETURN_HOURS after his last message
-         state = CASE WHEN $8::boolean AND wa_conversations.state = 'human'
+         -- The guest's next message after the owner replied goes to Hermes at once (Sourja, 21 Dec 2026: "ai should
+         -- resume from the next message"); a chat he took over without replying yet stays his.
+         -- switch waTakeoverHold: it also goes back when the guest writes RETURN_HOURS after his last message.
+         state = CASE WHEN wa_conversations.state = 'human'
+                           AND ${lastOwnerMessageSql("wa_conversations.phone")} > COALESCE(wa_conversations.last_inbound_at, '-infinity')
+                      THEN 'bot'
+                      WHEN $8::boolean AND wa_conversations.state = 'human'
                            AND ${lastOwnerMessageSql("wa_conversations.phone")} < now() - interval '${RETURN_HOURS} hours'
                       THEN 'bot' ELSE wa_conversations.state END,
          updated_at = now()
@@ -818,6 +823,8 @@ export type WaCrmContext = {
     status: string;
     grossPaise: number | null;
     receivedPaise: number | null;
+    /** The channel's commission and tax, when recorded. */
+    commissionPaise: number | null;
     depositStatus: "paid" | "refunded" | "pending" | "none";
     onboardingStatus: string | null;
     verifiedDocs: number;
@@ -875,11 +882,12 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
       status: string;
       gross_paise: number | null;
       received_paise: number | null;
+      commission_paise: number | null;
     }>(
       conv?.assigned_booking_id
-        ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+        ? `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise, commission_paise
              FROM bookings WHERE id = $1 AND status = 'confirmed' LIMIT 1`
-        : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise
+        : `SELECT id, reference, source, guest_name, check_in::text, check_out::text, guests, pets, status, gross_paise, received_paise, commission_paise
              FROM bookings
             WHERE status <> 'cancelled'
               AND regexp_replace(COALESCE(guest_phone, ''), '\\D', '', 'g') LIKE '%' || $1
@@ -943,6 +951,7 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
         status: b.status,
         grossPaise: b.gross_paise,
         receivedPaise: b.received_paise,
+        commissionPaise: b.commission_paise,
         depositStatus,
         onboardingStatus,
         verifiedDocs,
