@@ -202,7 +202,8 @@ describe("buildCrmTemplateOptions", () => {
     assert.deepEqual(byName.get("rk_verification_reminder_deposit")?.defaultParams, ["Riya", "15 Dec 2026"]);
     assert.equal(byName.get("rk_checkin_deposit")?.requiresUrlToken, "deposit");
     assert.ok(byName.has("rk_deposit_refunded"));
-    assert.equal(byName.get("rk_review_pet")?.category, "marketing");
+    assert.equal(byName.get("rk_review_pet_btn")?.category, "marketing");
+    assert.ok(!byName.has("rk_review_pet") && !byName.has("rk_booking_received"));
   });
 
   it("offers the Poush Mela template only when switched on, with the booking ref", () => {

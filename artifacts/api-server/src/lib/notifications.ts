@@ -15,7 +15,7 @@ import {
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
-import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
+import { reviewStillSendable } from "./review-requests";
 import {
   bookingsNeedingMessages,
   claimDueMessages,
@@ -429,6 +429,11 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
     // stay cancelled or flagged since. Re-check before it goes.
+    // Retired 22 Dec 2026 with its templates: the confirmation PDF is every booking's first message.
+    if (message.kind === "booking_received") {
+      await cancelWithReason(message.id, "Not sent: retired, the booking confirmation is the first message", message.claimToken);
+      continue;
+    }
     if (message.kind === "review_request") {
       const check = await reviewStillSendable(message, now);
       if (!check.ok) {
@@ -501,7 +506,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     let sendName = checkinTemplate;
     let sendParams = message.templateParams;
     if (message.kind === "review_request") {
-      ({ name: sendName, params: sendParams } = buttonTwin(reviewTemplateForSend(message.templateName), message.templateParams, true, true));
+      ({ name: sendName, params: sendParams } = buttonTwin(message.templateName, message.templateParams, true, true));
     } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }

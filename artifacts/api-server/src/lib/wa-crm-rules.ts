@@ -258,7 +258,6 @@ export type CrmTemplateOption = {
 };
 
 const CARETAKER_PHONE = "+91 78726 85558";
-const LEAVE_REVIEW_URL = "https://g.page/r/CR9H9DboJM75EBM/review";
 
 /** All approved WhatsApp-enabled templates (including PDF & dynamic link templates) for 24h open/closed CRM sends. */
 export function buildCrmTemplateOptions(ctx: {
@@ -280,7 +279,6 @@ export function buildCrmTemplateOptions(ctx: {
   invoiceTemplate?: string | null;
   depositTemplatesOn?: boolean;
   buttonTemplatesOn?: boolean;
-  reviewTemplatesLegacy?: boolean;
   poushMelaOn?: boolean;
 }): CrmTemplateOption[] {
   const first = (ctx.guestName ?? "").trim().split(/\s+/)[0] || "there";
@@ -289,14 +287,7 @@ export function buildCrmTemplateOptions(ctx: {
   const ref = ctx.reference || "";
   const hasBooking = Boolean(ctx.hasBooking ?? ctx.reference);
   const depositOn = Boolean(ctx.depositTemplatesOn);
-  const buttonOn = Boolean(ctx.buttonTemplatesOn);
   const confirmationName = ctx.confirmationTemplate?.trim() || "rk_booking_confirmation_pdf";
-  const checkinReminderName =
-    depositOn && !ctx.depositPaid
-      ? "rk_checkin_reminder_deposit"
-      : buttonOn
-        ? "rk_checkin_reminder_btn"
-        : "rk_checkin_reminder";
   const options: CrmTemplateOption[] = [
     {
       name: confirmationName,
@@ -355,29 +346,14 @@ export function buildCrmTemplateOptions(ctx: {
       defaultParams: [first],
     },
     {
-      name: "rk_booking_received",
-      label: "Booking received summary",
-      category: "utility",
-      attachmentKind: null,
-      requiresUrlToken: null,
-      requiresBooking: true,
-      ready: hasBooking,
-      notReadyReason: hasBooking ? null : "Link a booking first for stay dates & ref.",
-      paramLabels: ["Guest first name", "Check-in date", "Check-out date", "Booking ref"],
-      defaultParams: [first, arrive, depart, ref],
-    },
-    {
-      name: checkinReminderName,
+      name: "rk_checkin_reminder",
       label: "Day-before arrival reminder",
       category: "utility",
       attachmentKind: null,
-      requiresUrlToken: checkinReminderName === "rk_checkin_reminder_deposit" ? "deposit" : null,
-      requiresBooking: checkinReminderName === "rk_checkin_reminder_deposit",
-      ready: checkinReminderName !== "rk_checkin_reminder_deposit" || hasBooking,
-      notReadyReason:
-        checkinReminderName === "rk_checkin_reminder_deposit" && !hasBooking
-          ? "Link a booking first for the Pay deposit button."
-          : null,
+      requiresUrlToken: null,
+      requiresBooking: false,
+      ready: true,
+      notReadyReason: null,
       paramLabels: ["Guest first name", "Check-in date", "Caretaker phone"],
       defaultParams: [first, arrive, CARETAKER_PHONE],
     },
@@ -439,21 +415,9 @@ export function buildCrmTemplateOptions(ctx: {
     });
   }
 
-  if (ctx.reviewTemplatesLegacy) {
-    options.push({
-      name: "rk_review_request",
-      label: "Google review request",
-      category: "marketing",
-      attachmentKind: null,
-      requiresUrlToken: null,
-      requiresBooking: false,
-      ready: true,
-      notReadyReason: null,
-      paramLabels: ["Guest first name", "Google review link"],
-      defaultParams: [first, LEAVE_REVIEW_URL],
-    });
-  } else {
-    const suffix = buttonOn ? "_btn" : "";
+  {
+    // The review asks always go with their button (the _btn templates); the link is the button.
+    const suffix = "_btn";
     const hasPets = (ctx.pets ?? 0) > 0;
     const reviewVariants: Array<{ base: string; label: string }> = hasPets
       ? [
@@ -476,8 +440,8 @@ export function buildCrmTemplateOptions(ctx: {
         requiresBooking: false,
         ready: true,
         notReadyReason: null,
-        paramLabels: buttonOn ? ["Guest first name"] : ["Guest first name", "Google review link"],
-        defaultParams: buttonOn ? [first] : [first, LEAVE_REVIEW_URL],
+        paramLabels: ["Guest first name"],
+        defaultParams: [first],
       });
     }
   }
