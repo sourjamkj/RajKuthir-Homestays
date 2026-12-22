@@ -245,6 +245,14 @@ html[data-daylight="night"] .handbill { --hb-paper: #14110d; --hb-ink: #efe3cc; 
   .stay-pane { animation: hb-rise .35s cubic-bezier(.2,.7,.2,1) both; }
 }
 
+/* Poush Mela season link (components/MelaLink.tsx): a soft glow and a pulsing dot, still at rest when motion is reduced. */
+@media (prefers-reduced-motion: no-preference) {
+  .mela-link { animation: mela-glow 1.6s ease-in-out infinite; }
+  .mela-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 999px; border: 2px solid #ffd27a; animation: mela-ping 1.6s ease-out infinite; }
+  @keyframes mela-glow { 0%, 100% { box-shadow: 0 8px 24px rgba(184,52,28,.35); } 50% { box-shadow: 0 8px 34px rgba(255,170,90,.75); } }
+  @keyframes mela-ping { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+}
+
 @layer base {
   * { @apply border-border; }
   html { scroll-behavior: smooth; }
