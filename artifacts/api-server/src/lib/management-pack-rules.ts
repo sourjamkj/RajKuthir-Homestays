@@ -1,10 +1,12 @@
-import { istMoment } from "./review-rules.ts";
+import { addDays, istMoment } from "./review-rules.ts";
 
 /**
  * The guests' ID pack for Sobuj Potro management, so the guests are let in at
  * the gate. Pure rules; management-pack.ts sends it.
  *
- *  - goes as soon as every ID is verified (owner's step 4, 15 Dec 2026)
+ *  - goes 24 hours before check-in (12 noon the day before), once every ID is
+ *    verified; booked or verified after that, it goes as soon as it is verified
+ *    (owner, 22 Dec 2026: "just 24 hours before check-in")
  *  - never after check-out time, never for a cancelled booking
  *  - carries only guest name and stay dates; no head count, booking reference, or money
  */
@@ -23,7 +25,7 @@ export function packDocumentsReady(statuses: readonly string[]): boolean {
 
 export function packDue(b: PackBooking, verified: boolean, now: Date): boolean {
   if (b.status !== "confirmed" || !verified) return false;
-  return now < istMoment(b.checkOut, 11);
+  return now >= istMoment(addDays(b.checkIn, -1), 12) && now < istMoment(b.checkOut, 11);
 }
 
 const day = (iso: string) =>
