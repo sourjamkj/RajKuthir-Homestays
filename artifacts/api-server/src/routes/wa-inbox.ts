@@ -537,6 +537,7 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       params: finalParams,
       urlButtonParam: finalUrlButtonParam,
       headerDocument: finalHeaderDocument,
+      manual: true,
     });
 
     if (!result.ok) {

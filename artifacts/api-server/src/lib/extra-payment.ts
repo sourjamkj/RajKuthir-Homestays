@@ -58,6 +58,7 @@ export async function askToPayOnWhatsapp(bookingId: string): Promise<ExtraPaymen
 
   if (!deposit || !page) return { ok: false, status: 503, error: "No payment page for this stay, so the template can't carry a Pay button." };
   const sent = await sendTemplate({
+    manual: true,
     to,
     templateName: EXTRA_PAYMENT_TEMPLATE,
     languageCode: "en",
