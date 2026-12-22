@@ -238,6 +238,13 @@ html[data-daylight="night"] .handbill { --hb-paper: #14110d; --hb-ink: #efe3cc; 
   }
 }
 
+/* The stay app (components/StayApp.tsx): pills, Bengali lines, and each tab settling in once. */
+.font-bangla { font-family: "Tiro Bangla", "Noto Serif Bengali", serif; }
+.stay-btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px; padding: 0 1rem; border-radius: 999px; font-size: .875rem; font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  .stay-pane { animation: hb-rise .35s cubic-bezier(.2,.7,.2,1) both; }
+}
+
 @layer base {
   * { @apply border-border; }
   html { scroll-behavior: smooth; }

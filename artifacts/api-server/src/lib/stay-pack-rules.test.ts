@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { POSTER_WIFI_SSID, stayPack } from "./stay-pack-rules.ts";
+import { POSTER_WIFI_SSID, stayPack, wifiQrText } from "./stay-pack-rules.ts";
 
 const phones = { host: "+91 62903 99165", caretaker: "+91 78726 85558" };
 const empty = { wifiSsid: "", wifiPassword: "", arrival: "", contacts: [] };
@@ -24,4 +24,15 @@ test("what the owner saved in the Arrival pack wins", () => {
   assert.equal(pack.wifiPassword, "secret");
   assert.deepEqual(pack.contacts, saved.contacts);
   assert.equal(pack.arrival, saved.arrival);
+});
+
+test("the default caretaker is named, with her hours", () => {
+  const pack = stayPack(empty, phones);
+  assert.equal(pack.contacts[1]!.name, "Sushrita");
+  assert.equal(pack.caretakerUntil, "6 PM");
+  assert.ok(pack.notices.some((n) => n.includes("6 PM")));
+});
+
+test("the Wi-Fi QR text escapes the characters the scheme reserves", () => {
+  assert.equal(wifiQrText("MKJ-NETWORK", "pa;ss:1"), "WIFI:T:WPA;S:MKJ-NETWORK;P:pa\\;ss\\:1;;");
 });

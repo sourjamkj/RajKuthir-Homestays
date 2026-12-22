@@ -30,6 +30,11 @@ import {
   CheckCircle,
   CircleNotch,
   Clock,
+  Compass,
+  House,
+  Key,
+  Lifebuoy,
+  Scroll,
   Copy,
   DownloadSimple,
   InstagramLogo,
@@ -98,3 +103,10 @@ export const OvenIcon = make(Oven, 'OvenIcon');
 export const DropIcon = make(Drop, 'DropIcon');
 export const WifiIcon = make(WifiHigh, 'WifiIcon');
 export const CarIcon = make(Car, 'CarIcon');
+
+/* The stay app's tab bar (Deposit page, once the guest is staying). */
+export const HouseIcon = make(House, 'HouseIcon');
+export const KeyIcon = make(Key, 'KeyIcon');
+export const CompassIcon = make(Compass, 'CompassIcon');
+export const LifebuoyIcon = make(Lifebuoy, 'LifebuoyIcon');
+export const ScrollIcon = make(Scroll, 'ScrollIcon');
