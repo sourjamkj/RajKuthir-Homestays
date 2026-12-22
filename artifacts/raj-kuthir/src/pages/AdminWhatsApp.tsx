@@ -39,9 +39,10 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_review_general / rk_review_pet / rk_review_short', use: 'Review ask 2 pm on check-out day, one reminder 6 pm next day' },
   { name: 'rk_owner_new_booking', use: 'Every new booking, to your own WhatsApp' },
   { name: 'rk_caretaker_alert', use: 'Caretaker alerts (once WHATSAPP_CARETAKER_TEMPLATE is set)' },
-  { name: 'rk_management_id_pack', use: 'Verified guest IDs as one PDF to Sobuj Potro management, as soon as every ID is verified (once WHATSAPP_MANAGEMENT_TEMPLATE and MANAGEMENT_WHATSAPP are set)' },
+  { name: 'rk_management_id_pack', use: 'Verified guest IDs as one PDF to Sobuj Potro management, 12 noon the day before check-in, or as soon as every ID is verified if that is later (once WHATSAPP_MANAGEMENT_TEMPLATE and MANAGEMENT_WHATSAPP are set)' },
   { name: 'rk_enquiry_quote / rk_dates_available', use: 'Enquiry quote; dates free again' },
   { name: 'rk_extra_payment', use: "Ask to pay on WhatsApp, from a stay's console buttons, when the guest's 24-hour window is closed: the amount still due (on a channel booking, the extras charged directly) with a Pay now button to the stay's payment page. Inside the window a chat message with a Pay button goes instead, no template needed" },
+  { name: 'rk_poush_mela_info', use: 'Poush Mela 2026 details with a Poush Mela details button and one-word replies (MELA, PROGRAMME, TRAFFIC, STAY) that Hermes answers. Sent only by you from a chat, never automatically (shows once WHATSAPP_POUSH_MELA_TEMPLATE=on)' },
   { name: 'rk_invoice / rk_arrival_pack', use: 'Invoice and arrival pack sent from the console' },
 ];
 

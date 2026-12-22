@@ -265,6 +265,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     depositTemplatesOn: depositTemplatesOn(process.env),
     buttonTemplatesOn: process.env["WHATSAPP_BUTTON_TEMPLATES"]?.trim().toLowerCase() === "on",
     reviewTemplatesLegacy: reviewTemplatesLegacy(),
+    poushMelaOn: process.env["WHATSAPP_POUSH_MELA_TEMPLATE"]?.trim().toLowerCase() === "on",
   });
   res.json({ templates });
 });

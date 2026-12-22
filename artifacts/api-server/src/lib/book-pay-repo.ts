@@ -30,6 +30,7 @@ import { holdCouponProblem } from "./coupon-rules";
 import { holdExpiryOf } from "./enquiry-hold";
 import { logger } from "./logger";
 import { STAY_CHANGE_HOLD_MINUTES, stayChangeHoldRanges } from "./stay-change-rules";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * Database side of Book & Pay. Every decision is in book-pay-rules.ts; this
@@ -134,9 +135,10 @@ async function takenRanges(executor: Executor, now: Date): Promise<DateRange[]> 
       .from(calendarEvents)
       .where(eq(calendarEvents.status, "confirmed")),
     executor
-      .select({ startDate: bookings.checkIn, endDate: bookings.checkOut })
+      .select({ id: bookings.id, startDate: bookings.checkIn, endDate: bookings.checkOut })
       .from(bookings)
-      .where(eq(bookings.status, "confirmed")),
+      .where(eq(bookings.status, "confirmed"))
+      .then(withoutTestStays),
     holdRows(executor),
     stayChangeHolds(executor, now),
   ]);
@@ -364,9 +366,10 @@ export async function readTakenRanges(now = new Date()): Promise<DateRange[]> {
       .from(calendarEvents)
       .where(eq(calendarEvents.status, "confirmed")),
     db
-      .select({ startDate: bookings.checkIn, endDate: bookings.checkOut })
+      .select({ id: bookings.id, startDate: bookings.checkIn, endDate: bookings.checkOut })
       .from(bookings)
-      .where(eq(bookings.status, "confirmed")),
+      .where(eq(bookings.status, "confirmed"))
+      .then(withoutTestStays),
     readLiveHolds(now),
     stayChangeHolds(db, now).catch((error) => {
       logger.error({ err: error }, "Could not read stay-change holds; treating as none");

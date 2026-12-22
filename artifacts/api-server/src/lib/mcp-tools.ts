@@ -35,6 +35,8 @@ import {
 import { manualWhatsappLinkFor } from "./mcp-whatsapp";
 import { getBookPaySettings, saveBookPaySettings } from "./book-pay-repo";
 import { MAX_AGENT_OFFER_PERCENT, settingsProblem } from "./book-pay-rules";
+import { withoutTestStays } from "./test-stay-filter";
+import { endTestStay, startTestStay } from "./test-stays";
 
 /**
  * The Claude connector's tools: enquiries, bookings and (since Nov 2026, at
@@ -507,7 +509,8 @@ export function buildMcpServer(): McpServer {
     db
       .select({ id: bookings.id, reference: bookings.reference, source: bookings.source, guestName: bookings.guestName, checkIn: bookings.checkIn, checkOut: bookings.checkOut })
       .from(bookings)
-      .where(and(eq(bookings.status, "confirmed"), lt(bookings.checkIn, checkOut), gt(bookings.checkOut, checkIn), ...(exceptId ? [ne(bookings.id, exceptId)] : [])));
+      .where(and(eq(bookings.status, "confirmed"), lt(bookings.checkIn, checkOut), gt(bookings.checkOut, checkIn), ...(exceptId ? [ne(bookings.id, exceptId)] : [])))
+      .then(withoutTestStays);
 
   server.registerTool(
     "update_booking",
@@ -685,6 +688,38 @@ export function buildMcpServer(): McpServer {
         whatsappText: text,
         whatsappLink: to ? manualWhatsappLinkFor(to, text) : null,
       });
+    },
+  );
+
+  server.registerTool(
+    "start_test_stay",
+    {
+      title: "Start a test stay on the owner's number",
+      description:
+        "Only when the owner asks to test the guest messages. Makes tonight's one-night stay for the owner's own WhatsApp number (from Settings), ID marked verified, so the owner gets the check-in messages a guest gets: the deposit message at 12 noon (or at once if later), then Stay details with the Wi-Fi page once the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. Returns the stay and its deposit link. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
+      inputSchema: { apply: APPLY },
+    },
+    async ({ apply }) => {
+      if (!apply) return preview(null, { stay: "tonight, one night, 1 guest, Test stay (owner)", to: "the owner's own WhatsApp number", calendars: "none" });
+      const out = await startTestStay();
+      if (!out.ok) return fail(out.error);
+      await logChange("booking.test_stay_started", { bookingId: out.bookingId });
+      return json(out);
+    },
+  );
+
+  server.registerTool(
+    "end_test_stay",
+    {
+      title: "End the owner's test stay",
+      description: "Cancels the open test stay from start_test_stay, which stops its unsent messages. A deposit paid for real on it is refunded from the console as usual.",
+      inputSchema: {},
+    },
+    async () => {
+      const out = await endTestStay();
+      if (!out.ok) return fail(out.error);
+      await logChange("booking.test_stay_ended", { reference: out.reference });
+      return json({ ended: true, reference: out.reference });
     },
   );
 

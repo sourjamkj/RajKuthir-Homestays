@@ -127,6 +127,12 @@ export type PageMeta = {
    */
   faq?: { q: string; a: string }[];
   /**
+   * An event the page is about but we do not run (Poush Mela), emitted as
+   * schema.org Event. Facts only from the organiser's own notice; remove or
+   * roll it over when the event has passed.
+   */
+  event?: { name: string; startDate: string; endDate: string; place: string; organizer: string; organizerUrl: string };
+  /**
    * The search this page exists to answer, and the related searches it may
    * reasonably also rank for.
    *
@@ -175,6 +181,37 @@ const PET_FRIENDLY_FAQ = [
   {
     q: 'Where do we eat if we would rather not leave the pet alone?',
     a: 'Cafe Soi is on the premises. The villa also has a refrigerator, microwave, water filter and basic utensils for simple meals, home-cooked food can be arranged through the caretaker, and Zomato delivers to the area subject to the usual conditions.',
+  },
+];
+
+/**
+ * The FAQ shown on /poush-mela-stay-shantiniketan, verbatim.
+ * Source of truth is artifacts/raj-kuthir/src/pages/PoushMelaStay.tsx.
+ */
+const POUSH_MELA_FAQ = [
+  {
+    q: 'When is Poush Mela 2026?',
+    a: 'From Wednesday 23 to Monday 28 December 2026, six days in all, as announced on the official mela website run by the Santiniketan Trust.',
+  },
+  {
+    q: 'Where is Poush Mela held?',
+    a: 'On the Purbapalli field in Santiniketan, also called the Melar Math, next to the central office of Visva-Bharati.',
+  },
+  {
+    q: 'Who organises Poush Mela?',
+    a: 'The Santiniketan Trust, jointly with the Karmi Parishad of Visva-Bharati. The Karmi Parishad also runs the cultural programmes on the mela stage for the first four days.',
+  },
+  {
+    q: 'How does Poush Mela open?',
+    a: 'With the Upasana, the morning prayer at Chhatimtala, at 7:30 am on 23 December (7 Poush). There is no separate opening ceremony. The evening before, the Baitalik procession leaves Gour Prangan at 9 pm.',
+  },
+  {
+    q: 'What should we know before going?',
+    a: 'It is a green mela, so plastic bags are not allowed, and no meat or alcohol is sold on the ground. Roads into Santiniketan are slow in mela week, so leave extra time.',
+  },
+  {
+    q: 'How far is Sobuj Potro from the mela and the ashram?',
+    a: 'The villa is about 6 km from Chhatimtala and Upasana Griha, one toto ride away. The caretaker can help you find a toto, and in mela week it is best to ask a day ahead.',
   },
 ];
 
@@ -414,14 +451,29 @@ export const PAGES: Record<string, PageMeta> = {
    * plan's peak period rather than stating them in copy.
    */
   "/poush-mela-stay-shantiniketan": {
-    title: "Stay for Poush Mela in Santiniketan | Raj Kuthir",
+    title: "Poush Mela 2026: Dates, Venue and Where to Stay | Raj Kuthir",
     description:
-      "A private two-bedroom villa in Bolpur for Poush Mela in Santiniketan: this year's peak dates, two-night minimum and live rates. Garden, parking. Book direct.",
-    lastmod: "2026-10-29",
+      "Poush Mela 2026 runs 23–28 Dec on the Purbapalli field, Santiniketan. Official Pous Utsav times, FAQ, and a private villa in Bolpur to book direct.",
+    lastmod: "2026-12-22",
     breadcrumb: "Poush Mela stay",
+    faq: POUSH_MELA_FAQ,
+    // shortcut: 2026 dates typed in, roll over when the 2027 notice is out.
+    event: {
+      name: "Poush Mela 2026",
+      startDate: "2026-12-23",
+      endDate: "2026-12-28",
+      place: "Purbapalli field (Melar Math), Santiniketan",
+      organizer: "Santiniketan Trust",
+      organizerUrl: "https://pousmela.in/",
+    },
     intent: {
       primary: "stay for Poush Mela Shantiniketan",
-      secondary: ["Poush Mela homestay Bolpur", "where to stay for Poush Mela Santiniketan"],
+      secondary: [
+        "Poush Mela homestay Bolpur",
+        "where to stay for Poush Mela Santiniketan",
+        "Poush Mela 2026 dates",
+        "Poush Mela 2026 venue",
+      ],
     },
   },
   "/basanta-utsav-stay-shantiniketan": {
@@ -843,6 +895,27 @@ function jsonLd(pathname: string): string {
         name: q,
         acceptedAnswer: { "@type": "Answer", text: a },
       })),
+    });
+  }
+
+  const event = metaFor(path).event;
+  if (event) {
+    graph.push({
+      "@context": "https://schema.org",
+      "@type": "Event",
+      "@id": `${SITE_ORIGIN}${path}#event`,
+      name: event.name,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      eventStatus: "https://schema.org/EventScheduled",
+      eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+      location: {
+        "@type": "Place",
+        name: event.place,
+        address: { "@type": "PostalAddress", addressLocality: "Santiniketan", addressRegion: "West Bengal", addressCountry: "IN" },
+      },
+      organizer: { "@type": "Organization", name: event.organizer, url: event.organizerUrl },
+      url: event.organizerUrl,
     });
   }
 

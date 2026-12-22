@@ -281,6 +281,7 @@ export function buildCrmTemplateOptions(ctx: {
   depositTemplatesOn?: boolean;
   buttonTemplatesOn?: boolean;
   reviewTemplatesLegacy?: boolean;
+  poushMelaOn?: boolean;
 }): CrmTemplateOption[] {
   const first = (ctx.guestName ?? "").trim().split(/\s+/)[0] || "there";
   const arrive = ctx.arrive || "";
@@ -427,6 +428,22 @@ export function buildCrmTemplateOptions(ctx: {
       defaultParams: [first, ctx.refundRef || ref || "-"],
     },
   ];
+
+  // shortcut: Poush Mela 2026 only (WHATSAPP_POUSH_MELA_TEMPLATE=on once Meta approves); remove after 28 Dec 2026.
+  if (ctx.poushMelaOn) {
+    options.push({
+      name: "rk_poush_mela_info",
+      label: "Poush Mela 2026 details (+ page button)",
+      category: "utility",
+      attachmentKind: null,
+      requiresUrlToken: null,
+      requiresBooking: true,
+      ready: hasBooking,
+      notReadyReason: hasBooking ? null : "Link the guest's booking first for the reference.",
+      paramLabels: ["Guest first name", "Booking ref"],
+      defaultParams: [first, ref],
+    });
+  }
 
   if (ctx.reviewTemplatesLegacy) {
     options.push({
