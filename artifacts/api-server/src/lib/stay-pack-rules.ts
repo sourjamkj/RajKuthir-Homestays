@@ -40,6 +40,11 @@ export const HOUSE_RULES: Array<{ title: string; text: string; charge?: string }
   { title: "Cleanliness", text: "Leave patio, common areas & kitchen reasonably clean.", charge: "Excess mess: ₹500" },
   { title: "Keys & access", text: "Report any lost keys or access cards immediately.", charge: "Replacement: ₹500 each" },
   { title: "Room heater", text: "Heater charges apply per day.", charge: "₹400 per day" }, // owner, 22 Dec 2026
+  {
+    title: "Heavy appliances (16A)",
+    text: "Please use geysers, induction, microwave, fridge, AC and room heaters in moderation, and avoid running several at once. Prolonged or simultaneous misuse can cause serious electrical damage.",
+    charge: "Damage attracts a heavy penalty, charged as per the rates above, from the deposit",
+  }, // owner, 22 Dec 2026
 ];
 
 export const NOTICES = [

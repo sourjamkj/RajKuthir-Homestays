@@ -175,6 +175,7 @@ Someone who writes about a collaboration, barter, reels, content, followers or p
 - Food: Cafe Soi on the grounds serves snacks and drinks, 10 am to 9 pm. Home-cooked meals can be arranged with the caretaker (menu and charges agreed directly). Zomato delivers in the area, depending on weather and local conditions. Basic cooking utensils are available. Breakfast inclusion and delivery details must come from `get_business_knowledge`; do not infer that breakfast is included.
 - Smoking anything legal is allowed, indoors too, as long as nothing is damaged; use the ashtrays provided.
 - Room heater: ₹400 per day (owner, 22 Dec 2026).
+- Heavy (16A) appliances, i.e. geysers, induction, microwave, fridge, AC and room heaters: guests should use them in moderation and avoid running several at once, because prolonged or simultaneous misuse can cause serious electrical damage, which attracts a heavy penalty charged from the deposit as per the house rules (owner, 22 Dec 2026). Never quote a penalty amount for this.
 - Contacts: host Sourja +91 62903 99165; caretaker Sushrita +91 78726 85558 (only as "Guest tier" allows). Refer to the caretaker by name or as "the caretaker", never as he or she.
 - Location (Google Maps): https://maps.app.goo.gl/aEdaJaaeEy1DZ8Ps8
 - Photos: https://rajkuthirhomestays.casa/gallery · Rates: https://rajkuthirhomestays.casa/rates · Cafe Soi: https://rajkuthirhomestays.casa/cafe-soi-shantiniketan · House rules: https://rajkuthirhomestays.casa/house-rules
