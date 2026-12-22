@@ -203,6 +203,15 @@ describe("buildCrmTemplateOptions", () => {
     assert.ok(byName.has("rk_deposit_refunded"));
     assert.equal(byName.get("rk_review_pet")?.category, "marketing");
   });
+
+  it("offers the Poush Mela template only when switched on, with the booking ref", () => {
+    const base = { guestName: "Riya Sen", reference: "RK-15DEC-1234", hasBooking: true, verificationTemplate: "v", checkoutTemplate: "c" };
+    assert.ok(!buildCrmTemplateOptions(base).some((o) => o.name === "rk_poush_mela_info"));
+    const on = buildCrmTemplateOptions({ ...base, poushMelaOn: true }).find((o) => o.name === "rk_poush_mela_info");
+    assert.deepEqual(on?.defaultParams, ["Riya", "RK-15DEC-1234"]);
+    assert.equal(on?.category, "utility");
+    assert.equal(buildCrmTemplateOptions({ ...base, hasBooking: false, reference: null, poushMelaOn: true }).find((o) => o.name === "rk_poush_mela_info")?.ready, false);
+  });
 });
 
 describe("staff threads", () => {
