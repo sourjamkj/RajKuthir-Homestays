@@ -25,8 +25,6 @@ import {
   isOtaSource,
   nightsBetween,
   pickReviewVariant,
-  reviewTemplateForSend,
-  reviewTemplatesLegacy,
   reviewCutoff,
   stillSendable,
   variantFromTemplateName,
@@ -47,9 +45,8 @@ import { withoutTestStays } from "./test-stay-filter";
  * by itself (owner, 22 Dec 2026: "For every guest...review link is mandatory").
  */
 
-export { reviewTemplateForSend };
-
-export const reviewTemplatesLive = (): boolean => !reviewTemplatesLegacy();
+/** The three review variants (with buttons) are the only review templates since 22 Dec 2026. */
+export const reviewTemplatesLive = (): boolean => true;
 
 async function openIssueIds(bookingIds: string[]): Promise<Set<string>> {
   if (!bookingIds.length) return new Set();

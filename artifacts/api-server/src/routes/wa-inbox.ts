@@ -34,7 +34,6 @@ import { buildConfirmation, buildInvoice } from "../lib/invoices";
 import { confirmationProblem, invoiceProblem } from "../lib/invoice-rules";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor } from "../lib/deposit-repo";
 import { depositTemplatesOn } from "../lib/deposit-rules";
-import { reviewTemplatesLegacy } from "../lib/review-rules";
 
 const router: IRouter = Router();
 
@@ -261,7 +260,6 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     invoiceTemplate: invoiceTemplateName(),
     depositTemplatesOn: depositTemplatesOn(process.env),
     buttonTemplatesOn: process.env["WHATSAPP_BUTTON_TEMPLATES"]?.trim().toLowerCase() === "on",
-    reviewTemplatesLegacy: reviewTemplatesLegacy(),
     poushMelaOn: process.env["WHATSAPP_POUSH_MELA_TEMPLATE"]?.trim().toLowerCase() === "on",
   });
   res.json({ templates });

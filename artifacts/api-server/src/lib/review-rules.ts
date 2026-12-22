@@ -28,24 +28,11 @@ export const REVIEW_TEMPLATE_NAMES: Record<ReviewVariant, string> = {
   short: "rk_review_short",
 };
 
-/** The single template approved before the three variants. Same two params. */
-export const LEGACY_REVIEW_TEMPLATE = "rk_review_request";
-
 export function variantFromTemplateName(name: string): ReviewVariant | null {
   for (const [variant, template] of Object.entries(REVIEW_TEMPLATE_NAMES)) {
     if (template === name) return variant as ReviewVariant;
   }
   return null;
-}
-
-/** The old single template rk_review_request no longer exists at Meta (#132001), so the three variants are the default. */
-export function reviewTemplatesLegacy(): boolean {
-  return process.env["WHATSAPP_REVIEW_TEMPLATES"]?.trim().toLowerCase() === "legacy";
-}
-
-/** The template name the Cloud API is asked for: the stored variant, or the old template only when WHATSAPP_REVIEW_TEMPLATES=legacy. */
-export function reviewTemplateForSend(storedName: string): string {
-  return reviewTemplatesLegacy() && variantFromTemplateName(storedName) ? LEGACY_REVIEW_TEMPLATE : storedName;
 }
 
 /**

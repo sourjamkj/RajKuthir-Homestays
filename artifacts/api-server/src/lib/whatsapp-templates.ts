@@ -4,7 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
-import { CONFIRMATION_V2_TEMPLATE, v2Preview } from "./templates-v2.ts";
+import { CONFIRMATION_V2_TEMPLATE, v2Preview, v2TemplateName } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -411,7 +411,8 @@ export function renderTemplatePreview(
 ): string {
   const p = (idx: number, fallback = "") => (params[idx] ?? "").trim() || fallback;
   const attachment = headerFilename ? `\n[Attachment: ${headerFilename}]` : "";
-  const v2 = v2Preview(templateName, params);
+  // Old internal names go out under their replacements (templates-v2.ts), so show those words.
+  const v2 = v2Preview(v2TemplateName(templateName), params);
   if (v2) return `${v2}${attachment}`;
 
   switch (templateName) {
@@ -430,14 +431,6 @@ export function renderTemplatePreview(
         `⚠️ Failure to verify within this timeframe may result in check-in being denied without refund. ` +
         `Note: a refundable ₹2,500 security deposit is required before/at check-in (refunded after check-out once the villa is checked). ` +
         `Your confirmation, arrival details and Wi-Fi pack follow once verified.`
-      );
-
-    case "rk_checkin_welcome":
-    case "rk_checkin_welcome_deposit":
-      return (
-        `Hello ${p(0, "there")} 🌿 Welcome to Raj Kuthir Homestays – Sobuj Potro! The villa is ready for you from 12 noon today. ` +
-        `The attached poster has the Wi-Fi QR code (open your phone camera and scan it to connect) and our important contact numbers. ` +
-        `Caretaker (arrival, meals, local help): ${p(1, CONTACT.caretakerPhone)}.${attachment}`
       );
 
     case "rk_extra_payment":
@@ -507,7 +500,6 @@ export function renderTemplatePreview(
     case "rk_review_pet_btn":
     case "rk_review_short":
     case "rk_review_short_btn":
-    case "rk_review_request":
       return `Hi ${p(0, "there")}, thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro! We'd really appreciate a quick Google review about your stay${p(1) ? `: ${p(1)}` : "."}`;
 
     default:
