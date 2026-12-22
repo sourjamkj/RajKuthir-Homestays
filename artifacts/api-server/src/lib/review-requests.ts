@@ -35,6 +35,7 @@ import {
 import { ensureReviewTables } from "./reviews-migrate";
 import { reviewTemplate } from "./whatsapp-templates";
 import { toWhatsappNumber } from "./whatsapp-client";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * Queues the Google review ask for stays that have just ended.
@@ -218,7 +219,8 @@ export async function scheduleReviewRequests(now = new Date()): Promise<Schedule
         gte(bookings.checkOut, addDays(today, -REVIEW_MAX_DAYS)),
         lte(bookings.checkOut, today),
       ),
-    );
+    )
+    .then(withoutTestStays);
   if (!ended.length) return outcome;
 
   // Stays skipped only because new guests were opted out by default are asked again (once: the new reason differs).

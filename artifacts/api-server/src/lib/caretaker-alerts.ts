@@ -5,6 +5,7 @@ import { logger } from "./logger";
 import { isWhatsappConfigured, sendTemplate } from "./whatsapp-client";
 import { caretakerWhatsappNumber } from "./owner-settings-state";
 import { logStaffSend } from "./staff-wa";
+import { withoutTestStays } from "./test-stay-filter";
 import {
   bookingCaretakerCards,
   caretakerTemplateParams,
@@ -119,7 +120,8 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
         createdAt: bookings.createdAt,
       })
       .from(bookings)
-      .where(gte(bookings.checkOut, yesterday))) as AlertBooking[];
+      .where(gte(bookings.checkOut, yesterday))
+      .then(withoutTestStays)) as AlertBooking[];
 
     const records = (await pool.query<AlertRow>(
       "select booking_id, kind, recipient, status, attempts from caretaker_alerts",
@@ -232,7 +234,8 @@ export async function caretakerQueue(now = new Date()): Promise<CaretakerQueueIt
       createdAt: bookings.createdAt,
     })
     .from(bookings)
-    .where(gte(bookings.checkOut, yesterday))) as AlertBooking[];
+    .where(gte(bookings.checkOut, yesterday))
+    .then(withoutTestStays)) as AlertBooking[];
 
   const done = new Set(
     (await pool.query<{ booking_id: string; kind: string }>(
@@ -289,7 +292,7 @@ export type CaretakerBookingCard = BookingCaretakerCard & {
 export async function caretakerBookings(now = new Date()): Promise<{ caretaker: string | null; cards: CaretakerBookingCard[] }> {
   await ensureAlertsTable();
   const today = istDate(now);
-  const rows = (await db.select(ALERT_COLUMNS).from(bookings).where(gte(bookings.checkOut, today))) as AlertBooking[];
+  const rows = (await db.select(ALERT_COLUMNS).from(bookings).where(gte(bookings.checkOut, today)).then(withoutTestStays)) as AlertBooking[];
 
   const caretaker = toE164(caretakerWhatsappNumber());
   const records = (

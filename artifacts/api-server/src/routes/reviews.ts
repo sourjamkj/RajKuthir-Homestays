@@ -2,6 +2,7 @@ import { Router, type IRouter, type Response } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
 import { logger } from "../lib/logger";
+import { testStayIds } from "../lib/test-stay-filter";
 import {
   cancelReviewRequest,
   clearIssue,
@@ -51,7 +52,8 @@ function notFound(res: Response, what = "That item no longer exists.") {
 
 router.get("/admin/reviews", requireAdmin, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const [reviews, requests, stays] = await Promise.all([listReviews(), listReviewRequests(), recentStays()]);
+  const [reviews, requests, allStays, testIds] = await Promise.all([listReviews(), listReviewRequests(), recentStays(), testStayIds()]);
+  const stays = allStays.filter((stay) => !testIds.has(stay.bookingId)); // the owner's test stays are never "missed" guests
   res.json({
     ...reviewSettings(),
     whatsappSending: guestApiSendingOn(),

@@ -12,6 +12,7 @@ import { bytesMatchMime } from "./document-security";
 import { getAdminDocument, listAdminDocuments, partyCoverageLookup, stayIdsVerified } from "./guest-onboarding-repo";
 import { documentsSayVerified, effectiveOnboardingStatus } from "./verification-state";
 import { packDocumentsReady, packDue, packFilename, packTemplateParams, type PackBooking } from "./management-pack-rules";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * The guests' verified IDs as one PDF, sent from the business number to Sobuj
@@ -182,7 +183,8 @@ export async function runManagementPack(now = new Date()): Promise<{ sent: numbe
       })
       .from(bookings)
       .leftJoin(guestOnboarding, eq(guestOnboarding.bookingId, bookings.id))
-      .where(and(eq(bookings.status, "confirmed"), gte(bookings.checkOut, istDate(now))));
+      .where(and(eq(bookings.status, "confirmed"), gte(bookings.checkOut, istDate(now))))
+      .then(withoutTestStays);
 
     // Readiness comes from the documents as well as the row, so a stay whose
     // IDs the owner filed himself is not held back by an onboarding row that
