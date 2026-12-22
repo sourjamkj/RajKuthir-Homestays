@@ -87,8 +87,16 @@ async function askClaude(content: Array<Record<string, unknown>>, schema: unknow
 }
 
 /** The same question to Gemini (Google AI Studio, paid key): same files, prompt and JSON schema. */
+/**
+ * The site's own Gemini key for reading IDs and chat images. GEMINI_MEDIA_API_KEY (from a separate Google project)
+ * keeps these reads off Hermes's daily quota; Google counts free-tier requests per project, not per key.
+ */
+export function siteGeminiKey(): string | undefined {
+  return (process.env["GEMINI_MEDIA_API_KEY"] || process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"])?.trim() || undefined;
+}
+
 async function askGemini(files: IdFile[], labels: string[], prompt: string, schema: unknown, what: string, requestedModel: string): Promise<Asked> {
-  const key = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"])?.trim();
+  const key = siteGeminiKey();
   if (!key) {
     logger.warn({ model: requestedModel }, `${what}: no GEMINI_API_KEY on this service, using Claude`);
     return { ok: false };

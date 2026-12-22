@@ -44,6 +44,9 @@ class Base(unittest.TestCase):
         r._gemini_down_until = 0.0
         r._gemini_fails = 0
         r._gemini_off = False
+        r._model_down_since.clear()
+        r._model_last_fail.clear()
+        r._model_down_told.clear()
         r._tell_owner = _REAL_TELL_OWNER  # some tests replace it
         r._console = _REAL_CONSOLE
         r._gemini_first = False
@@ -544,6 +547,17 @@ class Gemini(Base):
         self.assertGreater(r._claude_until["e"], clk.now)
         self.assertTrue(r.gemini_ready(clk.now, GEM))
 
+    def test_nemotron_down_for_30_minutes_tells_the_owner_once_and_recovery_once(self):
+        sent = []
+        post = lambda path, body: sent.append(body)
+        r.model_health("nemotron", False, 1000.0, post)
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS - 1, post)
+        self.assertEqual(sent, [])
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS, post)
+        r.model_health("nemotron", False, 1000.0 + r.DOWN_ALERT_SECONDS + 60, post)
+        r.model_health("nemotron", True, 1000.0 + r.DOWN_ALERT_SECONDS + 120, post)
+        self.assertEqual(sent, [{"state": "model_down", "model": "nemotron"}, {"state": "model_up", "model": "nemotron"}])
+
     def test_three_failures_switch_gemini_off_and_tell_the_owner(self):
         sent = []
         for i in range(3):
@@ -635,6 +649,24 @@ class GeminiFirst(Base):
         r.needs_rerun("f2", {"final_response": "ok"}, clock=clk, env=GEM)
         clk.now += r.COOLDOWN_SECONDS
         self.assertEqual(r.route_turn("k", "f3", "919876543212", "price?", [], rt, None, GEM, C_ON, clock=clk)["model"], r.GEMINI_MAIN_MODEL)
+
+    def test_gateway_error_reply_without_failed_flag_hands_the_turn_to_claude(self):
+        # Dec 21: Gemini hit its daily limit, the in-turn Claude backup died, and the gateway returned the
+        # error text as the final response with no "failed" key, so no Claude rerun happened.
+        self.on()
+        clk = Clock()
+        r.route_turn("k", "f7", "918335003295", "how do I pay the deposit?", [], rt, None, GEM, C_ON, clock=clk)
+        gave_up = {"final_response": "API call failed after 3 retries: HTTP 400: invalid signature",
+                   "completed": False, "error": "HTTP 400: invalid signature"}
+        self.assertTrue(r.needs_rerun("f7", gave_up, clock=clk, env=GEM))
+        self.assertTrue(r._is_failure({"final_response": "Billing or credits exhausted: x"}, False)[0])
+        self.assertFalse(r._is_failure({"final_response": "Two nights are Rs 7,000.", "completed": True}, False)[0])
+
+    def test_a_turn_nobody_answered_is_kept_out_of_the_chat_history(self):
+        gave_up = r.settle({"final_response": "API call failed after 3 retries: x", "completed": False, "error": "x"})
+        self.assertTrue(gave_up["failed"])
+        self.assertNotIn("failed", r.settle({"final_response": "Two nights are Rs 7,000.", "completed": True}))
+        self.assertIsNone(r.settle(None))
 
     def test_escalate_is_not_a_pass_on_a_full_turn_and_success_pins_off_nemotron(self):
         self.on()

@@ -58,6 +58,8 @@ UPDATE ig_conversations c SET human_at = (
 let migrated = false;
 
 const OWNER_ECHO_SQL = `(ig_conversations.bot_sending_until IS NULL OR ig_conversations.bot_sending_until < now())`;
+/** The owner wrote (app or console, never Hermes) after the guest's previous message. */
+const OWNER_REPLIED_SINCE_GUEST_SQL = `(SELECT max(m.created_at) FROM ig_messages m WHERE m.igsid = ig_conversations.igsid AND m.direction = 'echo' AND m.sent_by IS DISTINCT FROM 'hermes') > COALESCE(ig_conversations.last_inbound_at, '-infinity')`;
 const HUMAN_EXPIRED_SQL = `COALESCE(ig_conversations.human_at, '-infinity') < now() - interval '${IG_HUMAN_RETURN_HOURS} hours'`;
 
 export async function ensureIgTables(): Promise<void> {
@@ -93,7 +95,9 @@ export async function storeInboundIg(
            SET last_inbound_at = GREATEST(ig_conversations.last_inbound_at, EXCLUDED.last_inbound_at),
                -- a fresh echo is the owner typing in the Instagram app, unless Hermes is mid-send (its echo can arrive before recordBotReplyIg)
                -- an owner chat goes back to Hermes when the guest writes IG_HUMAN_RETURN_HOURS after he took it, so one reply never silences it for long
+               -- the guest's next message after the owner replied goes to Hermes at once (same rule as WhatsApp, 21 Dec 2026)
                state = CASE WHEN $3 = 'echo' AND ${OWNER_ECHO_SQL} THEN 'human'
+                            WHEN $3 = 'in' AND ig_conversations.state = 'human' AND ${OWNER_REPLIED_SINCE_GUEST_SQL} THEN 'bot'
                             WHEN ig_conversations.state = 'human' AND ${HUMAN_EXPIRED_SQL} THEN 'bot'
                             ELSE ig_conversations.state END,
                human_at = CASE WHEN $3 = 'echo' AND ${OWNER_ECHO_SQL} THEN now() ELSE ig_conversations.human_at END,

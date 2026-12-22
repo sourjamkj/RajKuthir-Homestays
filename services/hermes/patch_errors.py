@@ -81,11 +81,13 @@ src = src.replace(anchor, (
 src += f'''
 
 _RK_HANDOFF = {reply!r}
+_RK_SILENT_NOTICES = ("⚠️ Rate limited — switching to fallback", "⚠ Rate limited — switching to fallback")
 _RK_NOTICE_START = ("⚠", "⛔", "♻", "◐", "⏳", "⚡", "⏩", "📬", "❌", "✕", "🚫", "🔒", "🔄")
 _RK_ERROR_TEXT = re.compile(
     r"check gateway logs|traceback \\(most recent|\\bexception\\b|error code:|\\bHTTP [45]\\d\\d\\b"
     r"|api[ _-]?key|config\\.yaml|allow_admin_from|/resume|/sethome|provider (failed|error|authentication)"
-    r"|rate limit|context (length|window)|non-retryable|request_id|invalid_request_error",
+    r"|rate limit|context (length|window)|non-retryable|request_id|invalid_request_error"
+    r"|^api call failed after|^billing or credits exhausted",
     re.IGNORECASE,
 )
 _rk_last_handoff: dict = {{}}
@@ -128,10 +130,17 @@ def _rk_guest_safe(chat_id, content):
     text = str(content).strip()
     if text.upper() == "ESCALATE":
         return ""
-    if _RK_MODEL_NAME.search(text) and str(chat_id) != (os.environ.get("WHATSAPP_CLOUD_HOME_CHANNEL") or ""):
-        logger.warning("RK_MODEL_NAME_BLOCKED")
-        return _RK_NO_MODEL
-    if text != _RK_HANDOFF and not text.startswith(_RK_NOTICE_START) and not _RK_ERROR_TEXT.search(text):
+    if text.startswith(_RK_SILENT_NOTICES):
+        # A switch to the backup model is under way: the guest gets that model's answer, not a notice.
+        logger.warning("RK_NOTICE_DROPPED %s", json.dumps({{"chat": str(chat_id), "text": text[:200]}}, ensure_ascii=False))
+        return ""
+    is_error = text == _RK_HANDOFF or text.startswith(_RK_NOTICE_START) or bool(_RK_ERROR_TEXT.search(text))
+    # Errors are checked before model names: an error that names a provider is still an error and gets
+    # the polite hand-off (and the owner alert), never the "can't talk about the technology" line.
+    if not is_error:
+        if _RK_MODEL_NAME.search(text) and str(chat_id) != (os.environ.get("WHATSAPP_CLOUD_HOME_CHANNEL") or ""):
+            logger.warning("RK_MODEL_NAME_BLOCKED")
+            return _RK_NO_MODEL
         if _RK_HOST_HANDOFF.search(text):
             _rk_tell_owner(chat_id, "handoff")
         return content
