@@ -35,6 +35,7 @@ export const OWNER_EVENTS = [
   "guest_wants_host",
   "instagram_dm",
   "guest_phone_needed",
+  "guest_sos",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 
@@ -56,6 +57,7 @@ export const OWNER_EVENT_INFO: Record<OwnerEvent, { label: string; description: 
   guest_wants_host: { label: "Guest wants you on WhatsApp", description: "The WhatsApp assistant handed a guest over to you (a request for a person, a complaint, a refund or change, or it could not reply). Open the WhatsApp inbox and take over.", push: true, email: true },
   instagram_dm: { label: "New Instagram message", description: "A guest messaged the Instagram account. The alert names no text and no guest.", push: true, email: false },
   guest_phone_needed: { label: "Get a MakeMyTrip guest's number", description: "Urgent, even in quiet hours: a MakeMyTrip stay is 24 hours from check-in and has no guest number yet. Repeats every 2 hours until you add it with Ryan's /phone or check-in passes.", push: true, email: false },
+  guest_sos: { label: "Guest pressed SOS", description: "Always on and urgent, even in quiet hours: a staying guest pressed the SOS button on their stay page. Call them now.", push: true, email: true },
   ops_incident: { label: "System problem", description: "The database, a background job or the WhatsApp outbox stopped working, recovered, or is still broken (daily).", push: true, email: true },
 };
 

@@ -164,7 +164,8 @@ export async function notifyOwner(input: OwnerAlertInput, now = new Date()): Pro
   }
 
   let pushed = 0;
-  if (pushEnabledFor(input.event)) {
+  // Owner, 22 Dec 2026: "SOS on clicking will alert me always", so it ignores the push setting.
+  if (input.event === "guest_sos" || pushEnabledFor(input.event)) {
     try {
       const result = await pushToPhones(
         await activePushTokens(now),

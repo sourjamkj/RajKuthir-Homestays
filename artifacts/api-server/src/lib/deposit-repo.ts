@@ -98,6 +98,7 @@ export async function depositTokenFor(bookingId: string): Promise<{ token: strin
 export type DepositView = {
   bookingId: string;
   guestName: string | null;
+  guestPhone?: string | null;
   reference: string | null;
   checkIn: string;
   checkOut: string;
@@ -111,7 +112,7 @@ export type DepositView = {
 export async function depositByToken(token: string): Promise<DepositView | null> {
   if (!(await ensureDepositsTable())) return null;
   const { rows } = await pool.query<DepositView>(
-    `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.reference,
+    `SELECT d.booking_id AS "bookingId", b.guest_name AS "guestName", b.guest_phone AS "guestPhone", b.reference,
             b.check_in::text AS "checkIn", b.check_out::text AS "checkOut", b.status::text AS status,
             d.amount_paise AS "amountPaise", p.order_id AS "orderId", p.payment_id AS "paymentId",
             p.paid_at AS "paidAt"

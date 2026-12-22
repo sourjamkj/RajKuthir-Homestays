@@ -81,7 +81,7 @@ function useScreenFit(): CSSProperties {
   return style;
 }
 
-export function StayApp({ view }: { view: View }) {
+export function StayApp({ view, token }: { view: View; token: string }) {
   const [tab, setTab] = useState<Tab>('home');
   const fitStyle = useScreenFit();
   const { stay } = view;
@@ -90,9 +90,24 @@ export function StayApp({ view }: { view: View }) {
   const others = stay.contacts.filter((c) => c !== caretaker && c !== host);
   const until = stay.caretakerUntil ?? '6 PM';
   const melaOn = view.checkIn <= MELA.to && view.checkOut >= MELA.from;
+  const heavyRule = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
+  // Owner, 22 Dec 2026: "on order food… as of now redirect to cafe managers whatsapp".
+  // …and the same for groceries, with the guest's name and the bungalow filled in so the order is easy to mark.
+  const orderNote = `Hi, this is ${view.firstName}, staying at Sobuj Potro bungalow, Dopati 148, Bandh Nabagram, Bolpur (Raj Kuthir Homestays${view.reference ? `, booking ${view.reference}` : ''}). I'd like to order: `;
+  const orderLink = (c?: { phone: string }) => (c ? `${waUrl(c.phone)}?text=${encodeURIComponent(orderNote)}` : null);
+  const cafeContact = stay.contacts.find((c) => /caf[eé]/i.test(c.label));
+  const groceryContact = stay.contacts.find((c) => /grocer/i.test(c.label));
+  const orderFood = orderLink(cafeContact) ?? stay.cafe.orderUrl;
+  const orderGroceries = orderLink(groceryContact);
 
   return (
-    <div className="flex h-[100dvh] w-full flex-col bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
+    <div className="relative isolate flex h-[100dvh] w-full flex-col overflow-hidden bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
+      {/* Owner, 22 Dec 2026: "a slight gradient background, a blurred picture of our bungalow". */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+        <img src={asset('hero-day-v3.jpg')} alt="" className="hero-photo hero-photo--day absolute inset-0 h-full w-full scale-110 object-cover blur-2xl" />
+        <img src={asset('hero-night-v3.jpg')} alt="" className="hero-photo hero-photo--night absolute inset-0 h-full w-full scale-110 object-cover blur-2xl" />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,hsl(var(--background)/.72)_0%,hsl(var(--background)/.86)_45%,hsl(var(--background)/.94)_100%)]" />
+      </div>
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div key={tab} className="stay-pane mx-auto w-full max-w-[560px]">
           {tab === 'home' && (
@@ -115,11 +130,13 @@ export function StayApp({ view }: { view: View }) {
               </header>
               <div className="space-y-4 p-5">
                 <Wifi stay={stay} />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-2.5">
                   <Tile label="Check-out" value={`${day(view.checkOut).split(',')[0]}, ${stay.checkOut.toLowerCase().replace(':00', '')}`} onClick={() => setTab('stay')} />
                   <Tile label="Need anything?" value="WhatsApp us" href={stay.hostWhatsappUrl} />
-                  <Tile label={stay.cafe.name} value="Order food" href={stay.cafe.orderUrl} />
-                  {melaOn ? <Tile label="Poush Mela" value={`On till ${day(MELA.to).split(', ')[1]}`} onClick={() => setTab('explore')} /> : <Tile label="Explore" value="Places nearby" onClick={() => setTab('explore')} />}
+                  <Tile label={stay.cafe.name} value="Order food" href={orderFood} />
+                  {orderGroceries ? <Tile label="Shyam Stores" value="Groceries" href={orderGroceries} /> : <Tile label="Help" value="Contacts" onClick={() => setTab('help')} />}
+                  {melaOn ? <Tile label="Poush Mela" value={`Till ${day(MELA.to).split(', ')[1]}`} onClick={() => setTab('explore')} /> : <Tile label="Explore" value="Nearby" onClick={() => setTab('explore')} />}
+                  <Tile label="House rules" value="Read" onClick={() => setTab('rules')} />
                 </div>
                 <p className="flex gap-3 px-0.5 text-sm text-muted-foreground">
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-forest font-journal text-footer-ink">S</span>
@@ -149,6 +166,7 @@ export function StayApp({ view }: { view: View }) {
                 </div>
                 <a href={stay.hostWhatsappUrl} target="_blank" rel="noreferrer" className="stay-btn bg-primary text-primary-foreground">Ask</a>
               </div>
+              {heavyRule && <ApplianceNotice rule={heavyRule} compact />}
               <section className="rounded-[20px] bg-forest p-5 text-footer-ink" aria-labelledby="leave">
                 <h2 id="leave" className="font-journal text-[21px]">Before you leave at {stay.checkOut.toLowerCase().replace(':00', '')}</h2>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
@@ -158,7 +176,6 @@ export function StayApp({ view }: { view: View }) {
                   <li>Your {formatRupees(view.amountPaise)} comes back after that check: 2 to 3 hours by UPI, or 5 to 7 business days by card or online payment.</li>
                 </ol>
               </section>
-              <p className="text-[13px] text-muted-foreground">{view.reference ? `Booking ${view.reference} · ` : ''}deposit received</p>
             </Pane>
           )}
 
@@ -207,12 +224,12 @@ export function StayApp({ view }: { view: View }) {
               <p className="-mt-1 text-[13px] text-muted-foreground">After {until}, please message your host.</p>
               <div>
                 {others.map((c) => (
-                  <a key={`${c.label}-${c.phone}`} href={phoneHref(c.phone)} className="flex items-center gap-3 border-t border-border py-2">
+                  <a key={`${c.label}-${c.phone}`} href={c === cafeContact || c === groceryContact ? orderLink(c)! : phoneHref(c.phone)} className="flex items-center gap-3 border-t border-border py-2">
                     <span className="flex-1">
                       <span className="block font-semibold">{c.label.replace(/\s*\(.*\)$/, '')}</span>
                       <span className="block text-[13px] text-muted-foreground">{[c.name, c.label.match(/\((.*)\)$/)?.[1]].filter(Boolean).join(', ')}</span>
                     </span>
-                    <span className="font-mono text-[13px] text-terracotta">Call</span>
+                    <span className="font-mono text-[13px] text-terracotta">{c === cafeContact || c === groceryContact ? 'Order' : 'Call'}</span>
                   </a>
                 ))}
               </div>
@@ -223,6 +240,14 @@ export function StayApp({ view }: { view: View }) {
         </div>
       </main>
 
+      <Sos
+        token={token}
+        people={[
+          host && { label: 'Your host', name: host.name || 'Host', phone: host.phone },
+          caretaker && { label: `Caretaker, until ${until}`, name: caretaker.name || 'Caretaker', phone: caretaker.phone },
+          ...others.filter((c) => /electric|plumb/i.test(c.label)).map((c) => ({ label: c.label.replace(/\s*\(.*\)$/, ''), name: c.name, phone: c.phone })),
+        ].filter((p): p is { label: string; name: string; phone: string } => Boolean(p))}
+      />
       <nav aria-label="Your stay" className="w-full shrink-0 border-t border-border bg-card/95 px-1.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur">
         <div className="mx-auto grid max-w-[560px] grid-cols-5">
         {TABS.map(({ id, label, Icon }) => (
@@ -286,11 +311,11 @@ function Wifi({ stay }: { stay: Stay }) {
 }
 
 function Tile({ label, value, href, onClick }: { label: string; value: string; href?: string; onClick?: () => void }) {
-  const cls = 'flex min-h-[84px] flex-col justify-between rounded-2xl bg-card px-4 py-3.5 text-left';
+  const cls = 'flex min-h-[80px] flex-col justify-between rounded-2xl bg-card px-3 py-3 text-left';
   const inner = (
     <>
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="font-journal text-[19px] leading-[1.2]">{value}</span>
+      <span className="text-xs leading-tight text-muted-foreground">{label}</span>
+      <span className="font-journal text-[17px] leading-[1.15]">{value}</span>
     </>
   );
   return href ? <a href={href} target="_blank" rel="noreferrer" className={cls}>{inner}</a> : <button type="button" onClick={onClick} className={cls}>{inner}</button>;
@@ -320,7 +345,8 @@ function Person({ name, role, phone, wa }: { name: string; role: string; phone: 
 }
 
 function Rules({ stay }: { stay: Stay }) {
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState(-1);
+  const heavy = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
   const used = new Set(RULE_GROUPS.flatMap(([, t]) => t));
   const groups = [
     ...RULE_GROUPS.map(([name, titles]) => [name, stay.houseRules.filter((r) => titles.includes(r.title))] as const),
@@ -330,6 +356,7 @@ function Rules({ stay }: { stay: Stay }) {
     <div className="px-5 py-5">
       <h1 className="font-journal text-[28px] leading-[1.15]">House rules</h1>
       <p className="mb-3 mt-0.5 text-sm text-muted-foreground">Charges come from the deposit, at these rates.</p>
+      {heavy && <ApplianceNotice rule={heavy} />}
       {groups.map(([name, rules], i) => (
         <div key={name} className="border-t border-border">
           <button type="button" onClick={() => setOpen(open === i ? -1 : i)} aria-expanded={open === i} className="flex min-h-11 w-full items-center justify-between text-left text-[15px] font-semibold">
@@ -354,5 +381,80 @@ function Rules({ stay }: { stay: Stay }) {
         <a href={stay.houseRulesUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">All rules</a>
       </p>
     </div>
+  );
+}
+
+/** The owner's heavy-appliance rule as a notice guests can't miss (owner, 22 Dec 2026: "I didn't see any notice"). */
+function ApplianceNotice({ rule, compact = false }: { rule: { text: string; charge?: string }; compact?: boolean }) {
+  return (
+    <div role="note" className={`rounded-2xl border border-amber/60 bg-amber/10 ${compact ? 'px-4 py-3' : 'mb-3 p-4'}`} data-testid="text-appliance-notice">
+      <p className="text-sm font-semibold text-amber">Heavy appliances: one at a time, please</p>
+      {compact ? (
+        <p className="text-[13px] text-muted-foreground">Geysers, induction, microwave, fridge, AC and heaters. Misuse can damage the wiring and is charged from the deposit.</p>
+      ) : (
+        <p className="mt-0.5 text-[13px] text-muted-foreground">{rule.text} {rule.charge ? `${rule.charge}.` : ''}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Owner, 22 Dec 2026: "an SOS floating button which on clicking expands to give the emergency
+ * contacts" and "SOS on clicking will alert me always". A press alerts the host at once
+ * (POST /api/deposit/sos) and opens the numbers to call.
+ */
+function Sos({ token, people }: { token: string; people: { label: string; name: string; phone: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const [alerted, setAlerted] = useState<'sending' | 'sent' | 'failed' | null>(null);
+  const press = async () => {
+    setOpen(true);
+    setAlerted('sending');
+    try {
+      const res = await fetch('/api/deposit/sos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+      setAlerted(res.ok ? 'sent' : 'failed');
+    } catch {
+      setAlerted('failed');
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void press()}
+        aria-haspopup="dialog"
+        className="absolute bottom-[92px] right-4 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-[#c0392b] text-sm font-bold tracking-wide text-white shadow-[0_10px_30px_rgba(192,57,43,.45)]"
+        data-testid="button-sos"
+      >
+        SOS
+      </button>
+      {open && (
+        <div role="dialog" aria-modal="true" aria-labelledby="sos-title" className="absolute inset-0 z-30 flex items-end bg-black/45" onClick={() => setOpen(false)}>
+          <div className="mx-auto w-full max-w-[560px] rounded-t-[24px] bg-card p-5 pb-[max(20px,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 id="sos-title" className="font-journal text-2xl">Emergency help</h2>
+              <button type="button" onClick={() => setOpen(false)} className="stay-btn border border-border">Close</button>
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground" role="status">
+              {alerted === 'sent' ? 'Your host has been alerted and will call you.' : alerted === 'failed' ? "We couldn't alert your host. Please call below." : 'Alerting your host…'}
+            </p>
+            <a href="tel:112" className="mt-4 flex items-center justify-between rounded-2xl bg-[#c0392b] px-5 py-3 text-white">
+              <span className="font-semibold">All emergencies</span>
+              <span className="font-journal text-3xl">112</span>
+            </a>
+            <div className="mt-2">
+              {people.map((p) => (
+                <a key={`${p.label}-${p.phone}`} href={phoneHref(p.phone)} className="flex min-h-[52px] items-center gap-3 border-b border-border py-2">
+                  <span className="flex-1">
+                    <span className="block font-semibold">{p.name || p.label}</span>
+                    <span className="block text-[13px] text-muted-foreground">{p.name ? p.label : p.phone}</span>
+                  </span>
+                  <span className="stay-btn bg-primary text-primary-foreground"><PhoneIcon /> Call</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
