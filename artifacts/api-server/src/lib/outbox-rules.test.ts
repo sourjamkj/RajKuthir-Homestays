@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryOn, backoffMs, classifyFailure, failedMessageAlert, isTransientDeliveryFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, retryWhenFixed, validateParams, validateReschedule } from "./outbox-rules.ts";
+import { autoRetryOn, backoffMs, classifyFailure, failedMessageAlert, isTransientDeliveryFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, retryWhenFixed, sendOrder, validateParams, validateReschedule } from "./outbox-rules.ts";
 
 const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
 
@@ -111,4 +111,15 @@ test("a failed-message alert names the guest, the booking and what to fix", () =
   assert.equal(alert.title, "🔴 Confirmation PDF to Asha Rao did not go out");
   assert.equal(alert.body, "Asha Rao (RK-26DEC-AB12C): Add the total for the stay first (Edit details → Total). Fill that in and it goes by itself.");
   assert.equal(failedMessageAlert({ label: "ID reminder", phone: "919000000000", guestName: null, reference: null, error: null }).title, "🔴 ID reminder to +919000000000 did not go out");
+});
+
+test("a stay's first messages go before an ID request queued days earlier", () => {
+  const at = (iso: string) => new Date(iso);
+  const order = sendOrder([
+    { kind: "verification_reminder", sendAfter: at("2026-12-16T18:00:00Z") },
+    { kind: "booking_confirmed", sendAfter: at("2026-12-22T05:29:00Z") },
+    { kind: "checkout_today", sendAfter: at("2026-12-22T04:30:00Z") },
+    { kind: "booking_received", sendAfter: at("2026-12-22T05:29:00Z") },
+  ]).map((m) => m.kind);
+  assert.deepEqual(order, ["booking_received", "booking_confirmed", "verification_reminder", "checkout_today"]);
 });

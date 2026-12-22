@@ -263,4 +263,13 @@ if (!url) {
     await ownerWrote("2 hours");
     assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "released 1 hour after his last message");
   });
+
+  test("a stay's confirmation is handed out before an ID request queued days earlier", async () => {
+    await reset();
+    const id = await queue("919999900011", "verification_reminder");
+    await pool.query("UPDATE whatsapp_messages SET send_after = now() - interval '5 days' WHERE id = $1", [id]);
+    await queue("919999900011", "booking_confirmed");
+    const kinds = (await repo.claimDueMessages(5, new Date(), false, false, false)).map((m) => m.kind);
+    assert.deepEqual(kinds, ["booking_confirmed", "verification_reminder"]);
+  });
 }

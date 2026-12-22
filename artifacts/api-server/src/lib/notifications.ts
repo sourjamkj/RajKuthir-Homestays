@@ -125,13 +125,14 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
     case "booking_received":
       // The first thing a new booking gets. Website guests already have the payment confirmation.
-      return booking.source !== "direct" && booking.checkOut >= istDateOf(now) ? now : null;
+      // With WHATSAPP_TEMPLATES_V2=on the confirmation PDF goes at the same moment and says the same, so it is the only one.
+      return booking.source !== "direct" && !templatesV2On() && booking.checkOut >= istDateOf(now) ? now : null;
 
     case "verification_reminder":
       // The initial ID request goes at payment. Later repeats are scheduled by
       // nextSendOf: 3 a day (10 am, 3 pm, 8 pm IST) in the 48 hours before check-in.
       if (booking.checkIn < istDateOf(now)) return null;
-      return new Date(now.getTime() + 60_000); // a minute after booking_received, which sorts first
+      return new Date(now.getTime() + 60_000); // a minute after the first message; claimDueMessages also sends those first
 
     case "owner_new_booking":
       return null; // routed to the owner-only Telegram alert outbox
