@@ -91,7 +91,7 @@ const SOURCES = [
   },
 ];
 
-const WHATSAPP = `https://wa.me/916290399165?text=${encodeURIComponent(
+const WHATSAPP = `https://wa.me/918420113934?text=${encodeURIComponent(
   'Hello Raj Kuthir, we are coming to Shantiniketan for Poush Mela and have a question about staying at Sobuj Potro.',
 )}`;
 

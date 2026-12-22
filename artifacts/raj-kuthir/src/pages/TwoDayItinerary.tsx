@@ -186,7 +186,7 @@ export default function TwoDayItinerary() {
               >
                 Check availability              </a>
               <a
-                href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                href={`https://wa.me/918420113934?text=${encodeURIComponent(
                   'Hello Raj Kuthir, we are planning two days in Shantiniketan and have a question about staying at Sobuj Potro.',
                 )}`}
                 target="_blank"

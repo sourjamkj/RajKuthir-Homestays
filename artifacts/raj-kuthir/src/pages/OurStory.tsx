@@ -202,7 +202,7 @@ export default function OurStory() {
               >
                 Check availability              </a>
               <a
-                href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                href={`https://wa.me/918420113934?text=${encodeURIComponent(
                   'Hello Raj Kuthir, I have been reading about Sobuj Potro and have a question about a stay.',
                 )}`}
                 target="_blank"

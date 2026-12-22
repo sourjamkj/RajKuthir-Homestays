@@ -125,6 +125,7 @@ export function boardSections(input: BoardInput): Array<{ title: string; lines: 
       title: "Complaints, suggestions and grievances",
       lines: [
         `Host: Sourja Mukherjee, ${BUSINESS.phone} (call or WhatsApp)`,
+        `Bookings on WhatsApp: ${BUSINESS.whatsapp} · Website: ${BUSINESS.website} · Instagram: ${BUSINESS.instagram}`,
         `Complaints & suggestions book: ${BUSINESS.website}/feedback (scan the code), or ask the host for the book.`,
       ],
     },

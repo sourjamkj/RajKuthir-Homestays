@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BackIcon, MapPinIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
+import { BackIcon, InstagramIcon, MapPinIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
 
 import { CONFIG, basePath, phoneHref } from '@/lib/site';
 
@@ -248,7 +248,8 @@ export default function Policies({ kind }: { kind: PolicyKind }) {
           <section className="mt-8 space-y-4 rounded-2xl border border-border bg-card p-6 text-sm text-primary" data-testid="section-contact">
             <p>We are a small, owner-run homestay. The quickest way to reach us is WhatsApp or a call.</p>
             <p className="flex items-start gap-2"><PhoneIcon className="mt-0.5 shrink-0 text-accent" /> <span>Host: <a href={phoneHref(CONFIG.hostPhone)} className="underline">{CONFIG.hostPhone}</a> (9 AM – 9 PM)</span></p>
-            <p className="flex items-start gap-2"><WhatsappIcon className="mt-0.5 shrink-0 text-accent" /> <span>WhatsApp: <a href={whatsappHref(CONFIG.hostPhone)} target="_blank" rel="noreferrer" className="underline">{CONFIG.hostPhone}</a></span></p>
+            <p className="flex items-start gap-2"><WhatsappIcon className="mt-0.5 shrink-0 text-accent" /> <span>WhatsApp bookings and questions: <a href={whatsappHref(CONFIG.bookingWhatsapp)} target="_blank" rel="noreferrer" className="underline">{CONFIG.bookingWhatsapp}</a></span></p>
+            <p className="flex items-start gap-2"><InstagramIcon className="mt-0.5 shrink-0 text-accent" /> <span>Instagram: <a href={CONFIG.instagramUrl} target="_blank" rel="noreferrer" className="underline">@rajkuthirhomestays</a></span></p>
             <p className="flex items-start gap-2"><PhoneIcon className="mt-0.5 shrink-0 text-accent" /> <span>Caretaker at the house: <a href={phoneHref(CONFIG.caretakerPhone)} className="underline">{CONFIG.caretakerPhone}</a></span></p>
             <p className="flex items-start gap-2"><MapPinIcon className="mt-0.5 shrink-0 text-accent" /> <span>{ADDRESS} · <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="underline">Open in Google Maps</a></span></p>
             <p>Booking questions, cancellations and refunds: message us with your booking reference and we reply the same day.</p>

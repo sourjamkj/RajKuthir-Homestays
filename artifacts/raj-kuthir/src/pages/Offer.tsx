@@ -45,7 +45,7 @@ function pretty(iso: string): string {
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const WHATSAPP = `https://wa.me/${CONFIG.hostPhone.replace(/\D/g, '')}`;
+const WHATSAPP = `https://wa.me/${CONFIG.bookingWhatsapp.replace(/\D/g, '')}`;
 const INPUT = 'w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-primary outline-none focus:border-primary';
 const LABEL = 'mb-1 block text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground';
 

@@ -661,8 +661,8 @@ function Home() {
     return lines.join('\n');
   };
 
-  const whatsappUrl = `https://wa.me/916290399165?text=${encodeURIComponent(whatsappText('Hello Raj Kuthir, I have a question about staying at Sobuj Potro.'))}`;
-  const bookByWhatsappUrl = `https://wa.me/916290399165?text=${encodeURIComponent(whatsappText('Hello Raj Kuthir, I would like to book Sobuj Potro.'))}`;
+  const whatsappUrl = `https://wa.me/918420113934?text=${encodeURIComponent(whatsappText('Hello Raj Kuthir, I have a question about staying at Sobuj Potro.'))}`;
+  const bookByWhatsappUrl = `https://wa.me/918420113934?text=${encodeURIComponent(whatsappText('Hello Raj Kuthir, I would like to book Sobuj Potro.'))}`;
 
   /*
    * "Check availability" means the calendar, not the section it sits in.
@@ -1052,6 +1052,9 @@ function Home() {
               <div className="flex flex-col gap-3 border-t border-primary/15 pt-6 lg:border-0 lg:pt-0 lg:text-right">
                 <a href={phoneHref(CONFIG.hostPhone)} className="flex items-center gap-3 text-sm font-bold text-primary lg:justify-end" data-testid="link-booking-host">
                   <PhoneIcon /> Host &middot; {CONFIG.hostPhone}
+                </a>
+                <a href={`https://wa.me/${CONFIG.bookingWhatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="flex items-center gap-3 text-sm font-bold text-primary lg:justify-end" data-testid="link-booking-whatsapp">
+                  <WhatsappIcon /> WhatsApp bookings &middot; {CONFIG.bookingWhatsapp}
                 </a>
                 <a href={phoneHref(CONFIG.caretakerPhone)} className="flex items-center gap-3 text-sm font-bold text-primary lg:justify-end" data-testid="link-booking-caretaker">
                   Caretaker &middot; {CONFIG.caretakerPhone}
@@ -1561,6 +1564,7 @@ function Home() {
               <a href={CONFIG.instagramUrl} target="_blank" rel="noreferrer" className="transition-colors hover:text-sand" aria-label="Instagram" data-testid="link-footer-instagram"><InstagramIcon /></a>
               <a href={CONFIG.reviewUrl} target="_blank" rel="noreferrer" className="transition-colors hover:text-sand" aria-label="Google reviews" data-testid="link-footer-review"><StarIcon /></a>
               <a href={phoneHref(CONFIG.hostPhone)} className="flex items-center gap-2 transition-colors hover:text-sand" data-testid="link-footer-call"><PhoneIcon /> {CONFIG.hostPhone}</a>
+              <a href={`https://wa.me/${CONFIG.bookingWhatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="flex items-center gap-2 transition-colors hover:text-sand" data-testid="link-footer-whatsapp"><WhatsappIcon /> {CONFIG.bookingWhatsapp}</a>
             </div>
           </div>
 
