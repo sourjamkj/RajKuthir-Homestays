@@ -90,6 +90,7 @@ export function StayApp({ view }: { view: View }) {
   const others = stay.contacts.filter((c) => c !== caretaker && c !== host);
   const until = stay.caretakerUntil ?? '6 PM';
   const melaOn = view.checkIn <= MELA.to && view.checkOut >= MELA.from;
+  const heavyRule = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
 
   return (
     <div className="flex h-[100dvh] w-full flex-col bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
@@ -149,6 +150,7 @@ export function StayApp({ view }: { view: View }) {
                 </div>
                 <a href={stay.hostWhatsappUrl} target="_blank" rel="noreferrer" className="stay-btn bg-primary text-primary-foreground">Ask</a>
               </div>
+              {heavyRule && <ApplianceNotice rule={heavyRule} compact />}
               <section className="rounded-[20px] bg-forest p-5 text-footer-ink" aria-labelledby="leave">
                 <h2 id="leave" className="font-journal text-[21px]">Before you leave at {stay.checkOut.toLowerCase().replace(':00', '')}</h2>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
@@ -158,7 +160,6 @@ export function StayApp({ view }: { view: View }) {
                   <li>Your {formatRupees(view.amountPaise)} comes back after that check: 2 to 3 hours by UPI, or 5 to 7 business days by card or online payment.</li>
                 </ol>
               </section>
-              <p className="text-[13px] text-muted-foreground">{view.reference ? `Booking ${view.reference} · ` : ''}deposit received</p>
             </Pane>
           )}
 
@@ -320,7 +321,8 @@ function Person({ name, role, phone, wa }: { name: string; role: string; phone: 
 }
 
 function Rules({ stay }: { stay: Stay }) {
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState(-1);
+  const heavy = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
   const used = new Set(RULE_GROUPS.flatMap(([, t]) => t));
   const groups = [
     ...RULE_GROUPS.map(([name, titles]) => [name, stay.houseRules.filter((r) => titles.includes(r.title))] as const),
@@ -330,6 +332,7 @@ function Rules({ stay }: { stay: Stay }) {
     <div className="px-5 py-5">
       <h1 className="font-journal text-[28px] leading-[1.15]">House rules</h1>
       <p className="mb-3 mt-0.5 text-sm text-muted-foreground">Charges come from the deposit, at these rates.</p>
+      {heavy && <ApplianceNotice rule={heavy} />}
       {groups.map(([name, rules], i) => (
         <div key={name} className="border-t border-border">
           <button type="button" onClick={() => setOpen(open === i ? -1 : i)} aria-expanded={open === i} className="flex min-h-11 w-full items-center justify-between text-left text-[15px] font-semibold">
@@ -353,6 +356,20 @@ function Rules({ stay }: { stay: Stay }) {
         {stay.notices.find((n) => /neighbour/i.test(n)) ?? ''}{' '}
         <a href={stay.houseRulesUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">All rules</a>
       </p>
+    </div>
+  );
+}
+
+/** The owner's heavy-appliance rule as a notice guests can't miss (owner, 22 Dec 2026: "I didn't see any notice"). */
+function ApplianceNotice({ rule, compact = false }: { rule: { text: string; charge?: string }; compact?: boolean }) {
+  return (
+    <div role="note" className={`rounded-2xl border border-amber/60 bg-amber/10 ${compact ? 'px-4 py-3' : 'mb-3 p-4'}`} data-testid="text-appliance-notice">
+      <p className="text-sm font-semibold text-amber">Heavy appliances: one at a time, please</p>
+      {compact ? (
+        <p className="text-[13px] text-muted-foreground">Geysers, induction, microwave, fridge, AC and heaters. Misuse can damage the wiring and is charged from the deposit.</p>
+      ) : (
+        <p className="mt-0.5 text-[13px] text-muted-foreground">{rule.text} {rule.charge ? `${rule.charge}.` : ''}</p>
+      )}
     </div>
   );
 }
