@@ -137,7 +137,7 @@ export default function PetFriendly() {
                   <CalendarIcon /> Check availability &amp; current rate
                 </a>
                 <a
-                  href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                  href={`https://wa.me/918420113934?text=${encodeURIComponent(
                     'Hello Raj Kuthir, I have a question about staying at Sobuj Potro with a pet.',
                   )}`}
                   target="_blank"
@@ -466,7 +466,7 @@ export default function PetFriendly() {
                   <CalendarIcon /> Check availability &amp; current rate
                 </a>
                 <a
-                  href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                  href={`https://wa.me/918420113934?text=${encodeURIComponent(
                     'Hello Raj Kuthir, I have a question about staying at Sobuj Potro with a pet.',
                   )}`}
                   target="_blank"

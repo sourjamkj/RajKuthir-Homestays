@@ -297,9 +297,6 @@ export function buildCrmTemplateOptions(ctx: {
       : buttonOn
         ? "rk_checkin_reminder_btn"
         : "rk_checkin_reminder";
-  const checkinWelcomeName =
-    depositOn && !ctx.depositPaid ? "rk_checkin_welcome_deposit" : "rk_checkin_welcome";
-
   const options: CrmTemplateOption[] = [
     {
       name: confirmationName,
@@ -346,19 +343,16 @@ export function buildCrmTemplateOptions(ctx: {
       defaultParams: [first, arrive],
     },
     {
-      name: checkinWelcomeName,
-      label: "Check-in welcome + Wi-Fi & house rules PDF",
+      name: "rk_stay_details_v2",
+      label: "Check-in welcome + Stay details link",
       category: "utility",
-      attachmentKind: "wifi_poster_pdf",
-      requiresUrlToken: checkinWelcomeName === "rk_checkin_welcome_deposit" ? "deposit" : null,
-      requiresBooking: checkinWelcomeName === "rk_checkin_welcome_deposit",
-      ready: checkinWelcomeName !== "rk_checkin_welcome_deposit" || hasBooking,
-      notReadyReason:
-        checkinWelcomeName === "rk_checkin_welcome_deposit" && !hasBooking
-          ? "Link a booking first for the Pay deposit button."
-          : null,
-      paramLabels: ["Guest first name", "Caretaker phone"],
-      defaultParams: [first, CARETAKER_PHONE],
+      attachmentKind: null,
+      requiresUrlToken: "deposit",
+      requiresBooking: true,
+      ready: hasBooking,
+      notReadyReason: hasBooking ? null : "Link a booking first for the Stay details button.",
+      paramLabels: ["Guest first name"],
+      defaultParams: [first],
     },
     {
       name: "rk_booking_received",

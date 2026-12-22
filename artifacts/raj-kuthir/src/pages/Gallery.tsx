@@ -335,7 +335,7 @@ export default function Gallery() {
               >
                 Book your stay              </a>
               <a
-                href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                href={`https://wa.me/918420113934?text=${encodeURIComponent(
                   'Hello Raj Kuthir, I have been looking at the photos of Sobuj Potro and have a question about a stay.',
                 )}`}
                 target="_blank"

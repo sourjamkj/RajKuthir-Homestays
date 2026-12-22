@@ -117,12 +117,11 @@ export function StayApp({ view, token }: { view: View; token: string }) {
                 <img src={asset('hero-night-v3.jpg')} alt="" className="hero-photo hero-photo--night absolute inset-0 h-full w-full object-cover" />
                 <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(8,16,12,.45)_0%,rgba(8,16,12,0)_30%,rgba(8,16,12,.82)_100%)]" />
                 <div className="on-dark absolute left-5 right-4 top-3.5 flex items-center justify-between">
-                  <span className="font-journal text-[17px]">Sobuj Potro</span>
+                  <span className="font-journal text-[17px]">Raj Kuthir Homestays</span>
                   <LightsSwitch className="border-white/35 bg-black/25 text-[#f8f1e4]" />
                 </div>
                 <div className="absolute bottom-[18px] left-[22px] right-[22px]">
-                  <p className="font-bangla text-[17px] text-[#f1c98a]" lang="bn">স্বাগতম</p>
-                  <h1 className="font-journal text-[32px] leading-[1.05]">Welcome home, {view.firstName}.</h1>
+                  <h1 className="font-journal text-[32px] leading-[1.15]"><span className="font-bangla text-[#f1c98a]" lang="bn">স্বাগতম</span>, {view.firstName}</h1>
                   <p className="mt-1.5 text-sm text-white/85">
                     {day(view.checkIn)} → {day(view.checkOut)} · {nights(view.checkIn, view.checkOut)} {nights(view.checkIn, view.checkOut) === 1 ? 'night' : 'nights'}
                   </p>

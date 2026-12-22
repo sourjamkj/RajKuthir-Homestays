@@ -27,9 +27,6 @@ import { subscribeWaInboxEvents } from "../lib/wa-events";
 import { priceCheck, readParty } from "./book";
 import { bookUrlFor } from "../lib/mcp-guest-rules";
 import { staffContacts, staffRole } from "../lib/staff-wa";
-import { readFile } from "node:fs/promises";
-import { findPackPdf } from "../lib/arrival-pack";
-import { withHouseRules } from "../lib/house-rules";
 import { createOrRefreshOnboarding } from "../lib/guest-onboarding-repo";
 import { bookings, db, pool } from "@workspace/db";
 import { eq } from "drizzle-orm";
@@ -527,21 +524,10 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       }
     }
 
-    // Check-in welcome: upload Wi-Fi poster + house rules PDF as document header
-    if ((finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit") && !finalHeaderDocument) {
-      const packPdf = findPackPdf();
-      if (!packPdf) {
-        res.status(500).json({ error: "Wi-Fi poster PDF (assets/arrival-pack.pdf) is missing." });
-        return;
-      }
-      const filename = "raj-kuthir-wifi-and-contacts.pdf";
-      const pdfWithRules = await withHouseRules(await readFile(packPdf));
-      const media = await uploadMedia({ bytes: pdfWithRules, mimeType: "application/pdf", filename });
-      if (!media.ok) {
-        res.status(500).json({ error: `Poster upload refused: ${media.error}` });
-        return;
-      }
-      finalHeaderDocument = { mediaId: media.mediaId, filename };
+    // Owner, 22 Dec 2026: guests get no PDF but the confirmation and the invoice; the welcome is the Stay details link.
+    if (finalTemplateName === "rk_checkin_welcome" || finalTemplateName === "rk_checkin_welcome_deposit") {
+      res.status(422).json({ error: "The Wi-Fi poster welcome is retired. Send \"Check-in welcome + Stay details link\" instead." });
+      return;
     }
 
     const result = await sendTemplate({

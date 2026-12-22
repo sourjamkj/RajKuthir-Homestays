@@ -26,6 +26,8 @@ export const CONFIG = {
   place: 'Bolpur / Shantiniketan, West Bengal',
   advanceShare: 0.5,
   hostPhone: '+91 62903 99165',
+  /** Hermes, the WhatsApp booking agent: every "WhatsApp us" button goes here. */
+  bookingWhatsapp: '+91 84201 13934',
   caretakerPhone: '+91 78726 85558',
   mapsUrl: 'https://maps.app.goo.gl/aEdaJaaeEy1DZ8Ps8?g_st=ac',
   instagramUrl: 'https://www.instagram.com/rajkuthirhomestays?igsh=MTBkOWljNTZmbWttdg==',

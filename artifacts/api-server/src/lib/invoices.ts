@@ -8,7 +8,7 @@ import { renderInvoicePdf } from "./invoice-pdf";
 import { withHouseRules } from "./house-rules";
 import { upiIntentUrl } from "./book-pay-rules";
 import { rupees, upiDetails } from "./whatsapp-templates";
-import { CONFIRMATION_V2_TEMPLATE, templatesV2On } from "./templates-v2";
+import { CONFIRMATION_V2_TEMPLATE } from "./templates-v2";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { balancePaymentFor } from "./balance-payment";
 import { directExtrasFor } from "./booking-extension-repo";
@@ -415,8 +415,8 @@ export async function deliverConfirmation(
     const { content, pdf, filename } = built.invoice;
     const attachment = { filename, content: pdf, contentType: "application/pdf" };
     const message = options.emailMessage ?? confirmationEmail(content);
-    // The v2 confirmation (no "ID verified" line) once WHATSAPP_TEMPLATES_V2=on; it takes the same [first name, ref] and PDF header.
-  const template = templatesV2On() ? CONFIRMATION_V2_TEMPLATE : process.env["WHATSAPP_CONFIRMATION_TEMPLATE"]?.trim();
+    // The v2 confirmation (no "ID verified" line); it takes the same [first name, ref] and PDF header.
+  const template = CONFIRMATION_V2_TEMPLATE;
 
     const result = await deliverOnChannels(content.billedTo.email, {
       sendEmail: (to) => sendEmail(to, message.subject, message.text, [attachment]),
@@ -463,8 +463,8 @@ export async function sendConfirmationOnWhatsapp(
   to: string,
   now = new Date(),
 ): Promise<SendResult> {
-  // The v2 confirmation (no "ID verified" line) once WHATSAPP_TEMPLATES_V2=on; it takes the same [first name, ref] and PDF header.
-  const template = templatesV2On() ? CONFIRMATION_V2_TEMPLATE : process.env["WHATSAPP_CONFIRMATION_TEMPLATE"]?.trim();
+  // The v2 confirmation (no "ID verified" line); it takes the same [first name, ref] and PDF header.
+  const template = CONFIRMATION_V2_TEMPLATE;
   if (!template) return { ok: false, error: "WHATSAPP_CONFIRMATION_TEMPLATE is not set", retryable: false };
   const built = await buildConfirmation(bookingId, now);
   if (!built.ok) return { ok: false, error: `Not sent: ${built.error}`, retryable: false };

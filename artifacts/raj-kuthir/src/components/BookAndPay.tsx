@@ -113,7 +113,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
     if (stay.checkIn && stay.checkOut) lines.push(`Dates: ${stay.checkIn} to ${stay.checkOut}${stayNights ? ` (${stayNights} night${stayNights === 1 ? '' : 's'})` : ''}`);
     lines.push(`Guests: ${stay.adults} adults, ${stay.children} children, ${stay.pets} pets`);
     if (guest.name.trim()) lines.push(`Name: ${guest.name.trim()}`);
-    return `https://wa.me/916290399165?text=${encodeURIComponent(lines.join('\n'))}`;
+    return `https://wa.me/918420113934?text=${encodeURIComponent(lines.join('\n'))}`;
   })();
   const bookingPaused = Boolean(quote && quote.available && !quote.onlineBooking);
   const bookByMessage = (enquiryOnly && stayNights > 0) || bookingPaused;

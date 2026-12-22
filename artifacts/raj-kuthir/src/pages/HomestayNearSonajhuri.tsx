@@ -173,7 +173,7 @@ export default function HomestayNearSonajhuri() {
               >
                 Check availability              </a>
               <a
-                href={`https://wa.me/916290399165?text=${encodeURIComponent(
+                href={`https://wa.me/918420113934?text=${encodeURIComponent(
                   'Hello Raj Kuthir, we are coming to Shantiniketan for Sonajhuri Haat and have a question about staying at Sobuj Potro.',
                 )}`}
                 target="_blank"
