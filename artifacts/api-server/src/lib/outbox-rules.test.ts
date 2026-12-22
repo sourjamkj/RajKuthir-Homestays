@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryOn, backoffMs, classifyFailure, isTransientDeliveryFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, validateParams, validateReschedule } from "./outbox-rules.ts";
+import { autoRetryOn, backoffMs, classifyFailure, failedMessageAlert, isTransientDeliveryFailure, MAX_AUTO_ATTEMPTS, outboxButtons, previewWith, retryWhenFixed, validateParams, validateReschedule } from "./outbox-rules.ts";
 
 const fail = (code: number | undefined, extra: object = {}) => ({ error: "x", retryable: false, code, ...extra });
 
@@ -91,4 +91,24 @@ test("a delivery failure is resent once only for passing Meta errors", () => {
   assert.equal(isTransientDeliveryFailure("132000"), false, "template problem");
   assert.equal(isTransientDeliveryFailure(undefined), false);
   assert.equal(isTransientDeliveryFailure("abc"), false);
+});
+
+test("a PDF refused for a missing detail goes again once the detail is filled in", () => {
+  assert.equal(retryWhenFixed("Not sent: Add the total for the stay first (Edit details → Total).", null), true);
+  assert.equal(retryWhenFixed("Not sent: Add the total for the stay first (Edit details → Total).", "Add the total for the stay first."), false);
+  assert.equal(retryWhenFixed("Template problem at Meta", null), false);
+  assert.equal(retryWhenFixed(null, null), false);
+});
+
+test("a failed-message alert names the guest, the booking and what to fix", () => {
+  const alert = failedMessageAlert({
+    label: "Confirmation PDF",
+    phone: "919000000000",
+    guestName: "Asha Rao",
+    reference: "RK-26DEC-AB12C",
+    error: "Not sent: Add the total for the stay first (Edit details → Total).",
+  });
+  assert.equal(alert.title, "🔴 Confirmation PDF to Asha Rao did not go out");
+  assert.equal(alert.body, "Asha Rao (RK-26DEC-AB12C): Add the total for the stay first (Edit details → Total). Fill that in and it goes by itself.");
+  assert.equal(failedMessageAlert({ label: "ID reminder", phone: "919000000000", guestName: null, reference: null, error: null }).title, "🔴 ID reminder to +919000000000 did not go out");
 });
