@@ -1,3 +1,4 @@
+import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 /**
  * A guest's case file for Hermes: facts from our records plus the recent chat, with the host's own replies,
  * so the bot never loses what was said while the host had the chat. Pure; the repo fills it.
@@ -14,6 +15,18 @@ const LABEL: Record<CaseLine["who"], string> = { guest: "Guest", host: "Our host
  * guest's messages while the host had the chat). The assistant's own session already holds the rest, so resending
  * it would only cost tokens. At most `max` lines.
  */
+/**
+ * Who sent a stored WhatsApp message. A template (ID reminder, deposit link...) is not the assistant's reply, and nor
+ * is the fixed "couldn't reply just now" line (Hermes's error hand-off or the reply watchdog's holding line): both stay
+ * in "since your last reply", so the next model sees the guest's open question and knows that line already went out.
+ */
+export function whoSent(direction: string, source: string | null, text: string | null): CaseLine["who"] {
+  if (direction === "inbound") return "guest";
+  if (source === "owner_inbox" || source === "admin_template" || source === "owner_app") return "host";
+  if (source === "send_template" || (text ?? "").trim() === HERMES_ERROR_HANDOFF_TEXT) return "template";
+  return "assistant";
+}
+
 export function sinceAssistant(linesOldestFirst: CaseLine[], max = 8): CaseLine[] {
   let i = linesOldestFirst.length - 1;
   while (i >= 0 && linesOldestFirst[i]!.who !== "assistant") i -= 1;
