@@ -516,3 +516,16 @@ export async function confirmationAlreadySent(bookingId: string, phone: string, 
   ).catch(() => ({ rowCount: 0 }));
   return Boolean(rowCount);
 }
+
+/** Failed confirmation and balance PDFs that were refused for a missing booking detail, with that booking. */
+export async function failedForMissingDetail(): Promise<Array<{ id: string; status: string; source: string; guestName: string | null; grossPaise: number | null; error: string }>> {
+  const { rows } = await pool.query(
+    `SELECT m.id, b.status::text AS status, b.source::text AS source, b.guest_name AS "guestName",
+            b.gross_paise AS "grossPaise", m.error
+       FROM whatsapp_messages m JOIN bookings b ON b.id = m.booking_id
+      WHERE m.status = 'failed' AND m.kind IN ('booking_confirmed', 'balance_due')
+        AND m.error LIKE 'Not sent: Add %' AND b.check_out >= current_date
+      LIMIT 50`,
+  );
+  return rows;
+}

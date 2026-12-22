@@ -6,7 +6,8 @@ import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./inv
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
-import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS } from "./outbox-rules";
+import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS, retryWhenFixed } from "./outbox-rules";
+import { confirmationProblem } from "./invoice-rules";
 import { readFile } from "node:fs/promises";
 import {
   sendTemplate,
@@ -23,7 +24,9 @@ import {
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
+  failedForMissingDetail,
   failUnknownOutcomes,
+  retryMessage,
   hasOptedOutOfMarketing,
   cancelWithReason,
   markAttempt,
@@ -666,5 +669,22 @@ async function runOnce(): Promise<DrainResult> {
   await scheduleUpcoming();
   await promoteDrafts();
   await expireArrivalMessages();
+  await retryFixedFailures();
   return drainOutbox();
+}
+
+/** A PDF refused for a missing detail (the total, the guest's name) goes again once that detail is filled in. */
+async function retryFixedFailures(): Promise<void> {
+  const failed = await failedForMissingDetail().catch((error) => {
+    logger.warn({ err: error }, "Could not look for failed messages to retry");
+    return [];
+  });
+  for (const m of failed) {
+    const problem = confirmationProblem({
+      id: "", reference: null, guestPhone: null, checkIn: "", checkOut: "", guests: null, pets: null, receivedPaise: null,
+      status: m.status, source: m.source, guestName: m.guestName, grossPaise: m.grossPaise,
+    });
+    if (!retryWhenFixed(m.error, problem)) continue;
+    if (await retryMessage(m.id)) logger.info({ messageId: m.id }, "Failed message queued again: its missing detail was filled in");
+  }
 }

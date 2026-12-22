@@ -263,14 +263,16 @@ function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }:
 }) {
   const [moving, setMoving] = useState(false);
   const [when, setWhen] = useState('');
-  const tone = {
+  // Failed, or accepted but not delivered: red, so it never reads like a sent one (Sourja, 21 Dec 2026).
+  const failed = m.status === 'failed' || (m.status === 'sent' && m.deliveryStatus === 'failed');
+  const tone = failed ? 'border-2 border-destructive bg-destructive/10 text-foreground' : {
     sent: 'bg-primary text-primary-foreground',
     pending: 'border border-dashed border-primary/40 bg-card text-foreground',
     draft: 'border border-amber/50 bg-amber/5 text-foreground',
     failed: 'border border-terracotta/50 bg-terracotta/5 text-foreground',
     cancelled: 'border border-border bg-card/60 text-muted-foreground',
   }[m.status];
-  const meta = m.status === 'sent' ? 'text-primary-foreground/70' : 'text-muted-foreground';
+  const meta = failed ? 'text-destructive font-semibold' : m.status === 'sent' ? 'text-primary-foreground/70' : 'text-muted-foreground';
   const status = {
     sent: <><CheckCheck size={13} aria-hidden /> {m.deliveryStatus === 'read' ? 'Read' : m.deliveryStatus === 'delivered' ? 'Delivered' : m.deliveryStatus === 'failed' ? 'Delivery failed' : 'Accepted by WhatsApp'} {clock(m.sentAt ?? m.sendAfter)}</>,
     pending: m.pausedAt
@@ -281,7 +283,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }:
         ? <><Clock3 size={12} aria-hidden /> Queued — sending shortly</>
         : <><Clock3 size={12} aria-hidden /> Scheduled {clock(m.sendAfter)}</>,
     draft: <><PenLine size={12} aria-hidden /> Waiting for you</>,
-    failed: <><AlertTriangle size={12} aria-hidden /> Failed</>,
+    failed: <><AlertTriangle size={12} aria-hidden /> Not sent</>,
     cancelled: <><Ban size={12} aria-hidden /> Cancelled</>,
   }[m.status];
 
@@ -290,7 +292,7 @@ function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }:
       <div className={`max-w-[88%] rounded-2xl rounded-br-md px-3.5 py-2.5 ${tone}`}>
         <p className={`text-[10px] font-bold uppercase tracking-[.08em] ${meta}`}>{OUTBOX_KIND_LABEL[m.kind]}</p>
         <p className={`mt-1 whitespace-pre-wrap break-words text-sm ${m.status === 'cancelled' ? 'line-through' : ''}`}>{m.preview}</p>
-        {m.error && m.status !== 'sent' && <p className="mt-1 text-[11px] text-terracotta">{m.error}</p>}
+        {m.error && (m.status !== 'sent' || failed) && <p className="mt-1 text-[12px] font-medium text-destructive">{m.error}</p>}
         <p className={`mt-1.5 flex items-center justify-end gap-1 text-[10px] ${meta}`}>{status}</p>
         {(m.status === 'draft' || m.status === 'failed') && (
           <div className="mt-2 flex flex-wrap justify-end gap-2">

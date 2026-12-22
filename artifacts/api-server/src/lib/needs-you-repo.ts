@@ -1,25 +1,13 @@
 import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
+import { KIND_LABELS } from "./outbox-rules";
 import { listUnmatched } from "./guest-payments-repo";
 import { openDepositClaims } from "./deposit-claim";
 import { openChatIds } from "./wa-id-intake";
 import type { NeedsYouInput } from "./needs-you-rules";
 import { staffRole } from "./staff-wa";
 
-const KIND_LABELS: Record<string, string> = {
-  booking_confirmed: "Confirmation PDF",
-  checkin_reminder: "Arrival reminder",
-  checkin_welcome: "Check-in welcome",
-  checkout_today: "Checkout reminder",
-  review_request: "Review request",
-  verification_reminder: "ID reminder",
-  booking_received: "Booking received",
-  checkin_deposit: "Deposit request",
-  deposit_refunded: "Deposit refunded",
-  balance_due: "Balance reminder",
-  enquiry_quote: "Quote",
-};
 
 // A table that isn't there yet (fresh database) leaves its part of the list empty instead of failing the page.
 async function rows<T extends Record<string, unknown>>(sql: string, params: unknown[], what: string): Promise<T[]> {
