@@ -86,10 +86,13 @@ export type MonthlySummary = {
   taxPaise: number;
   receivedPaise: number;
   expensePaise: number;
+  damagePaise: number;
   netPaise: number;
   nights: number;
   bookingCount: number;
 };
+
+export type StayCheck = { reference: string | null; guestName: string | null; checkIn: string; amountPaise: number };
 
 export type LedgerSummary = {
   months: MonthlySummary[];
@@ -104,9 +107,17 @@ export type LedgerSummary = {
     commissionPaise: number;
     taxPaise: number;
     expensePaise: number;
+    damagePaise: number;
     netPaise: number;
     bookingCount: number;
     awaitingAmount: number;
+    upcomingPaise: number;
+    outstandingPaise: number;
+  };
+  checks: {
+    outstanding: StayCheck[];
+    missingCommission: StayCheck[];
+    duplicates: Array<{ references: Array<string | null>; guestName: string | null; checkIn: string; grossPaise: number }>;
   };
 };
 

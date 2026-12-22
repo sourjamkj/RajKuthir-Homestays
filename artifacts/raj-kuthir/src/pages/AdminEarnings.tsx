@@ -26,6 +26,7 @@ import {
   SOURCE_LABELS,
   type BookingSource,
   type ExpenseCategory,
+  type LedgerSummary,
 } from '@/lib/ledger-api';
 import { AdminHeader } from '@/components/AdminHeader';
 
@@ -68,13 +69,17 @@ export default function AdminEarnings() {
           <StatTile
             label="Revenue"
             value={formatRupees(totals?.grossPaise)}
-            hint="Confirmed bookings, cancellations excluded"
+            hint={
+              totals && totals.upcomingPaise > 0
+                ? `Booked stays, cancellations and tests excluded; ${formatRupees(totals.upcomingPaise)} of it is still to come`
+                : 'Booked stays, cancellations and tests excluded'
+            }
             loading={summary.isLoading}
           />
           <StatTile
-            label="Channel commission"
+            label="Channel fees"
             value={formatRupees(totals?.commissionPaise)}
-            hint="What the platforms took"
+            hint="Commission, GST and TDS the platforms kept"
             loading={summary.isLoading}
           />
           <StatTile
@@ -86,7 +91,11 @@ export default function AdminEarnings() {
           <StatTile
             label="Net"
             value={formatRupees(totals?.netPaise)}
-            hint="Revenue less commission, tax and expenses"
+            hint={
+              totals && totals.damagePaise > 0
+                ? `Revenue less fees, tax and expenses, plus ${formatRupees(totals.damagePaise)} kept from deposits for damage`
+                : 'Revenue less fees, tax and expenses'
+            }
             emphasis
             loading={summary.isLoading}
           />
@@ -106,6 +115,8 @@ export default function AdminEarnings() {
             </p>
           </div>
         )}
+
+        {summary.data?.checks && <ChecksList checks={summary.data.checks} />}
 
         <MonthlyTable
           months={summary.data?.months ?? []}
@@ -669,6 +680,52 @@ function ExpensesSection({
             )}
           </tbody>
         </table>
+      </div>
+    </section>
+  );
+}
+
+/** What keeps the figures above from being exact, for the owner to settle. Nothing here is changed automatically. */
+function ChecksList({ checks }: { checks: LedgerSummary['checks'] }) {
+  const stay = (c: { reference: string | null; guestName: string | null; checkIn: string }) =>
+    `${c.reference ?? 'No reference'} · ${c.guestName ?? 'No name'} · ${format(parseISO(c.checkIn), 'd MMM yyyy')}`;
+  const groups = [
+    {
+      title: 'Possibly booked twice',
+      note: 'Both are counted in every figure. Cancel the one that is not real.',
+      rows: checks.duplicates.map((d) => ({ key: d.references.join('+'), text: `${d.references.join(' and ')} · ${d.guestName ?? 'No name'}`, amount: d.grossPaise })),
+    },
+    {
+      title: 'Balance not recorded after check-out',
+      note: 'Record the payment on the stay if it was paid, so Received is right.',
+      rows: checks.outstanding.map((c) => ({ key: `${c.reference}`, text: stay(c), amount: c.amountPaise })),
+    },
+    {
+      title: 'Booking.com stays with no commission',
+      note: 'Their commission is missing from Channel fees and Net.',
+      rows: checks.missingCommission.map((c) => ({ key: `${c.reference}`, text: stay(c), amount: c.amountPaise })),
+    },
+  ].filter((group) => group.rows.length > 0);
+  if (!groups.length) return null;
+
+  return (
+    <section className="mt-8" aria-label="To check">
+      <h2 className="font-journal text-2xl text-primary">To check</h2>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        {groups.map((group) => (
+          <div key={group.title} className="rounded-2xl border border-border bg-card p-5">
+            <p className="text-sm font-medium text-foreground">{group.title}</p>
+            <p className="mt-1 text-[12px] text-muted-foreground">{group.note}</p>
+            <ul className="mt-3 divide-y divide-border text-[13px]">
+              {group.rows.map((row) => (
+                <li key={row.key} className="flex justify-between gap-3 py-2">
+                  <span>{row.text}</span>
+                  <span className="tabular-nums">{formatRupees(row.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </div>
     </section>
   );
