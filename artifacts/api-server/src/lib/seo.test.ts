@@ -1109,7 +1109,7 @@ const RENDERED_BY: Record<string, string | string[]> = {
   "/house-rules": "src/pages/HouseRules.tsx",
   "/pet-friendly-homestay-shantiniketan": "src/pages/PetFriendly.tsx",
   "/rates": "src/pages/Rates.tsx",
-  "/poush-mela-stay-shantiniketan": ["src/pages/PoushMelaStay.tsx", "src/components/FestivalStay.tsx"],
+  "/poush-mela-stay-shantiniketan": "src/pages/PoushMelaStay.tsx",
   "/basanta-utsav-stay-shantiniketan": ["src/pages/BasantaUtsavStay.tsx", "src/components/FestivalStay.tsx"],
   "/cafe-soi-shantiniketan": "src/pages/CafeSoi.tsx",
 };

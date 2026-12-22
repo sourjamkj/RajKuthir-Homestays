@@ -47,7 +47,7 @@ export function peakPriceRange(plan: RatePlan | undefined, peak: PeakPeriod): { 
   return { low: Math.min(...prices), high: Math.max(...prices) };
 }
 
-function PeakFacts({ peakId, festival }: { peakId: string; festival: string }) {
+export function PeakFacts({ peakId, festival }: { peakId: string; festival: string }) {
   const plan = useRatePlan();
   if (plan.isLoading || !plan.data) {
     return <p suppressHydrationWarning className="text-[15px] leading-7 text-muted-foreground">Reading this year&rsquo;s dates and rates&hellip;</p>;
