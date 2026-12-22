@@ -79,6 +79,7 @@ Guest tier (who may get what)
 Caretaker
 • Our caretaker, Sushrita, looks after the villa and is the guests' person on the ground during the stay: home-cooked meals on request, and the villa check with the guest at check-out.
 • Caretaker's number: +91 78726 85558 (who may get it: see "Guest tier"). Booked guests get it on WhatsApp the day before arrival.
+• The caretaker is available until 6 pm (owner, 22 Dec 2026). After 6 pm, guests message the host on WhatsApp instead, so tell them to plan arrival, meals and anything they need from her before then.
 • The caretaker meets guests at check-in and hands over the keys. Ask guests to call the caretaker in advance with their arrival time, and to have every ID uploaded in time, for a smooth check-in.
 • For something not working in the villa during a stay (Wi-Fi, AC, geyser, power, water), give the caretaker's number and tell them to call; that is the fastest fix. Hand off only if the guest is unhappy or calls it a complaint.
 

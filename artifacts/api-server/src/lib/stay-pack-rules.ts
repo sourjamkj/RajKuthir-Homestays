@@ -21,6 +21,9 @@ const POSTER_CONTACTS: GuestContact[] = [
   { label: "Grocery order (Shyam Stores, daily essentials)", name: "", phone: "+91 70291 96925" },
 ];
 
+/** The caretaker's hours (owner, 22 Dec 2026: "caretaker not available post 6PM..so plan accordingly"). */
+export const CARETAKER_UNTIL = "6 PM";
+
 export const HELPLINES = "All emergencies 112 · Police 100 · Fire 101 · Ambulance 102 · Women 1091";
 
 /** The house-rules poster, in its own words and charges, plus the owner's later additions. */
@@ -50,8 +53,15 @@ export const HOUSE_RULES: Array<{ title: string; text: string; charge?: string }
 export const NOTICES = [
   "All amenities are counted & inspected before check-out. Damages are charged as per the rates above, from the ₹2,500 deposit.",
   "Zero tolerance for neighbour complaints: please maintain peace & decorum at all times. Any complaint from other bungalow owners may result in heavy penalty, immediate eviction, or both, with no refund.",
+  `The caretaker is available until ${CARETAKER_UNTIL}. After that, please message the host, so plan anything you need from her before then.`,
   "In any emergency, contact the caretaker or owner immediately, or dial 112.",
 ];
+
+/** The text a phone camera reads to join a Wi-Fi network (the WIFI: URI scheme; \ ; , : " escaped). */
+export function wifiQrText(ssid: string, password: string): string {
+  const esc = (v: string) => v.replace(/([\\;,:"])/g, "\\$1");
+  return `WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;`;
+}
 
 export type StayPack = {
   wifiSsid: string;
@@ -69,6 +79,9 @@ export type StayPack = {
   houseRules: typeof HOUSE_RULES;
   houseRulesUrl: string;
   notices: string[];
+  caretakerUntil: string;
+  /** SVG of the join-Wi-Fi QR, made by the route when a password is saved. */
+  wifiQrSvg: string | null;
 };
 
 export function stayPack(info: GuestInfo, phones: { host: string; caretaker: string }): StayPack {
@@ -80,7 +93,7 @@ export function stayPack(info: GuestInfo, phones: { host: string; caretaker: str
       ? info.contacts
       : [
           { label: "Owner / host", name: "Sourja Mukherjee", phone: phones.host },
-          { label: "Caretaker (on-site assistance)", name: "", phone: phones.caretaker },
+          { label: "Caretaker (on-site assistance)", name: "Sushrita", phone: phones.caretaker },
           ...POSTER_CONTACTS,
         ],
     arrival: info.arrival,
@@ -93,5 +106,7 @@ export function stayPack(info: GuestInfo, phones: { host: string; caretaker: str
     houseRules: HOUSE_RULES,
     houseRulesUrl: `${SITE}/house-rules`,
     notices: NOTICES,
+    caretakerUntil: CARETAKER_UNTIL,
+    wifiQrSvg: null,
   };
 }

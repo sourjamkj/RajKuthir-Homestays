@@ -21,7 +21,7 @@ import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
 import { getGuestInfo } from "../lib/guest-info-repo";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
-import { stayPack } from "../lib/stay-pack-rules";
+import { stayPack, wifiQrText, type StayPack } from "../lib/stay-pack-rules";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
@@ -52,6 +52,12 @@ import { isWhatsappConfigured } from "../lib/whatsapp-client";
  * or the UPI QR when Razorpay isn't configured. Paid only on Razorpay's own
  * word: signature check, then the order is fetched from Razorpay.
  */
+/** Scan-to-join for the stay page, only once the owner has saved a password. */
+async function withWifiQr(pack: StayPack): Promise<StayPack> {
+  if (!pack.wifiPassword) return pack;
+  return { ...pack, wifiQrSvg: await QRCode.toString(wifiQrText(pack.wifiSsid, pack.wifiPassword), { type: "svg", errorCorrectionLevel: "M", margin: 1 }) };
+}
+
 const router: IRouter = Router();
 
 const firstName = (name: string | null) => (name ?? "").trim().split(/\s+/)[0] || "there";
@@ -89,7 +95,7 @@ router.post("/deposit/view", async (req, res) => {
       // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
       // notes, from check-in day until the 11 am check-out, then they are gone.
       stay: guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house"
-        ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() })
+        ? await withWifiQr(stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }))
         : null,
     });
   } catch (error) {
