@@ -10,8 +10,8 @@ import { logger } from "./logger.ts";
  * The house rules, added as the last page(s) of every booking confirmation
  * PDF, so a guest has them from the moment they book.
  *
- * shortcut: assets/house-rules.pdf is a copy of raj-kuthir/public/raj-kuthir-house-rules.pdf;
- * replace both when the rules change (a test checks they are identical).
+ * assets/house-rules.pdf and raj-kuthir/public/raj-kuthir-house-rules.pdf are drawn from
+ * HOUSE_RULES by `pnpm house-rules-pdf` (house-rules-pdf.ts); tests fail when they fall behind.
  *
  * Same candidate paths as arrival-pack.ts: the process may start from the
  * repo root or the service directory, from src or from dist.

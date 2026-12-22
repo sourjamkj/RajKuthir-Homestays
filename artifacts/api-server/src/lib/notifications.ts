@@ -16,7 +16,7 @@ import {
 } from "./whatsapp-client";
 import { findPackPdf } from "./arrival-pack";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
-import { STAY_DETAILS_TEMPLATE, stayDetailsParams, templatesV2On } from "./templates-v2";
+import { STAY_DETAILS_TEMPLATE, stayDetailsParams, templatesV2On, v2Preview } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
@@ -550,7 +550,11 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
           waId: outcome.providerMessageId,
           phone: message.toPhone,
           type: "template",
-          text: message.preview,
+          // The row's preview was written when it was queued: a welcome sent as Stay details shows what the guest got.
+          text:
+            message.kind === "checkin_welcome" && templatesV2On()
+              ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(message.templateParams)) ?? message.preview
+              : message.preview,
           payload: { source: "notifications", kind: message.kind, bookingId: message.bookingId ?? null },
         });
         if (message.bookingId) await setAssignedBooking(message.toPhone, message.bookingId);

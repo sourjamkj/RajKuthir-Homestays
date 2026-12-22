@@ -227,3 +227,12 @@ describe("staff threads", () => {
     assert.equal(matchesCrmThread({ phone: "919800000000", replyWindowOpen: true, staffRole: null }, "staff", ""), false);
   });
 });
+
+it("with templates v2 the check-in welcome chip sends the Stay details link, not the old poster", () => {
+  const opts = buildCrmTemplateOptions({ guestName: "Satavisha C", reference: "RK-1", hasBooking: true, verificationTemplate: "v", checkoutTemplate: "c", templatesV2On: true });
+  const welcome = opts.find((o) => o.label.startsWith("Check-in welcome"))!;
+  assert.equal(welcome.name, "rk_stay_details_v2");
+  assert.equal(welcome.attachmentKind, null);
+  assert.equal(welcome.requiresUrlToken, "deposit");
+  assert.deepEqual(welcome.defaultParams, ["Satavisha"]);
+});

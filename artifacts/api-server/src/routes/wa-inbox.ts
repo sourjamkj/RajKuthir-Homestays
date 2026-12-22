@@ -1,5 +1,5 @@
 import { guestTier } from "../lib/booking-flow-rules";
-import { STAY_DETAILS_TEMPLATE } from "../lib/templates-v2";
+import { STAY_DETAILS_TEMPLATE, templatesV2On } from "../lib/templates-v2";
 import { Router, type IRouter } from "express";
 import { queueWaResumeReply } from "../lib/ai-retry-queue";
 import { requireAdmin, sessionOf } from "../lib/admin-auth";
@@ -266,6 +266,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     buttonTemplatesOn: process.env["WHATSAPP_BUTTON_TEMPLATES"]?.trim().toLowerCase() === "on",
     reviewTemplatesLegacy: reviewTemplatesLegacy(),
     poushMelaOn: process.env["WHATSAPP_POUSH_MELA_TEMPLATE"]?.trim().toLowerCase() === "on",
+    templatesV2On: templatesV2On(),
   });
   res.json({ templates });
 });

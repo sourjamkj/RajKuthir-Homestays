@@ -30,3 +30,9 @@ test("without the rules file, or with a broken PDF, the original comes back unto
   assert.equal(await withHouseRules(original, null), original);
   assert.equal(await withHouseRules(original), original);
 });
+
+test("the house rules PDF matches today's HOUSE_RULES (run pnpm house-rules-pdf after changing them)", async () => {
+  const { renderHouseRulesPdf } = await import("./house-rules-pdf.ts");
+  const committed = readFileSync(path.resolve(here, "../../assets/house-rules.pdf"));
+  assert.ok(Buffer.from(await renderHouseRulesPdf()).equals(committed));
+});
