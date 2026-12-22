@@ -277,4 +277,13 @@ if (!url) {
     assert.equal(await repo.hasSaidStop("919000000009"), false, "no contact row");
     assert.equal(await repo.hasOptedOutOfMarketing("919000000001"), true, "offers still need consent");
   });
+
+  test("a stay's confirmation is handed out before an ID request queued days earlier", async () => {
+    await reset();
+    const id = await queue("919999900011", "verification_reminder");
+    await pool.query("UPDATE whatsapp_messages SET send_after = now() - interval '5 days' WHERE id = $1", [id]);
+    await queue("919999900011", "booking_confirmed");
+    const kinds = (await repo.claimDueMessages(5, new Date(), false, false, false)).map((m) => m.kind);
+    assert.deepEqual(kinds, ["booking_confirmed", "verification_reminder"]);
+  });
 }

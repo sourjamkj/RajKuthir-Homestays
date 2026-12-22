@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sendOrder } from "./outbox-rules";
 import { HOLD_HOURS, lastOwnerMessageSql } from "./wa-takeover-rules";
 import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
@@ -161,7 +162,8 @@ export async function claimDueMessages(
         updatedAt: now,
       })
       .where(inArray(whatsappMessages.id, due.map((r) => r.id)))
-      .returning();
+      .returning()
+      .then(sendOrder); // RETURNING keeps no order
   });
 }
 

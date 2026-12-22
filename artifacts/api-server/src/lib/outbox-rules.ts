@@ -154,3 +154,15 @@ export const KIND_LABELS: Record<string, string> = {
   balance_due: "Balance reminder",
   enquiry_quote: "Quote",
 };
+
+const FIRST_KINDS = ["booking_received", "booking_confirmed"];
+
+/**
+ * The order a drain sends in: a stay's first messages before anything else, then oldest first. An OTA guest's
+ * ID request is queued at booking and waits for the number, so by send_after alone it would arrive before the
+ * confirmation that introduces it (Sanjeeb Kumar Paul, 22 Dec 2026).
+ */
+export function sendOrder<T extends { kind: string; sendAfter: Date }>(messages: T[]): T[] {
+  const rank = (kind: string) => (FIRST_KINDS.includes(kind) ? FIRST_KINDS.indexOf(kind) : FIRST_KINDS.length);
+  return [...messages].sort((a, b) => rank(a.kind) - rank(b.kind) || a.sendAfter.getTime() - b.sendAfter.getTime());
+}
