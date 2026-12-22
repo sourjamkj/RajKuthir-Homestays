@@ -93,7 +93,13 @@ export function StayApp({ view }: { view: View }) {
   const heavyRule = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
 
   return (
-    <div className="flex h-[100dvh] w-full flex-col bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
+    <div className="relative isolate flex h-[100dvh] w-full flex-col overflow-hidden bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
+      {/* Owner, 22 Dec 2026: "a slight gradient background, a blurred picture of our bungalow". */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+        <img src={asset('hero-day-v3.jpg')} alt="" className="hero-photo hero-photo--day absolute inset-0 h-full w-full scale-110 object-cover blur-2xl" />
+        <img src={asset('hero-night-v3.jpg')} alt="" className="hero-photo hero-photo--night absolute inset-0 h-full w-full scale-110 object-cover blur-2xl" />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,hsl(var(--background)/.72)_0%,hsl(var(--background)/.86)_45%,hsl(var(--background)/.94)_100%)]" />
+      </div>
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div key={tab} className="stay-pane mx-auto w-full max-w-[560px]">
           {tab === 'home' && (
