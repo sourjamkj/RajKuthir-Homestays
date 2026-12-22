@@ -685,7 +685,17 @@ test("point 5 · breadcrumbs appear on inner pages only", () => {
 const PAGE_COMPONENTS: Record<string, string> = {
   "/pet-friendly-homestay-shantiniketan": "src/pages/PetFriendly.tsx",
   "/places-to-visit-in-shantiniketan": "src/pages/PlacesToVisit.tsx",
+  "/poush-mela-stay-shantiniketan": "src/pages/PoushMelaStay.tsx",
 };
+
+test("event · Poush Mela carries one Event node with the organiser's dates", () => {
+  const event = graphFor("/poush-mela-stay-shantiniketan").find((n: any) => n["@type"] === "Event");
+  assert.ok(event, "no Event node on the Poush Mela page");
+  assert.equal(event.startDate, "2026-12-23");
+  assert.equal(event.endDate, "2026-12-28");
+  assert.equal(event.organizer.name, "Santiniketan Trust");
+  assert.ok(!graphFor("/").some((n: any) => n["@type"] === "Event"), "home page must not carry an Event");
+});
 
 test("faq · every marked-up question appears verbatim on the rendered page", () => {
   const withFaq = Object.entries(PAGES).filter(([, meta]) => meta.faq?.length);

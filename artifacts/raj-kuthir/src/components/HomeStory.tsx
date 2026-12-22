@@ -66,7 +66,7 @@ export function Evenings() {
 }
 
 const FESTIVALS = [
-  { href: "/poush-mela-stay-shantiniketan", name: "Poush Mela", body: "Winter in Santiniketan, with the mela a short drive away and the villa to come home to." },
+  { href: "/poush-mela-stay-shantiniketan", name: "Poush Mela", body: "Poush Mela 2026 runs 23 to 28 December. The official dates and timings, and the villa to come home to." },
   { href: "/basanta-utsav-stay-shantiniketan", name: "Basanta Utsav", body: "Spring colours in Santiniketan, then a quiet garden to wash up and rest." },
 ];
 
