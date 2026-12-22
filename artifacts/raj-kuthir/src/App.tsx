@@ -81,6 +81,7 @@ import {
   markSessionExpired,
 } from '@/lib/admin-api';
 import { LightsSwitch } from '@/components/LightsSwitch';
+import { MelaLink } from '@/components/MelaLink';
 import { HeroPhotos, SunsetLine } from '@/components/HeroLights';
 import { Evenings, FestivalsAndClose, VillaStack } from '@/components/HomeStory';
 
@@ -1843,6 +1844,7 @@ function App({ ssrPath }: { ssrPath?: string } = {}) {
       <TooltipProvider>
         <WouterRouter base={basePath} ssrPath={ssrPath}>
           <Router />
+          <MelaLink />
         </WouterRouter>
         <Toaster />
       </TooltipProvider>
