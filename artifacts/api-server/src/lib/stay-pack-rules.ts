@@ -23,7 +23,7 @@ const POSTER_CONTACTS: GuestContact[] = [
 
 export const HELPLINES = "All emergencies 112 · Police 100 · Fire 101 · Ambulance 102 · Women 1091";
 
-/** The house-rules poster, in its own words and charges. */
+/** The house-rules poster, in its own words and charges, plus the owner's later additions. */
 export const HOUSE_RULES: Array<{ title: string; text: string; charge?: string }> = [
   { title: "Check-in / check-out", text: "Check-in 12:00 PM · Check-out 11:00 AM. Valid photo ID mandatory. Early/late timing needs prior approval from the owner.", charge: "Without approval: ₹500/hr" },
   { title: "Guest count", text: "Occupancy must match your booking. Extra guests need prior approval.", charge: "Extra: ₹1,000/person/night" },
@@ -39,6 +39,7 @@ export const HOUSE_RULES: Array<{ title: string; text: string; charge?: string }
   { title: "Bathroom fixtures", text: "Use taps, shower, geyser & flush with care. Do not flush wipes or foreign objects.", charge: "Damage/blockage: ₹1,000–₹3,000" },
   { title: "Cleanliness", text: "Leave patio, common areas & kitchen reasonably clean.", charge: "Excess mess: ₹500" },
   { title: "Keys & access", text: "Report any lost keys or access cards immediately.", charge: "Replacement: ₹500 each" },
+  { title: "Room heater", text: "Heater charges apply per day.", charge: "₹400 per day" }, // owner, 22 Dec 2026
 ];
 
 export const NOTICES = [
