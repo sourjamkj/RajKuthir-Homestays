@@ -1,7 +1,7 @@
 import test from "node:test";
 import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, igCollabEngineRuns, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -162,4 +162,11 @@ test("when Hermes takes an Instagram chat back, our host's reply is in the chat 
     { role: "assistant", content: "Yes, from 10 AM for Rs 300." },
     { role: "user", content: "Great, how do I pay that?" },
   ]);
+});
+
+test("igCollabEngineRuns: the shared engine keeps creator chats only while the hosting offer switch is on", () => {
+  assert.equal(igCollabEngineRuns(true, false, false), true);
+  assert.equal(igCollabEngineRuns(true, true, false), false);
+  assert.equal(igCollabEngineRuns(true, true, true), true);
+  assert.equal(igCollabEngineRuns(false, true, true), false);
 });

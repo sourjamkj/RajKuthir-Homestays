@@ -83,6 +83,10 @@ export const IG_SHARED_PROMPT = [
   "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
 ].join("\n");
 
+/** Creator chats go to the collab engine (profile check, then the hosting offer). On the shared engine only while
+ * "Let Hermes make the hosting offer" is on; otherwise Hermes's own rule (pass the details to the host) answers. */
+export const igCollabEngineRuns = (isCollab: boolean, shared: boolean, offerMode: boolean): boolean => isCollab && (!shared || offerMode);
+
 export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOffer: boolean }): string {
   return [
     IG_SHARED_PROMPT,
