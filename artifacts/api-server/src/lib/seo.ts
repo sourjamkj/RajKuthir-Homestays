@@ -692,6 +692,13 @@ const PRIVATE_META: PageMeta = {
   noindex: true,
 };
 
+/** A guest's private link (deposit, stay, order, pay, arrival…): never "Owner console" in their browser tab. */
+const GUEST_PRIVATE_META: PageMeta = {
+  title: "Your stay | Raj Kuthir Homestays – Sobuj Potro",
+  description: "Private guest page.",
+  noindex: true,
+};
+
 /** Anything with no route at all. Served with a 404 status by app.ts. */
 const NOT_FOUND_META: PageMeta = {
   title: "Page not found | Raj Kuthir Homestays",
@@ -707,7 +714,7 @@ export function metaFor(pathname: string): PageMeta {
   if (exact) return exact;
 
   // Private but not separately described (e.g. /admin/rates).
-  if (isPrivatePath(path)) return PRIVATE_META;
+  if (isPrivatePath(path)) return /^\/(admin|sign-in|management-documents)(\/|$)/.test(path) ? PRIVATE_META : GUEST_PRIVATE_META;
 
   // No route at all. Never invite indexing of something we did not describe.
   return NOT_FOUND_META;
