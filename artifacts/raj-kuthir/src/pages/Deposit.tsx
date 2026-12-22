@@ -181,7 +181,7 @@ export default function Deposit() {
   }
 
   // Staying now: the deposit link becomes the guest's stay app.
-  if (view?.paid && view.stay) return <StayApp view={{ ...view, stay: view.stay }} />;
+  if (view?.paid && view.stay) return <StayApp view={{ ...view, stay: view.stay }} token={token} />;
 
   return (
     <Shell>

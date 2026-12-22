@@ -81,7 +81,7 @@ function useScreenFit(): CSSProperties {
   return style;
 }
 
-export function StayApp({ view }: { view: View }) {
+export function StayApp({ view, token }: { view: View; token: string }) {
   const [tab, setTab] = useState<Tab>('home');
   const fitStyle = useScreenFit();
   const { stay } = view;
@@ -240,6 +240,14 @@ export function StayApp({ view }: { view: View }) {
         </div>
       </main>
 
+      <Sos
+        token={token}
+        people={[
+          host && { label: 'Your host', name: host.name || 'Host', phone: host.phone },
+          caretaker && { label: `Caretaker, until ${until}`, name: caretaker.name || 'Caretaker', phone: caretaker.phone },
+          ...others.filter((c) => /electric|plumb/i.test(c.label)).map((c) => ({ label: c.label.replace(/\s*\(.*\)$/, ''), name: c.name, phone: c.phone })),
+        ].filter((p): p is { label: string; name: string; phone: string } => Boolean(p))}
+      />
       <nav aria-label="Your stay" className="w-full shrink-0 border-t border-border bg-card/95 px-1.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur">
         <div className="mx-auto grid max-w-[560px] grid-cols-5">
         {TABS.map(({ id, label, Icon }) => (
@@ -387,5 +395,66 @@ function ApplianceNotice({ rule, compact = false }: { rule: { text: string; char
         <p className="mt-0.5 text-[13px] text-muted-foreground">{rule.text} {rule.charge ? `${rule.charge}.` : ''}</p>
       )}
     </div>
+  );
+}
+
+/**
+ * Owner, 22 Dec 2026: "an SOS floating button which on clicking expands to give the emergency
+ * contacts" and "SOS on clicking will alert me always". A press alerts the host at once
+ * (POST /api/deposit/sos) and opens the numbers to call.
+ */
+function Sos({ token, people }: { token: string; people: { label: string; name: string; phone: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const [alerted, setAlerted] = useState<'sending' | 'sent' | 'failed' | null>(null);
+  const press = async () => {
+    setOpen(true);
+    setAlerted('sending');
+    try {
+      const res = await fetch('/api/deposit/sos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+      setAlerted(res.ok ? 'sent' : 'failed');
+    } catch {
+      setAlerted('failed');
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void press()}
+        aria-haspopup="dialog"
+        className="absolute bottom-[92px] right-4 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-[#c0392b] text-sm font-bold tracking-wide text-white shadow-[0_10px_30px_rgba(192,57,43,.45)]"
+        data-testid="button-sos"
+      >
+        SOS
+      </button>
+      {open && (
+        <div role="dialog" aria-modal="true" aria-labelledby="sos-title" className="absolute inset-0 z-30 flex items-end bg-black/45" onClick={() => setOpen(false)}>
+          <div className="mx-auto w-full max-w-[560px] rounded-t-[24px] bg-card p-5 pb-[max(20px,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 id="sos-title" className="font-journal text-2xl">Emergency help</h2>
+              <button type="button" onClick={() => setOpen(false)} className="stay-btn border border-border">Close</button>
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground" role="status">
+              {alerted === 'sent' ? 'Your host has been alerted and will call you.' : alerted === 'failed' ? "We couldn't alert your host. Please call below." : 'Alerting your host…'}
+            </p>
+            <a href="tel:112" className="mt-4 flex items-center justify-between rounded-2xl bg-[#c0392b] px-5 py-3 text-white">
+              <span className="font-semibold">All emergencies</span>
+              <span className="font-journal text-3xl">112</span>
+            </a>
+            <div className="mt-2">
+              {people.map((p) => (
+                <a key={`${p.label}-${p.phone}`} href={phoneHref(p.phone)} className="flex min-h-[52px] items-center gap-3 border-b border-border py-2">
+                  <span className="flex-1">
+                    <span className="block font-semibold">{p.name || p.label}</span>
+                    <span className="block text-[13px] text-muted-foreground">{p.name ? p.label : p.phone}</span>
+                  </span>
+                  <span className="stay-btn bg-primary text-primary-foreground"><PhoneIcon /> Call</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

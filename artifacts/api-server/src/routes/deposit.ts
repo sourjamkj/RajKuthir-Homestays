@@ -27,6 +27,7 @@ import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
+import { sosAlert } from "../lib/sos-rules";
 import {
   RazorpayError,
   createRazorpayOrder,
@@ -67,6 +68,25 @@ async function openDeposit(token: unknown) {
   const deposit = await depositByToken(token);
   return deposit && depositPageOpen(deposit, todayInIndia()) ? deposit : null;
 }
+
+/** The stay page's SOS button: alerts the owner at once, every time (urgent, through quiet hours). */
+router.post("/deposit/sos", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const deposit = await openDeposit(req.body?.token);
+    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
+    if (!deposit || !staying) {
+      res.status(404).json({ error: "This link isn't active just now. Please call 112 in an emergency." });
+      return;
+    }
+    const alert = sosAlert(deposit, new Date());
+    await notifyOwner({ event: "guest_sos", ...alert, href: "/admin/guests", urgent: true, email: { subject: alert.title, text: alert.body } });
+    res.json({ ok: true });
+  } catch (error) {
+    logger.error({ err: error }, "SOS alert failed");
+    res.status(500).json({ error: "Could not alert the host just now. Please call them or 112." });
+  }
+});
 
 router.post("/deposit/view", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
