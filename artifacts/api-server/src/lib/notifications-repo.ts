@@ -313,6 +313,22 @@ export async function hasOptedOutOfMarketing(
 }
 
 /**
+ * The guest (STOP on WhatsApp) or the owner (console) actually said no. Unlike
+ * hasOptedOutOfMarketing, the CRM's opted-out-until-consent default does not count:
+ * the Google review ask goes to every guest unless someone chose otherwise (owner, 22 Dec 2026).
+ */
+export async function hasSaidStop(phone: string | null): Promise<boolean> {
+  const key = normalisePhone(phone);
+  if (!key) return false;
+  const [row] = await db
+    .select({ optOut: guestContacts.marketingOptOut, source: guestContacts.marketingConsentSource })
+    .from(guestContacts)
+    .where(eq(guestContacts.phone, key))
+    .limit(1);
+  return Boolean(row?.optOut && row.source);
+}
+
+/**
  * Every message still to come or needing the owner (draft, pending, failed), however old,
  * plus the latest `limit` others, so a scheduled message never drops off the console list.
  */

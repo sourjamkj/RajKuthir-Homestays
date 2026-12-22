@@ -4,7 +4,6 @@ import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateNa
 import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
-import { REVIEW_TEMPLATE_NAMES } from "./review-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS, retryWhenFixed } from "./outbox-rules";
 import { confirmationProblem } from "./invoice-rules";
@@ -28,6 +27,7 @@ import {
   failUnknownOutcomes,
   retryMessage,
   hasOptedOutOfMarketing,
+  hasSaidStop,
   cancelWithReason,
   markAttempt,
   markFailed,
@@ -340,10 +340,9 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  * When a message that repeats goes out again, or null when it is done.
  *  - ID reminder: 10 am, 3 pm and 8 pm IST in the 48 hours before check-in, the last on the evening before.
  *    (Verification stops it sooner: the send is cancelled once verified.)
- *  - Review request: at most one reminder, 6 pm two days after the first
- *    ask (a row that has already been sent once is the reminder).
+ *  - Review request: REVIEW_REMINDERS reminders, 6 pm two days after each send.
  */
-async function nextSendOf(message: { kind: string; bookingId: string | null; sentAt?: Date | null }, now: Date): Promise<Date | null> {
+async function nextSendOf(message: { kind: string; bookingId: string | null; attempts: number }, now: Date): Promise<Date | null> {
   if (message.kind === "balance_due" && message.bookingId) {
     const { rows } = await pool.query<{ check_in: string; check_out: string }>("SELECT check_in::text, check_out::text FROM bookings WHERE id = $1", [message.bookingId]);
     return rows[0] ? nextBalanceReminder(rows[0].check_in, rows[0].check_out, now) : null;
@@ -353,7 +352,8 @@ async function nextSendOf(message: { kind: string; bookingId: string | null; sen
     "SELECT check_in::text, check_out::text FROM bookings WHERE id = $1",
     [message.bookingId],
   );
-  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, Boolean(message.sentAt)) : null;
+  // shortcut: attempts also counts failed tries, so a retried ask gets fewer reminders, never more; count sends if that matters.
+  return rows[0] ? nextRepeat(message.kind, rows[0].check_in, rows[0].check_out, now, message.attempts + 1) : null;
 }
 
 /** The ID reminder slot due now or next for this stay (a slot up to 10 minutes past still counts as due). */
@@ -557,9 +557,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         logger.warn({ err: error, messageId: message.id }, "Could not mirror outbound WhatsApp message into inbox");
       }
       const next = await nextSendOf(message, now);
-      // The review reminder is the short variant; never to a guest who has opted out.
-      if (next && !(message.kind === "review_request" && (await hasOptedOutOfMarketing(message.toPhone)))) {
-        await requeueMessage(message.id, next, message.kind === "review_request" ? REVIEW_TEMPLATE_NAMES.short : undefined);
+      // Review reminders keep the stay's own variant (pet, 1-night or general); never to a guest who said STOP.
+      if (next && !(message.kind === "review_request" && (await hasSaidStop(message.toPhone)))) {
+        await requeueMessage(message.id, next);
       }
       result.sent += 1;
       logger.info(
