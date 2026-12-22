@@ -261,6 +261,8 @@ export function decideReviewRequest(input: {
   depositHold?: string | null;
   /** depositGate() readyAt: the ask goes no earlier than this. */
   readyAt?: Date | null;
+  /** The owner pressed "Ask for a review" for a stay that was missed: the 3-day window no longer applies. */
+  ownerAsked?: boolean;
   now: Date;
 }): ReviewDecision {
   if (input.status !== "confirmed") {
@@ -303,7 +305,7 @@ export function decideReviewRequest(input: {
     return { ok: false, reason: "Another stay for this number already has a review request waiting", persist: true };
   }
 
-  const sendAfter = reviewSendTime(input.checkOut, input.now, input.readyAt);
+  const sendAfter = reviewSendTime(input.checkOut, input.now, input.readyAt) ?? (input.ownerAsked ? inAskHours(input.now) : null);
   if (!sendAfter) {
     return { ok: false, reason: "More than 3 days after check-out — too late to ask", persist: true };
   }

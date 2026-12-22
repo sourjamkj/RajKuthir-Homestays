@@ -60,6 +60,7 @@ type Stay = {
   checkOut: string;
   issue: { note: string | null; flaggedAt: string; resolvedAt: string | null } | null;
   hasReviewRequest: boolean;
+  canAsk: boolean;
 };
 
 type Review = {
@@ -330,13 +331,12 @@ function RequestQueue({ data, act }: { data: Data; act: Act }) {
 function RecentStays({ data, act }: { data: Data; act: Act }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   if (!data.stays.length) return null;
-  const today = todayIst();
   return (
     <section aria-label="Recent stays">
       <p className="eyebrow flex items-center gap-2 text-accent"><Flag size={15} /> Issues during a stay</p>
       <h2 className="mt-1 font-journal text-2xl text-primary">Recent stays</h2>
       <p className="mt-1 max-w-[640px] text-[13px] text-muted-foreground">
-        Flag a stay that had a problem: it gets no review request, and you get a reminder to call the guest.
+        Flag a stay that had a problem: it gets no review request, and you get a reminder to call the guest. A guest who never got the review link (the last 90 days) has an Ask for a review button.
       </p>
       <ul className="mt-4 divide-y divide-border rounded-2xl border border-border bg-card">
         {data.stays.map((stay) => {
@@ -367,9 +367,9 @@ function RecentStays({ data, act }: { data: Data; act: Act }) {
                     <X size={13} /> Remove flag
                   </button>
                 )}
-                {stay.issue?.resolvedAt && !stay.hasReviewRequest && stay.checkOut <= today && (
-                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued.' })}>
-                    <Star size={13} /> Queue review request anyway
+                {stay.canAsk && (
+                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued. It goes out between 9 am and 9 pm.' })}>
+                    <Star size={13} /> Ask for a review
                   </button>
                 )}
               </div>

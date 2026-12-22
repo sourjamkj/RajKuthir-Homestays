@@ -129,7 +129,7 @@ export type ScheduleOutcome = {
 };
 
 /** Queues a review ask for one booking, or records/logs why not. */
-async function considerBooking(booking: Booking, issues: Set<string>, now: Date, outcome: ScheduleOutcome): Promise<void> {
+async function considerBooking(booking: Booking, issues: Set<string>, now: Date, outcome: ScheduleOutcome, ownerAsked = false): Promise<void> {
   const to = toWhatsappNumber(booking.guestPhone);
   const gate = await depositGateFor(booking.id);
   const decision = decideReviewRequest({
@@ -143,6 +143,7 @@ async function considerBooking(booking: Booking, issues: Set<string>, now: Date,
     optedOut: to ? await hasSaidStop(booking.guestPhone) : false,
     lastSentToNumberAt: to ? await lastSentTo(to) : null,
     openRequestForNumber: to ? await openRequestFor(to, booking.id) : false,
+    ownerAsked,
     now,
   });
 
@@ -455,9 +456,11 @@ export type RecentStay = {
   checkOut: string;
   issue: { note: string | null; flaggedAt: Date; resolvedAt: Date | null } | null;
   hasReviewRequest: boolean;
+  /** Checked out, never asked (or the ask was skipped or failed), no open issue, no Google review matched: the owner can ask now. */
+  canAsk: boolean;
 };
 
-/** Stays from a week ago to three days ahead: the ones an issue flag can still matter for. */
+/** Stays from 90 days ago to three days ahead: issue flags, and the guests whose review ask was missed. */
 export async function recentStays(now = new Date()): Promise<RecentStay[]> {
   if (!(await ensureReviewTables())) return [];
   const today = istDateOf(now);
@@ -468,7 +471,7 @@ export async function recentStays(now = new Date()): Promise<RecentStay[]> {
     .where(
       and(
         eq(bookings.status, "confirmed"),
-        gte(bookings.checkOut, addDays(today, -7)),
+        gte(bookings.checkOut, addDays(today, -90)),
         lte(bookings.checkIn, addDays(today, 3)),
       ),
     )
@@ -477,11 +480,16 @@ export async function recentStays(now = new Date()): Promise<RecentStay[]> {
   const ids = rows.map((row) => row.booking.id);
   const asked = ids.length
     ? await db
-        .select({ bookingId: whatsappMessages.bookingId })
+        .select({ bookingId: whatsappMessages.bookingId, status: whatsappMessages.status })
         .from(whatsappMessages)
         .where(and(eq(whatsappMessages.kind, "review_request"), inArray(whatsappMessages.bookingId, ids)))
     : [];
   const askedIds = new Set(asked.map((row) => row.bookingId));
+  const liveIds = new Set(asked.filter((row) => ["draft", "pending", "sent"].includes(row.status)).map((row) => row.bookingId));
+  const { rows: reviewed } = ids.length
+    ? await pool.query<{ id: string }>(`SELECT matched_booking_id AS id FROM google_reviews WHERE matched_booking_id = ANY($1::uuid[])`, [ids])
+    : { rows: [] };
+  const reviewedIds = new Set(reviewed.map((row) => row.id));
 
   return rows.map(({ booking, issue }) => ({
     bookingId: booking.id,
@@ -491,6 +499,12 @@ export async function recentStays(now = new Date()): Promise<RecentStay[]> {
     checkOut: booking.checkOut,
     issue: issue ? { note: issue.note, flaggedAt: issue.flaggedAt, resolvedAt: issue.resolvedAt } : null,
     hasReviewRequest: askedIds.has(booking.id),
+    canAsk:
+      booking.checkOut <= today &&
+      Boolean(booking.guestPhone) &&
+      !liveIds.has(booking.id) &&
+      !reviewedIds.has(booking.id) &&
+      !(issue && !issue.resolvedAt),
   }));
 }
 
@@ -528,9 +542,9 @@ export async function clearIssue(bookingId: string): Promise<void> {
 }
 
 /**
- * After the call, the owner may still choose to ask for a review. Queued
- * like any other, under the same window and 180-day rules — and
- * replacing an earlier cancelled ask for the stay.
+ * The owner's "Ask for a review" for a stay that was missed, or after calling
+ * about an issue. Same rules as the automatic ask (STOP, 180 days per number,
+ * deposit refund), but not the 3-day window. Replaces an earlier skipped or failed ask.
  */
 export async function queueReviewRequestNow(bookingId: string, now = new Date()): Promise<{ ok: true } | { ok: false; error: string }> {
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
@@ -545,12 +559,12 @@ export async function queueReviewRequestNow(bookingId: string, now = new Date())
       and(
         eq(whatsappMessages.bookingId, bookingId),
         eq(whatsappMessages.kind, "review_request"),
-        eq(whatsappMessages.status, "cancelled"),
+        inArray(whatsappMessages.status, ["cancelled", "failed"]),
       ),
     );
 
   const outcome: ScheduleOutcome = { queued: 0, skipped: [] };
-  await considerBooking(booking, issues, now, outcome);
+  await considerBooking(booking, issues, now, outcome, true);
   if (outcome.queued) return { ok: true };
   return { ok: false, error: outcome.skipped[0]?.reason ?? "A review request already exists for this stay." };
 }

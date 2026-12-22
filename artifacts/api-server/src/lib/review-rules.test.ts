@@ -371,3 +371,13 @@ test("every review ask goes out by itself, and reminders keep the stay's own wor
   assert.doesNotMatch(requests, /hasOptedOutOfMarketing/, "the CRM default opt-out does not stop the ask");
   assert.doesNotMatch(read("./notifications.ts"), /REVIEW_TEMPLATE_NAMES\.short/, "a reminder is not switched to the 1-night wording");
 });
+
+test("owner's Ask for a review on a missed stay skips the 3-day window, nothing else", () => {
+  const late = { ...base, checkOut: "2026-10-04", now: ist("2026-12-22", 23) };
+  assert.equal(decideReviewRequest(late).ok, false, "automatic: too late");
+  const asked = decideReviewRequest({ ...late, ownerAsked: true });
+  assert.equal(asked.ok, true);
+  if (asked.ok) assert.equal(asked.sendAfter.toISOString(), ist("2026-12-23", 9).toISOString(), "night moves to 9 am");
+  assert.equal(decideReviewRequest({ ...late, ownerAsked: true, optedOut: true }).ok, false, "STOP still wins");
+  assert.equal(decideReviewRequest({ ...late, ownerAsked: true, lastSentToNumberAt: ist("2026-12-01", 11) }).ok, false, "180 days still holds");
+});
