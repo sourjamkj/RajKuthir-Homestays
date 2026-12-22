@@ -36,7 +36,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_deposit_refunded_v2', use: 'After you approve the deposit refund: tells the guest it is on its way back' },
   { name: 'rk_balance_due', use: 'Website/direct stays with a balance: 10 am the day before check-in, 2 pm check-in day, 7 pm each evening, 8 am check-out day, with the confirmation PDF and its UPI QR' },
   { name: 'rk_invoice', use: 'Invoice PDF after check-out' },
-  { name: 'rk_review_general_btn / rk_review_pet_btn / rk_review_short_btn', use: 'Review ask 2 pm on check-out day, one reminder 6 pm next day' },
+  { name: 'rk_review_thanks_general / rk_review_thanks_pet / rk_review_thanks_short', use: 'Review ask the day after check-out, with Google review and Instagram buttons and the referral line; up to 2 reminders at 6 pm' },
   { name: 'rk_owner_new_booking', use: 'Every new booking, to your own WhatsApp' },
   { name: 'rk_caretaker_alert', use: 'Caretaker alerts' },
   { name: 'rk_management_id_pack', use: 'Verified guest IDs as one PDF to Sobuj Potro management, 12 noon the day before check-in, or as soon as every ID is verified if that is later' },

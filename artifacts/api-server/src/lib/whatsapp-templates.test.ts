@@ -30,6 +30,12 @@ test("deposit_refunded confirms the ₹2,500 refund and carries only the first n
   assert.match(spec.preview, /\*₹2,500\*/);
 });
 
+test("review ask: new template, first name only, links are buttons", () => {
+  const spec = buildTemplate("review_request", { guestName: "Asha Roy", pets: 1, checkIn: "2026-12-20", checkOut: "2026-12-22" } as never);
+  assert.equal(spec?.name, "rk_review_thanks_pet");
+  assert.deepEqual(spec?.params, ["Asha"]);
+});
+
 test("buttonTwin with always never leaves the link in the body, switch or not", () => {
   delete process.env["WHATSAPP_BUTTON_TEMPLATES"];
   assert.deepEqual(buttonTwin("rk_review_general", ["Asha", "https://x"], true, true), { name: "rk_review_general_btn", params: ["Asha"] });

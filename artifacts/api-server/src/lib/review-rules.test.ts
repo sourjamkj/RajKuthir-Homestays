@@ -54,19 +54,25 @@ test("variant: template names round-trip", () => {
   for (const [variant, name] of Object.entries(REVIEW_TEMPLATE_NAMES)) {
     assert.equal(variantFromTemplateName(name), variant);
   }
+  assert.equal(variantFromTemplateName("rk_review_pet"), "pet", "asks queued under the old names keep their variant");
   assert.equal(variantFromTemplateName("rk_review_request"), null);
 });
 
 test("request text: same words for everyone — never conditional on enjoying it", () => {
   for (const variant of ["general", "pet", "short"] as const) {
     const text = reviewRequestText(variant, "Riya");
-    assert.match(text, /^(Hi|Namaskar) Riya,/);
-    assert.match(text, /https:\/\/g\.page\/r\/CR9H9DboJM75EBM\/review/);
+    assert.match(text, /^Hi Riya, thank you so much for staying with us/);
+    assert.match(text, /how your stay was/);
+    assert.match(text, /tag us at @rajkuthirhomestays/);
+    assert.match(text, /book directly on WhatsApp at \+91 84201 13934/);
+    assert.doesNotMatch(text, /https?:/, "the template's links are its buttons, never bare in the text");
+    assert.match(text, /\[Write a Google review\] \[Tag us on Instagram\]$/);
     assert.doesNotMatch(text, /\bif you (enjoyed|liked|loved|were happy)/i);
-    assert.doesNotMatch(text, /treated you kindly/i);
-    assert.match(text, /\n\nWarm Regards,\nSourja Mukherjee\nRaj Kuthir Homestays – Sobuj Potro$/);
-    assert.match(text, /\nhttps:\/\/g\.page\/r\/CR9H9DboJM75EBM\/review\n/, "the link sits on its own line");
+    assert.match(text, /Hope to welcome you back soon!\nTeam Raj Kuthir Homestays – Sobuj Potro/);
     assert.doesNotMatch(text, /\n{3,}/);
+    const typed = reviewRequestText(variant, "Riya", true);
+    assert.match(typed, /\nhttps:\/\/g\.page\/r\/CR9H9DboJM75EBM\/review\n/, "a hand-sent message carries the review link on its own line");
+    assert.match(typed, /\nhttps:\/\/www\.instagram\.com\/rajkuthirhomestays\n/);
   }
 });
 

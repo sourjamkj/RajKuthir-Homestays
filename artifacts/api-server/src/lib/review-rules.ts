@@ -22,15 +22,38 @@ export const HOST_PHONE = "+91 62903 99165";
 
 export type ReviewVariant = "general" | "pet" | "short";
 
+/**
+ * The Meta templates (owner, 22 Dec 2026): thanks, ask how it was, a Google review, tag us on
+ * Instagram, refer friends to WhatsApp booking. Body param {{1}} is the first name; two static
+ * URL buttons carry the links (REVIEW_BUTTONS), so no link sits bare in the text.
+ */
 export const REVIEW_TEMPLATE_NAMES: Record<ReviewVariant, string> = {
+  general: "rk_review_thanks_general",
+  pet: "rk_review_thanks_pet",
+  short: "rk_review_thanks_short",
+};
+
+/** Asks queued before 22 Dec 2026 under these names go out as their "_btn" twins, as before. */
+export const OLD_REVIEW_TEMPLATE_NAMES: Record<ReviewVariant, string> = {
   general: "rk_review_general",
   pet: "rk_review_pet",
   short: "rk_review_short",
 };
 
+export const INSTAGRAM_URL = "https://www.instagram.com/rajkuthirhomestays";
+export const INSTAGRAM_HANDLE = "@rajkuthirhomestays";
+export const BOOKING_WHATSAPP = "+91 84201 13934";
+
+export const REVIEW_BUTTONS = [
+  { text: "Write a Google review", url: LEAVE_REVIEW_URL },
+  { text: "Tag us on Instagram", url: INSTAGRAM_URL },
+] as const;
+
 export function variantFromTemplateName(name: string): ReviewVariant | null {
-  for (const [variant, template] of Object.entries(REVIEW_TEMPLATE_NAMES)) {
-    if (template === name) return variant as ReviewVariant;
+  for (const names of [REVIEW_TEMPLATE_NAMES, OLD_REVIEW_TEMPLATE_NAMES]) {
+    for (const [variant, template] of Object.entries(names)) {
+      if (template === name) return variant as ReviewVariant;
+    }
   }
   return null;
 }
@@ -61,40 +84,37 @@ export function firstName(full: string | null | undefined): string {
   return name || "there";
 }
 
-/**
- * The words of each variant, exactly as submitted to Meta, with {{1}} the
- * guest's first name and {{2}} the review link. The same message goes to
- * every guest: nothing here asks only happy guests to review.
- */
-export const REVIEW_SIGN_OFF = "Warm Regards,\nSourja Mukherjee\nRaj Kuthir Homestays – Sobuj Potro";
+export const REVIEW_SIGN_OFF = "Team Raj Kuthir Homestays – Sobuj Potro";
 
-export function reviewRequestText(variant: ReviewVariant, guest: string, url = LEAVE_REVIEW_URL): string {
-  // Short paragraphs with blank lines between, the link on a line of its own,
-  // and the sign-off on three lines — how it reads in a WhatsApp bubble.
-  const lines = (...paragraphs: string[]) => [...paragraphs, REVIEW_SIGN_OFF].join("\n\n");
-  switch (variant) {
-    case "general":
-      return lines(
-        `Hi ${guest},`,
-        `Thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro. We hope you reached home safely and enjoyed your time in Santiniketan.`,
-        `Google reviews help other travellers find our private 2-bedroom villa. If you have a minute, we'd really appreciate a few words about your stay:\n${url}`,
-        `Even a line about what you liked most helps future guests know what to expect.`,
-      );
-    case "pet":
-      return lines(
-        `Hi ${guest},`,
-        `It was a pleasure hosting you and your pet at Raj Kuthir Homestays – Sobuj Potro. We hope the drive home was smooth.`,
-        `Finding a genuinely pet-friendly stay in Bolpur is hard for many pet parents, so your review would help them a lot:\n${url}`,
-        `Feel free to mention how your pet took to the garden.`,
-      );
-    case "short":
-      return lines(
-        `Namaskar ${guest},`,
-        `Thank you for choosing Raj Kuthir Homestays – Sobuj Potro for your Santiniketan getaway.`,
-        `Could you share a quick Google review of your stay?\n${url}`,
-        `Your favourite part, in a line, helps other travellers find us on Google Maps.`,
-      );
-  }
+/**
+ * The words of each variant, exactly as submitted to Meta, with {{1}} the guest's first name.
+ * The same message goes to every guest: nothing here asks only happy guests to review.
+ * `links` writes the two links into the text (a message sent by hand from the owner's own
+ * WhatsApp); without it the text names the template's buttons, as the guest sees it.
+ */
+export function reviewRequestText(variant: ReviewVariant, guest: string, links = false): string {
+  const hosted =
+    variant === "pet"
+      ? "It was lovely hosting you and your pet, and we hope the drive home was smooth."
+      : variant === "short"
+        ? "It was lovely hosting you, even for a short stay, and we hope you enjoyed your time in Santiniketan."
+        : "It was lovely hosting you, and we hope you had a relaxing time in Santiniketan.";
+  const friends =
+    variant === "pet"
+      ? "And if friends or family with pets are planning a trip to Santiniketan, we'd be grateful if you sent them our way."
+      : "And if friends or family are planning a trip to Santiniketan, we'd be grateful if you sent them our way.";
+  return [
+    `Hi ${guest}, thank you so much for staying with us at Raj Kuthir Homestays – Sobuj Potro. ${hosted}`,
+    links
+      ? `We'd really love to hear how your stay was. If you have a minute, a Google review would mean a lot to us:\n${LEAVE_REVIEW_URL}`
+      : `We'd really love to hear how your stay was. If you have a minute, a Google review would mean a lot to us.`,
+    links
+      ? `If you post any photos or reels from your stay, please tag us at ${INSTAGRAM_HANDLE} so we can share them too:\n${INSTAGRAM_URL}`
+      : `If you post any photos or reels from your stay, please tag us at ${INSTAGRAM_HANDLE} so we can share them too.`,
+    `${friends} They can book directly on WhatsApp at ${BOOKING_WHATSAPP}.`,
+    `Hope to welcome you back soon!\n${REVIEW_SIGN_OFF}`,
+    ...(links ? [] : [REVIEW_BUTTONS.map((b) => `[${b.text}]`).join(" ")]),
+  ].join("\n\n");
 }
 
 /* ------------------------------ timing -------------------------------- */
