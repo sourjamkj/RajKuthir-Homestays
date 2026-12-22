@@ -20,6 +20,8 @@ import {
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
 import { getGuestInfo } from "../lib/guest-info-repo";
+import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
+import { stayPack } from "../lib/stay-pack-rules";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
@@ -87,7 +89,7 @@ router.post("/deposit/view", async (req, res) => {
       // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
       // notes, from check-in day until the 11 am check-out, then they are gone.
       stay: guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house"
-        ? await getGuestInfo()
+        ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() })
         : null,
     });
   } catch (error) {

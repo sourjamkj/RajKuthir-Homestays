@@ -63,8 +63,9 @@ export async function createOrReuseStayChange(input: Omit<StayChangeRow, "id" | 
     `SELECT ${COLUMNS} FROM stay_change_requests
       WHERE booking_id = $1 AND status IN ('pending', 'link_sent')
         AND new_check_in = $2 AND new_check_out = $3 AND new_guests = $4 AND new_pets = $5
+        AND COALESCE((quote->>'heaterDays')::int, 0) = $6
       ORDER BY created_at DESC LIMIT 1`,
-    [input.bookingId, input.newCheckIn, input.newCheckOut, input.newGuests, input.newPets],
+    [input.bookingId, input.newCheckIn, input.newCheckOut, input.newGuests, input.newPets, Number(input.quote["heaterDays"] ?? 0)],
   );
   if (same.rows[0]) return { row: same.rows[0], created: false };
   const { rows } = await pool.query<StayChangeRow>(

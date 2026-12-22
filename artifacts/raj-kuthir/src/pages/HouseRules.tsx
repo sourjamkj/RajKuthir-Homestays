@@ -66,6 +66,13 @@ const sections = [
       'Leave the patio, kitchen and common areas reasonably tidy. Nobody expects spotless, just not a clean-up job.',
     ],
   },
+  {
+    title: 'Heaters and heavy appliances',
+    lines: [
+      'A room heater is available at ₹400 per day.',
+      'Please use the geysers, induction, microwave, fridge, AC and room heaters in moderation, and avoid running several at once. Prolonged or simultaneous use of these heavy (16A) appliances can cause serious electrical damage, which attracts a heavy penalty.',
+    ],
+  },
 ];
 
 /**
@@ -88,6 +95,8 @@ const charges = [
   { item: 'Bathroom fixtures or blockage', amount: '₹1,000 – ₹3,000' },
   { item: 'Excess mess left behind', amount: '₹500' },
   { item: 'Lost key or access card', amount: '₹500 each' },
+  { item: 'Room heater', amount: '₹400 per day' },
+  { item: 'Electrical damage from misusing heavy (16A) appliances', amount: 'Heavy penalty, from the deposit' },
 ];
 
 export default function HouseRules() {

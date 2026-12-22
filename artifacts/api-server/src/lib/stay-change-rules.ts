@@ -16,6 +16,8 @@ export const STAY_CHANGE_LINK_MINUTES = 30;
 export const STAY_CHANGE_HOLD_MINUTES = 40;
 /** A request nobody decided on is dropped after this. */
 export const STAY_CHANGE_PENDING_HOURS = 48;
+/** A room heater, per day (Sourja, 22 Dec 2026). */
+export const HEATER_PAISE_PER_DAY = 40_000;
 
 export type StayChangeView = {
   guestName: string | null;
@@ -25,7 +27,7 @@ export type StayChangeView = {
   next: { checkIn: string; checkOut: string; guests: number; pets: number };
   quotedPaise: number;
   /** The suggested price's parts, in the same shape as the console's quote. */
-  parts: { addedNights: number; roomPaise: number; addedGuests: number; extraGuestNightPaise: number; extraGuestPaise: number; petPaise: number };
+  parts: { addedNights: number; roomPaise: number; addedGuests: number; extraGuestNightPaise: number; extraGuestPaise: number; petPaise: number; heaterDays: number; heaterPaise: number };
 };
 
 const CHANNEL: Record<string, string> = { bookingCom: "Booking.com", airbnb: "Airbnb", makeMyTrip: "MakeMyTrip", direct: "website", manual: "direct" };
@@ -39,14 +41,16 @@ export function prettyDay(iso: string): string {
 
 const firstName = (name: string | null) => (name ?? "").trim().split(/\s+/)[0] || "Guest";
 
-/** What changes, in plain words: "26–29 Dec → 26–30 Dec, 3 → 4 guests". */
-export function changeSummary(view: Pick<StayChangeView, "old" | "next">): string {
+/** What changes, in plain words: "26–29 Dec → 26–30 Dec, 3 → 4 guests, room heater for 2 days". */
+export function changeSummary(view: Pick<StayChangeView, "old" | "next"> & { parts?: Pick<StayChangeView["parts"], "heaterDays"> }): string {
   const parts: string[] = [];
   if (view.old.checkIn !== view.next.checkIn || view.old.checkOut !== view.next.checkOut) {
     parts.push(`${prettyDay(view.old.checkIn)}–${prettyDay(view.old.checkOut)} → ${prettyDay(view.next.checkIn)}–${prettyDay(view.next.checkOut)}`);
   }
   if ((view.old.guests ?? 0) !== view.next.guests) parts.push(`${view.old.guests ?? "?"} → ${view.next.guests} guests`);
   if ((view.old.pets ?? 0) !== view.next.pets) parts.push(`${view.old.pets ?? 0} → ${view.next.pets} pets`);
+  const days = view.parts?.heaterDays ?? 0;
+  if (days > 0) parts.push(`room heater for ${days} day${days === 1 ? "" : "s"}`);
   return parts.join(", ");
 }
 
@@ -57,6 +61,7 @@ export function ownerCardText(view: StayChangeView): string {
     p.addedNights > 0 ? `${p.addedNights} added night${p.addedNights === 1 ? "" : "s"} ${rupees(p.roomPaise)}` : null,
     p.addedGuests > 0 ? `${p.addedGuests} added guest${p.addedGuests === 1 ? "" : "s"} × ${rupees(p.extraGuestNightPaise)} a night ${rupees(p.extraGuestPaise)}` : null,
     p.petPaise > 0 ? `pets ${rupees(p.petPaise)}` : null,
+    p.heaterPaise > 0 ? `room heater ${p.heaterDays} day${p.heaterDays === 1 ? "" : "s"} × ${rupees(HEATER_PAISE_PER_DAY)} ${rupees(p.heaterPaise)}` : null,
   ].filter(Boolean);
   return [
     `Stay change asked on WhatsApp: ${firstName(view.guestName)}, ${view.reference} (${CHANNEL[view.source] ?? view.source}).`,

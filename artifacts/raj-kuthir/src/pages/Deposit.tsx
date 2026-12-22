@@ -25,7 +25,21 @@ type View = {
   /** Balance mode: a Razorpay link for the same amount, when online links are on. */
   onlineUrl?: string | null;
   /** Sent only while the guest is staying (deposit paid, check-in day to the 11 am check-out). */
-  stay?: { wifiSsid: string; wifiPassword: string; arrival: string; contacts: { label: string; name: string; phone: string }[] } | null;
+  stay?: {
+    wifiSsid: string;
+    wifiPassword: string;
+    arrival: string;
+    contacts: { label: string; name: string; phone: string }[];
+    hostWhatsappUrl: string;
+    checkIn: string;
+    checkOut: string;
+    mapsUrl: string;
+    cafe: { name: string; hours: string; menuUrl: string; orderUrl: string };
+    helplines: string;
+    houseRules: { title: string; text: string; charge?: string }[];
+    houseRulesUrl: string;
+    notices: string[];
+  } | null;
 };
 
 type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -202,20 +216,73 @@ export default function Deposit() {
                   {formatRupees(view.amountPaise)} is held safely and refunded to the same account after check-out, once the caretaker has checked the villa with you.
                 </p>
                 {view.stay && (
-                  <div className="mt-6 space-y-3 border-t border-olive/30 pt-5 text-sm leading-6 text-primary" data-testid="text-stay-details">
+                  <div className="mt-6 space-y-6 border-t border-olive/30 pt-5 text-sm leading-6 text-primary" data-testid="text-stay-details">
                     <h3 className="font-journal text-2xl">Your stay details</h3>
-                    {(view.stay.wifiSsid || view.stay.wifiPassword) && (
+
+                    <section className="space-y-1" data-testid="text-stay-wifi">
+                      <h4 className="font-semibold">Wi-Fi</h4>
                       <p>
-                        Wi-Fi: <span className="font-mono">{view.stay.wifiSsid}</span>
-                        {view.stay.wifiPassword && <> · password <span className="font-mono">{view.stay.wifiPassword}</span></>}
+                        Network: <span className="font-mono">{view.stay.wifiSsid}</span>
+                        {view.stay.wifiPassword ? (
+                          <> · password <span className="font-mono">{view.stay.wifiPassword}</span></>
+                        ) : (
+                          <> · ask the caretaker for the password</>
+                        )}
                       </p>
-                    )}
-                    {view.stay.contacts.map((c) => (
-                      <p key={`${c.label}-${c.phone}`}>
-                        {c.label}{c.name ? ` (${c.name})` : ''}: <a href={phoneHref(c.phone)} className="underline underline-offset-2">{c.phone}</a>
+                    </section>
+
+                    <section className="space-y-1">
+                      <h4 className="font-semibold">Check-in and check-out</h4>
+                      <p>Check-in {view.stay.checkIn} · Check-out {view.stay.checkOut}. Early or late timing needs the owner's approval first.</p>
+                      <p>
+                        <a href={view.stay.mapsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">Directions on Google Maps</a>
                       </p>
-                    ))}
-                    {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
+                      {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
+                    </section>
+
+                    <section className="space-y-1">
+                      <h4 className="font-semibold">Talk to your host</h4>
+                      <p>
+                        <a href={view.stay.hostWhatsappUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2" data-testid="link-host-whatsapp">Chat with the host on WhatsApp</a>
+                      </p>
+                    </section>
+
+                    <section className="space-y-1">
+                      <h4 className="font-semibold">Important contacts</h4>
+                      {view.stay.contacts.map((c) => (
+                        <p key={`${c.label}-${c.phone}`}>
+                          {c.label}{c.name ? ` (${c.name})` : ''}: <a href={phoneHref(c.phone)} className="underline underline-offset-2">{c.phone}</a>
+                        </p>
+                      ))}
+                      <p>Emergency helplines: {view.stay.helplines}</p>
+                    </section>
+
+                    <section className="space-y-1">
+                      <h4 className="font-semibold">{view.stay.cafe.name}</h4>
+                      <p>
+                        On the grounds, open {view.stay.cafe.hours}.{' '}
+                        <a href={view.stay.cafe.menuUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">Menu</a>
+                        {' · '}
+                        <a href={view.stay.cafe.orderUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">Order to the villa</a>
+                      </p>
+                    </section>
+
+                    <section className="space-y-2">
+                      <h4 className="font-semibold">House rules</h4>
+                      <ul className="space-y-2">
+                        {view.stay.houseRules.map((r) => (
+                          <li key={r.title}>
+                            <span className="font-medium">{r.title}:</span> {r.text}
+                            {r.charge && <span className="text-muted-foreground"> ({r.charge})</span>}
+                          </li>
+                        ))}
+                      </ul>
+                      {view.stay.notices.map((n) => <p key={n}>{n}</p>)}
+                      <p>
+                        <a href={view.stay.houseRulesUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">House rules page</a>
+                      </p>
+                    </section>
+
                     <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
                   </div>
                 )}
