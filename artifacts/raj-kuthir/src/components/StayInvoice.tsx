@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, FileText, Link2, Loader2, Mail, MessageCircle, Share2 } from 'lucide-react';
 
 import { adminFetch } from '@/lib/admin-api';
+import { ConfirmBox } from '@/components/ConfirmBox';
 import { preferredWhatsappUrl } from '@/lib/whatsapp-link';
 
 /**
@@ -127,8 +128,18 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
     onError: (error) => setMessage(error instanceof Error ? error.message : 'Could not make the payment link.'),
   });
 
-  // Sends the guest what is still to pay, with a Pay button (Sourja, 21 Dec 2026). Two presses: the first one asks.
+  // Sends the guest what is still to pay, with a Pay button (Sourja, 21 Dec 2026). A box shows who gets what first; Send sends.
   const [confirmAsk, setConfirmAsk] = useState(false);
+  const preview = useQuery({
+    queryKey: ['payment-request-preview', bookingId],
+    queryFn: () =>
+      adminFetch<{ amountPaise: number; to: string; guestName: string | null; how: 'chat' | 'template'; text: string }>(
+        `/api/admin/bookings/${bookingId}/payment-request`,
+      ),
+    enabled: confirmAsk,
+    retry: false,
+    staleTime: 0,
+  });
   const askToPay = useMutation({
     mutationFn: () =>
       adminFetch<{ amountPaise: number; how: 'chat' | 'template'; to: string }>(`/api/admin/bookings/${bookingId}/payment-request`, { method: 'POST', body: '{}' }),
@@ -188,19 +199,42 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
           </button>
           <button
             type="button"
-            className={PILL + (confirmAsk ? ' border-primary' : '')}
+            className={PILL}
             disabled={askToPay.isPending}
-            onClick={() => (confirmAsk ? askToPay.mutate() : setConfirmAsk(true))}
-            title="Sends the guest what is still to pay, with a Pay button, on WhatsApp"
+            onClick={() => setConfirmAsk(true)}
+            title="Shows what the guest will get, then sends it on WhatsApp when you press Send"
             data-testid={`button-ask-to-pay-${bookingId}`}
           >
-            {askToPay.isPending ? <Loader2 size={11} className="animate-spin" /> : <Link2 size={11} />} {confirmAsk ? 'Tap again to send on WhatsApp' : 'Ask to pay on WhatsApp'}
+            {askToPay.isPending ? <Loader2 size={11} className="animate-spin" /> : <Link2 size={11} />} Ask to pay on WhatsApp
           </button>
-          {confirmAsk && (
-            <button type="button" className={PILL} onClick={() => setConfirmAsk(false)}>
-              Cancel
-            </button>
-          )}
+          <ConfirmBox
+            open={confirmAsk}
+            title="Send this payment request?"
+            description="This goes to the guest on WhatsApp with a Pay button."
+            confirmLabel="Send on WhatsApp"
+            onConfirm={() => askToPay.mutate()}
+            onCancel={() => setConfirmAsk(false)}
+            pending={askToPay.isPending}
+            disabled={!preview.data}
+            error={preview.error instanceof Error ? preview.error.message : null}
+            testId={`confirm-ask-to-pay-${bookingId}`}
+          >
+            {preview.isLoading && <p className="text-muted-foreground">Checking what is due…</p>}
+            {preview.data && (
+              <>
+                <p>
+                  <span className="font-bold">To:</span> {preview.data.guestName ?? 'Guest'}, +{preview.data.to}
+                </p>
+                <p>
+                  <span className="font-bold">Amount:</span> ₹{(preview.data.amountPaise / 100).toLocaleString('en-IN')}
+                </p>
+                <p className="text-[12px] text-muted-foreground">
+                  {preview.data.how === 'chat' ? 'As a chat message, since the guest wrote in the last 24 hours.' : 'As the approved payment template, since the guest has not written in the last 24 hours.'}
+                </p>
+                <p className="whitespace-pre-wrap rounded-lg border border-border bg-background p-3 text-[12px]">{preview.data.text}</p>
+              </>
+            )}
+          </ConfirmBox>
         </div>
       )}
       {status.otaDocuments.length > 0 && (

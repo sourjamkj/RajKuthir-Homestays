@@ -9,7 +9,7 @@ import { requireAdmin } from "../lib/admin-auth";
 import { confirmationBalance } from "../lib/invoices";
 import { refundStayChange, reviewStayChange } from "../lib/stay-change-service";
 import { recordOwnerAudit } from "./wa-inbox";
-import { askToPayOnWhatsapp } from "../lib/extra-payment";
+import { askToPayOnWhatsapp, previewPaymentRequest } from "../lib/extra-payment";
 
 /**
  * Agent Ryan's /paylink: the owner types "/paylink <booking ID or RK ref> <₹> <what for>" on
@@ -137,6 +137,22 @@ router.post("/admin/bookings/:id/payment-link", requireAdmin, async (req, res) =
  * The console's "Ask to pay on WhatsApp" on a stay: sends the guest what the confirmation shows as still to
  * pay, with a Pay button. On a channel booking that is the extras added here (an extra guest), charged directly.
  */
+/** What Ask to pay on WhatsApp would send: amount, number and message, for the console's Send box. Sends nothing. */
+router.get("/admin/bookings/:id/payment-request", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = typeof req.params.id === "string" ? req.params.id : "";
+  if (!/^[0-9a-f-]{36}$/i.test(bookingId)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  const out = await previewPaymentRequest(bookingId);
+  if (!out.ok) {
+    res.status(out.status).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
 router.post("/admin/bookings/:id/payment-request", requireAdmin, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const bookingId = typeof req.params.id === "string" ? req.params.id : "";
