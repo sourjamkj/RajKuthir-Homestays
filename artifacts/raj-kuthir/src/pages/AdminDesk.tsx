@@ -37,6 +37,7 @@ const FILTERS: { id: DeskFilter; label: string }[] = [
   { id: 'arriving', label: 'Arriving' },
   { id: 'staying', label: 'Staying' },
   { id: 'past', label: 'Past' },
+  { id: 'review_pending', label: 'Review pending' },
 ];
 
 const GROUPS: { id: DeskPerson['group']; label: string }[] = [
@@ -123,6 +124,8 @@ function matches(person: DeskPerson, filter: DeskFilter, query: string): boolean
       return person.stage === 'staying';
     case 'past':
       return person.stage === 'past';
+    case 'review_pending':
+      return person.review !== null;
     default:
       return true;
   }
@@ -372,7 +375,7 @@ function Desk({ enabled, theme, onToggleTheme }: { enabled: boolean; theme: 'lig
                                 <span className="text-xs text-muted-foreground">{when(p.at)}</span>
                               </span>
                             </span>
-                            <span className={'block truncate text-[13px] ' + toneClass(p.tone)}>{p.line}</span>
+                            <span className={'block truncate text-[13px] ' + toneClass(p.tone)}>{filter === 'review_pending' && p.review ? p.review : p.line}</span>
                           </span>
                         </button>
                       </li>

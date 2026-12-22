@@ -42,6 +42,20 @@ export type DeskChat = {
   fromGuest: boolean;
 };
 
+/** A checked-out stay from the last 90 days and its Google review ask. */
+export type DeskReviewStay = {
+  id: string;
+  name: string | null;
+  phone: string | null;
+  checkOut: string;
+  /** A Google review was matched to this stay. */
+  reviewed: boolean;
+  /** The stay's review_request row, if any. */
+  askStatus: string | null;
+  askSentAt: string | null;
+  askDelivery: string | null;
+};
+
 export type DeskInput = {
   today: string;
   now: string;
@@ -50,11 +64,12 @@ export type DeskInput = {
   chats: DeskChat[];
   needsYou: NeedsYouItem[];
   staffPhones: ReadonlyArray<string>;
+  reviewStays?: DeskReviewStay[];
 };
 
 export type DeskStage = "enquiry" | "quoted" | "arriving" | "staying" | "past" | "collab" | "other";
 export type DeskGroup = "now" | "week" | "older";
-export type DeskFilter = "needs_you" | "enquiries" | "quoted" | "arriving" | "staying" | "past" | "all";
+export type DeskFilter = "needs_you" | "enquiries" | "quoted" | "arriving" | "staying" | "past" | "review_pending" | "all";
 export type DeskTone = "bad" | "warn" | null;
 
 export type DeskPerson = {
@@ -73,6 +88,8 @@ export type DeskPerson = {
   waiting: boolean;
   needs: NeedsYouItem[];
   stayId: string | null;
+  /** Checked out with no Google review yet: where the ask stands. Null when reviewed or not checked out. */
+  review: string | null;
 };
 
 export type DeskMovement = {
@@ -172,7 +189,18 @@ type Draft = {
   chat: DeskChat | null;
   stay: DeskStay | null;
   needs: NeedsYouItem[];
+  review: string | null;
 };
+
+/** Where a stay's review ask stands, for the Review pending filter. */
+export function reviewNote(today: string, stay: DeskReviewStay): string {
+  const left = `Left ${dayName(today, stay.checkOut)}`;
+  const sent = stay.askSentAt ? dayName(today, stay.askSentAt.slice(0, 10)) : null;
+  if (sent && stay.askDelivery === "failed") return `${left} · review asked ${sent}, not delivered`;
+  if (sent) return `${left} · review asked ${sent}, no review yet`;
+  if (stay.askStatus === "pending" || stay.askStatus === "draft") return `${left} · review ask queued`;
+  return `${left} · review not asked yet`;
+}
 
 const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a >= b ? a : b);
 
@@ -207,6 +235,7 @@ export function buildDesk(input: DeskInput): DeskView {
       chat: null,
       stay: null,
       needs: [],
+      review: null,
     });
   }
 
@@ -229,6 +258,7 @@ export function buildDesk(input: DeskInput): DeskView {
         chat: null,
         stay: null,
         needs: [],
+        review: null,
       });
     d.channels.add(isWa ? "WhatsApp" : "Instagram");
     d.name ??= chat.name;
@@ -256,10 +286,42 @@ export function buildDesk(input: DeskInput): DeskView {
         chat: null,
         stay: null,
         needs: [],
+        review: null,
       });
     d.channels.add(SOURCE_NAMES[stay.source] ?? stay.source);
     d.name ??= stay.name;
     d.stay ??= stay;
+  }
+
+  // Review pending: the latest checked-out stay per person, unless any of their stays got a Google review.
+  const reviewed = new Set<string>();
+  const latest = new Map<string, DeskReviewStay>();
+  for (const stay of input.reviewStays ?? []) {
+    const pk = phoneKey(stay.phone);
+    if (!pk || staff.has(pk) || stay.checkOut > today) continue;
+    if (stay.reviewed) reviewed.add(pk);
+    const seen = latest.get(pk);
+    if (!seen || stay.checkOut > seen.checkOut) latest.set(pk, stay);
+  }
+  for (const [pk, stay] of latest) {
+    if (reviewed.has(pk)) continue;
+    const d =
+      byPhone.get(pk) ??
+      add({
+        key: `stay:${stay.id}`,
+        name: stay.name,
+        phoneKey: pk,
+        igsid: null,
+        igHandle: null,
+        channels: new Set(),
+        category: "past_guest",
+        at: null,
+        chat: null,
+        stay: null,
+        needs: [],
+        review: null,
+      });
+    d.review = reviewNote(today, stay);
   }
 
   const loose: NeedsYouItem[] = [];
@@ -315,6 +377,7 @@ export function buildDesk(input: DeskInput): DeskView {
       waiting,
       needs: d.needs,
       stayId: d.stay?.id ?? null,
+      review: d.review,
     };
   });
 
@@ -351,6 +414,7 @@ export function buildDesk(input: DeskInput): DeskView {
     arriving: people.filter((p) => p.stage === "arriving").length,
     staying: people.filter((p) => p.stage === "staying").length,
     past: people.filter((p) => p.stage === "past").length,
+    review_pending: people.filter((p) => p.review).length,
     all: people.length,
   };
 
@@ -371,6 +435,8 @@ export function matchesDeskFilter(person: DeskPerson, filter: DeskFilter): boole
       return person.stage === "staying";
     case "past":
       return person.stage === "past";
+    case "review_pending":
+      return person.review !== null;
     default:
       return true;
   }
