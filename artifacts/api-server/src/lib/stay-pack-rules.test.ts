@@ -1,0 +1,27 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { POSTER_WIFI_SSID, stayPack } from "./stay-pack-rules.ts";
+
+const phones = { host: "+91 62903 99165", caretaker: "+91 78726 85558" };
+const empty = { wifiSsid: "", wifiPassword: "", arrival: "", contacts: [] };
+
+test("an empty Arrival pack still gives the guest the poster's details", () => {
+  const pack = stayPack(empty, phones);
+  assert.equal(pack.wifiSsid, POSTER_WIFI_SSID);
+  assert.equal(pack.wifiPassword, "", "the password is never made up");
+  assert.equal(pack.contacts[0]!.phone, phones.host);
+  assert.equal(pack.contacts[1]!.phone, phones.caretaker);
+  assert.ok(pack.contacts.length >= 7);
+  assert.equal(pack.hostWhatsappUrl, "https://wa.me/916290399165");
+  assert.ok(pack.houseRules.length > 10);
+});
+
+test("what the owner saved in the Arrival pack wins", () => {
+  const saved = { wifiSsid: "Villa", wifiPassword: "secret", arrival: "Gate code at the caretaker", contacts: [{ label: "Caretaker", name: "S", phone: "+91 1" }] };
+  const pack = stayPack(saved, phones);
+  assert.equal(pack.wifiSsid, "Villa");
+  assert.equal(pack.wifiPassword, "secret");
+  assert.deepEqual(pack.contacts, saved.contacts);
+  assert.equal(pack.arrival, saved.arrival);
+});
