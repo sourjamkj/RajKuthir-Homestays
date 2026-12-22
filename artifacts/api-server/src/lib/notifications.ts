@@ -505,7 +505,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     // Link-free twin templates (static button) once WHATSAPP_BUTTON_TEMPLATES=on. The Pay-deposit variant already has its buttons.
     let sendName = checkinTemplate;
     let sendParams = message.templateParams;
-    if (message.kind === "review_request") {
+    if (message.kind === "review_request" && !message.templateName.startsWith("rk_review_thanks_")) {
+      // Asks queued under the old names still go as their _btn twins.
       ({ name: sendName, params: sendParams } = buttonTwin(message.templateName, message.templateParams, true, true));
     } else if (message.kind === "checkin_reminder" && checkinTemplate === message.templateName) {
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));

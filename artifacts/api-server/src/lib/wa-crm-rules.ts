@@ -416,19 +416,19 @@ export function buildCrmTemplateOptions(ctx: {
   }
 
   {
-    // The review asks always go with their button (the _btn templates); the link is the button.
-    const suffix = "_btn";
+    // The review asks: thanks, Google review and Instagram buttons, referral line (owner, 22 Dec 2026).
+    const suffix = "";
     const hasPets = (ctx.pets ?? 0) > 0;
     const reviewVariants: Array<{ base: string; label: string }> = hasPets
       ? [
-          { base: "rk_review_pet", label: "Google review request (Pet-friendly)" },
-          { base: "rk_review_general", label: "Google review request (General)" },
-          { base: "rk_review_short", label: "Google review request (1-night)" },
+          { base: "rk_review_thanks_pet", label: "Google review request (Pet-friendly)" },
+          { base: "rk_review_thanks_general", label: "Google review request (General)" },
+          { base: "rk_review_thanks_short", label: "Google review request (1-night)" },
         ]
       : [
-          { base: "rk_review_general", label: "Google review request (General)" },
-          { base: "rk_review_pet", label: "Google review request (Pet-friendly)" },
-          { base: "rk_review_short", label: "Google review request (1-night)" },
+          { base: "rk_review_thanks_general", label: "Google review request (General)" },
+          { base: "rk_review_thanks_pet", label: "Google review request (Pet-friendly)" },
+          { base: "rk_review_thanks_short", label: "Google review request (1-night)" },
         ];
     for (const rv of reviewVariants) {
       options.push({

@@ -6,10 +6,10 @@ import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
 import { CONFIRMATION_V2_TEMPLATE, v2Preview, v2TemplateName } from "./templates-v2.ts";
 import {
-  LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
   pickReviewVariant,
   reviewRequestText,
+  variantFromTemplateName,
   type ReviewVariant,
 } from "./review-rules.ts";
 
@@ -266,19 +266,15 @@ export function buildTemplate(
 }
 
 
-/**
- * One review-request variant for a booking. All three take the same two
- * params as the old rk_review_request — first name, review link — so the
- * outbox can fall back to the old template until Meta approves the new ones.
- */
+/** One review-request variant for a booking: first name only, the links are the template's buttons. */
 export function reviewTemplate(variant: ReviewVariant, booking: Pick<Booking, "guestName">): TemplateSpec {
   const guest = firstName(booking.guestName);
   return {
     name: REVIEW_TEMPLATE_NAMES[variant],
     category: "marketing",
     languageCode: "en",
-    params: [guest, LEAVE_REVIEW_URL],
-    preview: reviewRequestText(variant, guest, LEAVE_REVIEW_URL),
+    params: [guest],
+    preview: reviewRequestText(variant, guest),
   };
 }
 
@@ -501,6 +497,11 @@ export function renderTemplatePreview(
     case "rk_review_short":
     case "rk_review_short_btn":
       return `Hi ${p(0, "there")}, thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro! We'd really appreciate a quick Google review about your stay${p(1) ? `: ${p(1)}` : "."}`;
+
+    case "rk_review_thanks_general":
+    case "rk_review_thanks_pet":
+    case "rk_review_thanks_short":
+      return reviewRequestText(variantFromTemplateName(templateName) ?? "general", p(0, "there"));
 
     default:
       if (templateName === confirmationTemplateName()) {
