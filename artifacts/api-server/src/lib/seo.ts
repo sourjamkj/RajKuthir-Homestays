@@ -416,8 +416,8 @@ export const PAGES: Record<string, PageMeta> = {
   "/poush-mela-stay-shantiniketan": {
     title: "Stay for Poush Mela in Santiniketan | Raj Kuthir",
     description:
-      "A private two-bedroom villa in Bolpur for Poush Mela in Santiniketan: this year's peak dates, two-night minimum and live rates. Garden, parking. Book direct.",
-    lastmod: "2026-10-29",
+      "Poush Mela 2026 runs 23–28 Dec on the Purbapalli field. Pous Utsav times, plus a private two-bedroom villa in Bolpur with live rates. Book direct.",
+    lastmod: "2026-12-21",
     breadcrumb: "Poush Mela stay",
     intent: {
       primary: "stay for Poush Mela Shantiniketan",
