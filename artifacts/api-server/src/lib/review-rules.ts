@@ -212,7 +212,7 @@ export function depositGate(input: {
 
 /** Why the review reminder must not go, or null. The ask itself is checked by stillSendable. */
 export function reminderBlock(input: { optedOut: boolean; repliedSinceAsk: boolean; reviewed: boolean }): string | null {
-  if (input.optedOut) return "Guest opted out of marketing messages";
+  if (input.optedOut) return OPTED_OUT_REASON;
   if (input.reviewed) return "Guest has already left a Google review";
   if (input.repliedSinceAsk) return "Guest replied after the first ask — the owner handles it from here";
   return null;
@@ -228,8 +228,13 @@ export function isOtaSource(source: string): boolean {
 
 export const SUPPRESSION_DAYS = 180;
 
+/** Only a STOP from the guest or the owner's own opt-out; the CRM's default no longer counts (owner, 22 Dec 2026). */
+export const OPTED_OUT_REASON = "Guest said STOP, or you opted them out";
+/** The old reason, when the CRM default skipped every new guest. The scheduler asks those stays again. */
+export const LEGACY_OPTED_OUT_SKIP = "Skipped: Guest opted out of marketing messages";
+
 export type ReviewDecision =
-  /** Queue it. Always as a draft: review asks are marketing and wait for the owner. */
+  /** Queue it. It goes out by itself, OTA stays included: the owner wants every guest asked (22 Dec 2026). */
   | { ok: true; sendAfter: Date; note: string | null }
   /**
    * Don't queue. `persist` means record the skip on the queue so the owner can
@@ -246,6 +251,7 @@ export function decideReviewRequest(input: {
   whatsappNumber: string | null;
   /** An open "issue during stay" flag on the booking. */
   issueOpen: boolean;
+  /** The guest said STOP or the owner opted them out (hasSaidStop), not the CRM default. */
   optedOut: boolean;
   /** When this number last received a review request, from any booking. */
   lastSentToNumberAt: Date | null;
@@ -275,7 +281,7 @@ export function decideReviewRequest(input: {
     };
   }
   if (input.optedOut) {
-    return { ok: false, reason: "Guest opted out of marketing messages", persist: true };
+    return { ok: false, reason: OPTED_OUT_REASON, persist: true };
   }
   if (input.depositHold) {
     const tooOld = istDateOf(input.now) > addDays(input.checkOut, REVIEW_MAX_DAYS);
@@ -302,13 +308,7 @@ export function decideReviewRequest(input: {
     return { ok: false, reason: "More than 3 days after check-out — too late to ask", persist: true };
   }
 
-  return {
-    ok: true,
-    sendAfter,
-    note: isOtaSource(input.source)
-      ? "OTA booking — draft only. Check the channel's guest-contact rules before sending."
-      : null,
-  };
+  return { ok: true, sendAfter, note: null };
 }
 
 /**

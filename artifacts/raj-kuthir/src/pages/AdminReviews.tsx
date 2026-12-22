@@ -256,10 +256,7 @@ function RequestQueue({ data, act }: { data: Data; act: Act }) {
           <span className="rounded-full bg-secondary px-3 py-1 text-[10px] font-bold uppercase tracking-[.08em] text-primary">{STATUS_LABEL[row.status]}</span>
         </div>
 
-        {row.ota && open && (
-          <p className="mt-2 flex items-start gap-1.5 text-[12px] text-[#8a6320]"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> OTA booking — draft only. Check the channel's guest-contact rules before sending.</p>
-        )}
-        {row.note && (!row.ota || row.status === 'failed') && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
+        {row.note && <p className="mt-2 text-[12px] text-muted-foreground">{row.note}</p>}
 
         <details className="mt-3">
           <summary className="cursor-pointer text-[12px] font-bold text-accent">Message</summary>
@@ -371,7 +368,7 @@ function RecentStays({ data, act }: { data: Data; act: Act }) {
                   </button>
                 )}
                 {stay.issue?.resolvedAt && !stay.hasReviewRequest && stay.checkOut <= today && (
-                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued as a draft.' })}>
+                  <button type="button" className={BTN_OUTLINE} disabled={act.isPending} onClick={() => act.mutate({ path: `/api/admin/bookings/${stay.bookingId}/review-request`, done: 'Review request queued.' })}>
                     <Star size={13} /> Queue review request anyway
                   </button>
                 )}

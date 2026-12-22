@@ -764,7 +764,7 @@ export async function recheckPartyCoverageOnce(now = new Date()): Promise<void> 
     for (const row of rows) {
       if (await partyCovered(row.booking_id)) continue;
       await markStayAwaitingGuests(row.booking_id);
-      const next = nextRepeat("verification_reminder", row.check_in, row.check_out, now, true);
+      const next = nextRepeat("verification_reminder", row.check_in, row.check_out, now);
       if (next) {
         await pool.query(
           `UPDATE whatsapp_messages SET status = 'pending', send_after = $2, error = NULL, updated_at = now()

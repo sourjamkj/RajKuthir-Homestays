@@ -11,6 +11,7 @@ import {
   depositGate,
   inAskHours,
   reminderBlock,
+  LEGACY_OPTED_OUT_SKIP,
   fallbackDraft,
   finishDraft,
   isComplaint,
@@ -125,11 +126,11 @@ test("eligibility: not confirmed, or not checked out yet, is skipped and retried
   if (!future.ok) assert.equal(future.persist, false);
 });
 
-test("eligibility: OTA bookings are only ever drafts, with a note", () => {
-  for (const source of ["bookingCom", "airbnb", "makeMyTrip"]) {
+test("eligibility: OTA guests are asked like everyone else (owner, 22 Dec 2026)", () => {
+  for (const source of ["direct", "manual", "bookingCom", "airbnb", "makeMyTrip"]) {
     const decision = decideReviewRequest({ ...base, source });
-    assert.equal(decision.ok, true);
-    if (decision.ok) assert.match(decision.note ?? "", /OTA booking — draft only/);
+    assert.equal(decision.ok, true, source);
+    if (decision.ok) assert.equal(decision.note, null);
   }
 });
 
@@ -157,7 +158,11 @@ test("eligibility: no WhatsApp number is skipped, opt-out is recorded", () => {
   assert.equal(decideReviewRequest({ ...base, whatsappNumber: null }).ok, false);
   const optedOut = decideReviewRequest({ ...base, optedOut: true });
   assert.equal(optedOut.ok, false);
-  if (!optedOut.ok) assert.equal(optedOut.persist, true);
+  if (!optedOut.ok) {
+    assert.equal(optedOut.persist, true);
+    // A new reason, so stays skipped under the old CRM default are asked again once.
+    assert.notEqual(`Skipped: ${optedOut.reason}`, LEGACY_OPTED_OUT_SKIP);
+  }
 });
 
 test("eligibility: first scheduled more than 3 days late is skipped", () => {
@@ -355,4 +360,14 @@ test("still sendable: the 3 days run from the anchor (refund-based ask or first 
   const base = { bookingStatus: "confirmed", checkOut: "2026-11-18", issueOpen: false };
   assert.equal(stillSendable({ ...base, anchor: ist("2026-11-24", 10), now: ist("2026-11-26", 20) }).ok, true);
   assert.equal(stillSendable({ ...base, anchor: ist("2026-11-24", 10), now: ist("2026-11-27", 12) }).ok, false);
+});
+
+test("every review ask goes out by itself, and reminders keep the stay's own wording (owner, 22 Dec 2026)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const read = (file: string) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8");
+  const requests = read("./review-requests.ts");
+  assert.doesNotMatch(requests, /autoSendKinds|status: booking\.source/, "no console tick or channel decides it");
+  assert.doesNotMatch(requests, /hasOptedOutOfMarketing/, "the CRM default opt-out does not stop the ask");
+  assert.doesNotMatch(read("./notifications.ts"), /REVIEW_TEMPLATE_NAMES\.short/, "a reminder is not switched to the 1-night wording");
 });

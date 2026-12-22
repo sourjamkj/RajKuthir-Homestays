@@ -1,5 +1,4 @@
 import { and, desc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
-import { autoSendKinds } from "./owner-settings-state";
 import {
   bookingIssues,
   bookings,
@@ -11,9 +10,10 @@ import {
 } from "@workspace/db";
 
 import { logger } from "./logger";
-import { hasOptedOutOfMarketing } from "./notifications-repo";
+import { hasSaidStop } from "./notifications-repo";
 import { depositTemplatesOn } from "./deposit-rules";
 import {
+  LEGACY_OPTED_OUT_SKIP,
   REVIEW_MAX_DAYS,
   addDays,
   decideReviewRequest,
@@ -41,9 +41,9 @@ import { toWhatsappNumber } from "./whatsapp-client";
  *
  * Separate from the 15-minute notifications scheduler on purpose: that one
  * only runs when the WhatsApp Cloud API is configured, and review asks are
- * useful before it is — the owner can send a queued draft from their own
- * WhatsApp with one tap. Every ask is a DRAFT: review requests are marketing,
- * and marketing always waits for the owner (notifications.ts says the same).
+ * useful before it is — the owner can still send one from their own WhatsApp
+ * with one tap. Every guest is asked, OTA stays included, and the ask goes out
+ * by itself (owner, 22 Dec 2026: "For every guest...review link is mandatory").
  */
 
 export { reviewTemplateForSend };
@@ -140,7 +140,7 @@ async function considerBooking(booking: Booking, issues: Set<string>, now: Date,
     source: booking.source,
     whatsappNumber: to,
     issueOpen: issues.has(booking.id),
-    optedOut: to ? await hasOptedOutOfMarketing(booking.guestPhone) : false,
+    optedOut: to ? await hasSaidStop(booking.guestPhone) : false,
     lastSentToNumberAt: to ? await lastSentTo(to) : null,
     openRequestForNumber: to ? await openRequestFor(to, booking.id) : false,
     now,
@@ -178,9 +178,7 @@ async function considerBooking(booking: Booking, issues: Set<string>, now: Date,
     .values({
       bookingId: booking.id,
       kind: "review_request",
-      // A draft unless the owner ticked review requests in auto-send, and
-      // OTA guests' always wait for the owner.
-      status: booking.source === "direct" && autoSendKinds().includes("review_request") ? "pending" : "draft",
+      status: "pending",
       toPhone: to!,
       templateName: spec.name,
       templateParams: spec.params,
@@ -203,6 +201,12 @@ export async function scheduleReviewRequests(now = new Date()): Promise<Schedule
   const outcome: ScheduleOutcome = { queued: 0, skipped: [] };
   if (!(await ensureReviewTables())) return outcome;
 
+  // Asks still waiting as drafts from before every guest was asked go out too; the outbox re-checks each one.
+  await db
+    .update(whatsappMessages)
+    .set({ status: "pending", updatedAt: now })
+    .where(and(eq(whatsappMessages.kind, "review_request"), eq(whatsappMessages.status, "draft")));
+
   const today = istDateOf(now);
   const ended = await db
     .select()
@@ -215,6 +219,21 @@ export async function scheduleReviewRequests(now = new Date()): Promise<Schedule
       ),
     );
   if (!ended.length) return outcome;
+
+  // Stays skipped only because new guests were opted out by default are asked again (once: the new reason differs).
+  await db
+    .delete(whatsappMessages)
+    .where(
+      and(
+        eq(whatsappMessages.kind, "review_request"),
+        eq(whatsappMessages.status, "cancelled"),
+        eq(whatsappMessages.error, LEGACY_OPTED_OUT_SKIP),
+        inArray(
+          whatsappMessages.bookingId,
+          ended.map((booking) => booking.id),
+        ),
+      ),
+    );
 
   const already = await db
     .select({ bookingId: whatsappMessages.bookingId })
@@ -275,7 +294,7 @@ export async function reviewStillSendable(
     [message.bookingId, booking.checkOut],
   );
   const block = reminderBlock({
-    optedOut: await hasOptedOutOfMarketing(message.toPhone),
+    optedOut: await hasSaidStop(message.toPhone),
     repliedSinceAsk: replies.length > 0,
     reviewed: reviews.some((review) => namesMatch(review.reviewer, booking.guestName)),
   });
@@ -374,8 +393,7 @@ export async function switchReviewVariant(id: string, variant: ReviewVariant): P
 
 /**
  * Releases a draft to the outbox, unless it is already too late to send.
- * OTA asks are released only by this explicit owner action, never by a
- * global setting.
+ * New asks are never drafts now; this serves any left from before.
  */
 export async function releaseReviewRequest(
   id: string,
@@ -510,8 +528,8 @@ export async function clearIssue(bookingId: string): Promise<void> {
 }
 
 /**
- * After the call, the owner may still choose to ask for a review. Queued as
- * a draft like any other, under the same window and 180-day rules — and
+ * After the call, the owner may still choose to ask for a review. Queued
+ * like any other, under the same window and 180-day rules — and
  * replacing an earlier cancelled ask for the stay.
  */
 export async function queueReviewRequestNow(bookingId: string, now = new Date()): Promise<{ ok: true } | { ok: false; error: string }> {
