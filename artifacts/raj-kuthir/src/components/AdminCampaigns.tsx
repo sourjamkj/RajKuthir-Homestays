@@ -162,7 +162,7 @@ function NewCampaign({ marker, sampleName, onSaved }: { marker: string; sampleNa
           </label>
           <label className="block text-[13px] text-muted-foreground">
             Message text, as Meta approved it
-            <textarea className={`${FIELD} mt-1 min-h-28`} value={body} onChange={(e) => setBody(e.target.value)} placeholder={'Hi {{1}}, Poush Mela is on 23–26 Dec. Book direct for {{2}} off.'} />
+            <textarea className={`${FIELD} mt-1 min-h-28`} value={body} onChange={(e) => setBody(e.target.value)} placeholder={'Hi {{1}}, Poush Mela is on 23–28 Dec. Book direct for {{2}} off.'} />
           </label>
           {filled.map((value, i) => {
             const isName = value === marker;

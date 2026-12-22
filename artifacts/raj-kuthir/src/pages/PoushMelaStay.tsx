@@ -1,10 +1,11 @@
 import { FestivalStay } from '@/components/FestivalStay';
+import { basePath, track } from '@/lib/site';
 
 /**
  * Landing for people looking for somewhere to stay for Poush Mela.
  *
  * The fair's dates, place and the Pous Utsav programme below are copied from
- * the organisers' own notices (sources listed on the page, checked 21 Dec
+ * the organisers' own notices (sources listed on the page, checked 22 Dec
  * 2026). Our dates, minimum stay and price still come from the live rate plan.
  */
 // shortcut: the 2026 programme is typed in; replace it when the 2027 notices are out.
@@ -40,6 +41,38 @@ const PROGRAMME: { day: string; events: string[] }[] = [
   },
 ];
 
+/**
+ * Mirrored in api-server/src/lib/seo.ts as FAQPage structured data; a test
+ * checks every question and answer here is rendered. Change both together.
+ * Answers use only the organisers' notices and figures already on the site.
+ */
+export const POUSH_MELA_FAQ = [
+  {
+    q: 'When is Poush Mela 2026?',
+    a: 'From Wednesday 23 to Monday 28 December 2026, six days in all, as announced on the official mela website run by the Santiniketan Trust.',
+  },
+  {
+    q: 'Where is Poush Mela held?',
+    a: 'On the Purbapalli field in Santiniketan, also called the Melar Math, next to the central office of Visva-Bharati.',
+  },
+  {
+    q: 'Who organises Poush Mela?',
+    a: 'The Santiniketan Trust, jointly with the Karmi Parishad of Visva-Bharati. The Karmi Parishad also runs the cultural programmes on the mela stage for the first four days.',
+  },
+  {
+    q: 'How does Poush Mela open?',
+    a: 'With the Upasana, the morning prayer at Chhatimtala, at 7:30 am on 23 December (7 Poush). There is no separate opening ceremony. The evening before, the Baitalik procession leaves Gour Prangan at 9 pm.',
+  },
+  {
+    q: 'What should we know before going?',
+    a: 'It is a green mela, so plastic bags are not allowed, and no meat or alcohol is sold on the ground. Roads into Santiniketan are slow in mela week, so leave extra time.',
+  },
+  {
+    q: 'How far is Sobuj Potro from the mela and the ashram?',
+    a: 'The villa is about 6 km from Chhatimtala and Upasana Griha, one toto ride away. The caretaker can help you find a toto, and in mela week it is best to ask a day ahead.',
+  },
+];
+
 const SOURCES = [
   { label: 'Pousmela 2026, the official mela website run by the Santiniketan Trust', href: 'https://pousmela.in/' },
   {
@@ -55,7 +88,7 @@ export default function PoushMelaStay() {
       slug="poush-mela"
       festival="Poush Mela"
       peakId="poush-mela"
-      documentTitle="Stay for Poush Mela in Santiniketan | Raj Kuthir"
+      documentTitle="Poush Mela 2026: Dates, Venue and Where to Stay | Raj Kuthir"
       breadcrumb="Poush Mela stay"
       heading={<>A stay for<br /><em>Poush Mela.</em></>}
       intro={
@@ -68,6 +101,16 @@ export default function PoushMelaStay() {
           <p className="text-sm leading-6 text-muted-foreground">
             Sobuj Potro is a private two-bedroom villa in Bolpur. In the busiest week of
             the year in Santiniketan, you get a whole house to come back to, not a room.
+          </p>
+          <p>
+            <a
+              href={`${basePath}/#availability`}
+              onClick={() => track('check_availability', { placement: 'poush-mela-intro' })}
+              className="inline-flex items-center rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5"
+              data-testid="link-poush-mela-intro-book"
+            >
+              Check mela-week dates
+            </a>
           </p>
         </>
       }
@@ -113,9 +156,20 @@ export default function PoushMelaStay() {
               the ground. Roads into Santiniketan are slow in mela week, so leave extra time. The
               house is about 6 km from Chhatimtala and Upasana Griha, one toto ride away.
             </p>
+            <div>
+              <p className="font-journal text-2xl text-primary">Poush Mela questions</p>
+              <dl className="mt-4 space-y-6">
+                {POUSH_MELA_FAQ.map((item) => (
+                  <div key={item.q} className="border-t border-border pt-4">
+                    <dt className="font-medium text-primary">{item.q}</dt>
+                    <dd className="mt-2 text-sm leading-6">{item.a}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
             <div className="text-sm leading-6">
               <p>
-                Checked on 21 December 2026 against the organisers&rsquo; own notices. Times can change
+                Checked on 22 December 2026 against the organisers&rsquo; own notices. Times can change
                 on the day, and their word comes first:
               </p>
               <ul className="mt-2 space-y-1">

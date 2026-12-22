@@ -446,6 +446,16 @@ export function renderTemplatePreview(
         `Tap Pay now below to complete it securely. If you have already paid, please reply with the payment screenshot. Thank you! Team Raj Kuthir Homestays – Sobuj Potro`
       );
 
+    case "rk_poush_mela_info":
+      return (
+        `Hello ${p(0, "there")}, your stay with us at Raj Kuthir Homestays – Sobuj Potro (ref ${p(1)}) falls in Poush Mela week. ` +
+        `Poush Mela 2026 runs from 23 to 28 December on the Purbapalli field in Santiniketan, and opens with the prayer at Chhatimtala at 7:30 am on 23 December. ` +
+        `It is a green mela: no plastic bags, and no meat or alcohol is sold on the ground. Roads are slow this week, so please leave extra time, and our caretaker can help you find a toto. ` +
+        `The full programme, map and official links are here: https://rajkuthirhomestays.casa/poush-mela-stay-shantiniketan\n\n` +
+        `Have a question? Reply with one word and we will help:\n• MELA for dates and venue\n• PROGRAMME for event times\n• TRAFFIC for getting around\n• STAY for your stay with us\n\n` +
+        `Team Raj Kuthir Homestays – Sobuj Potro`
+      );
+
     case "rk_balance_due":
       return (
         `Hello ${p(0, "there")}, a gentle reminder that the balance of *₹${p(1)}* for your stay at Raj Kuthir Homestays – Sobuj Potro (ref ${p(2)}) is still due. ` +
