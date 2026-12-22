@@ -1,22 +1,19 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
-import { withHouseRules } from "./house-rules";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS, retryWhenFixed } from "./outbox-rules";
 import { confirmationProblem } from "./invoice-rules";
-import { readFile } from "node:fs/promises";
 import {
   sendTemplate,
   toWhatsappNumber,
   uploadMedia,
   type SendResult,
 } from "./whatsapp-client";
-import { findPackPdf } from "./arrival-pack";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
-import { STAY_DETAILS_TEMPLATE, stayDetailsParams, templatesV2On, v2Preview } from "./templates-v2";
+import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable, reviewTemplateForSend } from "./review-requests";
 import {
@@ -97,8 +94,7 @@ function addDays(isoDate: string, days: number): string {
 function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
-      // The confirmation PDF with the house rules. It waits for the verified ID (claimDueMessages) until
-      // WHATSAPP_TEMPLATES_V2=on, whose confirmation doesn't say "ID verified"; then it goes at payment (owner's step 1).
+      // The confirmation PDF with the house rules, at payment (owner's step 1): its wording doesn't say "ID verified".
       return booking.checkOut >= istDateOf(now) ? now : null;
 
     case "checkin_reminder":
@@ -125,8 +121,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
 
     case "booking_received":
       // The first thing a new booking gets. Website guests already have the payment confirmation.
-      // With WHATSAPP_TEMPLATES_V2=on the confirmation PDF goes at the same moment and says the same, so it is the only one.
-      return booking.source !== "direct" && !templatesV2On() && booking.checkOut >= istDateOf(now) ? now : null;
+      // Retired: the confirmation PDF goes at the same moment and says the same, so it is the only one.
+      return null;
 
     case "verification_reminder":
       // The initial ID request goes at payment. Later repeats are scheduled by
@@ -428,7 +424,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
   // Wi-Fi and contacts go only after the deposit is paid, whichever templates are on (owner's rule, 14 Dec 2026).
   await ensureDepositsTable(); // the welcome's gate queries these tables
   // The confirmation PDF waits for a verified ID until the v2 confirmation (no "ID verified" line) is switched on.
-  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), !templatesV2On());
+  const due = await claimDueMessages(BATCH_SIZE, now, true, waTakeoverHoldOn(), false);
 
   for (const message of due) {
     // A review ask may have been approved days after it was queued, or the
@@ -515,10 +511,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     result.attempted += 1;
 
     const outcome =
-      message.kind === "checkin_welcome" && templatesV2On()
+      message.kind === "checkin_welcome"
         ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
-        : message.kind === "checkin_welcome"
-        ? await sendWithPoster(message.toPhone, message.templateName, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
           : message.kind === "balance_due" && message.bookingId
@@ -552,7 +546,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
           type: "template",
           // The row's preview was written when it was queued: a welcome sent as Stay details shows what the guest got.
           text:
-            message.kind === "checkin_welcome" && templatesV2On()
+            message.kind === "checkin_welcome"
               ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(message.templateParams)) ?? message.preview
               : message.preview,
           payload: { source: "notifications", kind: message.kind, bookingId: message.bookingId ?? null },
@@ -602,7 +596,7 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 }
 
 /**
- * The check-in welcome once WHATSAPP_TEMPLATES_V2=on: no poster (a PDF stays in the chat for good) but a
+ * The check-in welcome: no poster (a PDF stays in the chat for good) but a
  * "Stay details" button to the booking's deposit page, which shows the Wi-Fi and contacts only while the
  * guest is staying with the deposit paid, and stops at the 11 am check-out (owner's step 8).
  */
@@ -610,23 +604,6 @@ async function sendStayDetails(send: typeof sendTemplate, to: string, bookingId:
   const deposit = bookingId ? await depositTokenFor(bookingId) : null;
   if (!deposit) return { ok: false, error: "Not sent: the booking has no deposit page for the Stay details button.", retryable: false };
   return send({ to, templateName: STAY_DETAILS_TEMPLATE, languageCode: "en", params: stayDetailsParams(params), urlButtonParam: deposit.token });
-}
-
-/**
- * The check-in welcome, with the Wi-Fi poster (assets/arrival-pack.pdf: Wi-Fi
- * QR and contact numbers) as the template's Document header. Without the file
- * the send is refused rather than sent bare: the approved template needs it.
- */
-async function sendWithPoster(to: string, templateName: string, params: string[]): Promise<SendResult> {
-  const file = findPackPdf();
-  if (!file) return { ok: false, error: "The Wi-Fi poster PDF (assets/arrival-pack.pdf) is missing.", retryable: false };
-
-  const filename = "raj-kuthir-wifi-and-contacts.pdf";
-  // The house rules ride along as the last pages, so they are at hand on arrival too.
-  const media = await uploadMedia({ bytes: await withHouseRules(await readFile(file)), mimeType: "application/pdf", filename });
-  if (!media.ok) return { ok: false, error: `Poster upload refused: ${media.error}`, retryable: true };
-
-  return sendTemplate({ to, templateName, params, headerDocument: { mediaId: media.mediaId, filename } });
 }
 
 async function balanceBookingOf(bookingId: string): Promise<{ source: string; status: string; grossPaise: number | null; receivedPaise: number | null } | null> {

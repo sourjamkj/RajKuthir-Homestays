@@ -2,7 +2,6 @@ import { pool } from "@workspace/db";
 
 import { recentLogs } from "./log-tail";
 import { holdReason } from "./ops-diagnose-rules";
-import { templatesV2On } from "./templates-v2";
 import { TAKEOVER_HELD_SQL } from "./notifications-repo";
 import { waTakeoverHoldOn } from "./owner-settings-state";
 import { sanitize } from "./ops-rules";
@@ -87,7 +86,7 @@ export async function diagnose(now = new Date()) {
               onboarding: (r["onboarding"] as string | null) ?? null,
             };
             const { error: _raw, ...safe } = row;
-            return { ...safe, sendAfter: row.sendAfter?.toISOString() ?? null, why: holdReason(row, now, !templatesV2On()) };
+            return { ...safe, sendAfter: row.sendAfter?.toISOString() ?? null, why: holdReason(row, now, false) };
           }),
         };
   return {

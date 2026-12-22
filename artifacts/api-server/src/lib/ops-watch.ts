@@ -1,7 +1,6 @@
 import { pool } from "@workspace/db";
 import { ensureDepositsTable } from "./deposit-repo";
 import { overdueOutboxSql } from "./notifications-repo";
-import { templatesV2On } from "./templates-v2";
 import { waTakeoverHoldOn } from "./owner-settings-state";
 
 import { auditCalendar } from "./calendar-repo";
@@ -87,7 +86,7 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
   if (dbOk && guestApiSendingOn() && istHour >= 9 && istHour < 23) {
     try {
       await ensureDepositsTable(); // the overdue count reads deposit payments; ops watch can run before the first drain
-      const { rows } = await pool.query<{ n: string }>(overdueOutboxSql(waTakeoverHoldOn(), !templatesV2On()));
+      const { rows } = await pool.query<{ n: string }>(overdueOutboxSql(waTakeoverHoldOn(), false));
       results.push(outboxCheck(Number(rows[0]?.n ?? 0)));
     } catch (error) {
       logger.warn({ err: error }, "Ops watch could not read the outbox");

@@ -6,17 +6,13 @@
  * claim that a later step has happened (the old confirmation said "your ID is
  * verified", the old ID reminder said the confirmation and Wi-Fi follow verification).
  *
- * Off until WHATSAPP_TEMPLATES_V2=on, which needs every template below approved in
- * Meta first. Each new template takes the same variables, buttons and header as the
+ * The only guest flow since 22 Dec 2026 (owner: "There shouldnt be any v2 version...this is
+ * what the actual version should be for everyone"); the _v2 suffix is only Meta's template name. Each new template takes the same variables, buttons and header as the
  * one it replaces, so the switch only swaps names, except rk_stay_details_v2: it
  * replaces the Wi-Fi poster welcome with a "Stay details" button to the deposit page,
  * which shows the Wi-Fi and contacts only while the guest is staying (they stop at
  * the 11 am check-out). Submit-ready bodies: docs/whatsapp-templates-v2.md. Pure.
  */
-
-export function templatesV2On(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env["WHATSAPP_TEMPLATES_V2"]?.trim().toLowerCase() === "on";
-}
 
 export const STAY_DETAILS_TEMPLATE = "rk_stay_details_v2";
 export const CONFIRMATION_V2_TEMPLATE = "rk_booking_confirmation_v2";
@@ -37,8 +33,8 @@ export const V2_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** The name actually sent: the replacement while the switch is on, the name as given otherwise. */
-export function v2TemplateName(name: string, env: NodeJS.ProcessEnv = process.env): string {
-  return templatesV2On(env) ? V2_NAMES[name] ?? name : name;
+export function v2TemplateName(name: string): string {
+  return V2_NAMES[name] ?? name;
 }
 
 /**

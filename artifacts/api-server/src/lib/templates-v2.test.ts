@@ -3,23 +3,13 @@ import assert from "node:assert/strict";
 
 import type { Booking } from "@workspace/db";
 import { buildTemplate, renderTemplatePreview, type MessageKind } from "./whatsapp-templates.ts";
-import { STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, templatesV2On, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
+import { STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
 
-const on = { WHATSAPP_TEMPLATES_V2: "on" } as NodeJS.ProcessEnv;
-const off = {} as NodeJS.ProcessEnv;
-
-test("the switch is off unless set to on", () => {
-  assert.equal(templatesV2On(off), false);
-  assert.equal(templatesV2On({ WHATSAPP_TEMPLATES_V2: "yes" } as NodeJS.ProcessEnv), false);
-  assert.equal(templatesV2On(on), true);
-});
-
-test("names change only while the switch is on, and only for the flow's guest templates", () => {
-  assert.equal(v2TemplateName("rk_booking_confirmation_pdf", off), "rk_booking_confirmation_pdf");
-  assert.equal(v2TemplateName("rk_booking_confirmation_pdf", on), "rk_booking_confirmation_v2");
-  assert.equal(v2TemplateName("rk_checkin_reminder_btn", on), "rk_checkin_reminder_v2");
+test("the flow's guest templates always go out under their new names, and only those", () => {
+  assert.equal(v2TemplateName("rk_booking_confirmation_pdf"), "rk_booking_confirmation_v2");
+  assert.equal(v2TemplateName("rk_checkin_reminder_btn"), "rk_checkin_reminder_v2");
   for (const kept of ["rk_review_general_btn", "rk_balance_due", "rk_owner_new_booking", "rk_enquiry_quote", "rk_caretaker_alert"]) {
-    assert.equal(v2TemplateName(kept, on), kept);
+    assert.equal(v2TemplateName(kept), kept);
   }
   for (const name of Object.values(V2_NAMES)) assert.ok(V2_BODIES[name], `${name} has a body`);
   assert.ok(V2_BODIES[STAY_DETAILS_TEMPLATE]);

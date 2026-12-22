@@ -107,7 +107,7 @@ export async function claimDueMessages(
   depositGate = false,
   /** Console switch waTakeoverHold: messages wait while the owner is writing to the guest himself. */
   takeoverHold = false,
-  /** The confirmation PDF waits for a verified ID; false once WHATSAPP_TEMPLATES_V2=on (its wording claims no verification). */
+  /** The confirmation PDF waits for a verified ID; now always false (its wording claims no verification). */
   confirmationWaitsForId = true,
 ): Promise<WhatsappMessage[]> {
   // One transaction: lock the due rows (SKIP LOCKED, so a second drain on another

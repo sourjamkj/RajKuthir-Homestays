@@ -109,7 +109,7 @@ if (!url) {
     assert.equal((await repo.claimDueMessages(5)).length, 0, "waits for the ID check");
     const overdue = await pool.query<{ n: string }>(repo.overdueOutboxSql(false));
     assert.equal(overdue.rows[0]!.n, "0", "waiting on its ID is not a stuck outbox");
-    // WHATSAPP_TEMPLATES_V2=on: the v2 confirmation claims no verification, so it goes at payment.
+    // The confirmation claims no verification, so it goes at payment.
     assert.equal((await repo.claimDueMessages(5, new Date(), false, false, false)).length, 1, "goes at once with the v2 templates");
   });
 

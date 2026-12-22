@@ -4,7 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
-import { CONFIRMATION_V2_TEMPLATE, templatesV2On, v2Preview } from "./templates-v2.ts";
+import { CONFIRMATION_V2_TEMPLATE, v2Preview } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -141,9 +141,9 @@ export function buildTemplate(
         category: "utility",
         languageCode: "en",
         params: [guest, booking.reference ?? ""],
-        // With WHATSAPP_TEMPLATES_V2=on the guest gets rk_booking_confirmation_v2 (invoices.ts), so show its words.
+        // The guest gets rk_booking_confirmation_v2 (invoices.ts), so show its words.
         preview:
-          (templatesV2On() ? v2Preview(CONFIRMATION_V2_TEMPLATE, [guest, booking.reference ?? ""]) : null) ??
+          v2Preview(CONFIRMATION_V2_TEMPLATE, [guest, booking.reference ?? ""]) ??
           `Hello ${guest}, thank you — your ID is verified. Your booking confirmation for ${arrive} to ${depart} ` +
           `is attached, with the house rules. See you soon!`,
       };

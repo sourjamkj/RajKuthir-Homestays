@@ -282,8 +282,6 @@ export function buildCrmTemplateOptions(ctx: {
   buttonTemplatesOn?: boolean;
   reviewTemplatesLegacy?: boolean;
   poushMelaOn?: boolean;
-  /** WHATSAPP_TEMPLATES_V2=on: the welcome is the Stay details button, not the old Wi-Fi poster. */
-  templatesV2On?: boolean;
 }): CrmTemplateOption[] {
   const first = (ctx.guestName ?? "").trim().split(/\s+/)[0] || "there";
   const arrive = ctx.arrive || "";
@@ -299,11 +297,6 @@ export function buildCrmTemplateOptions(ctx: {
       : buttonOn
         ? "rk_checkin_reminder_btn"
         : "rk_checkin_reminder";
-  const checkinWelcomeName = ctx.templatesV2On
-    ? "rk_stay_details_v2"
-    : depositOn && !ctx.depositPaid ? "rk_checkin_welcome_deposit" : "rk_checkin_welcome";
-  const stayDetails = checkinWelcomeName === "rk_stay_details_v2";
-
   const options: CrmTemplateOption[] = [
     {
       name: confirmationName,
@@ -350,19 +343,16 @@ export function buildCrmTemplateOptions(ctx: {
       defaultParams: [first, arrive],
     },
     {
-      name: checkinWelcomeName,
-      label: stayDetails ? "Check-in welcome + Stay details link" : "Check-in welcome + Wi-Fi & house rules PDF",
+      name: "rk_stay_details_v2",
+      label: "Check-in welcome + Stay details link",
       category: "utility",
-      attachmentKind: stayDetails ? null : "wifi_poster_pdf",
-      requiresUrlToken: checkinWelcomeName === "rk_checkin_welcome" ? null : "deposit",
-      requiresBooking: checkinWelcomeName !== "rk_checkin_welcome",
-      ready: checkinWelcomeName === "rk_checkin_welcome" || hasBooking,
-      notReadyReason:
-        checkinWelcomeName !== "rk_checkin_welcome" && !hasBooking
-          ? stayDetails ? "Link a booking first for the Stay details button." : "Link a booking first for the Pay deposit button."
-          : null,
-      paramLabels: stayDetails ? ["Guest first name"] : ["Guest first name", "Caretaker phone"],
-      defaultParams: stayDetails ? [first] : [first, CARETAKER_PHONE],
+      attachmentKind: null,
+      requiresUrlToken: "deposit",
+      requiresBooking: true,
+      ready: hasBooking,
+      notReadyReason: hasBooking ? null : "Link a booking first for the Stay details button.",
+      paramLabels: ["Guest first name"],
+      defaultParams: [first],
     },
     {
       name: "rk_booking_received",

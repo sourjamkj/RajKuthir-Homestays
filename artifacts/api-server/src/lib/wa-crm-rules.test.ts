@@ -196,7 +196,8 @@ describe("buildCrmTemplateOptions", () => {
     assert.equal(byName.get("rk_booking_confirmation_pdf")?.attachmentKind, "confirmation_pdf");
     assert.deepEqual(byName.get("rk_booking_confirmation_pdf")?.defaultParams, ["Riya", "RK-15DEC-1234"]);
     assert.equal(byName.get("rk_invoice_pdf")?.attachmentKind, "invoice_pdf");
-    assert.equal(byName.get("rk_checkin_welcome_deposit")?.attachmentKind, "wifi_poster_pdf");
+    assert.equal(byName.get("rk_stay_details_v2")?.attachmentKind, null);
+    assert.ok(!byName.has("rk_checkin_welcome_deposit") && !byName.has("rk_checkin_welcome"));
     assert.equal(byName.get("rk_verification_reminder_deposit")?.requiresUrlToken, "verification");
     assert.deepEqual(byName.get("rk_verification_reminder_deposit")?.defaultParams, ["Riya", "15 Dec 2026"]);
     assert.equal(byName.get("rk_checkin_deposit")?.requiresUrlToken, "deposit");
@@ -228,8 +229,8 @@ describe("staff threads", () => {
   });
 });
 
-it("with templates v2 the check-in welcome chip sends the Stay details link, not the old poster", () => {
-  const opts = buildCrmTemplateOptions({ guestName: "Satavisha C", reference: "RK-1", hasBooking: true, verificationTemplate: "v", checkoutTemplate: "c", templatesV2On: true });
+it("the check-in welcome chip sends the Stay details link, not the old poster", () => {
+  const opts = buildCrmTemplateOptions({ guestName: "Satavisha C", reference: "RK-1", hasBooking: true, verificationTemplate: "v", checkoutTemplate: "c" });
   const welcome = opts.find((o) => o.label.startsWith("Check-in welcome"))!;
   assert.equal(welcome.name, "rk_stay_details_v2");
   assert.equal(welcome.attachmentKind, null);
