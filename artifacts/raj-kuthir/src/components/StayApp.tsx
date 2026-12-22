@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { CaretDownIcon, CompassIcon, CopyIcon, HouseIcon, KeyIcon, LifebuoyIcon, MapPinIcon, PhoneIcon, ScrollIcon, WhatsappIcon } from '@/components/icons';
 import { LightsSwitch } from '@/components/LightsSwitch';
 import { formatRupees } from '@/lib/rates';
 import { NEIGHBOURHOOD, asset, phoneHref, type NeighbourhoodPlace } from '@/lib/site';
+import { screenZoom } from '@/lib/screen-fit';
 
 /**
  * The guest's stay, as a small app (owner, 22 Dec 2026: "divide it into tabs… make it feel like an
@@ -65,8 +66,24 @@ const waUrl = (phone: string) => {
 
 type View = { firstName: string; reference: string | null; checkIn: string; checkOut: string; amountPaise: number; stay: Stay };
 
+/** Fills the phone's screen even when its browser lays the page out at desktop width. */
+function useScreenFit(): CSSProperties {
+  const [style, setStyle] = useState<CSSProperties>({});
+  useEffect(() => {
+    const fit = () => {
+      const z = screenZoom(window.innerWidth, window.screen.width);
+      setStyle(z === 1 ? {} : { zoom: z, height: `${window.innerHeight / z}px` });
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+  return style;
+}
+
 export function StayApp({ view }: { view: View }) {
   const [tab, setTab] = useState<Tab>('home');
+  const fitStyle = useScreenFit();
   const { stay } = view;
   const caretaker = stay.contacts.find((c) => /caretaker/i.test(c.label));
   const host = stay.contacts.find((c) => /owner|host/i.test(c.label));
@@ -75,9 +92,9 @@ export function StayApp({ view }: { view: View }) {
   const melaOn = view.checkIn <= MELA.to && view.checkOut >= MELA.from;
 
   return (
-    <div className="mx-auto flex h-[100dvh] max-w-[480px] flex-col bg-background text-foreground" data-testid="text-stay-details">
+    <div className="flex h-[100dvh] w-full flex-col bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div key={tab} className="stay-pane">
+        <div key={tab} className="stay-pane mx-auto w-full max-w-[560px]">
           {tab === 'home' && (
             <>
               <header className="relative h-[240px] overflow-hidden text-[#f8f1e4]">
@@ -206,20 +223,22 @@ export function StayApp({ view }: { view: View }) {
         </div>
       </main>
 
-      <nav aria-label="Your stay" className="grid shrink-0 grid-cols-5 border-t border-border bg-card/95 px-1.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur">
+      <nav aria-label="Your stay" className="w-full shrink-0 border-t border-border bg-card/95 px-1.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur">
+        <div className="mx-auto grid max-w-[560px] grid-cols-5">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             aria-current={tab === id ? 'page' : undefined}
-            className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${tab === id ? 'text-terracotta' : 'text-muted-foreground'}`}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-xs font-semibold ${tab === id ? 'text-terracotta' : 'text-muted-foreground'}`}
             data-testid={`tab-${id}`}
           >
             <Icon size="md" weight={tab === id ? 'fill' : 'light'} />
             {label}
           </button>
         ))}
+        </div>
       </nav>
     </div>
   );

@@ -1782,3 +1782,10 @@ test("prerender · the browser hydrates prerendered HTML instead of replacing it
   assert.match(main, /createRoot\(container/);
   assert.match(APP_TS, /withPrerender\(injectMeta\(/);
 });
+
+test("a guest's private link never shows the owner console title", () => {
+  assert.match(metaFor("/deposit").title, /^Your stay/);
+  assert.match(metaFor("/welcome/abc").title, /^Your stay/);
+  assert.match(metaFor("/admin/rates").title, /^Owner console/);
+  assert.equal(metaFor("/deposit").noindex, true);
+});
