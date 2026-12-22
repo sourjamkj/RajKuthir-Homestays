@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { idReminderSlot, nextRepeat } from "./notifications-repeat.ts";
+import { stillSendable } from "./review-rules.ts";
 
 const at = (iso: string) => new Date(iso);
 
@@ -32,11 +33,19 @@ test("idReminderSlot counts a slot that is due now, and never one before the 48-
   assert.equal(idReminderSlot("2026-12-23", at("2026-12-22T20:30:00+05:30")), null);
 });
 
-test("review: one reminder, 6 pm two days after the first ask, never a second", () => {
-  // First ask 26 Dec 3 pm IST (after a refund notice): reminder 28 Dec 6 pm IST.
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-26T09:30:00Z"))?.toISOString(), "2026-12-28T12:30:00.000Z");
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-28T12:30:00Z"), true), null, "the reminder itself does not repeat");
-  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2027-01-04T05:30:00Z")), null, "no reminder beyond 10 days after check-out");
+test("review: two reminders, each 6 pm two days after the previous send, then none", () => {
+  // First ask 26 Dec 3 pm IST (after a refund notice): reminders 28 Dec and 30 Dec, 6 pm IST.
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-26T09:30:00Z"), 1)?.toISOString(), "2026-12-28T12:30:00.000Z");
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-28T12:30:00Z"), 2)?.toISOString(), "2026-12-30T12:30:00.000Z");
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2026-12-30T12:30:00Z"), 3), null, "the second reminder is the last");
+  assert.equal(nextRepeat("review_request", "2026-12-23", "2026-12-25", at("2027-01-04T05:30:00Z"), 1), null, "no reminder beyond 10 days after check-out");
+});
+
+test("review: each reminder lands inside the 3-day window the outbox re-checks", () => {
+  for (const [sentAt, sends] of [["2026-12-25T08:30:00Z", 1], ["2026-12-27T12:30:00Z", 2]] as const) {
+    const next = nextRepeat("review_request", "2026-12-23", "2026-12-25", at(sentAt), sends)!;
+    assert.equal(stillSendable({ bookingStatus: "confirmed", checkOut: "2026-12-25", issueOpen: false, anchor: at(sentAt), now: next }).ok, true, sentAt);
+  }
 });
 
 test("a booking made on its own check-in day keeps its ID request (Sourav Das, 14 Dec 2026)", async () => {
