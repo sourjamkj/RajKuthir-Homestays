@@ -230,3 +230,25 @@ export async function checkIdFiles(files: Array<IdFile & { expected: ExpectedFil
   }
   return checks;
 }
+
+/**
+ * One structured question over text and files that are not IDs (Ryan's booking updates). Claude only:
+ * BOOKING_READER_MODEL, else Sonnet. Null when the model failed or a file is too large to send.
+ */
+export async function askClaudeAbout(
+  files: Array<{ filename: string; mimeType: string; fileData: Buffer }>,
+  prompt: string,
+  schema: unknown,
+  what: string,
+): Promise<unknown | null> {
+  const content: Array<Record<string, unknown>> = [];
+  for (const [i, file] of files.entries()) {
+    const part = block(file);
+    if (!part) return null;
+    content.push({ type: "text", text: `File ${i + 1}:` }, part);
+  }
+  content.push({ type: "text", text: prompt });
+  const model = process.env["BOOKING_READER_MODEL"]?.trim() || "claude-sonnet-5-5";
+  const asked = await askClaude(content, schema, what, model, false, files.length);
+  return asked.ok ? asked.value : null;
+}

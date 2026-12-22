@@ -1,7 +1,7 @@
 """Build-time patch: owner approvals on Telegram arrive as tap buttons.
 1. Any text ending in a line `@@rk-buttons [[["label","data"],...],...]` is sent with
    those inline buttons (callback data `rk:<action>:<id>`, at most 64 bytes).
-2. Taps on `rk:` / `kn:` / `cl:` / `wm:` / `sc:` buttons run `deposit.py` / `knowledge.py` / `collab.py` / `outbox.py` / `stay_change.py --tap <action> <id>` and show its output,
+2. Taps on `rk:` / `kn:` / `cl:` / `wm:` / `sc:` / `bu:` buttons run `deposit.py` / `knowledge.py` / `collab.py` / `outbox.py` / `stay_change.py` / `booking_update.py --tap <action> <id>` and show its output,
    with new buttons if it prints some. Only the owner (TELEGRAM_HOME_CHANNEL) in a
    private chat is accepted. Nothing here approves anything by itself.
 Fails the build if the code it patches has moved."""
@@ -54,6 +54,7 @@ RK_METHODS = '''    def _rk_markup(self, rows):
             "cl": ("collab", ("a", "r")),
             "wm": ("outbox", ("r", "c", "m", "s", "h", "b")),
             "sc": ("stay_change", ("a", "r", "f", "g", "n")),
+            "bu": ("booking_update", ("s", "c")),
         }[parts[0]]
         if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")
@@ -90,7 +91,7 @@ src = once(src, send_def, RK_METHODS + send_def)
 skip = "        if not content or not content.strip():\n            return SendResult(success=True, message_id=None)\n"
 src = once(src, skip, skip + "        content, _rk_rows = _rk_split_buttons(content)\n        if _rk_rows:\n            return await self._rk_send_buttons(chat_id, content, _rk_rows, metadata)\n")
 cb = '        if data.startswith("ea:"):\n'
-src = once(src, cb, '        if data.startswith(("rk:", "kn:", "cl:", "wm:", "sc:")):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
+src = once(src, cb, '        if data.startswith(("rk:", "kn:", "cl:", "wm:", "sc:", "bu:")):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
 cls = "class TelegramAdapter("
 src = once(src, cls, RK_HELPERS.lstrip("\n") + "\n" + cls)
 path.write_text(src)

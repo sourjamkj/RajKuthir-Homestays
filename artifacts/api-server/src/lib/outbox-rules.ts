@@ -110,3 +110,47 @@ export function classifyFailure(
   }
   return { kind: "stop", why: outcome.error };
 }
+
+/**
+ * A confirmation or balance PDF refused for a missing booking detail ("Not sent: Add the total…")
+ * goes again by itself once that detail is filled in (Sourja, 21 Dec 2026: Subhashis's confirmation
+ * stayed failed after his total was added). `problemNow` is what still stops the PDF, or null.
+ */
+export function retryWhenFixed(error: string | null, problemNow: string | null): boolean {
+  return !!error && error.startsWith("Not sent: Add ") && problemNow === null;
+}
+
+/** The owner's alert for a failed guest message: who, which booking, and why, in plain words. */
+export function failedMessageAlert(m: {
+  label: string;
+  phone: string;
+  guestName: string | null;
+  reference: string | null;
+  error: string | null;
+}): { title: string; body: string } {
+  const who = m.guestName?.trim() || `+${m.phone}`;
+  const ref = m.reference ? ` (${m.reference})` : "";
+  const why = (m.error ?? "").replace(/^Not sent:\s*/, "").slice(0, 160);
+  const fix = m.error?.startsWith("Not sent: Add ")
+    ? " Fill that in and it goes by itself."
+    : "";
+  return {
+    title: `🔴 ${m.label} to ${who} did not go out`,
+    body: `${who}${ref}${why ? `: ${why}` : ""}${fix}`,
+  };
+}
+
+/** What each guest message kind is called in the console and in alerts. */
+export const KIND_LABELS: Record<string, string> = {
+  booking_confirmed: "Confirmation PDF",
+  checkin_reminder: "Arrival reminder",
+  checkin_welcome: "Check-in welcome",
+  checkout_today: "Checkout reminder",
+  review_request: "Review request",
+  verification_reminder: "ID reminder",
+  booking_received: "Booking received",
+  checkin_deposit: "Deposit request",
+  deposit_refunded: "Deposit refunded",
+  balance_due: "Balance reminder",
+  enquiry_quote: "Quote",
+};

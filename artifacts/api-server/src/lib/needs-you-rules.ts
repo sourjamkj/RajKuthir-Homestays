@@ -32,7 +32,12 @@ export type UpcomingStay = {
   receivedPaise: number | null;
   verifiedDocs: number;
   depositPaid: boolean;
+  /** The booking's channel: a channel guest paid the channel in full, so gross minus received is its fees, never owed. */
+  source?: string;
 };
+
+/** Channels the guest pays in full at booking (the gap to what reaches us is their commission and tax). */
+const CHANNEL_SOURCES = new Set(["airbnb", "bookingCom", "makeMyTrip"]);
 
 export type NeedsYouInput = {
   today: string;
@@ -137,7 +142,7 @@ export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
       items.push({ ...base, key: `deposit:${s.id}`, kind: "deposit", title: "₹2,500 deposit not paid", detail: arrives });
     }
     const balance = (s.grossPaise ?? 0) - (s.receivedPaise ?? 0);
-    if (s.grossPaise != null && balance > 0) {
+    if (s.grossPaise != null && balance > 0 && !CHANNEL_SOURCES.has(s.source ?? "")) {
       items.push({ ...base, key: `balance:${s.id}`, kind: "balance", title: `${rupees(balance)} balance due at check-in`, detail: arrives });
     }
   }
