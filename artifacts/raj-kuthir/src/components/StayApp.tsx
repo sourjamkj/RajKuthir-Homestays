@@ -91,6 +91,9 @@ export function StayApp({ view }: { view: View }) {
   const until = stay.caretakerUntil ?? '6 PM';
   const melaOn = view.checkIn <= MELA.to && view.checkOut >= MELA.from;
   const heavyRule = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
+  // Owner, 22 Dec 2026: "on order food… as of now redirect to cafe managers whatsapp".
+  const cafeContact = stay.contacts.find((c) => /caf[eé]/i.test(c.label));
+  const orderFood = cafeContact ? waUrl(cafeContact.phone) : stay.cafe.orderUrl;
 
   return (
     <div className="relative isolate flex h-[100dvh] w-full flex-col overflow-hidden bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
@@ -125,7 +128,7 @@ export function StayApp({ view }: { view: View }) {
                 <div className="grid grid-cols-2 gap-3">
                   <Tile label="Check-out" value={`${day(view.checkOut).split(',')[0]}, ${stay.checkOut.toLowerCase().replace(':00', '')}`} onClick={() => setTab('stay')} />
                   <Tile label="Need anything?" value="WhatsApp us" href={stay.hostWhatsappUrl} />
-                  <Tile label={stay.cafe.name} value="Order food" href={stay.cafe.orderUrl} />
+                  <Tile label={stay.cafe.name} value="Order food" href={orderFood} />
                   {melaOn ? <Tile label="Poush Mela" value={`On till ${day(MELA.to).split(', ')[1]}`} onClick={() => setTab('explore')} /> : <Tile label="Explore" value="Places nearby" onClick={() => setTab('explore')} />}
                 </div>
                 <p className="flex gap-3 px-0.5 text-sm text-muted-foreground">
