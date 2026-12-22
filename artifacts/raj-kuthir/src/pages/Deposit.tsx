@@ -216,7 +216,12 @@ export default function Deposit() {
                       </p>
                     ))}
                     {view.stay.arrival && <p className="whitespace-pre-line">{view.stay.arrival}</p>}
-                    <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
+                    {/* An empty arrival pack (console, Arrival pack) must never leave a bare heading. */}
+                    {!view.stay.wifiSsid && !view.stay.wifiPassword && !view.stay.contacts.length && !view.stay.arrival ? (
+                      <p data-testid="text-stay-details-pending">Our host will send you the Wi-Fi and contacts on WhatsApp shortly.</p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">These details stay here until the 11 am check-out.</p>
+                    )}
                   </div>
                 )}
               </div>
