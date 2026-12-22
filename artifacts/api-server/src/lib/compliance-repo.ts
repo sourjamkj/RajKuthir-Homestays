@@ -3,6 +3,7 @@ import { bookingGuests, bookings, db, guestDocuments, guests, pool } from "@work
 
 import { logger } from "./logger";
 import { formCState, isForeignNationality, type FeedbackInput, type FormCState, type RegisterRow } from "./compliance-rules.ts";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * The registers the homestay policy asks for, read from what the site
@@ -81,7 +82,8 @@ export async function listRegisterRows(period: { from: string | null; to: string
     })
     .from(bookings)
     .where(and(...conditions))
-    .orderBy(bookings.checkIn);
+    .orderBy(bookings.checkIn)
+    .then(withoutTestStays);
 
   const ids = stays.map((s) => s.id);
   if (!ids.length) return [];

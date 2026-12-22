@@ -10,6 +10,7 @@ import {
   unpaidToRelease,
   type BookingLite,
 } from "./booking-dedupe-rules";
+import { withoutTestStays } from "./test-stay-filter";
 
 /**
  * The database half of booking-dedupe-rules.ts: releasing unpaid bookings
@@ -57,7 +58,7 @@ async function withOnboarding(rows: Booking[]): Promise<BookingLite[]> {
 
 /** Existing, not-cancelled bookings overlapping these nights — for conversion. */
 export async function bookingsOverlapping(checkIn: string, checkOut: string): Promise<BookingLite[]> {
-  const rows = await db.select().from(bookings).where(ne(bookings.status, "cancelled"));
+  const rows = await withoutTestStays(await db.select().from(bookings).where(ne(bookings.status, "cancelled")));
   return withOnboarding(rows.filter((row) => row.checkIn < checkOut && row.checkOut > checkIn));
 }
 
@@ -224,7 +225,7 @@ export async function runBookingHygiene(now = new Date()): Promise<HygieneResult
   try {
     const since = new Date(now.getTime() - 400 * 86_400_000).toISOString().slice(0, 10);
     const load = async () =>
-      withOnboarding(await db.select().from(bookings).where(and(ne(bookings.status, "cancelled"), gte(bookings.checkOut, since))));
+      withOnboarding(await withoutTestStays(await db.select().from(bookings).where(and(ne(bookings.status, "cancelled"), gte(bookings.checkOut, since)))));
 
     // 1. The owner's named duplicates.
     for (const reference of NAMED_DUPLICATES) {
