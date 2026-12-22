@@ -192,7 +192,8 @@ router.post("/mcp/guest/handoff", async (req, res) => {
   const alert = handoffAlert({ phone, reason, lastText: ctx.questions.at(-1) ?? null, now: new Date() });
   // With a ticket the Telegram text is the guest's own words plus "reply to this message" (see /ops/handoff/reply).
   const collab = reason === "handoff" && looksLikeCollab(ctx.questions) ? { profiles: profilesIn(ctx.questions), attachments: ctx.attachments } : undefined;
-  if (code && reason === "handoff") alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
+  // Error alerts too (as on Instagram), so the owner can answer any of them by replying on Telegram.
+  if (code) alert.body = handoffTelegramBody({ phone, ...ctx, code, collab });
   if (collab) alert.title = "Collab request (creator message)";
   // A guest staying now comes first (owner's step 8: P1).
   if (ctx.tier === "in_house") alert.title = `P1 · In-house guest · ${alert.title}`;
@@ -278,8 +279,23 @@ router.post("/mcp/guest/failover", async (req, res) => {
     return;
   }
   const state = req.body?.state;
-  if (state !== "started" && state !== "ended" && state !== "gemini_off") {
-    res.status(400).json({ error: "state must be started, ended or gemini_off." });
+  if (state !== "started" && state !== "ended" && state !== "gemini_off" && state !== "model_down" && state !== "model_up") {
+    res.status(400).json({ error: "state must be started, ended, gemini_off, model_down or model_up." });
+    return;
+  }
+  if (state === "model_down" || state === "model_up") {
+    const model = req.body?.model === "nemotron" ? "Nemotron (NVIDIA)" : "A backup model";
+    const down = state === "model_down";
+    await notifyOwner({
+      event: "guest_wants_host",
+      title: down ? `🔴 ${model} has been down for 30 minutes` : `${model} is answering again`,
+      body: down
+        ? "Hermes has moved its small-talk replies to the next model in the chain, so guests still get answers. Check the NVIDIA key and status if it stays down."
+        : "The outage is over.",
+      dedupeKey: `hermes-${state}:${String(req.body?.model ?? "")}:${new Date().toISOString().slice(0, 13)}`,
+      href: "/admin/whatsapp",
+    });
+    res.json({ ok: true });
     return;
   }
   if (state === "gemini_off") {

@@ -118,4 +118,9 @@ export function startAiRetryCron(): void {
   interval.unref?.();
   setTimeout(poll, 30_000).unref?.();
   logger.info({ intervalMs: AI_RETRY_INTERVAL_MS }, "AI retry queue recovery scheduled");
+
+  // Last line of defence: a guest message with no answer after two minutes (reply-watchdog.ts).
+  const watch = () => void import("./reply-watchdog").then((m) => m.runReplyWatchdog()).catch(() => undefined);
+  setInterval(watch, 60_000).unref?.();
+  setTimeout(watch, 45_000).unref?.();
 }
