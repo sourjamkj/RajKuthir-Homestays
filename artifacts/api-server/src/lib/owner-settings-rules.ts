@@ -137,7 +137,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   },
   review_request: {
     label: "Google review request",
-    description: "Direct guests only, on check-out day at 2 pm, and one reminder at 6 pm the next day. OTA guests' requests still wait for you.",
+    description: "Every guest, OTA stays included, goes out by itself whether or not this is ticked (your rule, 22 Dec 2026): after check-out and the deposit refund notice, in the pet, 1-night or general wording, then up to 2 reminders two days apart at 6 pm. Stops for a reply, a Google review, STOP or an issue you flagged.",
   },
   dates_available: {
     label: "Dates free again",

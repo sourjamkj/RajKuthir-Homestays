@@ -264,6 +264,20 @@ if (!url) {
     assert.equal((await repo.claimDueMessages(5, new Date(), false, true)).length, 1, "released 1 hour after his last message");
   });
 
+  test("review asks stop only for a guest who said STOP or was opted out by the owner, not the CRM default", async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS guest_contacts (phone text PRIMARY KEY, marketing_opt_out boolean NOT NULL DEFAULT false,
+      marketing_consent_at timestamptz, marketing_consent_source text, note text, tags text, updated_at timestamptz NOT NULL DEFAULT now())`);
+    await pool.query("DELETE FROM guest_contacts");
+    await pool.query(`INSERT INTO guest_contacts (phone, marketing_opt_out, marketing_consent_source) VALUES
+      ('9000000001', true, NULL), ('9000000002', true, 'whatsapp_stop'), ('9000000003', true, 'owner'), ('9000000004', false, 'owner')`);
+    assert.equal(await repo.hasSaidStop("919000000001"), false, "CRM default: still asked");
+    assert.equal(await repo.hasSaidStop("+91 90000 00002"), true, "sent STOP");
+    assert.equal(await repo.hasSaidStop("919000000003"), true, "owner opted them out");
+    assert.equal(await repo.hasSaidStop("919000000004"), false, "owner opted them in");
+    assert.equal(await repo.hasSaidStop("919000000009"), false, "no contact row");
+    assert.equal(await repo.hasOptedOutOfMarketing("919000000001"), true, "offers still need consent");
+  });
+
   test("a stay's confirmation is handed out before an ID request queued days earlier", async () => {
     await reset();
     const id = await queue("919999900011", "verification_reminder");
