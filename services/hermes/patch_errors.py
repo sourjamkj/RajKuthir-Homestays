@@ -81,7 +81,9 @@ src = src.replace(anchor, (
 src += f'''
 
 _RK_HANDOFF = {reply!r}
-_RK_SILENT_NOTICES = ("⚠️ Rate limited — switching to fallback", "⚠ Rate limited — switching to fallback")
+# A switch to the backup model ("Rate limited", or "Switched to fallback model" when Gemini's daily quota is used up) is silent:
+# the guest gets that model's answer, never the "couldn't reply" line (22 Dec 2026).
+_RK_SILENT_NOTICES = ("⚠️ Rate limited — switching to fallback", "⚠ Rate limited — switching to fallback", "🔄 Switched to fallback model")
 _RK_NOTICE_START = ("⚠", "⛔", "♻", "◐", "⏳", "⚡", "⏩", "📬", "❌", "✕", "🚫", "🔒", "🔄")
 _RK_ERROR_TEXT = re.compile(
     r"check gateway logs|traceback \\(most recent|\\bexception\\b|error code:|\\bHTTP [45]\\d\\d\\b"
