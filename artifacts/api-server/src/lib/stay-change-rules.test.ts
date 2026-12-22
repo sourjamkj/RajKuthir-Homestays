@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { changeSummary, guestAppliedText, guestLinkText, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, stayChangeRefundPaise, type StayChangeView } from "./stay-change-rules.ts";
+import { changeSummary, guestAppliedText, guestLinkText, HEATER_PAISE_PER_DAY, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, stayChangeRefundPaise, type StayChangeView } from "./stay-change-rules.ts";
 
 const kamal: StayChangeView = {
   guestName: "Kamal J",
@@ -10,7 +10,7 @@ const kamal: StayChangeView = {
   old: { checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 3, pets: 0 },
   next: { checkIn: "2026-12-26", checkOut: "2026-12-29", guests: 4, pets: 0 },
   quotedPaise: 150_000,
-  parts: { addedNights: 0, roomPaise: 0, addedGuests: 1, extraGuestNightPaise: 50_000, extraGuestPaise: 150_000, petPaise: 0 },
+  parts: { addedNights: 0, roomPaise: 0, addedGuests: 1, extraGuestNightPaise: 50_000, extraGuestPaise: 150_000, petPaise: 0, heaterDays: 0, heaterPaise: 0 },
 };
 
 test("the summary names only what changes", () => {
@@ -70,4 +70,12 @@ test("a failed change refunds only what is left of that payment, never more than
   assert.equal(stayChangeRefundPaise({ status: "refunded", amount: 150_000, amount_refunded: 150_000, currency: "INR" }, 150_000).ok, false);
   assert.equal(stayChangeRefundPaise({ status: "authorized", amount: 150_000, currency: "INR" }, 150_000).ok, false);
   assert.equal(stayChangeRefundPaise({ status: "captured", amount: 150_000, currency: "USD" }, 150_000).ok, false);
+});
+
+test("a room heater shows in the summary and the owner's card at ₹400 a day", () => {
+  const heater: StayChangeView = { ...kamal, next: { ...kamal.next, guests: 3 }, quotedPaise: 80_000, parts: { ...kamal.parts, addedGuests: 0, extraGuestPaise: 0, heaterDays: 2, heaterPaise: 2 * HEATER_PAISE_PER_DAY } };
+  assert.equal(HEATER_PAISE_PER_DAY, 40_000);
+  assert.match(changeSummary(heater), /room heater for 2 days/);
+  assert.match(ownerCardText(heater), /room heater 2 days × ₹400 ₹800/);
+  assert.match(guestLinkText(heater), /₹800/);
 });

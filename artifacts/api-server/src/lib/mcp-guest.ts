@@ -511,9 +511,9 @@ export function buildGuestMcpServer(): McpServer {
   server.registerTool(
     "request_stay_change",
     {
-      title: "Ask the host to extend a confirmed stay or add guests or pets",
+      title: "Ask the host to extend a confirmed stay or add guests, pets or a room heater",
       description:
-        "Use when a guest with a confirmed booking asks for more nights (free nights right before or after their stay), more guests or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking, prices the change and sends it to the host for approval. It never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. Tell the guest the price and that the host will confirm; never say it is approved or confirmed. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
+        "Use when a guest with a confirmed booking asks for more nights (free nights right before or after their stay), more guests or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking, prices the change and sends it to the host for approval. It never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. Tell the guest the price and that the host will confirm; never say it is approved or confirmed. A room heater is ₹400 a day: when a guest with a booking wants one and agrees to pay, pass heaterDays (the days they asked for, or the nights of their stay), alone or with other changes; the same host approval and payment link follow, and the charge is recorded on the booking. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
       inputSchema: {
         messageId: z.string().min(5).max(128),
         reference: z.string().trim().min(5).max(40).optional(),
@@ -521,6 +521,7 @@ export function buildGuestMcpServer(): McpServer {
         checkOut: ISO.optional(),
         guests: z.number().int().min(1).max(20).optional(),
         pets: z.number().int().min(0).max(6).optional(),
+        heaterDays: z.number().int().min(1).max(30).optional().describe("Days of room heater (₹400 a day), only once the guest has agreed to pay for it"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

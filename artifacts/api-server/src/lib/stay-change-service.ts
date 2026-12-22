@@ -13,6 +13,7 @@ import {
   changeSummary,
   guestAppliedText,
   guestLinkText,
+  HEATER_PAISE_PER_DAY,
   ownerCardText,
   paidInFull,
   STAY_CHANGE_LINK_MINUTES,
@@ -54,6 +55,8 @@ function viewOf(booking: Booking, row: Pick<StayChangeRow, "oldCheckIn" | "oldCh
       extraGuestNightPaise: q["extraGuestNightPaise"] ?? 0,
       extraGuestPaise: q["extraGuestPaise"] ?? 0,
       petPaise: q["petPaise"] ?? 0,
+      heaterDays: q["heaterDays"] ?? 0,
+      heaterPaise: q["heaterPaise"] ?? 0,
     },
   };
 }
@@ -91,6 +94,8 @@ export async function requestStayChange(input: {
   checkOut?: string;
   guests?: number;
   pets?: number;
+  /** Days of room heater the guest agreed to pay for (₹400 a day). */
+  heaterDays?: number;
 }): Promise<{ ok: true; text: string; quotedPaise: number; duplicate: boolean } | { ok: false; text: string }> {
   if (!stayChangesOn()) return { ok: false, text: "Stay changes through you are switched off. Hand off to the host." };
   const today = todayInIndia();
@@ -104,10 +109,16 @@ export async function requestStayChange(input: {
     guests: input.guests ?? stay.guests ?? 1,
     pets: input.pets ?? stay.pets ?? 0,
   };
-  const quoted = await quoteExtension(stay.id, next);
-  if ("error" in quoted) return { ok: false, text: `${quoted.error} Tell the guest kindly; offer other dates only from quote_stay.` };
-  if (!quoted.quote.ok || quoted.quote.totalPaise < 100) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
-  const quote = { ...quoted.quote, oldGuests: stay.guests, oldPets: stay.pets };
+  const heaterDays = input.heaterDays ?? 0;
+  const heaterPaise = heaterDays * HEATER_PAISE_PER_DAY;
+  const sameStay = next.checkIn === stay.checkIn && next.checkOut === stay.checkOut && next.guests === (stay.guests ?? 1) && next.pets === (stay.pets ?? 0);
+  // A heater on its own is an extra charge on the stay as booked (the console's "extra charge" path).
+  const quoted = sameStay && heaterPaise > 0 ? null : await quoteExtension(stay.id, next);
+  if (quoted && "error" in quoted) return { ok: false, text: `${quoted.error} Tell the guest kindly; offer other dates only from quote_stay.` };
+  if (quoted && !quoted.quote.ok) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
+  const totalPaise = (quoted?.quote.ok ? quoted.quote.totalPaise : 0) + heaterPaise;
+  if (totalPaise < 100) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
+  const quote = { ...(quoted?.quote ?? {}), oldGuests: stay.guests, oldPets: stay.pets, heaterDays, heaterPaise, totalPaise };
   const { row, created } = await createOrReuseStayChange({
     bookingId: stay.id,
     phone: input.phone,
@@ -117,7 +128,7 @@ export async function requestStayChange(input: {
     newCheckOut: next.checkOut,
     newGuests: next.guests,
     newPets: next.pets,
-    quotedPaise: quoted.quote.totalPaise,
+    quotedPaise: totalPaise,
     quote,
   });
   if (created) {
@@ -155,7 +166,11 @@ export async function reviewStayChange(id: string, action: "approve" | "reject")
   }
 
   // The nights may have gone since the guest asked: re-check before asking anyone to pay.
-  const recheck = await quoteExtension(row.bookingId, { checkIn: row.newCheckIn, checkOut: row.newCheckOut, guests: row.newGuests, pets: row.newPets });
+  const recheck = await quoteExtension(
+    row.bookingId,
+    { checkIn: row.newCheckIn, checkOut: row.newCheckOut, guests: row.newGuests, pets: row.newPets },
+    { chargeOnly: view.parts.heaterPaise > 0 },
+  );
   if ("error" in recheck) {
     await claimStayChange(id, "pending", "failed", { error: recheck.error });
     return { status: 200, text: `Can't approve ${view.reference}: ${recheck.error} Nothing was sent to the guest.` };
@@ -224,7 +239,7 @@ async function applyPaidChange(row: StayChangeRow, payment: { payment_id: string
     expected: { checkIn: row.oldCheckIn, checkOut: row.oldCheckOut },
     next: { checkIn: row.newCheckIn, checkOut: row.newCheckOut, guests: row.newGuests, pets: row.newPets },
     amountPaise: row.quotedPaise,
-    what: "asked on WhatsApp, paid by link",
+    what: view.parts.heaterDays > 0 ? `asked on WhatsApp, paid by link (incl. room heater ${view.parts.heaterDays} day${view.parts.heaterDays === 1 ? "" : "s"})` : "asked on WhatsApp, paid by link",
     now,
   });
   if ("error" in result) {
