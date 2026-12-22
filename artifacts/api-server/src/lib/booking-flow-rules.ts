@@ -1,6 +1,6 @@
 /**
  * The owner's 10-step booking flow (15 Dec 2026): payment → confirmation + house rules →
- * ID upload and reminders → IDs to management once verified → arrival reminder →
+ * ID upload and reminders → IDs to management 24 hours before check-in → arrival reminder →
  * deposit at check-in → welcome only after the deposit → check-out, refund, review. Pure.
  */
 
