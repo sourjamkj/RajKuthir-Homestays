@@ -83,6 +83,17 @@ export const IG_SHARED_PROMPT = [
   "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
 ].join("\n");
 
+/** Creator chats go to the collab engine (profile check, then the hosting offer). On the shared engine only while
+ * "Let Hermes make the hosting offer" is on; otherwise Hermes's own rule (pass the details to the host) answers. */
+export const igCollabEngineRuns = (isCollab: boolean, shared: boolean, offerMode: boolean): boolean => isCollab && (!shared || offerMode);
+
+/** Why a creator chat went where it did, in the owner's switch names, for the collab trace. */
+export function igCollabRouteNote(o: { engine: boolean; shared: boolean; collab: boolean; offer: boolean; state: string | null }): string {
+  const on = (b: boolean) => (b ? "on" : "off");
+  const path = o.engine ? "offer engine" : "Hermes (passes to host, no offer)";
+  return `${path} · WhatsApp engine for Instagram ${on(o.shared)} · collab deals ${on(o.collab)} · hosting offer ${on(o.offer)} · engine state ${o.state ?? "new"}`;
+}
+
 export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOffer: boolean }): string {
   return [
     IG_SHARED_PROMPT,

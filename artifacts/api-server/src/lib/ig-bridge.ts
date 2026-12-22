@@ -14,6 +14,8 @@ import {
   composeReply,
   COLLAB_INTRO,
   extractIgActionLink,
+  igCollabEngineRuns,
+  igCollabRouteNote,
   igNeedsOwnerHandoff,
   igSharedPrompt,
   igSystemPromptWithFacts,
@@ -34,8 +36,11 @@ import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
+import { recordCollabTrace } from "./collab-repo";
 import { notifyOwner } from "./owner-alerts";
 import {
+  hermesCollabOfferOn,
+  hermesCollabOn,
   hermesInstagramClaudeFailoverOn,
   hermesInstagramOn,
   hermesInstagramSharedOn,
@@ -186,8 +191,20 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
     const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null;
     const shared = hermesInstagramSharedOn();
 
-    // One brain: on the shared engine Hermes negotiates Instagram collabs itself, with WhatsApp's collab rules and tool.
-    if (isCollab && !shared) {
+    // On the shared engine Hermes's own rule only passes creators to the host, so the offer engine keeps creator chats while its switch is on.
+    const collabOn = hermesCollabOn();
+    const offerOn = hermesCollabOfferOn();
+    const engine = igCollabEngineRuns(isCollab, shared, collabOn && offerOn);
+    if (isCollab) {
+      await recordCollabTrace({
+        channel: "instagram",
+        senderRef: igsid,
+        handle: existingEntry?.creatorHandle ?? mediaAnalysis?.handle ?? null,
+        event: "route",
+        detail: igCollabRouteNote({ engine, shared, collab: collabOn, offer: offerOn, state: existingEntry?.state ?? null }),
+      });
+    }
+    if (engine) {
       // Convert IgChatRow[] to IgEvent[] for the negotiation step.
       const events: IgEvent[] = rows.map((r) => ({
         mid: `stored:${r.createdAt.getTime()}`,

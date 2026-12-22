@@ -1,4 +1,5 @@
 import { pool } from "@workspace/db";
+import { logger } from "./logger";
 import type { CouponKind } from "./coupon-rules";
 import type { CollabOfferStatus, NormalizedCollabProposal } from "./collab-rules";
 
@@ -34,6 +35,16 @@ CREATE TABLE IF NOT EXISTS collab_offers (
   created_at        timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS collab_offers_status_idx ON collab_offers (status, created_at DESC);
+CREATE TABLE IF NOT EXISTS collab_trace (
+  id          serial PRIMARY KEY,
+  at          timestamptz NOT NULL DEFAULT now(),
+  channel     text NOT NULL,
+  sender_ref  text NOT NULL,
+  handle      text,
+  event       text NOT NULL,
+  detail      text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS collab_trace_at_idx ON collab_trace (at DESC);
 CREATE TABLE IF NOT EXISTS collab_negotiations (
   igsid           text PRIMARY KEY,
   channel         text NOT NULL DEFAULT 'instagram',
@@ -269,4 +280,29 @@ export async function markCollabCouponAndDelivery(
     [id, patch.status, patch.couponId, patch.couponCode, patch.offerText, patch.sendError ?? null],
   );
   return rows[0] ? mapRow(rows[0]) : null;
+}
+
+/** route: which path answered a creator chat and why; engine: the offer engine's step; proposal: the owner's card;
+ * analysis: the profile analysis sent to the owner. */
+export type CollabTraceEvent = "route" | "engine" | "proposal" | "analysis";
+export type CollabTrace = { at: Date; channel: string; senderRef: string; handle: string | null; event: CollabTraceEvent; detail: string };
+
+/** Kept in the database (logs last 7 days) so a missed creator can be traced later. Never throws. */
+export async function recordCollabTrace(t: Omit<CollabTrace, "at">): Promise<void> {
+  try {
+    if (!(await ensureCollabTables())) return;
+    await pool.query(`INSERT INTO collab_trace (channel, sender_ref, handle, event, detail) VALUES ($1, $2, $3, $4, $5)`, [
+      t.channel, t.senderRef, t.handle, t.event, t.detail.slice(0, t.event === "analysis" ? 1500 : 500),
+    ]);
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown", event: t.event }, "Collab trace not recorded");
+  }
+}
+
+export async function listCollabTrace(limit = 100): Promise<CollabTrace[]> {
+  const { rows } = await pool.query<{ at: Date; channel: string; sender_ref: string; handle: string | null; event: CollabTraceEvent; detail: string }>(
+    `SELECT at, channel, sender_ref, handle, event, detail FROM collab_trace ORDER BY at DESC, id DESC LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({ at: r.at, channel: r.channel, senderRef: r.sender_ref, handle: r.handle, event: r.event, detail: r.detail }));
 }

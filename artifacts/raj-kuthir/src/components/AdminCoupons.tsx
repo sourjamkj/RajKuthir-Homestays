@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminFetch } from '@/lib/admin-api';
-import { getCollabOffers, reviewCollabOfferApi, type CollabOffer } from '@workspace/admin-client';
+import { getCollabOffers, getCollabTrace, reviewCollabOfferApi, type CollabOffer, type CollabTraceLine } from '@workspace/admin-client';
 
 /**
  * Collaborator codes: create one with its conditions (like a BookMyShow offer), see its uses, switch it off.
@@ -17,6 +17,7 @@ type Coupon = {
 
 const KEY = ['/api/admin/coupons'];
 const COLLABS_KEY = ['/api/admin/collab/offers'];
+const TRACE_KEY = ['/api/admin/collab/trace'];
 const FLOOR_RUPEES = 2900;
 const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
 const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', maxGuests: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
@@ -38,12 +39,14 @@ export function AdminCoupons() {
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: KEY, queryFn: () => adminFetch<{ coupons: Coupon[] }>('/api/admin/coupons') });
   const collabs = useQuery({ queryKey: COLLABS_KEY, queryFn: getCollabOffers });
+  const trace = useQuery({ queryKey: TRACE_KEY, queryFn: getCollabTrace });
   const [form, setForm] = useState(empty);
   const [made, setMade] = useState<Coupon | null>(null);
   const [collabNotice, setCollabNotice] = useState<string | null>(null);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEY });
     void queryClient.invalidateQueries({ queryKey: COLLABS_KEY });
+    void queryClient.invalidateQueries({ queryKey: TRACE_KEY });
   };
   const reviewCollab = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => reviewCollabOfferApi(id, action),
@@ -169,6 +172,19 @@ export function AdminCoupons() {
           {collabs.data?.offers.length === 0 && <li className="text-[12px] text-muted-foreground">No collaboration proposals yet.</li>}
         </ul>
       </div>
+
+      <details className="mt-5 border-t border-border pt-4" data-testid="card-collab-trace">
+        <summary className="cursor-pointer text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">How creator chats were handled</summary>
+        <ul className="mt-3 space-y-1.5">
+          {(trace.data?.trace ?? []).map((t: CollabTraceLine, i: number) => (
+            <li key={`${t.at}-${i}`} className="whitespace-pre-line text-[12px] text-muted-foreground">
+              <span className="text-primary">{new Date(t.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+              {' · '}{t.handle ?? `${t.channel} …${t.senderRef.slice(-4)}`} · {t.event}: {t.detail}
+            </li>
+          ))}
+          {trace.data?.trace.length === 0 && <li className="text-[12px] text-muted-foreground">Nothing recorded yet.</li>}
+        </ul>
+      </details>
     </details>
   );
 }
