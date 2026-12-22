@@ -12,6 +12,7 @@ import {
   uploadMedia,
   type SendResult,
 } from "./whatsapp-client";
+import { MANUAL_WINDOW_HOURS, manualSendCovers } from "./manual-sends-rules";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
@@ -20,6 +21,7 @@ import {
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
+  manualSendsSince,
   failedForMissingDetail,
   failUnknownOutcomes,
   retryMessage,
@@ -446,6 +448,20 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     if (message.kind === "booking_confirmed" && message.bookingId && (await confirmationAlreadySent(message.bookingId, message.toPhone, confirmationTemplateName()))) {
       await cancelWithReason(message.id, "Not sent: the confirmation PDF already went from the console", message.claimToken);
       continue;
+    }
+
+    // Owner's rule, 22 Dec 2026: a message already sent by hand (console, Hermes, Ryan) is never repeated by the automation.
+    // A repeating ask counts the manual send as this round and waits for its next slot.
+    if (message.bookingId && message.kind !== "booking_confirmed") {
+      const hours = MANUAL_WINDOW_HOURS[message.kind];
+      const since = hours ? new Date(now.getTime() - hours * 3_600_000) : null;
+      const manual = await manualSendsSince(message.bookingId, message.toPhone, since);
+      if (manual.some((p) => manualSendCovers(message.kind, p as Parameters<typeof manualSendCovers>[1]))) {
+        const next = hours ? await nextSendOf(message, now) : null;
+        if (next) await requeueMessage(message.id, next);
+        else await cancelWithReason(message.id, "Not sent: already sent by hand", message.claimToken);
+        continue;
+      }
     }
 
     // Sent only while the ID is still unverified, with a freshly issued link.

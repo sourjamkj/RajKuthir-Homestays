@@ -547,3 +547,15 @@ export async function failedForMissingDetail(): Promise<Array<{ id: string; stat
   );
   return rows;
 }
+
+/** Manual outbound messages to this stay's number since `since` (never before the booking existed). */
+export async function manualSendsSince(bookingId: string, phone: string, since: Date | null): Promise<Array<Record<string, unknown> | null>> {
+  const { rows } = await pool.query<{ payload: Record<string, unknown> | null }>(
+    `SELECT w.payload FROM wa_inbound_messages w JOIN bookings b ON b.id = $1
+      WHERE w.direction = 'outbound' AND w.created_at >= greatest(b.created_at, coalesce($3::timestamptz, b.created_at))
+        AND right(regexp_replace(w.phone, '\\D', '', 'g'), 10) = right(regexp_replace($2, '\\D', '', 'g'), 10)
+        AND coalesce(w.payload->>'source', '') <> 'notifications'`,
+    [bookingId, phone, since],
+  ).catch(() => ({ rows: [] as Array<{ payload: Record<string, unknown> | null }> }));
+  return rows.map((r) => r.payload);
+}
