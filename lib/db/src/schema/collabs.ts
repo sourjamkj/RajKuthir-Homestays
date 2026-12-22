@@ -1,4 +1,4 @@
-import { boolean, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Creator collaboration proposals evaluated against owner-set ceilings and
@@ -74,4 +74,15 @@ export const collabNegotiations = pgTable("collab_negotiations", {
   negotiationRounds: integer("negotiation_rounds").notNull().default(0),
   cashAsks: integer("cash_asks").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** One line per creator-chat decision (route taken, offer engine step, owner card), kept so a missed creator can be traced. */
+export const collabTrace = pgTable("collab_trace", {
+  id: serial("id").primaryKey(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  channel: text("channel").notNull(),
+  senderRef: text("sender_ref").notNull(),
+  handle: text("handle"),
+  event: text("event").notNull(), // route | engine | proposal
+  detail: text("detail").notNull(),
 });

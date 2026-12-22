@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
-import { ensureCollabTables, listCollabOffers } from "../lib/collab-repo";
+import { ensureCollabTables, listCollabOffers, listCollabTrace } from "../lib/collab-repo";
 import { reviewCollabOffer } from "../lib/collab-service";
 import { negotiationLearning } from "../lib/collab-negotiate";
 import { logger } from "../lib/logger";
@@ -60,6 +60,17 @@ router.get("/admin/collab/offers", requireAdmin, async (_req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Could not list collab offers");
     res.status(500).json({ error: "Could not load collab requests." });
+  }
+});
+
+/** How each creator chat was handled (route, offer engine step, owner card), newest first, so a miss can be traced. */
+router.get("/admin/collab/trace", requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    res.json({ trace: (await ensureCollabTables()) ? await listCollabTrace(100) : [] });
+  } catch (error) {
+    logger.error({ err: error }, "Could not list collab trace");
+    res.status(500).json({ error: "Could not load the collab trace." });
   }
 });
 

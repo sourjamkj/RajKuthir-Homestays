@@ -25,6 +25,7 @@ import {
   createOrReusePendingCollabOffer,
   getCollabOffer,
   markCollabCouponAndDelivery,
+  recordCollabTrace,
   type StoredCollabOffer,
 } from "./collab-repo";
 import { createCoupon, ensureCouponTables } from "./coupons-repo";
@@ -97,6 +98,32 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
   instruction: string;
   internalReason?: string;
 }> {
+  const traceOf = (detail: string) => recordCollabTrace({ channel: input.channel, senderRef: input.senderRef, handle: input.handle, event: "proposal", detail });
+  let result: Awaited<ReturnType<typeof proposeCollabDealUntraced>>;
+  try {
+    result = await proposeCollabDealUntraced(input);
+  } catch (error) {
+    await traceOf(`failed: ${error instanceof Error ? error.message : "unknown"}`);
+    throw error;
+  }
+  const asked = input.proposedKind === "free" ? `free stay up to ${input.maxNights ?? input.minNights ?? "?"} nights` : `${input.proposedKind} ${input.proposedValue ?? ""}`.trim();
+  await traceOf(
+    result.submitted
+      ? [result.duplicate ? "already pending" : "new proposal", asked, result.trace].filter(Boolean).join(" · ")
+      : `not submitted: ${result.internalReason ?? "unknown"}`,
+  );
+  const { trace: _trace, ...rest } = result;
+  return rest;
+}
+
+async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string }): Promise<{
+  submitted: boolean;
+  offerId?: string;
+  duplicate?: boolean;
+  instruction: string;
+  internalReason?: string;
+  trace?: string;
+}> {
   if (!hermesCollabOn()) {
     return {
       submitted: false,
@@ -132,6 +159,7 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
   }
 
   const { offer, created } = await createOrReusePendingCollabOffer(validated.value);
+  let cardTrace: string | undefined;
   if (created) {
     const openWindows = await upcomingEmptyWindows(today, validated.value.minNights);
     const cardText = formatCollabTelegramCard(validated.value, openWindows);
@@ -142,6 +170,7 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
       ],
     ];
     const tg = await sendOwnerTelegramMessage(cardText, buttons).catch(() => ({ ok: false as const }));
+    cardTrace = tg.ok ? "Telegram Approve card sent" : "Telegram card failed, console alert sent instead";
     if (!tg.ok) {
       await notifyOwner({
         event: "guest_wants_host",
@@ -157,6 +186,7 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
     submitted: true,
     offerId: offer.id,
     duplicate: !created,
+    trace: cardTrace,
     instruction: `Tell the creator warmly: "${GUEST_SAFE_COLLAB_ACK}" Never mention coupons, percentages, free nights, barter, or ceilings.`,
   };
 }

@@ -26,6 +26,7 @@ import {
   type CollabEntry,
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
+import { recordCollabTrace } from "./collab-repo";
 import { collabCeilings, hermesCollabOfferOn, hermesCollabOn } from "./owner-settings-state";
 import { fetchCreatorPublicStats } from "./ig-client";
 import { getPeaks } from "./rates-repo";
@@ -158,7 +159,21 @@ export async function runCollabNegotiationStep(
   _quoteResult?: unknown,
 ): Promise<{ reply: string | null; submitted: boolean; handToHost: boolean; cmoNote: string | null }> {
   const entry = await getOrCreateCollabEntry(igsid, channel);
+  const trace = (from: CollabEntry, to: CollabEntry, note: string | null) =>
+    recordCollabTrace({
+      channel,
+      senderRef: igsid,
+      handle: to.creatorHandle ?? from.creatorHandle ?? null,
+      event: "engine",
+      detail: [
+        `${from.state} → ${to.state}`,
+        to.creatorTier ? `tier ${to.creatorTier}` : null,
+        to.state === "offered" && to.proposedNights ? `offered ${to.proposedNights} free nights` : null,
+        note,
+      ].filter(Boolean).join(" · "),
+    });
   if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
+    await trace(entry, entry, "no step: already with the host");
     return { reply: null, submitted: false, handToHost: false, cmoNote: null };
   }
 
@@ -172,6 +187,7 @@ export async function runCollabNegotiationStep(
   const publicStats = aboutToOffer && handle ? await fetchCreatorPublicStats(handle).catch(() => null) : null;
 
   const step = collabNegotiateStep(entry, events, mediaAnalysis, { offerMode, ceilings, peaks, todayIso, publicStats });
+  const profileNote = !offerMode ? "hosting offer off" : aboutToOffer ? (publicStats ? "public profile checked" : "public profile not available") : null;
   const { next, reply, submitProposal } = step;
   const cmoNote = step.cmoNote ?? null;
   if (step.learning) await logNegotiation(igsid, step.learning).catch(() => undefined);
@@ -180,6 +196,7 @@ export async function runCollabNegotiationStep(
     const proposalInput = buildProposalInput(next, ceilings);
     if (!proposalInput) {
       await saveCollabEntry({ ...next, state: "handed_off" });
+      await trace(entry, { ...next, state: "handed_off" }, "proposal incomplete, handed to host");
       return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false, handToHost: true, cmoNote };
     }
 
@@ -209,16 +226,19 @@ export async function runCollabNegotiationStep(
         offerId: result.offerId,
         rationale: proposalInput.rationale,
       });
+      await trace(entry, { ...next, state: "awaiting_owner_approval" }, [profileNote, "sent to your Approve card"].filter(Boolean).join(" · "));
       // In offer mode the creator already accepted, so they get the CMO's thank-you line.
       return { reply: reply ?? collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true, handToHost: false, cmoNote };
     }
 
     logger.info({ reason: result.internalReason ?? "unknown" }, "Collab proposal not submitted; handed to host");
     await saveCollabEntry({ ...next, state: "handed_off" });
+    await trace(entry, { ...next, state: "handed_off" }, `proposal not submitted (${result.internalReason ?? "unknown"}), handed to host`);
     return { reply: collabHandOff(next.creatorHandle ?? ""), submitted: false, handToHost: true, cmoNote };
   }
 
   await saveCollabEntry(next);
+  await trace(entry, next, [profileNote, step.handToHost ? "handed to host" : null].filter(Boolean).join(" · ") || null);
   return { reply, submitted: false, handToHost: Boolean(step.handToHost), cmoNote };
 }
 

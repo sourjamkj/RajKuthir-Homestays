@@ -1,7 +1,7 @@
 import test from "node:test";
 import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, igCollabEngineRuns, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, igCollabEngineRuns, igCollabRouteNote, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -169,4 +169,12 @@ test("igCollabEngineRuns: the shared engine keeps creator chats only while the h
   assert.equal(igCollabEngineRuns(true, true, false), false);
   assert.equal(igCollabEngineRuns(true, true, true), true);
   assert.equal(igCollabEngineRuns(false, true, true), false);
+});
+
+test("igCollabRouteNote names the path and every switch behind it", () => {
+  assert.equal(
+    igCollabRouteNote({ engine: false, shared: true, collab: true, offer: false, state: null }),
+    "Hermes (passes to host, no offer) · WhatsApp engine for Instagram on · collab deals on · hosting offer off · engine state new",
+  );
+  assert.match(igCollabRouteNote({ engine: true, shared: true, collab: true, offer: true, state: "offered" }), /^offer engine · .* engine state offered$/);
 });
