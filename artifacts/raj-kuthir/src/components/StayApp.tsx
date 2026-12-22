@@ -92,8 +92,13 @@ export function StayApp({ view }: { view: View }) {
   const melaOn = view.checkIn <= MELA.to && view.checkOut >= MELA.from;
   const heavyRule = stay.houseRules.find((r) => /heavy appliances/i.test(r.title));
   // Owner, 22 Dec 2026: "on order food… as of now redirect to cafe managers whatsapp".
+  // …and the same for groceries, with the guest's name and the bungalow filled in so the order is easy to mark.
+  const orderNote = `Hi, this is ${view.firstName}, staying at Sobuj Potro bungalow, Dopati 148, Bandh Nabagram, Bolpur (Raj Kuthir Homestays${view.reference ? `, booking ${view.reference}` : ''}). I'd like to order: `;
+  const orderLink = (c?: { phone: string }) => (c ? `${waUrl(c.phone)}?text=${encodeURIComponent(orderNote)}` : null);
   const cafeContact = stay.contacts.find((c) => /caf[eé]/i.test(c.label));
-  const orderFood = cafeContact ? waUrl(cafeContact.phone) : stay.cafe.orderUrl;
+  const groceryContact = stay.contacts.find((c) => /grocer/i.test(c.label));
+  const orderFood = orderLink(cafeContact) ?? stay.cafe.orderUrl;
+  const orderGroceries = orderLink(groceryContact);
 
   return (
     <div className="relative isolate flex h-[100dvh] w-full flex-col overflow-hidden bg-background text-foreground" style={fitStyle} data-testid="text-stay-details">
@@ -125,11 +130,13 @@ export function StayApp({ view }: { view: View }) {
               </header>
               <div className="space-y-4 p-5">
                 <Wifi stay={stay} />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-2.5">
                   <Tile label="Check-out" value={`${day(view.checkOut).split(',')[0]}, ${stay.checkOut.toLowerCase().replace(':00', '')}`} onClick={() => setTab('stay')} />
                   <Tile label="Need anything?" value="WhatsApp us" href={stay.hostWhatsappUrl} />
                   <Tile label={stay.cafe.name} value="Order food" href={orderFood} />
-                  {melaOn ? <Tile label="Poush Mela" value={`On till ${day(MELA.to).split(', ')[1]}`} onClick={() => setTab('explore')} /> : <Tile label="Explore" value="Places nearby" onClick={() => setTab('explore')} />}
+                  {orderGroceries ? <Tile label="Shyam Stores" value="Groceries" href={orderGroceries} /> : <Tile label="Help" value="Contacts" onClick={() => setTab('help')} />}
+                  {melaOn ? <Tile label="Poush Mela" value={`Till ${day(MELA.to).split(', ')[1]}`} onClick={() => setTab('explore')} /> : <Tile label="Explore" value="Nearby" onClick={() => setTab('explore')} />}
+                  <Tile label="House rules" value="Read" onClick={() => setTab('rules')} />
                 </div>
                 <p className="flex gap-3 px-0.5 text-sm text-muted-foreground">
                   <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-forest font-journal text-footer-ink">S</span>
@@ -217,12 +224,12 @@ export function StayApp({ view }: { view: View }) {
               <p className="-mt-1 text-[13px] text-muted-foreground">After {until}, please message your host.</p>
               <div>
                 {others.map((c) => (
-                  <a key={`${c.label}-${c.phone}`} href={phoneHref(c.phone)} className="flex items-center gap-3 border-t border-border py-2">
+                  <a key={`${c.label}-${c.phone}`} href={c === cafeContact || c === groceryContact ? orderLink(c)! : phoneHref(c.phone)} className="flex items-center gap-3 border-t border-border py-2">
                     <span className="flex-1">
                       <span className="block font-semibold">{c.label.replace(/\s*\(.*\)$/, '')}</span>
                       <span className="block text-[13px] text-muted-foreground">{[c.name, c.label.match(/\((.*)\)$/)?.[1]].filter(Boolean).join(', ')}</span>
                     </span>
-                    <span className="font-mono text-[13px] text-terracotta">Call</span>
+                    <span className="font-mono text-[13px] text-terracotta">{c === cafeContact || c === groceryContact ? 'Order' : 'Call'}</span>
                   </a>
                 ))}
               </div>
@@ -296,11 +303,11 @@ function Wifi({ stay }: { stay: Stay }) {
 }
 
 function Tile({ label, value, href, onClick }: { label: string; value: string; href?: string; onClick?: () => void }) {
-  const cls = 'flex min-h-[84px] flex-col justify-between rounded-2xl bg-card px-4 py-3.5 text-left';
+  const cls = 'flex min-h-[80px] flex-col justify-between rounded-2xl bg-card px-3 py-3 text-left';
   const inner = (
     <>
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="font-journal text-[19px] leading-[1.2]">{value}</span>
+      <span className="text-xs leading-tight text-muted-foreground">{label}</span>
+      <span className="font-journal text-[17px] leading-[1.15]">{value}</span>
     </>
   );
   return href ? <a href={href} target="_blank" rel="noreferrer" className={cls}>{inner}</a> : <button type="button" onClick={onClick} className={cls}>{inner}</button>;
