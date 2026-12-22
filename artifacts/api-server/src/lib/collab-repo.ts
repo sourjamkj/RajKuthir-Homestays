@@ -282,8 +282,9 @@ export async function markCollabCouponAndDelivery(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-/** route: which path answered a creator chat and why; engine: the offer engine's step; proposal: the owner's card. */
-export type CollabTraceEvent = "route" | "engine" | "proposal";
+/** route: which path answered a creator chat and why; engine: the offer engine's step; proposal: the owner's card;
+ * analysis: the profile analysis sent to the owner. */
+export type CollabTraceEvent = "route" | "engine" | "proposal" | "analysis";
 export type CollabTrace = { at: Date; channel: string; senderRef: string; handle: string | null; event: CollabTraceEvent; detail: string };
 
 /** Kept in the database (logs last 7 days) so a missed creator can be traced later. Never throws. */
@@ -291,7 +292,7 @@ export async function recordCollabTrace(t: Omit<CollabTrace, "at">): Promise<voi
   try {
     if (!(await ensureCollabTables())) return;
     await pool.query(`INSERT INTO collab_trace (channel, sender_ref, handle, event, detail) VALUES ($1, $2, $3, $4, $5)`, [
-      t.channel, t.senderRef, t.handle, t.event, t.detail.slice(0, 500),
+      t.channel, t.senderRef, t.handle, t.event, t.detail.slice(0, t.event === "analysis" ? 1500 : 500),
     ]);
   } catch (error) {
     logger.warn({ err: error instanceof Error ? error.message : "unknown", event: t.event }, "Collab trace not recorded");

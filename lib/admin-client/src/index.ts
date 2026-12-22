@@ -385,7 +385,7 @@ export type CollabOffer = {
   createdAt: string;
 };
 
-export type CollabTraceLine = { at: string; channel: 'whatsapp' | 'instagram'; senderRef: string; handle: string | null; event: 'route' | 'engine' | 'proposal'; detail: string };
+export type CollabTraceLine = { at: string; channel: 'whatsapp' | 'instagram'; senderRef: string; handle: string | null; event: 'route' | 'engine' | 'proposal' | 'analysis'; detail: string };
 export const getCollabTrace = () => adminFetch<{ trace: CollabTraceLine[] }>('/api/admin/collab/trace');
 export const getCollabOffers = () => adminFetch<{ offers: CollabOffer[] }>('/api/admin/collab/offers');
 export const reviewCollabOfferApi = (id: string, action: 'approve' | 'reject') =>

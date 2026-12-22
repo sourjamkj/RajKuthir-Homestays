@@ -28,6 +28,7 @@ import {
   recordCollabTrace,
   type StoredCollabOffer,
 } from "./collab-repo";
+import { creatorAnalysis } from "./collab-cmo-rules";
 import { createCoupon, ensureCouponTables } from "./coupons-repo";
 import { igConnected, sendIgButtonCard, sendIgText } from "./ig-client";
 import { getIgBotContext, recordOutboundIg, setIgConversationCategory } from "./ig-repo";
@@ -91,7 +92,7 @@ async function upcomingEmptyWindows(today: string, minNights: number): Promise<s
   }
 }
 
-export async function proposeCollabDeal(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string }): Promise<{
+export async function proposeCollabDeal(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
   submitted: boolean;
   offerId?: string;
   duplicate?: boolean;
@@ -112,17 +113,19 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
       ? [result.duplicate ? "already pending" : "new proposal", asked, result.trace].filter(Boolean).join(" · ")
       : `not submitted: ${result.internalReason ?? "unknown"}`,
   );
-  const { trace: _trace, ...rest } = result;
+  if (result.analysis) await recordCollabTrace({ channel: input.channel, senderRef: input.senderRef, handle: input.handle, event: "analysis", detail: `on the Approve card\n${result.analysis}` });
+  const { trace: _trace, analysis: _analysis, ...rest } = result;
   return rest;
 }
 
-async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string }): Promise<{
+async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
   submitted: boolean;
   offerId?: string;
   duplicate?: boolean;
   instruction: string;
   internalReason?: string;
   trace?: string;
+  analysis?: string;
 }> {
   if (!hermesCollabOn()) {
     return {
@@ -160,9 +163,15 @@ async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "sende
 
   const { offer, created } = await createOrReusePendingCollabOffer(validated.value);
   let cardTrace: string | undefined;
+  let cardAnalysis: string | undefined;
   if (created) {
     const openWindows = await upcomingEmptyWindows(today, validated.value.minNights);
-    const cardText = formatCollabTelegramCard(validated.value, openWindows);
+    // Every card carries the profile analysis (owner's ask, 22 Dec 2026); Hermes's own proposals get one from its numbers.
+    const analysis =
+      input.ownerAnalysis ??
+      creatorAnalysis({ handle: validated.value.handle, followers: validated.value.followers, avgViews: validated.value.avgViews, contentTheme: null, mentionsStay: false });
+    cardAnalysis = analysis;
+    const cardText = `${formatCollabTelegramCard(validated.value, openWindows)}\n\n${analysis}`;
     const buttons: Array<Array<[string, string]>> = [
       [
         ["Approve & create code", `cl:a:${offer.id}`],
@@ -187,6 +196,7 @@ async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "sende
     offerId: offer.id,
     duplicate: !created,
     trace: cardTrace,
+    analysis: cardAnalysis,
     instruction: `Tell the creator warmly: "${GUEST_SAFE_COLLAB_ACK}" Never mention coupons, percentages, free nights, barter, or ceilings.`,
   };
 }

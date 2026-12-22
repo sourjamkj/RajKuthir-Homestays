@@ -83,6 +83,6 @@ export const collabTrace = pgTable("collab_trace", {
   channel: text("channel").notNull(),
   senderRef: text("sender_ref").notNull(),
   handle: text("handle"),
-  event: text("event").notNull(), // route | engine | proposal
+  event: text("event").notNull(), // route | engine | proposal | analysis
   detail: text("detail").notNull(),
 });

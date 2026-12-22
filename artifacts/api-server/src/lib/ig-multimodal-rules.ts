@@ -7,6 +7,18 @@
 import type { IgEvent, IgMediaAttachment } from "./ig-rules.ts";
 
 /** Result of analyzing an influencer's IG media (Reel, image, Insights screenshot). */
+/** Extra numbers read from a creator's Insights or profile screenshots (null when not shown). */
+export type CreatorInsights = {
+  viewers30d: number | null;
+  interactions30d: number | null;
+  /** Share of views from non-followers, 0–100. */
+  nonFollowerPct: number | null;
+  topCity: string | null;
+  following: number | null;
+  /** What their posts are about, in a few words. */
+  niche: string | null;
+};
+
 export type IgMediaAnalysis = {
   /** Creator @handle found in the media or caption, if any. */
   handle: string | null;
@@ -22,6 +34,7 @@ export type IgMediaAnalysis = {
   summary: string;
   /** Raw model output (redacted of sensitive IDs). */
   raw: string | null;
+  creator?: CreatorInsights | null;
 };
 
 const HANDLE_RE = /@[a-z0-9._]{2,40}/i;

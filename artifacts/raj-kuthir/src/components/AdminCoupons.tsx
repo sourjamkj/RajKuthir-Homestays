@@ -177,7 +177,7 @@ export function AdminCoupons() {
         <summary className="cursor-pointer text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">How creator chats were handled</summary>
         <ul className="mt-3 space-y-1.5">
           {(trace.data?.trace ?? []).map((t: CollabTraceLine, i: number) => (
-            <li key={`${t.at}-${i}`} className="text-[12px] text-muted-foreground">
+            <li key={`${t.at}-${i}`} className="whitespace-pre-line text-[12px] text-muted-foreground">
               <span className="text-primary">{new Date(t.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
               {' · '}{t.handle ?? `${t.channel} …${t.senderRef.slice(-4)}`} · {t.event}: {t.detail}
             </li>

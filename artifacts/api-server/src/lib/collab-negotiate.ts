@@ -34,7 +34,8 @@ import { addDaysIso } from "./collab-rules";
 import { sendOwnerTelegramMessage } from "./telegram-owner";
 import { type IgEvent } from "./ig-rules";
 import { type IgMediaAnalysis } from "./ig-multimodal-rules";
-import { summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
+import { creatorAnalysis, summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
+import { notifyOwner } from "./owner-alerts";
 
 
 
@@ -187,6 +188,17 @@ export async function runCollabNegotiationStep(
   const publicStats = aboutToOffer && handle ? await fetchCreatorPublicStats(handle).catch(() => null) : null;
 
   const step = collabNegotiateStep(entry, events, mediaAnalysis, { offerMode, ceilings, peaks, todayIso, publicStats });
+  const analysisOf = (e: CollabEntry) =>
+    creatorAnalysis({
+      handle: e.creatorHandle ?? "",
+      followers: e.followers,
+      avgViews: e.avgViews,
+      contentTheme: e.contentTheme,
+      mentionsStay: e.mentionsStay,
+      publicFollowers: publicStats?.followers ?? null,
+      publicAvgEngagement: publicStats?.avgEngagement ?? null,
+      creator: mediaAnalysis?.creator ?? null,
+    });
   const profileNote = !offerMode ? "hosting offer off" : aboutToOffer ? (publicStats ? "public profile checked" : "public profile not available") : null;
   const { next, reply, submitProposal } = step;
   const cmoNote = step.cmoNote ?? null;
@@ -217,6 +229,7 @@ export async function runCollabNegotiationStep(
       allowPets: proposalInput.allowPets,
       deliverablesNote: proposalInput.deliverablesNote,
       rationale: proposalInput.rationale,
+      ownerAnalysis: analysisOf(next),
     });
 
     if (result.submitted && result.offerId) {
@@ -238,8 +251,26 @@ export async function runCollabNegotiationStep(
   }
 
   await saveCollabEntry(next);
+  // The owner gets the profile analysis with every offer Hermes makes (and when a creator falls below the offer bar).
+  if (step.cmoNote && next.state !== entry.state && (next.state === "offered" || next.state === "handed_off")) {
+    await tellOwnerAnalysis(igsid, channel, next, analysisOf(next));
+  }
   await trace(entry, next, [profileNote, step.handToHost ? "handed to host" : null].filter(Boolean).join(" · ") || null);
   return { reply, submitted: false, handToHost: Boolean(step.handToHost), cmoNote };
+}
+
+async function tellOwnerAnalysis(igsid: string, channel: "instagram" | "whatsapp", entry: CollabEntry, analysis: string): Promise<void> {
+  const handle = entry.creatorHandle ?? "a creator";
+  const head =
+    entry.state === "offered"
+      ? `Hermes offered ${handle} ${entry.proposedNights ?? "?"} complimentary weeknights on ${channel === "instagram" ? "Instagram" : "WhatsApp"}. Their answer comes to your Approve card.`
+      : `${handle} is below the auto-offer bar, so Hermes passed the chat to you.`;
+  const text = `${head}\n\n${analysis}`;
+  const tg = await sendOwnerTelegramMessage(text).catch(() => ({ ok: false as const }));
+  if (!tg.ok) {
+    await notifyOwner({ event: "guest_wants_host", title: `Collab analysis: ${handle}`, body: text, dedupeKey: `collab-analysis:${igsid}:${entry.state}`, href: "/admin/book-pay" }).catch(() => undefined);
+  }
+  await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "analysis", detail: `${tg.ok ? "sent on Telegram" : "Telegram failed, console alert sent"}\n${analysis}` });
 }
 
 /** One outcome row for learning. No message text and no raw sender id. */
