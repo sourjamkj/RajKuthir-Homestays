@@ -36,6 +36,7 @@ export const OWNER_EVENTS = [
   "instagram_dm",
   "guest_phone_needed",
   "guest_sos",
+  "collab_posts_overdue",
 ] as const;
 export type OwnerEvent = (typeof OWNER_EVENTS)[number];
 
@@ -58,6 +59,7 @@ export const OWNER_EVENT_INFO: Record<OwnerEvent, { label: string; description: 
   instagram_dm: { label: "New Instagram message", description: "A guest messaged the Instagram account. The alert names no text and no guest.", push: true, email: false },
   guest_phone_needed: { label: "Get a MakeMyTrip guest's number", description: "Urgent, even in quiet hours: a MakeMyTrip stay is 24 hours from check-in and has no guest number yet. Repeats every 2 hours until you add it with Ryan's /phone or check-in passes.", push: true, email: false },
   guest_sos: { label: "Guest pressed SOS", description: "Always on and urgent, even in quiet hours: a staying guest pressed the SOS button on their stay page. Call them now.", push: true, email: true },
+  collab_posts_overdue: { label: "Collab posts not received", description: "The day after a collab guest's posts were due (7 days after check-out), if you haven't marked them received under Collaborator codes. The guest got 3 reminders by then.", push: true, email: false },
   ops_incident: { label: "System problem", description: "The database, a background job or the WhatsApp outbox stopped working, recovered, or is still broken (daily).", push: true, email: true },
 };
 
@@ -114,7 +116,7 @@ export type StoredOwnerSettings = {
  * Fixed, template-only booking messages the owner may let go out without
  * approval. Review requests, marketing and anything AI-written always wait.
  */
-export const AUTO_SEND_KINDS = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "balance_due"] as const;
+export const AUTO_SEND_KINDS = ["booking_confirmed", "checkin_reminder", "checkin_welcome", "checkout_today", "dates_available", "enquiry_quote", "review_request", "verification_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "balance_due", "collab_welcome", "collab_cafe_dinner", "collab_deliverables"] as const;
 export type AutoSendKind = (typeof AUTO_SEND_KINDS)[number];
 /** What the old WHATSAPP_REQUIRE_APPROVAL=false switch covered. Kinds added later go out by themselves only once ticked in the console. */
 /** The kinds that existed before the owner asked for new ones to start ticked. */
@@ -128,6 +130,9 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   booking_received: { label: "Booking received", description: "Retired: the booking confirmation PDF is the first message every new booking gets, so this one is no longer sent." },
   checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500, repeated every 3 hours that day until it is paid. The Wi-Fi and contacts welcome waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
   balance_due: { label: "Balance reminder", description: "Website and direct stays that still owe part of the total: 10 am the day before check-in, 2 pm on check-in day, 7 pm each evening of the stay and 8 am on check-out day, each with a fresh confirmation PDF whose UPI QR is for the amount still due. Stops once the payment is recorded. Needs BALANCE_REMINDERS=on and the Meta template rk_balance_due approved." },
+  collab_welcome: { label: "Collab guest: check-in note", description: "Stays booked with a collab code only: once check-in is completed (right after the check-in welcome, so ID verified and deposit paid): dinner at Cafe Soi on the house for everyone in the booking (one evening) and the posts they agreed to, with the due date. Needs COLLAB_MESSAGES=on and the Meta template rk_collab_welcome approved." },
+  collab_cafe_dinner: { label: "Collab guest: note to Cafe Soi", description: "Stays booked with a collab code only: once check-in is completed (right after the check-in welcome): tells Cafe Soi the guest's name, dates, reference and party size, and that one dinner for the whole party is billed to you. Goes to COLLAB_CAFE_PHONE, or the café number on the website. Needs COLLAB_MESSAGES=on and the Meta template rk_collab_cafe_dinner approved." },
+  collab_deliverables: { label: "Collab guest: post reminders", description: "Stays booked with a collab code only: 11 am the day after check-out, on day 5 and on day 7 (the due day), until you mark the posts received under Collaborator codes. On day 8 you get a Telegram alert instead. Needs COLLAB_MESSAGES=on and the Meta template rk_collab_deliverables approved." },
   deposit_refunded: { label: "Deposit refunded", description: "After you approve the refund in Ryan and Razorpay has processed it: tells the guest the refundable ₹2,500 is on its way back to their original payment method. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_deposit_refunded approved." },
   verification_reminder: {
     label: "ID verification reminder",
