@@ -1,3 +1,4 @@
+import { gbpClient, googleToken, loadGbpConnection, type GbpClient, type GbpConnection } from "./gbp-connect";
 import { logger } from "./logger";
 import { starRating } from "./review-rules";
 
@@ -30,38 +31,9 @@ export interface ReviewSource {
 
 /* ---------------------------- Business Profile --------------------------- */
 
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API_BASE = "https://mybusiness.googleapis.com/v4";
 
-type GbpConfig = {
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
-  accountId: string;
-  locationId: string;
-};
-
-function gbpConfig(): GbpConfig | null {
-  const read = (key: string) => process.env[key]?.trim() || null;
-  const clientId = read("GBP_CLIENT_ID");
-  const clientSecret = read("GBP_CLIENT_SECRET");
-  const refreshToken = read("GBP_REFRESH_TOKEN");
-  const accountId = read("GBP_ACCOUNT_ID");
-  const locationId = read("GBP_LOCATION_ID");
-  if (!clientId || !clientSecret || !refreshToken || !accountId || !locationId) return null;
-  return {
-    clientId,
-    clientSecret,
-    refreshToken,
-    // Accept "accounts/123" or "123", "locations/456" or "456".
-    accountId: accountId.replace(/^accounts\//, ""),
-    locationId: locationId.replace(/^.*locations\//, ""),
-  };
-}
-
-export function isGbpConfigured(): boolean {
-  return gbpConfig() !== null;
-}
+type GbpConfig = GbpClient & GbpConnection;
 
 class GbpReviewSource implements ReviewSource {
   readonly kind = "gbp" as const;
@@ -71,22 +43,8 @@ class GbpReviewSource implements ReviewSource {
 
   private async accessToken(): Promise<string> {
     if (this.token && Date.now() < this.token.expiresAt - 60_000) return this.token.value;
-    const response = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-        refresh_token: this.config.refreshToken,
-        grant_type: "refresh_token",
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const body = (await response.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
-    if (!response.ok || !body.access_token) {
-      throw new Error(`Google sign-in failed: ${body.error ?? `HTTP ${response.status}`}`);
-    }
-    this.token = { value: body.access_token, expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000 };
+    const token = await googleToken(this.config, { grant_type: "refresh_token", refresh_token: this.config.refreshToken });
+    this.token = { value: token.accessToken, expiresAt: Date.now() + token.expiresIn * 1000 };
     return this.token.value;
   }
 
@@ -181,10 +139,12 @@ class ManualReviewSource implements ReviewSource {
 
 let cached: { key: string; source: ReviewSource } | null = null;
 
-/** The Business Profile API when all five GBP_* variables are set, else manual. */
-export function getReviewSource(): ReviewSource {
-  const config = gbpConfig();
-  const key = config ? `${config.clientId}:${config.accountId}:${config.locationId}` : "manual";
+/** The Business Profile API once the owner has connected Google (gbp-connect.ts), else manual. */
+export async function getReviewSource(): Promise<ReviewSource> {
+  const client = gbpClient();
+  const connection = client ? await loadGbpConnection() : null;
+  const config = client && connection ? { ...client, ...connection } : null;
+  const key = config ? JSON.stringify(config) : "manual";
   if (!cached || cached.key !== key) {
     cached = { key, source: config ? new GbpReviewSource(config) : new ManualReviewSource() };
   }
