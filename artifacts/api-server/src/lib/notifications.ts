@@ -47,6 +47,7 @@ import { notifyOwner } from "./owner-alerts";
 import { cafePhone, collabMessagesOn, collabWelcomeAt, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
 import { collabStayOf } from "./coupons-repo";
 import { ensureReviewTables } from "./reviews-migrate";
+import { ID_REJECTED, sendRejection, untoldRejection, type Rejection } from "./id-rejection";
 
 /**
  * When each message goes out, and the rules about whether it goes out at all.
@@ -475,9 +476,12 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
     // Sent only while the ID is still unverified, with a freshly issued link.
     let idLinkToken: string | undefined;
+    let rejection: Rejection | null = null;
     if (message.kind === "verification_reminder") {
+      // An ID Claude just turned down goes back at once with the reason; only plain reminders keep to the slots.
+      rejection = message.bookingId ? await untoldRejection(message.bookingId) : null;
       // A repeat queued under the old every-18-hours schedule waits for the next slot in the 48-hour window.
-      if (message.sentAt && message.bookingId) {
+      if (message.sentAt && message.bookingId && !rejection) {
         const slot = await idReminderSlotFor(message.bookingId, now);
         if (!slot) {
           await cancelWithReason(message.id, "Not sent: no ID reminder slot left before check-in", message.claimToken);
@@ -572,8 +576,12 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     if (!(await markAttempt(message.id, message.claimToken))) continue;
     result.attempted += 1;
 
-    const outcome =
-      message.kind === "checkin_welcome"
+    const told = rejection && idLinkToken
+      ? await sendRejection(send, { to: message.toPhone, params: message.templateParams, token: idLinkToken, rejection })
+      : null;
+    const outcome = told
+      ? told.outcome
+      : message.kind === "checkin_welcome"
         ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
@@ -605,20 +613,27 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         await storeOutbound({
           waId: outcome.providerMessageId,
           phone: message.toPhone,
-          type: "template",
+          type: told?.copy.type ?? "template",
           // The row's preview was written when it was queued: a welcome sent as Stay details shows what the guest got.
-          text:
-            message.kind === "checkin_welcome"
+          text: told
+            ? told.copy.text
+            : message.kind === "checkin_welcome"
               ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(message.templateParams)) ?? message.preview
               : message.preview,
-          payload: { source: "notifications", kind: message.kind, bookingId: message.bookingId ?? null },
+          payload: {
+            source: "notifications",
+            kind: told ? ID_REJECTED : message.kind,
+            bookingId: message.bookingId ?? null,
+            ...(told && rejection ? { documentIds: rejection.documentIds, reasonSent: told.copy.reasonSent } : {}),
+          },
         });
         // The café's chat is not the guest's: never tie it to the stay.
         if (message.bookingId && message.kind !== "collab_cafe_dinner") await setAssignedBooking(message.toPhone, message.bookingId);
       } catch (error) {
         logger.warn({ err: error, messageId: message.id }, "Could not mirror outbound WhatsApp message into inbox");
       }
-      const next = await nextSendOf(message, now);
+      // A plain reminder never follows a rejection message within the hour.
+      const next = await nextSendOf(message, told ? new Date(now.getTime() + 60 * 60_000) : now);
       // Review reminders keep the stay's own variant (pet, 1-night or general); never to a guest who said STOP.
       if (next && !(message.kind === "review_request" && (await hasSaidStop(message.toPhone)))) {
         await requeueMessage(message.id, next);
