@@ -492,23 +492,22 @@ export function renderTemplatePreview(
 
     case "rk_collab_cafe_dinner":
       return (
-        `Hello Cafe Soi team, a collab guest of Raj Kuthir Homestays – Sobuj Potro checks in today: ${p(0)}, staying ${p(1)} to ${p(2)} (ref ${p(3)}). ` +
-        `One dinner for all ${p(4)} guests in the booking is complimentary and billed to Raj Kuthir Homestays. The guest will show their welcome message at the counter. ` +
+        `Hello Cafe Soi team, a collab guest of Raj Kuthir Homestays – Sobuj Potro has checked in: ${p(0)}, staying ${p(1)} to ${p(2)} (ref ${p(3)}). ` +
+        `One dinner for all ${p(4)} guests in the booking is complimentary and billed to Raj Kuthir Homestays. The guest will show their check-in message at the counter. ` +
         `For any question, please call +91 62903 99165. Thank you!`
       );
 
+    // Worded as booking updates: Meta flagged the first "dinner is on us" wording as Marketing (23 Dec 2026).
     case "rk_collab_welcome":
       return (
-        `Welcome to Raj Kuthir Homestays – Sobuj Potro, ${p(0, "there")}! As our collab guests, dinner for everyone in your booking at Cafe Soi on our campus is on us for one evening of your stay: just show this message at the counter. ` +
-        `A quick note of the posts we agreed on: ${p(1)}. Please have them live by ${p(2)}, with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
-        `Enjoy your stay! Team Raj Kuthir Homestays – Sobuj Potro`
+        `Hello ${p(0, "there")}, your check-in at Raj Kuthir Homestays – Sobuj Potro is complete. Your collab booking includes dinner at Cafe Soi on our campus for everyone in the booking, on one evening of your stay: please show this message at the counter. ` +
+        `As agreed, the posts for your stay are: ${p(1)}, due by ${p(2)} with the Paid Partnership label and tagging @rajkuthirhomestays. Team Raj Kuthir Homestays – Sobuj Potro`
       );
 
     case "rk_collab_deliverables":
       return (
-        `Hello ${p(0, "there")}, thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro! A gentle reminder of the collab posts we agreed on: ${p(1)}. ` +
-        `They are due by ${p(2)}, with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
-        `Please reply here with the links once they are live. Thank you! Team Raj Kuthir Homestays – Sobuj Potro`
+        `Hello ${p(0, "there")}, a reminder about your collab stay at Raj Kuthir Homestays – Sobuj Potro: the posts agreed for your booking are ${p(1)}, due by ${p(2)} with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
+        `Please reply here with the links once they are live. Team Raj Kuthir Homestays – Sobuj Potro`
       );
 
     case "rk_balance_due":
