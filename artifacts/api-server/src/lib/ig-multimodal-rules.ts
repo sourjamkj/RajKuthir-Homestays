@@ -38,6 +38,7 @@ export type IgMediaAnalysis = {
 };
 
 const HANDLE_RE = /@[a-z0-9._]{2,40}/i;
+const NOT_CREATOR_HANDLES = new Set(["@rajkuthirhomestays", "@handle", "@username", "@yourhandle"]);
 const FOLLOWERS_RE = /(\d[\d,]*\.?\d*)\s*(k|m)?\s*followers?/i;
 const VIEWS_RE = /(\d[\d,]*\.?\d*)\s*(k|m)?\s*(?:avg\s+)?(views|reach|impressions)/i;
 const INSIGHTS_RE = /insights?|followers|reach|impressions|engagement|analytics|media kit/i;
@@ -57,8 +58,9 @@ export function mediaUrls(urls: string[]): string[] {
 /** Extract a creator @handle from text. */
 export function extractCreatorHandle(text: string | null): string | null {
   if (!text) return null;
-  const m = text.match(HANDLE_RE);
-  return m ? m[0].toLowerCase() : null;
+  // Our own account and template placeholders are never the creator's handle.
+  const m = [...text.matchAll(new RegExp(HANDLE_RE.source, "gi"))].map((x) => x[0].toLowerCase()).find((h) => !NOT_CREATOR_HANDLES.has(h));
+  return m ?? null;
 }
 
 /** True when the text looks like an Insights screenshot caption. */

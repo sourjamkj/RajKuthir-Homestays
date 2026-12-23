@@ -115,3 +115,8 @@ test("parseMediaAnalysis returns nulls when no signals", () => {
   assert.equal(result.avgViews, null);
   assert.equal(result.mentionsStay, false);
 });
+
+test("extractCreatorHandle skips our own account and template placeholders", () => {
+  assert.equal(extractCreatorHandle("tag @rajkuthirhomestays, I'm @ani.eats"), "@ani.eats");
+  assert.equal(extractCreatorHandle("handle: @handle"), null);
+});

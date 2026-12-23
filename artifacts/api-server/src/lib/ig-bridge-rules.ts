@@ -102,7 +102,7 @@ export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOf
   ].join("\n\n");
 }
 
-export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date };
+export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date; sentBy?: string | null };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 function chatContentOf(row: IgChatRow): string | null {

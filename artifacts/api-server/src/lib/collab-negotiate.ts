@@ -18,11 +18,13 @@ import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import {
+  adoptHostOffer,
   buildProposalInput,
   collabAwaitingOwner,
   collabHandOff,
   initialCollabEntry,
   collabNegotiateStep,
+  latestHostOffer,
   type CollabEntry,
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
@@ -33,7 +35,7 @@ import { getPeaks } from "./rates-repo";
 import { addDaysIso } from "./collab-rules";
 import { sendOwnerTelegramMessage } from "./telegram-owner";
 import { type IgEvent } from "./ig-rules";
-import { type IgMediaAnalysis } from "./ig-multimodal-rules";
+import { extractCreatorHandle, type IgMediaAnalysis } from "./ig-multimodal-rules";
 import { creatorAnalysis, summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
 import { notifyOwner } from "./owner-alerts";
 
@@ -157,9 +159,12 @@ export async function runCollabNegotiationStep(
   channel: "instagram" | "whatsapp",
   events: IgEvent[],
   mediaAnalysis: IgMediaAnalysis | null,
-  _quoteResult?: unknown,
 ): Promise<{ reply: string | null; submitted: boolean; handToHost: boolean; cmoNote: string | null }> {
-  const entry = await getOrCreateCollabEntry(igsid, channel);
+  const stored = await getOrCreateCollabEntry(igsid, channel);
+  const hostOffer = latestHostOffer(events);
+  const guestHandle = [...events].reverse().map((e) => (e.direction === "in" ? extractCreatorHandle(e.text) : null)).find(Boolean) ?? null;
+  const adopted = hostOffer ? adoptHostOffer(stored, hostOffer, mediaAnalysis?.handle ?? guestHandle, collabCeilings().maxGuests) : null;
+  const entry = adopted ?? stored;
   const trace = (from: CollabEntry, to: CollabEntry, note: string | null) =>
     recordCollabTrace({
       channel,
@@ -173,6 +178,7 @@ export async function runCollabNegotiationStep(
         note,
       ].filter(Boolean).join(" · "),
     });
+  if (adopted) await trace(stored, adopted, "your own offer in the chat picked up");
   if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
     await trace(entry, entry, "no step: already with the host");
     return { reply: null, submitted: false, handToHost: false, cmoNote: null };
