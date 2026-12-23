@@ -36,6 +36,7 @@ import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
+import { latestHostOffer } from "./collab-negotiation-rules";
 import { recordCollabTrace } from "./collab-repo";
 import { notifyOwner } from "./owner-alerts";
 import {
@@ -188,7 +189,19 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
     // existing negotiation, drive the state machine. Hermes negotiates using
     // guest tools and only comes to the owner for final Approve/Reject on Telegram.
     const existingEntry = await getCollabEntryState(igsid).catch(() => null);
-    const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null;
+    // Convert IgChatRow[] to IgEvent[] for the negotiation step.
+    const events: IgEvent[] = rows.map((r) => ({
+      mid: `stored:${r.createdAt.getTime()}`,
+      igsid,
+      direction: r.direction as "in" | "echo",
+      msgType: r.msgType as IgEvent["msgType"],
+      text: r.bodyText,
+      timestampMs: r.createdAt.getTime(),
+      mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
+      sentBy: r.sentBy ?? null,
+    }));
+    // A chat where the host typed a hosting offer is a collab even when the creator's reply is just "yes".
+    const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null || latestHostOffer(events) !== null;
     const shared = hermesInstagramSharedOn();
 
     // On the shared engine Hermes's own rule only passes creators to the host, so the offer engine keeps creator chats while its switch is on.
@@ -205,17 +218,7 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
       });
     }
     if (engine) {
-      // Convert IgChatRow[] to IgEvent[] for the negotiation step.
-      const events: IgEvent[] = rows.map((r) => ({
-        mid: `stored:${r.createdAt.getTime()}`,
-        igsid,
-        direction: r.direction as "in" | "echo",
-        msgType: r.msgType as IgEvent["msgType"],
-        text: r.bodyText,
-        timestampMs: r.createdAt.getTime(),
-        mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
-      }));
-      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, null);
+      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis);
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }
