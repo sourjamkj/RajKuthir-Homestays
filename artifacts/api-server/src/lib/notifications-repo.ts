@@ -79,7 +79,7 @@ export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = 
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
-    AND (m.kind NOT IN ('collab_welcome', 'collab_cafe_dinner') OR EXISTS (
+    AND (m.kind::text NOT IN ('collab_welcome', 'collab_cafe_dinner') OR EXISTS (
       SELECT 1 FROM whatsapp_messages w WHERE w.booking_id = m.booking_id AND w.kind = 'checkin_welcome' AND w.status = 'sent'))
 ${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
@@ -135,7 +135,8 @@ export async function claimDueMessages(
           sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') and exists (
             select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
           // A collab guest's dinner notes wait until check-in is completed: the stay's check-in welcome has gone out (ID verified, deposit paid).
-          sql`(${whatsappMessages.kind} not in ('collab_welcome', 'collab_cafe_dinner') or exists (
+          // As text: the outbox keeps working even where the newer enum values aren't added yet.
+          sql`(${whatsappMessages.kind}::text not in ('collab_welcome', 'collab_cafe_dinner') or exists (
             select 1 from whatsapp_messages w where w.booking_id = ${whatsappMessages.bookingId} and w.kind = 'checkin_welcome' and w.status = 'sent'))`,
           depositGate
             ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (

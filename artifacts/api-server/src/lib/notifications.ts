@@ -305,7 +305,7 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'pending'
        AND ((m.kind = 'checkin_reminder' AND $1::timestamptz > (b.check_in + time '12:00') AT TIME ZONE 'Asia/Kolkata')
-         OR (m.kind IN ('booking_confirmed', 'checkin_welcome', 'balance_due', 'collab_welcome', 'collab_cafe_dinner') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
+         OR (m.kind::text IN ('booking_confirmed', 'checkin_welcome', 'balance_due', 'collab_welcome', 'collab_cafe_dinner') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
   // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
