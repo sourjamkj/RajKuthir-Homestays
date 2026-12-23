@@ -650,6 +650,27 @@ export function onlyNewReviews<T extends { reviewId: string }>(fetched: T[], kno
   return out;
 }
 
+const MONTH_MS = 31 * 86_400_000;
+
+/** A review the owner pasted in by hand that Google has now sent too. Google allows one review per person per listing. */
+export function sameReview(
+  pasted: { reviewerName: string | null; rating: number; createdAt: Date },
+  fetched: { reviewerName: string | null; rating: number; createdAt: Date },
+): boolean {
+  const name = (value: string | null) => (value ?? "").trim().toLowerCase();
+  return (
+    name(pasted.reviewerName) !== "" &&
+    name(pasted.reviewerName) === name(fetched.reviewerName) &&
+    pasted.rating === fetched.rating &&
+    Math.abs(pasted.createdAt.getTime() - fetched.createdAt.getTime()) <= MONTH_MS
+  );
+}
+
+/** The Raj Kuthir listing among all the ones the owner's Google account manages (it manages others too). */
+export function pickReviewLocation<T extends { title: string }>(listings: T[]): T | null {
+  return listings.find((listing) => /raj\s*kuthir/i.test(listing.title)) ?? null;
+}
+
 /** The owner's alert for a new review. Plain text: WhatsApp or email. */
 export function ownerReviewAlert(input: {
   reviewerName: string | null;
