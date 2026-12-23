@@ -492,14 +492,14 @@ export function renderTemplatePreview(
 
     case "rk_collab_cafe_dinner":
       return (
-        `Hello Cafe Soi team, a collab guest of Raj Kuthir Homestays – Sobuj Potro checks in today: ${p(0)}, staying ${p(1)} to ${p(2)} (ref ${p(3)}), ${p(4)} guests. ` +
-        `One dinner for them is complimentary and billed to Raj Kuthir Homestays. The guest will show their welcome message at the counter. ` +
+        `Hello Cafe Soi team, a collab guest of Raj Kuthir Homestays – Sobuj Potro checks in today: ${p(0)}, staying ${p(1)} to ${p(2)} (ref ${p(3)}). ` +
+        `One dinner for all ${p(4)} guests in the booking is complimentary and billed to Raj Kuthir Homestays. The guest will show their welcome message at the counter. ` +
         `For any question, please call +91 62903 99165. Thank you!`
       );
 
     case "rk_collab_welcome":
       return (
-        `Welcome to Raj Kuthir Homestays – Sobuj Potro, ${p(0, "there")}! As our collab guest, one dinner at Cafe Soi on our campus is on us during your stay: just show this message at the counter. ` +
+        `Welcome to Raj Kuthir Homestays – Sobuj Potro, ${p(0, "there")}! As our collab guests, dinner for everyone in your booking at Cafe Soi on our campus is on us for one evening of your stay: just show this message at the counter. ` +
         `A quick note of the posts we agreed on: ${p(1)}. Please have them live by ${p(2)}, with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
         `Enjoy your stay! Team Raj Kuthir Homestays – Sobuj Potro`
       );

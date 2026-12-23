@@ -48,7 +48,7 @@ test("templates carry no line breaks in parameters (Meta refuses them)", () => {
     assert.ok(spec.params.every((p) => !p.includes("\n")), kind);
     assert.ok(spec.preview.length > 50, kind);
   }
-  assert.match(buildTemplate("collab_welcome", booking).preview, /one dinner at Cafe Soi on our campus is on us/);
+  assert.match(buildTemplate("collab_welcome", booking).preview, /dinner for everyone in your booking at Cafe Soi on our campus is on us/);
   assert.match(buildTemplate("collab_deliverables", booking, "1 Reel").preview, /1 Reel\. They are due by 27 Jan 2027/);
-  assert.match(buildTemplate("collab_cafe_dinner", booking).preview, /Roshni Das, staying 18 Jan 2027 to 20 Jan 2027 \(ref RK-18JAN-TEST1\), 3 guests/);
+  assert.match(buildTemplate("collab_cafe_dinner", booking).preview, /Roshni Das, staying 18 Jan 2027 to 20 Jan 2027 \(ref RK-18JAN-TEST1\)\. One dinner for all 3 guests/);
 });
