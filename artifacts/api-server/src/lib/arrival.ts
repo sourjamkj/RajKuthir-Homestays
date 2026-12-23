@@ -99,21 +99,3 @@ export async function queueStayPortalOnArrival(bookingId: string, now = new Date
   logger.info({ bookingId, requeued: Boolean(existing) }, "Stay portal queued from the arrival QR");
   return { ok: true, phoneEnd: to!.slice(-4) };
 }
-
-/**
- * A collab-code guest has checked in: their check-in note and Cafe Soi's dinner note go now instead of
- * at the 6 pm fallback (owner, 23 Dec 2026: "should go when the Collab guest checks in"). Only rows still
- * waiting, and only during the stay; other stays have no such rows, so this changes nothing for them.
- */
-export async function sendCollabNotesOnArrival(bookingId: string, now = new Date()): Promise<number> {
-  const { rowCount } = await pool.query(
-    `UPDATE whatsapp_messages m SET send_after = $2, claim_token = NULL, claimed_until = NULL, updated_at = now()
-     FROM bookings b
-     WHERE m.booking_id = b.id AND b.id = $1 AND m.kind IN ('collab_welcome', 'collab_cafe_dinner')
-       AND m.status = 'pending' AND m.sent_at IS NULL AND m.send_after > $2
-       AND b.check_in <= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date AND b.check_out > ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date`,
-    [bookingId, now],
-  );
-  if (rowCount) logger.info({ bookingId, moved: rowCount }, "Collab check-in notes sent on arrival");
-  return rowCount ?? 0;
-}

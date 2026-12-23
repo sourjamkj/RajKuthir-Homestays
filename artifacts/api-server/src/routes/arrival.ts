@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { bookings, db } from "@workspace/db";
 
 import { requireAdmin } from "../lib/admin-auth";
-import { queueDepositOnArrival, queueStayPortalOnArrival, sendCollabNotesOnArrival } from "../lib/arrival";
+import { queueDepositOnArrival, queueStayPortalOnArrival } from "../lib/arrival";
 import { depositPaidAtFor } from "../lib/deposit-repo";
 import { cleanReference, phoneEndsWith } from "../lib/arrival-rules";
 import { logger } from "../lib/logger";
@@ -28,10 +28,7 @@ router.post("/admin/bookings/:bookingId/arrived", requireAdmin, async (req, res)
     res.status(400).json({ error: "Invalid booking." });
     return;
   }
-  // The guest is here, whatever the deposit step says: a collab guest's notes go now.
-  const collabNotes = await sendCollabNotesOnArrival(bookingId).catch(() => 0);
   const out = await queueDepositOnArrival(bookingId);
-  if (collabNotes) send();
   if (!out.ok) {
     res.status(out.status).json({ error: out.error });
     return;
@@ -60,8 +57,7 @@ router.post("/arrive", async (req, res) => {
       // One QR for both (owner, 21 Dec 2026): the deposit link until it's paid, then the stay portal.
       const paid = (await depositPaidAtFor(booking.id).catch(() => null)) !== null;
       const out = paid ? await queueStayPortalOnArrival(booking.id) : await queueDepositOnArrival(booking.id);
-      const collabNotes = await sendCollabNotesOnArrival(booking.id).catch(() => 0);
-      if (out.ok || collabNotes) send();
+      if (out.ok) send();
       logger.info({ bookingId: booking.id, queued: out.ok, portal: paid }, "Arrival QR used");
     }
   }

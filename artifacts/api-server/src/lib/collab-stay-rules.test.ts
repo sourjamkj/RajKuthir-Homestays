@@ -12,8 +12,8 @@ test("collab messages stay off until COLLAB_MESSAGES=on", () => {
   assert.equal(collabMessagesOn({ COLLAB_MESSAGES: " ON " }), true);
 });
 
-test("check-in notes fall back to 6 pm on check-in day; posts due 7 days after check-out", () => {
-  assert.equal(collabWelcomeAt("2027-01-18").getTime(), ist("2027-01-18T18:00:00").getTime());
+test("check-in notes queued for the 12 noon check-in; posts due 7 days after check-out", () => {
+  assert.equal(collabWelcomeAt("2027-01-18").getTime(), ist("2027-01-18T12:00:00").getTime());
   assert.equal(dueDateOf("2027-01-20"), "2027-01-27");
 });
 

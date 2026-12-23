@@ -32,10 +32,11 @@ export function deliverablesParam(note: string | null | undefined): string {
 }
 
 /**
- * The check-in note to the guest and the dinner note to the café go when the guest checks in (the arrival
- * QR or "Guest arrived", arrival.ts); 6 pm on check-in day if no arrival is recorded, still before dinner.
+ * The check-in note to the guest and the dinner note to the café go only once check-in is completed
+ * (owner, 23 Dec 2026): queued for the 12 noon check-in, they wait until the stay's check-in welcome has
+ * gone out, which needs the ID verified and the deposit paid (notifications-repo claim gate).
  */
-export const collabWelcomeAt = (checkIn: string): Date => istMoment(checkIn, 18);
+export const collabWelcomeAt = (checkIn: string): Date => istMoment(checkIn, 12);
 
 /** Post reminders: 11 am the day after check-out, on day 5 and on the due day (day 7). */
 const REMINDER_DAYS = [1, 5, DUE_DAYS] as const;
