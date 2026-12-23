@@ -23,6 +23,7 @@ if (!url) {
     await pool.query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS ${column}`);
   }
   await pool.query("DELETE FROM google_reviews");
+  await pool.query("DELETE FROM bookings WHERE guest_name = 'Answered Guest'");
   await pool.query("DELETE FROM app_settings WHERE key = 'gbp.connection'");
   const realFetch = globalThis.fetch;
   after(async () => {
