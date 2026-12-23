@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { cafePhone, collabMessagesOn, collabWelcomeAt, deliverablesParam, dueDateOf, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules.ts";
+import { buildTemplate } from "./whatsapp-templates.ts";
+import type { Booking } from "@workspace/db";
+
+const ist = (s: string) => new Date(`${s}+05:30`);
+
+test("collab messages stay off until COLLAB_MESSAGES=on", () => {
+  assert.equal(collabMessagesOn({}), false);
+  assert.equal(collabMessagesOn({ COLLAB_MESSAGES: " ON " }), true);
+});
+
+test("check-in notes fall back to 6 pm on check-in day; posts due 7 days after check-out", () => {
+  assert.equal(collabWelcomeAt("2027-01-18").getTime(), ist("2027-01-18T18:00:00").getTime());
+  assert.equal(dueDateOf("2027-01-20"), "2027-01-27");
+});
+
+test("post reminders: day 1, day 5, day 7 at 11 am, then the day-8 owner alert, then nothing", () => {
+  const out = "2027-01-20";
+  assert.equal(firstDeliverablesReminder(out).getTime(), ist("2027-01-21T11:00:00").getTime());
+  const second = nextDeliverablesStep(out, ist("2027-01-21T11:00:05"));
+  assert.equal(second?.getTime(), ist("2027-01-25T11:00:00").getTime());
+  const third = nextDeliverablesStep(out, second!);
+  assert.equal(third?.getTime(), ist("2027-01-27T11:00:00").getTime());
+  const alert = nextDeliverablesStep(out, third!);
+  assert.equal(alert?.getTime(), ist("2027-01-28T11:00:00").getTime());
+  assert.equal(isOwnerAlertStep(out, third!), false);
+  assert.equal(isOwnerAlertStep(out, alert!), true);
+  assert.equal(nextDeliverablesStep(out, alert!), null);
+});
+
+test("deliverables go in as one line; the standard list when the code has none", () => {
+  assert.equal(deliverablesParam("1 Reel;\n 1 carousel"), "1 Reel; 1 carousel");
+  assert.match(deliverablesParam(null), /1 collab Reel; 1 carousel/);
+});
+
+test("Cafe Soi number: COLLAB_CAFE_PHONE, else the website's café number", () => {
+  assert.equal(cafePhone({}), "+91 98308 36670");
+  assert.equal(cafePhone({ COLLAB_CAFE_PHONE: "+91 90000 00000" }), "+91 90000 00000");
+});
+
+test("templates carry no line breaks in parameters (Meta refuses them)", () => {
+  const booking = { guestName: "Roshni Das", checkIn: "2027-01-18", checkOut: "2027-01-20", reference: "RK-18JAN-TEST1", guests: 3 } as unknown as Booking;
+  for (const kind of ["collab_welcome", "collab_deliverables", "collab_cafe_dinner"] as const) {
+    const spec = buildTemplate(kind, booking, "1 Reel; 1 carousel");
+    assert.ok(spec.params.every((p) => !p.includes("\n")), kind);
+    assert.ok(spec.preview.length > 50, kind);
+  }
+  assert.match(buildTemplate("collab_welcome", booking).preview, /one dinner at Cafe Soi on our campus is on us/);
+  assert.match(buildTemplate("collab_deliverables", booking, "1 Reel").preview, /1 Reel\. They are due by 27 Jan 2027/);
+  assert.match(buildTemplate("collab_cafe_dinner", booking).preview, /Roshni Das, staying 18 Jan 2027 to 20 Jan 2027 \(ref RK-18JAN-TEST1\), 3 guests/);
+});

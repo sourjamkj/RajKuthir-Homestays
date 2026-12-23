@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
 import { parseNewCoupon } from "../lib/coupon-rules";
-import { createCoupon, ensureCouponTables, listCoupons, setCouponActive } from "../lib/coupons-repo";
+import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive } from "../lib/coupons-repo";
 import { logger } from "../lib/logger";
 
 /**
@@ -52,6 +52,23 @@ router.post("/admin/coupons/:id/active", requireAdmin, async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Could not switch coupon");
     res.status(500).json({ error: "Could not change the code." });
+  }
+});
+
+/** The creator's posts are in: stops the post reminders for this code's stays. */
+router.post("/admin/coupons/:id/deliverables-received", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/.test(id)) {
+    res.status(400).json({ error: "Say which code." });
+    return;
+  }
+  try {
+    await markDeliverablesReceived(id);
+    res.status(204).end();
+  } catch (error) {
+    logger.error({ err: error }, "Could not mark collab posts received");
+    res.status(500).json({ error: "Could not save that." });
   }
 });
 

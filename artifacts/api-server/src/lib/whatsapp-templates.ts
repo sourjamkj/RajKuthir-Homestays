@@ -4,6 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
+import { COLLAB_CAFE_TEMPLATE, COLLAB_DELIVERABLES_TEMPLATE, COLLAB_WELCOME_TEMPLATE, deliverablesParam, dueDateOf } from "./collab-stay-rules.ts";
 import { CONFIRMATION_V2_TEMPLATE, v2Preview, v2TemplateName } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
@@ -37,7 +38,10 @@ export type MessageKind =
   | "checkin_deposit"
   | "deposit_refunded"
   | "owner_new_booking"
-  | "balance_due";
+  | "balance_due"
+  | "collab_welcome"
+  | "collab_deliverables"
+  | "collab_cafe_dinner";
 
 export type TemplateSpec = {
   name: string;
@@ -126,6 +130,8 @@ function firstName(full: string | null): string {
 export function buildTemplate(
   kind: MessageKind,
   booking: Booking,
+  /** collab_* only: the agreed posts, as one line (collab-stay-rules deliverablesParam). */
+  deliverables?: string,
 ): TemplateSpec {
   const guest = firstName(booking.guestName);
   const arrive = prettyDate(booking.checkIn);
@@ -206,6 +212,41 @@ export function buildTemplate(
           `so the villa can be checked together — that lets us refund your security deposit quickly and smoothly. ` +
           `Thank you for staying with us, travel safely.`,
       };
+
+    case "collab_welcome": {
+      const posts = deliverablesParam(deliverables);
+      const due = prettyDate(dueDateOf(booking.checkOut));
+      return {
+        name: COLLAB_WELCOME_TEMPLATE,
+        category: "utility",
+        languageCode: "en",
+        params: [guest, posts, due],
+        preview: renderTemplatePreview(COLLAB_WELCOME_TEMPLATE, [guest, posts, due]),
+      };
+    }
+
+    case "collab_deliverables": {
+      const posts = deliverablesParam(deliverables);
+      const due = prettyDate(dueDateOf(booking.checkOut));
+      return {
+        name: COLLAB_DELIVERABLES_TEMPLATE,
+        category: "utility",
+        languageCode: "en",
+        params: [guest, posts, due],
+        preview: renderTemplatePreview(COLLAB_DELIVERABLES_TEMPLATE, [guest, posts, due]),
+      };
+    }
+
+    case "collab_cafe_dinner": {
+      const params = [booking.guestName?.trim() || guest, arrive, depart, booking.reference ?? "-", String(booking.guests ?? 1)];
+      return {
+        name: COLLAB_CAFE_TEMPLATE,
+        category: "utility",
+        languageCode: "en",
+        params,
+        preview: renderTemplatePreview(COLLAB_CAFE_TEMPLATE, params),
+      };
+    }
 
     case "booking_received":
       return {
@@ -447,6 +488,27 @@ export function renderTemplatePreview(
         `The full programme, map and official links are here: https://rajkuthirhomestays.casa/poush-mela-stay-shantiniketan\n\n` +
         `Have a question? Reply with one word and we will help:\n• MELA for dates and venue\n• PROGRAMME for event times\n• TRAFFIC for getting around\n• STAY for your stay with us\n\n` +
         `Team Raj Kuthir Homestays – Sobuj Potro`
+      );
+
+    case "rk_collab_cafe_dinner":
+      return (
+        `Hello Cafe Soi team, a collab guest of Raj Kuthir Homestays – Sobuj Potro checks in today: ${p(0)}, staying ${p(1)} to ${p(2)} (ref ${p(3)}), ${p(4)} guests. ` +
+        `One dinner for them is complimentary and billed to Raj Kuthir Homestays. The guest will show their welcome message at the counter. ` +
+        `For any question, please call +91 62903 99165. Thank you!`
+      );
+
+    case "rk_collab_welcome":
+      return (
+        `Welcome to Raj Kuthir Homestays – Sobuj Potro, ${p(0, "there")}! As our collab guest, one dinner at Cafe Soi on our campus is on us during your stay: just show this message at the counter. ` +
+        `A quick note of the posts we agreed on: ${p(1)}. Please have them live by ${p(2)}, with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
+        `Enjoy your stay! Team Raj Kuthir Homestays – Sobuj Potro`
+      );
+
+    case "rk_collab_deliverables":
+      return (
+        `Hello ${p(0, "there")}, thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro! A gentle reminder of the collab posts we agreed on: ${p(1)}. ` +
+        `They are due by ${p(2)}, with the Paid Partnership label and tagging @rajkuthirhomestays. ` +
+        `Please reply here with the links once they are live. Thank you! Team Raj Kuthir Homestays – Sobuj Potro`
       );
 
     case "rk_balance_due":
