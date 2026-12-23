@@ -44,6 +44,8 @@ import { upiDetails } from "../lib/whatsapp-templates";
 import { balanceOnlineLink, balancePaymentFor } from "../lib/balance-payment";
 import { confirmationBalance } from "../lib/invoices";
 import { runNotifications } from "../lib/notifications";
+import { testStayIds } from "../lib/test-stay-filter";
+import { refundNeedsOwner } from "../lib/test-stay-rules";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 
 /**
@@ -276,7 +278,8 @@ router.get("/ops/deposits/due", async (req, res) => {
     return;
   }
   res.setHeader("Cache-Control", "no-store");
-  res.json({ due: (await dueDeposits()).filter((d) => refundDue(d, new Date())).map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
+  const tests = await testStayIds();
+  res.json({ due: (await dueDeposits()).filter((d) => refundDue(d, new Date()) && refundNeedsOwner(d, tests)).map((d) => ({ ...d, guestName: firstName(d.guestName) })) });
 });
 
 router.post("/ops/deposits/refund", async (req, res) => {

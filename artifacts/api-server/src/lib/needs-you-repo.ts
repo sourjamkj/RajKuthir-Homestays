@@ -7,6 +7,9 @@ import { openDepositClaims } from "./deposit-claim";
 import { openChatIds } from "./wa-id-intake";
 import type { NeedsYouInput } from "./needs-you-rules";
 import { staffRole } from "./staff-wa";
+import { testStayIds } from "./test-stay-filter";
+import { refundNeedsOwner } from "./test-stay-rules";
+import { dueDeposits } from "./deposit-repo";
 
 
 // A table that isn't there yet (fresh database) leaves its part of the list empty instead of failing the page.
@@ -74,13 +77,17 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
       return [];
     }),
   ]);
+  // A test stay's deposit marked paid by hand has nothing to refund; a real Razorpay one still shows.
+  const tests = await testStayIds().catch(() => new Set<string>());
+  const razorpay = tests.size ? new Set((await dueDeposits().catch(() => [])).filter((d) => d.razorpay).map((d) => d.bookingId)) : new Set<string>();
+  const refundsShown = refundsDue.filter((r) => refundNeedsOwner({ bookingId: r.bookingId, razorpay: razorpay.has(r.bookingId) }, tests));
   return {
     today,
     failed: failed.map((f) => ({ id: f.id, phone: f.phone, name: f.name, label: KIND_LABELS[f.kind] ?? "Message" })),
     unmatched,
     // A staff number typed on a walk-in booking must not open the staff chat as the guest's.
     upcoming: upcoming.map((u) => ({ ...u, phone: guestPhone(u.phone) })),
-    refundsDue: refundsDue.map((r) => ({ ...r, phone: guestPhone(r.phone) })),
+    refundsDue: refundsShown.map((r) => ({ ...r, phone: guestPhone(r.phone) })),
     lapsingQuotes: lapsingQuotes.map((q) => ({ ...q, phone: guestPhone(q.phone), holdExpiresAt: new Date(q.holdExpiresAt).toISOString() })),
     depositClaims,
     chatIds,
