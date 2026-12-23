@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS coupon_redemptions (
   created_at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS coupon_redemptions_coupon_idx ON coupon_redemptions (coupon_id);
+ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS deliverables_done_at timestamptz;
 `;
 
 let migration: Promise<boolean> | null = null;
@@ -121,7 +122,7 @@ export async function setCouponActive(id: string, active: boolean): Promise<void
   await db.execute(sql`UPDATE coupons SET active = ${active} WHERE id = ${id}`);
 }
 
-export type CouponListing = Coupon & { used: number; references: string[] };
+export type CouponListing = Coupon & { used: number; references: string[]; deliverablesReceived: boolean };
 
 /** Every code with how many live or confirmed uses it has and the booking references. */
 export async function listCoupons(): Promise<CouponListing[]> {
@@ -130,9 +131,10 @@ export async function listCoupons(): Promise<CouponListing[]> {
       (SELECT count(*)::int FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id
         WHERE r.coupon_id = coupons.id AND p.status IN ('submitted', 'confirmed', 'awaiting_payment')) AS used,
       coalesce((SELECT array_agg(p.reference ORDER BY r.created_at) FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id
-        WHERE r.coupon_id = coupons.id), '{}') AS refs
+        WHERE r.coupon_id = coupons.id), '{}') AS refs,
+      EXISTS (SELECT 1 FROM coupon_redemptions r WHERE r.coupon_id = coupons.id AND r.deliverables_done_at IS NOT NULL) AS received
     FROM coupons ORDER BY created_at DESC`);
-  return (result.rows as (Row & { used: number; refs: string[] })[]).map((r) => ({ ...toCoupon(r), used: r.used, references: r.refs }));
+  return (result.rows as (Row & { used: number; refs: string[]; received: boolean })[]).map((r) => ({ ...toCoupon(r), used: r.used, references: r.refs, deliverablesReceived: r.received }));
 }
 
 /** The code a hold was priced with, if any. */
@@ -146,4 +148,29 @@ export async function redemptionFor(
     WHERE r.payment_request_id = ${paymentRequestId}`);
   const row = (result.rows as { code: string; label: string; list_total_paise: number }[])[0];
   return row ? { code: row.code, label: row.label, listTotalPaise: row.list_total_paise } : null;
+}
+
+export type CollabStay = { couponId: string; code: string; deliverablesNote: string | null; deliverablesDone: boolean };
+
+/** The collab code a confirmed booking was paid with (by its RK- reference), or null for every other stay. */
+export async function collabStayOf(reference: string | null): Promise<CollabStay | null> {
+  if (!reference || !(await ensureCouponTables())) return null;
+  const { rows } = await pool.query<{ coupon_id: string; code: string; done: boolean }>(
+    `SELECT c.id AS coupon_id, c.code, r.deliverables_done_at IS NOT NULL AS done
+     FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id JOIN coupons c ON c.id = r.coupon_id
+     WHERE p.reference = $1 AND p.status = 'confirmed' LIMIT 1`,
+    [reference],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  // The agreed posts from the creator's approved offer; a code made by hand in the console has none (standard list).
+  const note = await pool
+    .query<{ deliverables_note: string | null }>("SELECT deliverables_note FROM collab_offers WHERE coupon_id = $1 AND deliverables_note IS NOT NULL LIMIT 1", [row.coupon_id])
+    .then((r) => r.rows[0]?.deliverables_note ?? null, () => null);
+  return { couponId: row.coupon_id, code: row.code, deliverablesNote: note, deliverablesDone: row.done };
+}
+
+/** The owner has the creator's posts: stops the reminders for every stay on this code. */
+export async function markDeliverablesReceived(couponId: string): Promise<void> {
+  await pool.query("UPDATE coupon_redemptions SET deliverables_done_at = coalesce(deliverables_done_at, now()) WHERE coupon_id = $1", [couponId]);
 }

@@ -12,7 +12,7 @@ type Coupon = {
   id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
   minNights: number; maxNights: number | null; maxGuests: number | null; allowPets: boolean; weekdaysOnly: boolean;
   stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
-  active: boolean; used: number; references: string[];
+  active: boolean; used: number; references: string[]; deliverablesReceived: boolean;
 };
 
 const KEY = ['/api/admin/coupons'];
@@ -74,12 +74,16 @@ export function AdminCoupons() {
     mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/active`, { method: 'POST', body: JSON.stringify({ active: !c.active }) }),
     onSuccess: refresh,
   });
+  const received = useMutation({
+    mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/deliverables-received`, { method: 'POST' }),
+    onSuccess: refresh,
+  });
 
   const set = (patch: Partial<typeof empty>) => setForm({ ...form, ...patch });
   const belowFloor = form.kind === 'nightly' && Number(form.value) > 0 && Number(form.value) < FLOOR_RUPEES;
 
   return (
-    <details className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="card-coupons">
+    <details id="collab-codes" className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="card-coupons">
       <summary className="cursor-pointer text-sm font-bold text-primary">Collaborator codes</summary>
       <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="mt-3 flex flex-wrap items-end gap-3 text-[12px] text-muted-foreground">
         <label>Label (who it is for)<input value={form.label} onChange={(e) => set({ label: e.target.value })} className={`${input} w-44`} data-testid="input-coupon-label" /></label>
@@ -125,7 +129,18 @@ export function AdminCoupons() {
               </button>
             </div>
             <p className="mt-1">{c.active ? '' : 'OFF · '}{summary(c)}</p>
-            {c.references.length > 0 && <p className="mt-1">Bookings: {c.references.join(', ')}</p>}
+            {c.references.length > 0 && (
+              <p className="mt-1 flex flex-wrap items-center gap-2">
+                Bookings: {c.references.join(', ')}
+                {c.deliverablesReceived ? (
+                  <span className="ml-auto" data-testid={`text-posts-received-${c.code}`}>Posts received</span>
+                ) : (
+                  <button type="button" onClick={() => received.mutate(c)} disabled={received.isPending} className="ml-auto rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50" data-testid={`button-posts-received-${c.code}`}>
+                    Posts received
+                  </button>
+                )}
+              </p>
+            )}
           </li>
         ))}
         {list.data?.coupons.length === 0 && <li className="text-[12px] text-muted-foreground">No codes yet.</li>}
