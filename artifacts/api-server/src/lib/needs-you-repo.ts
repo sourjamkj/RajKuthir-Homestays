@@ -79,7 +79,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
   ]);
   // A test stay's deposit marked paid by hand has nothing to refund; a real Razorpay one still shows.
   const tests = await testStayIds().catch(() => new Set<string>());
-  const razorpay = tests.size ? new Set((await dueDeposits().catch(() => [])).filter((d) => d.razorpay).map((d) => d.bookingId)) : new Set<string>();
+  const razorpay = tests.size ? new Set((await dueDeposits().catch(() => [] as Awaited<ReturnType<typeof dueDeposits>>)).filter((d) => d.razorpay).map((d) => d.bookingId)) : new Set<string>();
   const refundsShown = refundsDue.filter((r) => refundNeedsOwner({ bookingId: r.bookingId, razorpay: razorpay.has(r.bookingId) }, tests));
   return {
     today,
