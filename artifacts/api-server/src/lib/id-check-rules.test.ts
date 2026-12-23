@@ -73,6 +73,6 @@ test("wiring · guest and emailed uploads are checked only when switched on, and
   assert.match(check, /rejectGuestDocuments\(bookingId, reason, VERIFIED_BY_CLAUDE, slot\)/, "a flagged guest is rejected alone");
   assert.match(check, /verifiedBy: VERIFIED_BY_CLAUDE/, "a clean ID is marked verified by Claude");
   assert.match(check, /markStayVerifiedFromDocuments\(bookingId, VERIFIED_BY_CLAUDE\)/, "the stay follows once every ID is verified");
-  assert.match(check, /rearmIdReminder\(bookingId, auto\)/, "the link goes back to the guest");
+  assert.match(check, /rearmIdReminder\(bookingId, auto, sendAfter\)/, "the link goes back to the guest");
   assert.doesNotMatch(check, /logger\.\w+\([^)]*(fileData|checks|reason)/, "no image or finding is logged");
 });

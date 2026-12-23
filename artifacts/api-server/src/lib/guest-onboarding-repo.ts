@@ -17,6 +17,8 @@ import {
 
 import {
   MANAGEMENT_FORBIDDEN_KEYS as FORBIDDEN_KEYS,
+  CHECK_OUT_LOCAL,
+  RESEND_GRACE_HOURS,
   deadlineForIssue,
   linkExpiry,
   readinessOf,
@@ -957,6 +959,20 @@ export async function rejectGuestDocuments(
     .where(eq(guestOnboarding.bookingId, bookingId));
 
   return { rejected: live.length };
+}
+
+/**
+ * A guest whose ID Claude just turned down keeps the link they have and at least RESEND_GRACE_HOURS to use it.
+ * Without this, a rejection near the deadline made the next message issue a new link, which ends the one
+ * already open on the guest's upload page.
+ */
+export async function allowReupload(booking: { id: string; checkOut: string }, now = new Date()): Promise<void> {
+  const grace = new Date(now.getTime() + RESEND_GRACE_HOURS * 60 * 60 * 1000);
+  const checkOutAt = new Date(`${booking.checkOut}T${CHECK_OUT_LOCAL}`);
+  const until = grace < checkOutAt ? grace : checkOutAt;
+  await db.update(guestOnboarding)
+    .set({ verificationDeadline: sql`greatest(${guestOnboarding.verificationDeadline}, ${until.toISOString()}::timestamptz)` })
+    .where(and(eq(guestOnboarding.bookingId, booking.id), eq(guestOnboarding.status, "pending")));
 }
 
 /** The reason on the documents currently rejected for a booking, or null. */

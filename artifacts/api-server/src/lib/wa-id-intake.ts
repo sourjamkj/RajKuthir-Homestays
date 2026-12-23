@@ -21,7 +21,7 @@ import { stayForPhone } from "./wa-stay";
  * as an ID, or a PDF that reads as one) is filed to their stay exactly like an
  * emailed ID: held as submitted, then Claude's ID check (West Bengal Govt
  * guidelines) verifies it or rejects it with reasons and sends that guest alone
- * a fresh upload link; once every ID is verified the stay's messages follow.
+ * the upload link; once every ID is verified the stay's messages follow.
  * Anything that can't be matched or filed waits on the Needs you list.
  * The file and anything read off it are never logged.
  */
@@ -185,7 +185,7 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     // Claude's check runs after Hermes has its note, so the guest isn't kept waiting; it messages only a rejected guest.
     if (idCheckOn()) {
       const slots = [...new Set(upload.assignments.map((a) => a.slot))];
-      void checkUploadedIds(stay.bookingId, slots).catch((err) => {
+      void checkUploadedIds(stay.bookingId, slots, "chat").catch((err) => {
         logger.warn({ err: err instanceof Error ? err.message : "unknown", bookingId: stay.bookingId }, "ID check after a WhatsApp ID failed");
       });
     }
