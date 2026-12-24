@@ -80,6 +80,10 @@ approvals:
     # A booking update only through the owner's /booking and Save tap (patch_bookingupdate.py), never by the AI.
     - "*bookings/update*"
     - "*booking_update.py*"
+    # A guest reply goes only through the owner's Send tap or "send" (guest_send.py), never by the AI.
+    # The AI may make a draft (guest_draft.py): that sends nothing.
+    - "*guest_send.py*"
+    - "*guest-drafts/*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"
