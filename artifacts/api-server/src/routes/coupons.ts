@@ -1,13 +1,14 @@
 import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
-import { parseNewCoupon } from "../lib/coupon-rules";
+import { parseNewCoupon, windowPeakProblem } from "../lib/coupon-rules";
 import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive } from "../lib/coupons-repo";
 import { logger } from "../lib/logger";
+import { getPeaks } from "../lib/rates-repo";
 
 /**
  * The owner's collaborator codes: create, list with uses, switch off or on.
- * Owner only. The checkout does not read these yet (a later change).
+ * Owner only. The checkout checks every use (coupon-checkout.ts), peak nights included.
  */
 const router: IRouter = Router();
 
@@ -29,6 +30,11 @@ router.post("/admin/coupons", requireAdmin, async (req, res) => {
     return;
   }
   try {
+    const peakProblem = windowPeakProblem(parsed.value.stayFrom, parsed.value.stayTo, await getPeaks());
+    if (peakProblem) {
+      res.status(400).json({ error: peakProblem });
+      return;
+    }
     if (!(await ensureCouponTables())) throw new Error("coupon tables missing");
     const coupon = await createCoupon(parsed.value);
     logger.info({ couponId: coupon.id, label: coupon.label, kind: coupon.kind }, "Coupon code created");
