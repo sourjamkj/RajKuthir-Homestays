@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { advanceOf, nightsOf, type Quote } from "./enquiry-quote.ts";
-import { isWeekendNight } from "./pricing.ts";
+import { isWeekendNight, peakFor, type PeakPeriod } from "./pricing.ts";
 
 /**
  * Collaborator coupon codes: which stays a code covers and what it takes off.
@@ -82,6 +82,25 @@ export function couponProblem(coupon: Coupon, ctx: CouponContext): string | null
   }
   if (coupon.weekdaysOnly && nights.some(isWeekendNight)) {
     return "This code is valid for Sunday to Thursday nights only.";
+  }
+  return null;
+}
+
+const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+/**
+ * Why a new code's stay window can't be saved: it includes a peak night, which no code covers
+ * (Sourja, 24 Dec 2026: "collab codes do not work on any peak dates"). The checkout refuses peak
+ * nights anyway; this stops a code being made for dates it could never be used on. Null when fine.
+ */
+export function windowPeakProblem(stayFrom: string | null, stayTo: string | null, peaks: PeakPeriod[]): string | null {
+  if (!stayFrom || !stayTo) return null;
+  for (const night of nightsOf(stayFrom, stayTo)) {
+    const peak = peakFor(peaks, night);
+    if (peak) {
+      const lastNight = nightsOf(peak.startDate, peak.endDate).at(-1) ?? peak.startDate;
+      return `Those dates include ${peak.label} (nights of ${shortDay(peak.startDate)} to ${shortDay(lastNight)}), and codes can't be used on peak dates. Pick dates outside it.`;
+    }
   }
   return null;
 }

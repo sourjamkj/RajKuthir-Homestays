@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyCoupon, couponInputProblem, couponProblem, holdCouponProblem, newCode, normaliseCode, parseNewCoupon, type Coupon, type CouponContext } from "./coupon-rules.ts";
+import { applyCoupon, couponInputProblem, couponProblem, holdCouponProblem, newCode, normaliseCode, parseNewCoupon, type Coupon, type CouponContext, windowPeakProblem } from "./coupon-rules.ts";
 import type { Quote } from "./enquiry-quote.ts";
 
 const coupon = (over: Partial<Coupon> = {}): Coupon => ({
@@ -111,4 +111,13 @@ test("a code on the pay page only lowers a live, unpaid, uncoded hold", () => {
   // An offer the guest already has at a lower price wins; codes never stack.
   assert.match(holdCouponProblem({ ...ok, newTotalPaise: 290_000 })!, /as good as/);
   assert.match(holdCouponProblem({ ...ok, currentTotalPaise: 250_000 })!, /as good as/);
+});
+
+test("a code can't be made for a stay window that includes a peak night", () => {
+  const peaks = [{ id: "poush", label: "Poush Mela", startDate: "2026-12-23", endDate: "2026-12-28", bookingComPaise: 433_300, discountPercent: 10, minNights: 2 }];
+  assert.match(windowPeakProblem("2026-12-27", "2026-12-29", peaks)!, /Poush Mela \(nights of 23 Dec to 27 Dec\)/); // only its first night is peak
+  assert.equal(windowPeakProblem("2026-12-28", "2026-12-30", peaks), null); // starts the day the peak ends
+  assert.equal(windowPeakProblem("2026-12-20", "2026-12-23", peaks), null); // leaves the day it starts
+  assert.equal(windowPeakProblem("2027-01-18", "2027-01-20", peaks), null); // Roshni's code
+  assert.equal(windowPeakProblem(null, null, peaks), null); // open dates: the checkout still refuses peak nights
 });
