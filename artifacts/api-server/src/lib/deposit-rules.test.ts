@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, outsidePaymentProblem, refundNoticeRef, existingRefund, settlingPayment } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, outsidePaymentProblem, refundNoticeRef, existingRefund, otherRefundsPaise, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -62,10 +62,17 @@ test("existingRefund: never refund a payment twice", () => {
 });
 
 test("refundNoticeRef: a manual refund tells the guest only once the owner allowed it", () => {
-  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1" }), "rfnd_1");
-  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: null }), "");
-  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: false, providerRefundId: null }), null);
-  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null }), "");
+  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1", deductionPaise: 0 }), "rfnd_1");
+  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: null, deductionPaise: 0 }), "");
+  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: false, providerRefundId: null, deductionPaise: 0 }), null);
+  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null, deductionPaise: 0 }), "");
+  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1", deductionPaise: 160_000 }), null, "the template says ₹2,500, so a part refund sends none");
+  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null, deductionPaise: 160_000 }), null);
+});
+
+test("otherRefundsPaise: a part refund already on Razorpay stops a second one", () => {
+  assert.equal(otherRefundsPaise([]), 0);
+  assert.equal(otherRefundsPaise([{ amount: 90_000, status: "processed" }, { amount: 10_000, status: "failed" }]), 90_000);
 });
 
 test("refundSplit: damages come off at the house-rules amount, with a reason", () => {
