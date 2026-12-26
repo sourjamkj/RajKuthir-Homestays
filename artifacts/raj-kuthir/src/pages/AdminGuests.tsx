@@ -593,16 +593,17 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
   // Refund from the 11 am check-out, after the caretaker's check; damages come off at the house-rules amounts.
   const refundDeposit = useMutation({
     mutationFn: async (input: { bookingId: string; deductRupees: number; deductReason: string; upiRef?: string }) =>
-      adminFetch<{ ok: boolean; refundPaise: number; recordedUpi: number }>(`/api/admin/deposits/${input.bookingId}/refund`, {
+      adminFetch<{ ok: boolean; refundPaise: number; deductionPaise: number; recordedUpi: number }>(`/api/admin/deposits/${input.bookingId}/refund`, {
         method: 'POST',
         body: JSON.stringify({ ...input, caretakerChecked: true }),
       }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+      const partly = result.deductionPaise > 0 ? 'No WhatsApp goes to the guest, because the approved message says ₹2,500: tell them the amount yourself.' : null;
       window.alert(
         result.recordedUpi
-          ? `Recorded: ₹${(result.refundPaise / 100).toLocaleString('en-IN')} paid back by UPI. The guest gets the refund message.`
-          : `Refund of ₹${(result.refundPaise / 100).toLocaleString('en-IN')} started in Razorpay (5 to 7 working days). The guest gets the refund message once Razorpay processes it.`,
+          ? `Recorded: ₹${(result.refundPaise / 100).toLocaleString('en-IN')} paid back by UPI. ${partly ?? 'The guest gets the refund message.'}`
+          : `Refund of ₹${(result.refundPaise / 100).toLocaleString('en-IN')} started in Razorpay (5 to 7 working days). ${partly ?? 'The guest gets the refund message once Razorpay processes it.'}`,
       );
     },
     onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not refund the deposit.'),

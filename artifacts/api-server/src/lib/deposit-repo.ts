@@ -295,8 +295,8 @@ export async function finishDepositRefund(id: string, providerRefundId: string |
 export async function depositRefundReference(bookingId: string): Promise<string | null> {
   const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
   if (!exists[0]?.t || !(await ensureDepositsTable())) return null;
-  const { rows } = await pool.query<{ method: string; notifyGuest: boolean; providerRefundId: string | null }>(
-    `SELECT r.method, r.notify_guest AS "notifyGuest", r.provider_refund_id AS "providerRefundId" FROM security_deposit_refunds r
+  const { rows } = await pool.query<{ method: string; notifyGuest: boolean; providerRefundId: string | null; deductionPaise: number }>(
+    `SELECT r.method, r.notify_guest AS "notifyGuest", r.provider_refund_id AS "providerRefundId", r.deduction_paise AS "deductionPaise" FROM security_deposit_refunds r
        JOIN security_deposit_payments p ON p.id = r.payment_id
        JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = $1 AND r.status = 'processed'
@@ -314,12 +314,12 @@ export async function finishManualRefund(id: string, reference: string | null): 
   );
 }
 
-/** The owner chose to tell the guest about a manual refund. True once per booking; false if there is none or it was already allowed. */
+/** The owner chose to tell the guest about a manual refund. True once per booking; false if there is none, it was already allowed, or part was kept (the template says ₹2,500). */
 export async function allowManualRefundNotice(bookingId: string): Promise<boolean> {
   const { rowCount } = await pool.query(
     `UPDATE security_deposit_refunds r SET notify_guest = true
        FROM security_deposit_payments p JOIN booking_security_deposits d ON d.id = p.deposit_id
-      WHERE r.payment_id = p.id AND d.booking_id = $1 AND r.method = 'manual' AND r.status = 'processed' AND NOT r.notify_guest`,
+      WHERE r.payment_id = p.id AND d.booking_id = $1 AND r.method = 'manual' AND r.status = 'processed' AND NOT r.notify_guest AND r.deduction_paise = 0`,
     [bookingId],
   );
   return (rowCount ?? 0) > 0;
