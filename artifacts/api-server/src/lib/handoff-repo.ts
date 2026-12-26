@@ -21,7 +21,8 @@ async function ensure(): Promise<void> {
   migrated = true;
 }
 
-export type HandoffChannel = "whatsapp" | "instagram";
+/** "knowledge": the owner's reply is the answer to a question Hermes couldn't answer; the target is that entry's id. */
+export type HandoffChannel = "whatsapp" | "instagram" | "knowledge";
 
 /** Re-uses the guest's ticket from the last hour, so a repeat alert points at the same code. */
 export async function ticketForChannel(channel: HandoffChannel, target: string): Promise<string> {
@@ -43,7 +44,7 @@ export async function ticketTarget(code: string): Promise<{ channel: HandoffChan
   const { rows } = await pool.query<{ phone: string; channel: string }>(`SELECT phone, channel FROM wa_handoff_tickets WHERE code = $1`, [code]);
   const row = rows[0];
   if (!row) return null;
-  return { channel: row.channel === "instagram" ? "instagram" : "whatsapp", target: row.phone };
+  return { channel: row.channel === "instagram" || row.channel === "knowledge" ? row.channel : "whatsapp", target: row.phone };
 }
 
 export async function ticketPhone(code: string): Promise<string | null> {

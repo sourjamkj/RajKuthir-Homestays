@@ -22,6 +22,7 @@ import { consentPage, MCP_SCOPE, readConsent, redirectWith } from "../lib/mcp-oa
 import { audit } from "../lib/owner-devices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { handoffAlert } from "../lib/owner-alert-rules";
+import { checkKnowledgeSoon } from "../lib/knowledge-cron";
 import { guestHasConverted, handoffContext, ticketForPhone, tierForPhone } from "../lib/handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "../lib/handoff-rules";
 import { completeAiRetriesForTarget, queueWaErrorRetry } from "../lib/ai-retry-queue";
@@ -205,6 +206,7 @@ router.post("/mcp/guest/handoff", async (req, res) => {
     void queueWaErrorRetry(phone, "hermes_ai_error").catch((error) => logger.error({ err: error }, "Could not queue failed WhatsApp turn"));
   } else {
     void completeAiRetriesForTarget(phone, true);
+    checkKnowledgeSoon();
   }
   res.json({ ok: true, queued: true });
 });

@@ -7,6 +7,8 @@ import { sendOwnerIgReply } from "../lib/ig-owner-reply";
 import { resumeIgChat } from "../lib/ig-bridge";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { logger } from "../lib/logger";
+import { isHeldBack } from "../lib/wa-knowledge-gaps-rules";
+import { reviewKnowledgeCandidate } from "../lib/whatsapp-knowledge";
 import { sendOwnerWhatsappReply } from "../lib/wa-owner-reply";
 import { getOrCreateConversation, setConversationState } from "../lib/wa-webhook";
 
@@ -33,6 +35,22 @@ router.post("/ops/handoff/reply", async (req, res) => {
   const found = await ticketTarget(code);
   if (!found) {
     res.status(404).json({ message: relayAnswer(false, "Not sent. I don't know that alert (it may be from before this feature).") });
+    return;
+  }
+  if (found.channel === "knowledge") {
+    if (/^(skip|ignore|reject|not needed)[.!]?$/i.test(text)) {
+      await reviewKnowledgeCandidate(found.target, "reject", "owner-telegram");
+      res.json({ message: relayAnswer(true, "Dropped. Hermes won't ask you this again.") });
+      return;
+    }
+    if (isHeldBack(text)) {
+      res.status(400).json({ message: relayAnswer(false, "Not saved: Wi-Fi details, passwords and phone numbers never go into what Hermes tells every guest.") });
+      return;
+    }
+    const entry = await reviewKnowledgeCandidate(found.target, "approve", "owner-telegram", text);
+    res.json({ message: !entry ? relayAnswer(false, "Not saved: that question no longer exists.")
+      : entry.fact !== text.slice(0, 2000) ? relayAnswer(false, `Not saved: "${entry.topic}" was already ${entry.status}. Change it in the console.`)
+      : relayAnswer(true, `Saved for Hermes, not sent to any guest.\n${entry.topic}: ${entry.fact}`) });
     return;
   }
   if (found.channel === "instagram") {

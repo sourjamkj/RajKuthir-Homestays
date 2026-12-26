@@ -50,8 +50,8 @@ export function stripInstructionLike(text: string): string {
     .trim();
 }
 
-export function isGuestSpecific(redacted: string): boolean {
-  if (redacted.length < 15 || redacted.length > 600) return true;
+export function isGuestSpecific(redacted: string, minLength = 15): boolean {
+  if (redacted.length < minLength || redacted.length > 600) return true;
   const tokens = redacted.split(/\s+/);
   if (tokens.filter((t) => /^\[[a-z]+\]/.test(t)).length / tokens.length > 0.25) return true;
   return /(₹|\brs\.?|\binr)\s*\d/i.test(redacted)
@@ -113,7 +113,7 @@ export function questionTopic(ask: string | undefined): string | null {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-const questionKey = (q: string) => `mined:q:${createHash("sha256").update(q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()).digest("hex").slice(0, 16)}`;
+export const questionKey = (q: string) => `mined:q:${createHash("sha256").update(q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()).digest("hex").slice(0, 16)}`;
 
 /**
  * Fixed topics need `minEvidence` owner replies. A reply to a chat Hermes had already answered or
@@ -128,9 +128,10 @@ export function buildProposals(pairs: MinedPair[], minEvidence = 2): Proposal[] 
   };
   for (const p of pairs) {
     const fact = stripInstructionLike(redactPii(p.answer)).slice(0, 300);
-    if (!fact || isGuestSpecific(fact)) continue;
+    // Under the guest's own question a short answer ("Bungalow 148") is a whole fact.
+    if (!fact || isGuestSpecific(fact, 3)) continue;
     const item = { fact, afterHermes: p.afterHermes, at: p.at };
-    const topic = topicFor(p.question, p.answer);
+    const topic = isGuestSpecific(fact) ? null : topicFor(p.question, p.answer);
     if (topic) add(`mined:${slug(topic)}`, topic, minEvidence, item);
     const asked = p.afterHermes ? questionTopic(p.ask) : null;
     if (asked) add(questionKey(asked), asked, 1, item);
@@ -157,6 +158,10 @@ export function mergeMinedCandidates(
     const existing = same[0];
     if (existing) {
       if (existing.fact === p.fact && existing.source === source && existing.evidenceCount === p.evidenceCount) { res.skipped++; continue; }
+      if (existing.answerFrom || !existing.fact) {
+        // Hermes's gap check had listed this question; the owner's own answer replaces it on a fresh card.
+        delete existing.answerFrom; delete existing.nudgedAt; delete existing.nudgeCount;
+      }
       Object.assign(existing, { fact: p.fact, source, evidenceCount: p.evidenceCount, updatedAt: now });
       res.updated++;
       continue;
