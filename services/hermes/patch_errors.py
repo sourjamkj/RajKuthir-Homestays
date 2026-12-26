@@ -81,9 +81,11 @@ src = src.replace(anchor, (
 src += f'''
 
 _RK_HANDOFF = {reply!r}
-# A switch to the backup model ("Rate limited", or "Switched to fallback model" when Gemini's daily quota is used up) is silent:
-# the guest gets that model's answer, never the "couldn't reply" line (22 Dec 2026).
-_RK_SILENT_NOTICES = ("⚠️ Rate limited — switching to fallback", "⚠ Rate limited — switching to fallback", "🔄 Switched to fallback model")
+# Every switch to a backup model is silent: the guest gets that model's answer, never the "couldn't reply" line.
+# hermes-agent words it many ways ("⚠️ Rate limited — switching to fallback provider...", "🔄 Primary model failed —
+# switching to fallback: …", "↻ Switched to fallback: …"), so match the phrase, not one prefix (22 Dec 2026). If every
+# model fails, the final reply is still the hand-off, and the website's watchdog covers a turn that never answers.
+_RK_SILENT_NOTICE = re.compile(r"switch(ing|ed) to fallback|activating fallback", re.IGNORECASE)
 _RK_NOTICE_START = ("⚠", "⛔", "♻", "◐", "⏳", "⚡", "⏩", "📬", "❌", "✕", "🚫", "🔒", "🔄")
 _RK_ERROR_TEXT = re.compile(
     r"check gateway logs|traceback \\(most recent|\\bexception\\b|error code:|\\bHTTP [45]\\d\\d\\b"
@@ -132,7 +134,7 @@ def _rk_guest_safe(chat_id, content):
     text = str(content).strip()
     if text.upper() == "ESCALATE":
         return ""
-    if text.startswith(_RK_SILENT_NOTICES):
+    if _RK_SILENT_NOTICE.search(text):
         # A switch to the backup model is under way: the guest gets that model's answer, not a notice.
         logger.warning("RK_NOTICE_DROPPED %s", json.dumps({{"chat": str(chat_id), "text": text[:200]}}, ensure_ascii=False))
         return ""
