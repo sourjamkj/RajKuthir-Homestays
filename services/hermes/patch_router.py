@@ -8,6 +8,10 @@ import shutil
 path = pathlib.Path(importlib.util.find_spec("gateway.run").origin)
 src = path.read_text()
 
+# rk_router.cheap_agent sets these two; a rename upstream would silently undo it.
+for module, line in (("run_agent", 'getattr(self, "_fallback_chain", None)'), ("agent.conversation_loop", "max_retries = agent._api_max_retries")):
+    assert line in pathlib.Path(importlib.util.find_spec(module).origin).read_text(), "hermes-agent changed: re-check " + line
+
 
 def sub(old, new):
     global src
@@ -46,6 +50,8 @@ sub(
     "                self._consume_pending_turn_sidecar_notes(session_key)\n"
     "            )\n"
     "            from gateway import rk_router as _rk_cf\n"
+    "            if _rk_nemo and not _rk_full:\n"
+    "                _rk_cf.cheap_agent(agent, _rk_nemo.get(\"model\"))\n"
     "            _rk_case = \"\" if (_rk_nemo and not _rk_full) else _rk_cf.case_file_text(source.chat_id)\n"
     "            if _rk_case:\n"
     "                agent._gateway_turn_context_notes = (agent._gateway_turn_context_notes + \"\\n\\n\" + _rk_case).strip()\n",
