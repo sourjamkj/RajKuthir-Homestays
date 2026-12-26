@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { pool } from "@workspace/db";
 import { askAboutFiles, siteGeminiKey } from "./id-reader";
 import { logger } from "./logger";
 import { downloadWhatsappMedia } from "./whatsapp-client";
@@ -32,14 +33,55 @@ function geminiModel(): string | null {
 /** Reads by image content hash: the Instagram inbox scan sees the same images every 15 minutes. */
 const readCache = createReadCache<MediaRead>();
 
+/**
+ * The same reads, kept in the database: every restart read the whole inbox's images again and used up Gemini's free
+ * daily requests, which Hermes shares (27 Dec 2026). Only the hash and the extract are kept, never the image, and a
+ * payment screenshot is not kept at all (its extract holds the payment reference).
+ * shortcut: rows are never pruned (one small row per image), prune by created_at if the table grows large.
+ */
+let readsTable: Promise<unknown> | null = null;
+const ensureReadsTable = () =>
+  (readsTable ??= pool
+    .query("CREATE TABLE IF NOT EXISTS media_reads (sha256 text PRIMARY KEY, read jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now())")
+    .catch((e: { code?: string }) => {
+      if (e?.code === "23505" || e?.code === "42P07") return; // two reads at once both tried to create it
+      readsTable = null;
+      throw e;
+    }));
+
+/** A database problem only means the image is read again. */
+export async function savedRead(sha256: string): Promise<MediaRead | null> {
+  try {
+    await ensureReadsTable();
+    const { rows } = await pool.query<{ read: MediaRead }>("SELECT read FROM media_reads WHERE sha256 = $1", [sha256]);
+    return rows[0]?.read ?? null;
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Saved image read not found: database error");
+    return null;
+  }
+}
+
+export async function saveRead(sha256: string, read: MediaRead): Promise<void> {
+  if (read.klass === "payment_proof") return;
+  try {
+    await ensureReadsTable();
+    await pool.query("INSERT INTO media_reads (sha256, read) VALUES ($1, $2) ON CONFLICT (sha256) DO NOTHING", [sha256, JSON.stringify(read)]);
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Image read not saved");
+  }
+}
+
 /** Null when the switch is off, every model's limit is hit, the file is not a usable image or every call fails. */
 export async function readImage(bytes: Buffer, who: string): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
   if (!mime) return null;
   const key = createHash("sha256").update(bytes).digest("hex");
-  const cached = readCache.get(key);
-  if (cached) return cached;
+  const cached = readCache.get(key) ?? (await savedRead(key));
+  if (cached) {
+    readCache.set(key, cached);
+    return cached;
+  }
   const gemini = geminiModel();
   const order: Array<{ share: ReaderShare; model: string }> = [
     ...(gemini ? [{ share: "gemini" as const, model: gemini }] : []),
@@ -54,6 +96,7 @@ export async function readImage(bytes: Buffer, who: string): Promise<MediaRead |
     const read = raw ? parseMediaRead(raw) : null;
     if (read) {
       readCache.set(key, read);
+      await saveRead(key, read);
       return read;
     }
   }
@@ -140,7 +183,6 @@ const CHAT_ID_BACKFILL_KEY = "wa.backfill.chatIds.v1";
  */
 export async function backfillChatIdsOnce(): Promise<void> {
   try {
-    const { pool } = await import("@workspace/db");
     const done = await pool.query("SELECT 1 FROM app_settings WHERE key = $1", [CHAT_ID_BACKFILL_KEY]);
     if (done.rowCount) return;
     await ensureChatIdsTable();
