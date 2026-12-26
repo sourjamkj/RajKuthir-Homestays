@@ -66,6 +66,8 @@ sub(
     "                        if _rk.is_cheap_route(route) and not _rk.is_full_route(route)\n"
     "                        else (user_message, conversation_history)\n"
     "                    )\n"
+    "                    if _rk.is_cheap_route(route) and not _rk.is_full_route(route):\n"
+    "                        _rk.cheap_agent(agent, route.get(\"model\"))\n"
     "                    result = agent.run_conversation(\n"
     "                        user_message=_rk_msg,\n"
     "                        conversation_history=_rk_hist,\n",

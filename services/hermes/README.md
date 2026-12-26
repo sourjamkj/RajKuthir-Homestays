@@ -9,6 +9,7 @@ When the console switch in `/admin` (Book & Pay settings, "What Hermes may do on
 **Rules:**
 
 - **30-minute global Nemotron health cooldown:** If Nemotron fails (provider error, empty output, or `nvidia` runtime unavailable), Claude immediately answers that turn as failover and Nemotron enters a **30-minute global cooldown** (`_nemotron_down_until`, 1800s). After 30 minutes, a single resume check tries Nemotron; if it still fails, Claude continues for another 30 minutes and checks again (repeating until Nemotron succeeds).
+- **No switch inside Hermes on these turns:** Hermes's own `fallback_providers` (Claude) is off for Nemotron and flash-lite turns (`rk_router.cheap_agent`), so a failure goes to the next model in the chain, Gemini then Claude, on a fresh turn with that model's own prompt. Nemotron is asked once, not three times.
 - **Per-chat 30-minute escalation cooldown:** If Nemotron answers `ESCALATE` or a chat enters a Claude turn, that chat stays on Claude for **24 hours** (`_claude_until`, `CHAT_PIN_SECONDS`), then may return to Nemotron.
 - **Claude failure failover:** If Claude fails on a small-talk turn in a chat that has not moved to Claude while Nemotron is healthy, it fails over to Nemotron. A chat pinned to Claude, and every quote or booking turn, gets the host hand-off instead.
 - **Claude-down failover (console switch OFF):** If Claude fails turns for 30 minutes with no success in between (e.g. the Anthropic usage limit), Hermes tells the owner (console alert, `POST /mcp/guest/failover`) and lets Nemotron answer small talk and policy questions only (prices, dates and bookings stay Claude-only, as above) for guests with no quote, payment or booking, in chats not pinned to Claude (`/mcp/guest/stage`, fail-closed). Everything risky (refund, payment, ID, digits, links, media, collab, complaints) or from a converted guest keeps the host hand-off; Nemotron never answers it. One turn per 10 minutes probes Claude; the first Claude success ends the failover and tells the owner. `HERMES_NEMOTRON_ROUTING=off` still disables it. The state is in memory, so a Hermes restart resets the 30-minute count.
@@ -45,6 +46,8 @@ Sonnet 5.5 answers guests at `medium` effort (`agent.reasoning_overrides` in `co
 ## Prompt caching
 
 Hermes marks Claude calls for Anthropic prompt caching (system prompt + last 3 messages). `patch_cache.py` moves the system mark to the end of the shared part (SOUL.md, house rules, tool guidance), before the per-session lines (`Conversation started`, model, the guest's own context), so all guests share one cache entry for it instead of each writing their own (`rk_cache.split_system`). `config.yaml` sets a 1-hour cache life (`prompt_caching.cache_ttl`), since guests often reply more than 5 minutes apart.
+
+Claude ties its thinking to the exact system prompt, so every Claude call sends the same two system blocks, marked or not. If Claude still refuses old thinking (HTTP 400 "bound to a different conversation"), the retry drops all of it, including thinking that came with a tool call.
 
 ## Model call logs and cost
 
