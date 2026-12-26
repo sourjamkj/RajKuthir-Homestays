@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminFetch } from '@/lib/admin-api';
-import { getCollabOffers, reviewCollabOfferApi, type CollabOffer } from '@workspace/admin-client';
+import { getCollabOffers, getCollabTrace, reviewCollabOfferApi, type CollabOffer, type CollabTraceLine } from '@workspace/admin-client';
 
 /**
  * Collaborator codes: create one with its conditions (like a BookMyShow offer), see its uses, switch it off.
@@ -12,11 +12,12 @@ type Coupon = {
   id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
   minNights: number; maxNights: number | null; maxGuests: number | null; allowPets: boolean; weekdaysOnly: boolean;
   stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
-  active: boolean; used: number; references: string[];
+  active: boolean; used: number; references: string[]; deliverablesReceived: boolean;
 };
 
 const KEY = ['/api/admin/coupons'];
 const COLLABS_KEY = ['/api/admin/collab/offers'];
+const TRACE_KEY = ['/api/admin/collab/trace'];
 const FLOOR_RUPEES = 2900;
 const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
 const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', maxGuests: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
@@ -38,12 +39,14 @@ export function AdminCoupons() {
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: KEY, queryFn: () => adminFetch<{ coupons: Coupon[] }>('/api/admin/coupons') });
   const collabs = useQuery({ queryKey: COLLABS_KEY, queryFn: getCollabOffers });
+  const trace = useQuery({ queryKey: TRACE_KEY, queryFn: getCollabTrace });
   const [form, setForm] = useState(empty);
   const [made, setMade] = useState<Coupon | null>(null);
   const [collabNotice, setCollabNotice] = useState<string | null>(null);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEY });
     void queryClient.invalidateQueries({ queryKey: COLLABS_KEY });
+    void queryClient.invalidateQueries({ queryKey: TRACE_KEY });
   };
   const reviewCollab = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => reviewCollabOfferApi(id, action),
@@ -71,12 +74,16 @@ export function AdminCoupons() {
     mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/active`, { method: 'POST', body: JSON.stringify({ active: !c.active }) }),
     onSuccess: refresh,
   });
+  const received = useMutation({
+    mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/deliverables-received`, { method: 'POST' }),
+    onSuccess: refresh,
+  });
 
   const set = (patch: Partial<typeof empty>) => setForm({ ...form, ...patch });
   const belowFloor = form.kind === 'nightly' && Number(form.value) > 0 && Number(form.value) < FLOOR_RUPEES;
 
   return (
-    <details className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="card-coupons">
+    <details id="collab-codes" className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="card-coupons">
       <summary className="cursor-pointer text-sm font-bold text-primary">Collaborator codes</summary>
       <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="mt-3 flex flex-wrap items-end gap-3 text-[12px] text-muted-foreground">
         <label>Label (who it is for)<input value={form.label} onChange={(e) => set({ label: e.target.value })} className={`${input} w-44`} data-testid="input-coupon-label" /></label>
@@ -122,7 +129,18 @@ export function AdminCoupons() {
               </button>
             </div>
             <p className="mt-1">{c.active ? '' : 'OFF · '}{summary(c)}</p>
-            {c.references.length > 0 && <p className="mt-1">Bookings: {c.references.join(', ')}</p>}
+            {c.references.length > 0 && (
+              <p className="mt-1 flex flex-wrap items-center gap-2">
+                Bookings: {c.references.join(', ')}
+                {c.deliverablesReceived ? (
+                  <span className="ml-auto" data-testid={`text-posts-received-${c.code}`}>Posts received</span>
+                ) : (
+                  <button type="button" onClick={() => received.mutate(c)} disabled={received.isPending} className="ml-auto rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50" data-testid={`button-posts-received-${c.code}`}>
+                    Posts received
+                  </button>
+                )}
+              </p>
+            )}
           </li>
         ))}
         {list.data?.coupons.length === 0 && <li className="text-[12px] text-muted-foreground">No codes yet.</li>}
@@ -169,6 +187,19 @@ export function AdminCoupons() {
           {collabs.data?.offers.length === 0 && <li className="text-[12px] text-muted-foreground">No collaboration proposals yet.</li>}
         </ul>
       </div>
+
+      <details className="mt-5 border-t border-border pt-4" data-testid="card-collab-trace">
+        <summary className="cursor-pointer text-xs font-bold uppercase tracking-[.08em] text-muted-foreground">How creator chats were handled</summary>
+        <ul className="mt-3 space-y-1.5">
+          {(trace.data?.trace ?? []).map((t: CollabTraceLine, i: number) => (
+            <li key={`${t.at}-${i}`} className="whitespace-pre-line text-[12px] text-muted-foreground">
+              <span className="text-primary">{new Date(t.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+              {' · '}{t.handle ?? `${t.channel} …${t.senderRef.slice(-4)}`} · {t.event}: {t.detail}
+            </li>
+          ))}
+          {trace.data?.trace.length === 0 && <li className="text-[12px] text-muted-foreground">Nothing recorded yet.</li>}
+        </ul>
+      </details>
     </details>
   );
 }

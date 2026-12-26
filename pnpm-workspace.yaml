@@ -78,3 +78,5 @@ overrides:
   qs: ^6.16.0
   proxy-addr: ^2.0.8
   mailparser>nodemailer: ^10.1.4
+  # GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr: mail parser HTML-to-text chain; text output checked identical.
+  htmlparser2>domutils: ^4.1.0

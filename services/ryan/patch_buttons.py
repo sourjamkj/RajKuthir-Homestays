@@ -55,6 +55,7 @@ RK_METHODS = '''    def _rk_markup(self, rows):
             "wm": ("outbox", ("r", "c", "m", "s", "h", "b")),
             "sc": ("stay_change", ("a", "r", "f", "g", "n")),
             "bu": ("booking_update", ("s", "c")),
+            "gd": ("guest_send", ("s", "h", "c")),
         }[parts[0]]
         if len(parts) != 3 or parts[1] not in actions or not parts[2].replace("-", "").replace("_", "").isalnum():
             await query.answer(text="Invalid button.")
@@ -91,7 +92,7 @@ src = once(src, send_def, RK_METHODS + send_def)
 skip = "        if not content or not content.strip():\n            return SendResult(success=True, message_id=None)\n"
 src = once(src, skip, skip + "        content, _rk_rows = _rk_split_buttons(content)\n        if _rk_rows:\n            return await self._rk_send_buttons(chat_id, content, _rk_rows, metadata)\n")
 cb = '        if data.startswith("ea:"):\n'
-src = once(src, cb, '        if data.startswith(("rk:", "kn:", "cl:", "wm:", "sc:", "bu:")):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
+src = once(src, cb, '        if data.startswith(("rk:", "kn:", "cl:", "wm:", "sc:", "bu:", "gd:")):\n            await self._rk_callback(query, data, query_chat_id, query_chat_type, query_thread_id, query_user_name)\n            return\n\n' + cb)
 cls = "class TelegramAdapter("
 src = once(src, cls, RK_HELPERS.lstrip("\n") + "\n" + cls)
 path.write_text(src)

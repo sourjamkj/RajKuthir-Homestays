@@ -7,6 +7,10 @@ import {
   collabHandOff,
   collabNegotiateStep,
   initialCollabEntry,
+  adoptHostOffer,
+  buildProposalInput,
+  latestHostOffer,
+  type CollabEntry,
 } from "./collab-negotiation-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
@@ -152,5 +156,49 @@ describe("collab-negotiation-rules", () => {
   it("owner hand-over lines read cleanly without a handle", () => {
     assert.ok(collabAwaitingOwner("").startsWith("Thanks. "));
     assert.ok(collabHandOff("").startsWith("Thanks. "));
+  });
+});
+
+describe("host's own offer typed in the chat", () => {
+  const ev = (direction: "in" | "echo", text: string, atMs: number, sentBy: string | null = null): IgEvent => ({
+    mid: `m${atMs}`, igsid: "1", direction, msgType: "text", text, timestampMs: atMs, sentBy,
+  });
+  const offerText = "Our offer: a complimentary 2-night weeknight stay at our villa, for up to 4 guests.";
+
+  it("reads nights and guests from the host's echo, never from Hermes's own", () => {
+    assert.deepEqual(latestHostOffer([ev("in", "collab?", 1), ev("echo", offerText, 2)]), { nights: 2, guests: 4, atMs: 2 });
+    assert.equal(latestHostOffer([ev("echo", offerText, 2, "hermes")]), null);
+    assert.equal(latestHostOffer([ev("echo", "Our collaboration includes 1 Night Hosted Stay for 2", 2)]), null);
+    assert.equal(latestHostOffer([ev("echo", "we can host you for 1 complimentary weeknight", 3)])?.nights, 1);
+  });
+
+  it("reopens a parked chat only for an offer typed after it was parked", () => {
+    const parked: CollabEntry = { ...initialCollabEntry("1", "instagram"), state: "awaiting_owner_approval", updatedAt: new Date(1000).toISOString() };
+    assert.equal(adoptHostOffer(parked, { nights: 2, guests: 4, atMs: 500 }, null, 4), null);
+    const next = adoptHostOffer(parked, { nights: 2, guests: null, atMs: 2000 }, "@ani", 3);
+    assert.equal(next?.state, "offered");
+    assert.equal(next?.proposedNights, 2);
+    assert.equal(next?.proposedParty, 3);
+    assert.equal(next?.creatorHandle, "@ani");
+    assert.ok(next?.insightsSummary);
+  });
+
+  it("leaves a live offer or a deal alone, and picks up a fresh chat whatever the time", () => {
+    for (const state of ["offered", "proposed", "approved"] as const) {
+      assert.equal(adoptHostOffer({ ...initialCollabEntry("1", "instagram"), state }, { nights: 2, guests: 4, atMs: Date.now() + 1e6 }, null, 4), null);
+    }
+    assert.equal(adoptHostOffer(initialCollabEntry("1", "instagram"), { nights: 2, guests: 4, atMs: 0 }, null, 4)?.state, "offered");
+  });
+
+  it("an accept after the host's offer goes to the Approve card", () => {
+    const entry = adoptHostOffer(initialCollabEntry("1", "instagram"), { nights: 2, guests: 4, atMs: 0 }, "@ani", 4)!;
+    const step = collabNegotiateStep(entry, [ev("in", "Yes, works for me", 5)], null, {
+      offerMode: true,
+      ceilings: { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never,
+      peaks: [],
+      todayIso: "2026-12-23",
+    });
+    assert.equal(step.submitProposal, true);
+    assert.ok(buildProposalInput(step.next, { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 }));
   });
 });

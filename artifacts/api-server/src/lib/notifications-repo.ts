@@ -79,6 +79,8 @@ export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = 
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
+    AND (m.kind::text NOT IN ('collab_welcome', 'collab_cafe_dinner') OR EXISTS (
+      SELECT 1 FROM whatsapp_messages w WHERE w.booking_id = m.booking_id AND w.kind = 'checkin_welcome' AND w.status = 'sent'))
 ${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status = 'verified'))
 ` : ""}    AND (m.kind <> 'checkin_welcome' OR EXISTS (
@@ -132,6 +134,10 @@ export async function claimDueMessages(
           sql`${whatsappMessages.toPhone} <> ''`,
           sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') and exists (
             select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+          // A collab guest's dinner notes wait until check-in is completed: the stay's check-in welcome has gone out (ID verified, deposit paid).
+          // As text: the outbox keeps working even where the newer enum values aren't added yet.
+          sql`(${whatsappMessages.kind}::text not in ('collab_welcome', 'collab_cafe_dinner') or exists (
+            select 1 from whatsapp_messages w where w.booking_id = ${whatsappMessages.bookingId} and w.kind = 'checkin_welcome' and w.status = 'sent'))`,
           depositGate
             ? sql`(${whatsappMessages.kind} <> 'checkin_welcome' or exists (
                 select 1 from security_deposit_payments p join booking_security_deposits d on d.id = p.deposit_id
@@ -499,19 +505,19 @@ export async function pausedBookingIds(): Promise<string[]> {
 }
 
 /**
- * After Claude turns down a guest's ID: the ID request (with a fresh upload
- * link, added at send time) goes out again now. Draft instead of pending when
- * the owner has unticked the ID reminder's auto-send. False when the stay has
- * no ID reminder row yet, or it is paused.
+ * After Claude's check leaves a stay waiting on the guest: the ID message (its
+ * upload link is added at send time) is due again at `sendAfter`. Draft instead
+ * of pending when the owner has unticked the ID reminder's auto-send. False when
+ * the stay has no ID reminder row yet, or it is paused.
  */
-export async function rearmIdReminder(bookingId: string, auto: boolean, now = new Date()): Promise<boolean> {
+export async function rearmIdReminder(bookingId: string, auto: boolean, sendAfter = new Date()): Promise<boolean> {
   const rows = await db
     .update(whatsappMessages)
-    .set({ status: auto ? "pending" : "draft", sendAfter: now, error: null, updatedAt: now, ...noLease })
+    .set({ status: auto ? "pending" : "draft", sendAfter, error: null, updatedAt: new Date(), ...noLease })
     .where(and(
       eq(whatsappMessages.bookingId, bookingId),
       eq(whatsappMessages.kind, "verification_reminder"),
-      inArray(whatsappMessages.status, ["cancelled", "sent", "pending", "draft"]),
+      inArray(whatsappMessages.status, ["cancelled", "sent", "pending", "draft", "failed"]),
       isNull(whatsappMessages.pausedAt),
     ))
     .returning({ id: whatsappMessages.id });

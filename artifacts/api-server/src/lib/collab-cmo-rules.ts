@@ -17,6 +17,7 @@
 
 import type { CollabCeilings } from "./owner-settings-rules.ts";
 import type { PeakRange } from "./collab-rules.ts";
+import type { CreatorInsights } from "./ig-multimodal-rules.ts";
 
 export type CreatorTier = "strong" | "standard" | "small" | "too_small";
 
@@ -479,4 +480,77 @@ export function summarizeNegotiations(rows: readonly NegotiationLogRow[]): Negot
     counters,
     suggestions,
   };
+}
+
+const HOME_MARKET = /kolkata|calcutta|howrah|bengal|santiniketan|bolpur|durgapur|asansol|siliguri/i;
+const STAY_NICHE = /travel|stay|homestay|villa|hotel|trip|getaway|wander|explore|tourism|vlog/i;
+const FOOD_NICHE = /food|cafe|café|restaurant|\beat|cook|recipe/i;
+
+export type CreatorAnalysisInput = CreatorStats & {
+  handle: string;
+  /** 30-day views from Insights (stored as avgViews elsewhere). */
+  creator?: CreatorInsights | null;
+};
+
+/**
+ * The owner's read of a creator, sent with every offer and proposal (owner's ask, 22 Dec 2026): audience fit,
+ * reach, engagement, content, following, a verdict and what to ask for. Only what the screenshots and the
+ * public profile showed; a missing number says so instead of guessing.
+ */
+export function creatorAnalysis(input: CreatorAnalysisInput): string {
+  const n = (v: number) => Math.round(v).toLocaleString("en-IN");
+  const c = input.creator ?? null;
+  const a = assessCreator(input);
+  const followers = input.publicFollowers ?? input.followers;
+  const views = input.avgViews;
+  const niche = c?.niche ?? null;
+  const stayNiche = Boolean(niche && STAY_NICHE.test(niche)) || input.mentionsStay;
+  const foodNiche = Boolean(niche && FOOD_NICHE.test(niche));
+  const home = c?.topCity ? HOME_MARKET.test(c.topCity) : null;
+
+  const audience = c?.topCity
+    ? `top city ${c.topCity}, ${home ? "our main weekend market" : "outside our main Kolkata market"}.`
+    : "top city not shown in what they sent.";
+  const reach = [
+    followers !== null && followers !== undefined ? `${n(followers)} followers` : "followers not shown",
+    views !== null && views !== undefined ? `${n(views)} views${c?.viewers30d ? ` and ${n(c.viewers30d)} viewers` : ""} in 30 days` : null,
+    c?.nonFollowerPct !== null && c?.nonFollowerPct !== undefined ? `${Math.round(c.nonFollowerPct)}% of views from non-followers` : null,
+  ].filter(Boolean).join("; ");
+  const rate = c?.interactions30d && views ? (c.interactions30d / views) * 100 : null;
+  const engagement =
+    rate !== null
+      ? `${n(c!.interactions30d!)} interactions on ${n(views!)} views (${rate.toFixed(1)}%), ${rate < 1 ? "weak" : rate < 3 ? "fair" : "good"}.`
+      : input.publicAvgEngagement !== null && input.publicAvgEngagement !== undefined
+        ? `about ${n(input.publicAvgEngagement)} likes and comments per recent post.`
+        : "not shown, so check a few of their recent Reels' likes before approving.";
+  const content = niche
+    ? `${niche}; ${stayNiche ? "already features stays or trips." : "no stays or trips seen."}`
+    : stayNiche ? "already features stays." : "not clear from what they sent.";
+  const ratio = c?.following && followers ? c.following / followers : null;
+  const following =
+    ratio !== null
+      ? `follows ${n(c!.following!)} against ${n(followers!)} followers${ratio >= 0.6 ? ", which can mean follow-for-follow growth." : "."}`
+      : null;
+  const benefit = stayNiche
+    ? "a good fit for bookings as well as reach"
+    : foodNiche || niche
+      ? "expect views more than bookings, since their audience comes for other content"
+      : "benefit unclear until you see their content";
+  const verdict = `${a.tier.replace("_", " ")} creator (score ${a.score}${a.statsMismatch ? "; Insights and public profile disagree" : ""}); ${benefit}${home ? ", mainly reach in our Kolkata market" : ""}.`;
+  const ask = foodNiche
+    ? "a Reel that pairs Cafe Soi meals with the villa as a weekend getaway, with our location tagged."
+    : stayNiche
+      ? "a stay Reel that shows the drive from Kolkata, the villa and the garden, with our location tagged."
+      : "a Reel that shows the villa as a weekend getaway from Kolkata, with our location tagged.";
+
+  return [
+    `Profile analysis: ${input.handle || "creator"}`,
+    `• Audience: ${audience}`,
+    `• Reach: ${reach}.`,
+    `• Engagement: ${engagement}`,
+    `• Content: ${content}`,
+    following ? `• Following: ${following}` : null,
+    `• Verdict: ${verdict}`,
+    `• Ask for: ${ask}`,
+  ].filter(Boolean).join("\n");
 }

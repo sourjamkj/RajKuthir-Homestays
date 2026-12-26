@@ -19,9 +19,11 @@ import {
   namesMatch,
   nextSpelling,
   onlyNewReviews,
+  pickReviewLocation,
   pickReviewVariant,
   reviewRequestText,
   reviewSendTime,
+  sameReview,
   starRating,
   stillSendable,
   variantFromTemplateName,
@@ -380,4 +382,23 @@ test("owner's Ask for a review on a missed stay skips the 3-day window, nothing 
   if (asked.ok) assert.equal(asked.sendAfter.toISOString(), ist("2026-12-23", 9).toISOString(), "night moves to 9 am");
   assert.equal(decideReviewRequest({ ...late, ownerAsked: true, optedOut: true }).ok, false, "STOP still wins");
   assert.equal(decideReviewRequest({ ...late, ownerAsked: true, lastSentToNumberAt: ist("2026-12-01", 11) }).ok, false, "180 days still holds");
+});
+
+/* ------------------------- Business Profile import ------------------------- */
+
+test("listing: picks Raj Kuthir, never another listing on the same account", () => {
+  const other = { title: "Another Guest House" };
+  const ours = { title: "Raj Kuthir Homestays" };
+  assert.equal(pickReviewLocation([other, ours]), ours);
+  assert.equal(pickReviewLocation([other]), null);
+});
+
+test("import: a pasted review is recognised when Google sends it too", () => {
+  const pasted = { reviewerName: "Test Guest", rating: 5, createdAt: new Date("2026-12-10T06:30:00Z") };
+  const from = (change: object) => ({ ...pasted, reviewerName: "test guest ", createdAt: new Date("2026-12-07T10:00:00Z"), ...change });
+  assert.equal(sameReview(pasted, from({})), true);
+  assert.equal(sameReview(pasted, from({ rating: 4 })), false);
+  assert.equal(sameReview(pasted, from({ reviewerName: "Someone Else" })), false);
+  assert.equal(sameReview(pasted, from({ createdAt: new Date("2026-06-01T00:00:00Z") })), false);
+  assert.equal(sameReview({ ...pasted, reviewerName: null }, from({ reviewerName: null })), false);
 });
