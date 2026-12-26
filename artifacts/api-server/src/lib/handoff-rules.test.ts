@@ -92,3 +92,8 @@ test("Telegram shows a green tick when the reply went and a red one when it didn
   assert.match(failed.body, /\+918335003295.*Message undeliverable/);
   assert.equal(failed.dedupeKey, "owner-reply-failed:wamid.1");
 });
+
+test("'Can we collaborate' reads as a collab request", () => {
+  assert.equal(looksLikeCollab(["Hi.", "Can we collaborate", "!?"]), true);
+  assert.equal(looksLikeCollab(["We'd love to collaborating with you"]), true);
+});
