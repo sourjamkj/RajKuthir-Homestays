@@ -62,7 +62,7 @@ approvals:
     - "*git push*--delete*"
     - "*gh pr review*--approve*"
     - "*gh api*merge*"
-    # Refunds only through the owner's buttons (or typed /refunds + /refundok), never by the AI.
+    # Refunds only through the owner's buttons (or typed /refunds + /refundok, /deduct + Confirm), never by the AI.
     - "*deposits/refund*"
     - "*deposit.py*"
     # A guest's phone only through the owner's typed /phone (patch_phone.py), never by the AI.

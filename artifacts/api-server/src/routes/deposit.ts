@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { pool } from "@workspace/db";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
-import { DEPOSIT_PAISE, depositPageOpen, existingRefund, isRazorpayPaymentId, outsidePaymentProblem, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
+import { DEPOSIT_PAISE, depositPageOpen, existingRefund, isRazorpayPaymentId, otherRefundsPaise, outsidePaymentProblem, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
 import {
   allowManualRefundNotice,
   claimDepositRefunds,
@@ -269,7 +269,8 @@ router.post("/deposit/verify", async (req, res) => {
 });
 
 // ---- Refunds, approved by the owner through Agent Ryan's /refunds then /refundok (typed commands, no AI).
-// Bearer RYAN_TOKEN; 404 for everyone else and while it is unset. The amount never comes from the request.
+// Bearer RYAN_TOKEN; 404 for everyone else and while it is unset. The full refund takes no amount from the
+// request; a part refund takes only what is kept, which refundSplit holds below the deposit.
 const ryan = (authorization: string | undefined) => guestTokenMatches(authorization, process.env["RYAN_TOKEN"]?.trim() ?? "");
 
 router.get("/ops/deposits/due", async (req, res) => {
@@ -291,6 +292,51 @@ router.post("/ops/deposits/refund", async (req, res) => {
   const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
   const out = await refundBooking(bookingId, {});
   res.status(out.status).json(out.body);
+});
+
+/**
+ * Agent Ryan's /deduct, after the owner's Confirm tap: refund the deposit less what is kept for damages, with the
+ * reason. outside: the owner already paid that smaller amount back himself, so it is only recorded. Its own path on
+ * purpose: a site without it answers 404, where /refund would ignore the deduction and pay back everything.
+ */
+router.post("/ops/deposits/refund/partial", async (req, res) => {
+  if (!ryan(req.headers.authorization)) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const { bookingId, deductRupees, deductReason, outside } = req.body ?? {};
+  if (typeof bookingId !== "string" || typeof deductRupees !== "number" || deductRupees <= 0) {
+    res.status(400).json({ error: "Say which booking, and how much of the deposit to keep." });
+    return;
+  }
+  if (outside !== true) {
+    const out = await refundBooking(bookingId, { deductRupees, deductReason });
+    res.status(out.status).json(out.body);
+    return;
+  }
+  const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
+  if (!deposit) {
+    res.status(409).json({ error: "Nothing to mark for that booking (not paid, or already refunded)." });
+    return;
+  }
+  const split = refundSplit(deposit.amountPaise, deductRupees, deductReason);
+  if (!split.ok) {
+    res.status(400).json({ error: split.error });
+    return;
+  }
+  if (deposit.payments > 1) {
+    res.status(409).json({ error: "This deposit came in more than one payment, so a deduction can't be recorded here." });
+    return;
+  }
+  const claims = await claimDepositRefunds(bookingId, { paise: split.deductionPaise, note: split.note });
+  if (!claims.length) {
+    res.status(409).json({ error: "That refund has already been started." });
+    return;
+  }
+  for (const claim of claims) await finishManualRefund(claim.id, null);
+  logger.info({ bookingId, deductionPaise: split.deductionPaise }, "Part deposit refund recorded as made outside Razorpay");
+  res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refundPaise: split.refundPaise, deductionPaise: split.deductionPaise });
 });
 
 /**
@@ -320,6 +366,7 @@ async function refundBooking(
   let manual = 0;
   let stuck = 0;
   let needsUpiRef = false;
+  let elsewherePaise = 0;
   for (const claim of claims) {
     if (!isRazorpayPaymentId(claim.rzpPaymentId)) {
       // Paid by UPI to the owner: he pays it back by UPI; this only records it.
@@ -339,7 +386,16 @@ async function refundBooking(
     }
     try {
       // A refund already on Razorpay (ours after a lost write, or made by hand in the dashboard) is recorded, never repeated.
-      const found = existingRefund(await getRazorpayPaymentRefunds(config, claim.rzpPaymentId), claim.amountPaise, claim.id);
+      const refunds = await getRazorpayPaymentRefunds(config, claim.rzpPaymentId);
+      const found = existingRefund(refunds, claim.amountPaise, claim.id);
+      const other = found ? 0 : otherRefundsPaise(refunds);
+      if (other) {
+        // A different amount already went back (a dashboard refund not recorded yet): never add a second refund to it.
+        await finishDepositRefund(claim.id, null, "failed");
+        elsewherePaise += other;
+        stuck += 1;
+        continue;
+      }
       const refund =
         found ??
         (await createRazorpayRefund(config, claim.rzpPaymentId, {
@@ -362,6 +418,10 @@ async function refundBooking(
   if (refunded + adopted + manual && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));
   if (needsUpiRef && !(refunded + adopted + manual)) {
     return refuse(400, `This deposit was paid by UPI to you. Pay ₹${(split.refundPaise / 100).toLocaleString("en-IN")} back by UPI, then enter its UPI reference here.`);
+  }
+  if (elsewherePaise && claims.length === 1) {
+    const kept = (deposit.amountPaise - elsewherePaise) / 100;
+    return refuse(409, `Razorpay already shows ₹${(elsewherePaise / 100).toLocaleString("en-IN")} refunded on this payment, so nothing more was sent.${kept > 0 ? ` To record that refund, repeat this with a deduction of ₹${kept.toLocaleString("en-IN")}.` : ""}`);
   }
   if (stuck || needsUpiRef) {
     return refuse(502, `${stuck + (needsUpiRef ? 1 : 0)} of ${claims.length} refund(s) did not go through; ${refunded + adopted + manual} did. Check the Razorpay dashboard before trying again.`);
@@ -505,7 +565,7 @@ router.post("/ops/deposits/refund/manual/notice", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const bookingId = typeof req.body?.bookingId === "string" ? req.body.bookingId : "";
   if (!(await allowManualRefundNotice(bookingId))) {
-    res.status(409).json({ error: "No manual refund waiting for a notice (none recorded, or already sent)." });
+    res.status(409).json({ error: "No manual refund waiting for a notice (none recorded, already sent, or part of the deposit was kept: the approved message says ₹2,500)." });
     return;
   }
   if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));

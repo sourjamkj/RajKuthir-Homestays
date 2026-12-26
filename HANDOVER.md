@@ -426,3 +426,9 @@ Sourja (21 Dec): "Hermes can do it on my approval the whole modification"; "Any 
 - Repeats: the first goes at once; later ones on the upload page or by email within 10 minutes go as one message; 1 minute in the WhatsApp chat. Plain reminders keep their slots, and none follows a rejection message within the hour.
 - The guest keeps the same link, with at least 12 hours to use it (`allowReupload`). The owner alert is written after the send and states what went.
 - Reject in the console is unchanged: it opens the owner's own WhatsApp with the reason and a NEW link, which ends the old one.
+
+## 27 Dec 2026: Part refunds of a deposit from Ryan (Claude; branch claude/ryan-partial-deposit-refund, draft)
+- Why: Sourja, 27 Dec: "there's no setting for refunding partial deposit from Ryan". Only the console could keep part of a deposit.
+- `/deduct <RK ref> <₹ to keep> <reason>` shows a card (guest, refund, kept, reason); Confirm refunds the rest through `POST /api/ops/deposits/refund/partial`, or records it as already paid back. Stored in the existing `deduction_paise` / `deduction_note`.
+- Refunds from Ryan and the console now refuse when Razorpay already shows a different refund on the payment (before, a dashboard part refund not yet recorded could have been followed by a second one).
+- A part refund sends no `deposit_refunded` WhatsApp: the approved template says ₹2,500. A template that states the amount needs Meta's approval first; not made.
