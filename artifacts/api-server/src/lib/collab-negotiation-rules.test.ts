@@ -202,3 +202,20 @@ describe("host's own offer typed in the chat", () => {
     assert.ok(buildProposalInput(step.next, { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 }));
   });
 });
+
+describe("a first-message collab request (@potherpanchali_, 25 Dec 2026)", () => {
+  it("gets the handle question, with no booking greeting or dates line", () => {
+    const events = ["Hi.", "Can we collaborate", "!?"].map((t, i) => ({ ...baseEvent(t), mid: `m${i}`, timestampMs: i }));
+    const step = collabNegotiateStep(initialCollabEntry("1", "instagram"), events, null, {
+      offerMode: true,
+      ceilings: { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never,
+      peaks: [],
+      todayIso: "2026-12-25",
+      publicStats: null,
+    } as never);
+    assert.equal(step.next.state, "asking_handle");
+    assert.ok(step.reply);
+    assert.match(step.reply!, /handle/i);
+    assert.doesNotMatch(step.reply!, /dates|number of guests|quote|availability/i);
+  });
+});
