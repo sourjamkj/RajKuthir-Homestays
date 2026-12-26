@@ -33,15 +33,15 @@ CHANNELS = {"whatsapp_cloud": "whatsapp", "api_server": "instagram"}
 _lock = threading.Lock()
 
 
-def split_system(content, marker):
-    """[shared part with the cache mark, per-session rest] for a string system prompt, else None."""
+def split_system(content, marker=None):
+    """[shared part with the cache mark (if any), per-session rest] for a string system prompt, else None."""
     if not isinstance(content, str):
         return None
     i = content.find(SPLIT)
     if i <= 0:
         return None
     return [
-        {"type": "text", "text": content[:i], "cache_control": dict(marker)},
+        {"type": "text", "text": content[:i], **({"cache_control": dict(marker)} if marker else {})},
         {"type": "text", "text": content[i + 2:]},
     ]
 

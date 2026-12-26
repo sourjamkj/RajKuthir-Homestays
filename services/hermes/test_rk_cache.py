@@ -27,6 +27,13 @@ class SplitSystem(unittest.TestCase):
         b = c.split_system("Rules\n\nConversation started: Mon\n\n**User:** B", MARK)
         self.assertEqual(a[0], b[0])
 
+    def test_same_text_with_or_without_the_mark(self):
+        # Claude refuses its own thinking when the system prompt's blocks differ between two calls of one turn.
+        text = "Persona\n\nConversation started: Mon\n\n**User:** Asha"
+        plain, marked = c.split_system(text), c.split_system(text, MARK)
+        self.assertEqual([p["text"] for p in plain], [p["text"] for p in marked])
+        self.assertFalse(any("cache_control" in p for p in plain))
+
     def test_leaves_other_prompts_alone(self):
         self.assertIsNone(c.split_system("no session line", MARK))
         self.assertIsNone(c.split_system("\n\nConversation started: x", MARK))

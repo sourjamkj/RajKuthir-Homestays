@@ -622,6 +622,15 @@ def route_turn(session_key, session_id, phone, message, history, resolve_runtime
     }
 
 
+def cheap_agent(agent, model) -> None:
+    """A Nemotron or flash-lite turn has no fallback inside Hermes: its own switch jumped straight to Claude, past Gemini,
+    with the redacted prompt, and Claude then refused its own thinking on the next call. needs_rerun runs the next
+    model on a fresh turn instead. Nemotron is asked once, since the next model answers sooner than a retry."""
+    agent._fallback_chain = []
+    if model == NEMOTRON_MODEL:
+        agent._api_max_retries = 1
+
+
 def _is_failure(result, allow_escalate: bool) -> tuple:
     res = result if isinstance(result, dict) else {}
     text = str(res.get("final_response") or "").strip()
