@@ -8,8 +8,9 @@
  *   approved        → owner approved, offer sent
  *   handed_off      → handed to owner manually
  *
- * The creator is never asked for dates, budgets or discounts and never quoted a price:
- * terms come only from the owner, after the Approve tap.
+ * The creator is never asked for budgets or discounts and never quoted a price: terms come only
+ * from the owner, after the Approve tap. Once they have accepted, a date question is answered from
+ * the calendar (open weeknights, no peak or code-held nights) and the host still confirms.
  *
  * Never throws — failures fall back to handing the conversation to the owner.
  */
@@ -28,6 +29,7 @@ import {
   type CollabEntry,
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
+import { answerCreatorDates } from "./collab-dates";
 import { recordCollabTrace } from "./collab-repo";
 import { collabCeilings, hermesCollabOfferOn, hermesCollabOn } from "./owner-settings-state";
 import { fetchCreatorPublicStats } from "./ig-client";
@@ -179,6 +181,23 @@ export async function runCollabNegotiationStep(
       ].filter(Boolean).join(" · "),
     });
   if (adopted) await trace(stored, adopted, "your own offer in the chat picked up");
+  if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved") {
+    // The creator accepted and the host hasn't confirmed yet: a date question gets the calendar, not "Sourja will reply".
+    const todayIso = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const dates = await answerCreatorDates(events, entry.proposedNights ?? 2, todayIso);
+    if (dates) {
+      await trace(entry, entry, dates.note);
+      const who = entry.creatorHandle ?? "A creator";
+      await notifyOwner({
+        event: "guest_wants_host",
+        title: `${who} asked about collab dates`,
+        body: `They were told:\n${dates.reply}\n\nNothing is booked: confirm the dates and send the code.`,
+        dedupeKey: `collab-dates:${igsid}:${dates.note}`,
+        href: "/admin/guests#collab-codes",
+      }).catch(() => undefined);
+      return { reply: dates.reply, submitted: false, handToHost: false, cmoNote: null };
+    }
+  }
   if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved" || entry.state === "handed_off") {
     await trace(entry, entry, "no step: already with the host");
     return { reply: null, submitted: false, handToHost: false, cmoNote: null };
@@ -246,8 +265,12 @@ export async function runCollabNegotiationStep(
         rationale: proposalInput.rationale,
       });
       await trace(entry, { ...next, state: "awaiting_owner_approval" }, [profileNote, "sent to your Approve card"].filter(Boolean).join(" · "));
-      // In offer mode the creator already accepted, so they get the CMO's thank-you line.
-      return { reply: reply ?? collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true, handToHost: false, cmoNote };
+      // In offer mode the creator already accepted, so they get the CMO's thank-you line,
+      // or, when their acceptance named dates, whether those dates are open.
+      const dates = await answerCreatorDates(events, next.proposedNights ?? 2, todayIso);
+      const named = dates && !dates.note.includes("no dates named") ? dates : null;
+      if (named) await trace(next, { ...next, state: "awaiting_owner_approval" }, named.note);
+      return { reply: named?.reply ?? reply ?? collabAwaitingOwner(next.creatorHandle ?? ""), submitted: true, handToHost: false, cmoNote };
     }
 
     logger.info({ reason: result.internalReason ?? "unknown" }, "Collab proposal not submitted; handed to host");
