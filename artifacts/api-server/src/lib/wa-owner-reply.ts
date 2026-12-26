@@ -2,6 +2,7 @@ import { isWithin24h } from "./wa-webhook-rules";
 import { getOrCreateConversation, setConversationState, storeOutbound, updateMessageStatus } from "./wa-webhook";
 import { completeAiRetriesForTarget } from "./ai-retry-queue";
 import { isWhatsappEnabled, sendText } from "./whatsapp-client";
+import { checkKnowledgeSoon } from "./knowledge-cron";
 import { recordQuoteFromText } from "./guest-quotes";
 
 export type OwnerReplyResult =
@@ -34,5 +35,6 @@ export async function sendOwnerWhatsappReply(phone: string, text: string, via: "
   await updateMessageStatus(result.providerMessageId, "sent", Math.floor(Date.now() / 1000));
   // A quote put in the reply from the guest file ("Put quote in reply") goes onto the guest file.
   void recordQuoteFromText(phone, text, "owner");
+  checkKnowledgeSoon();
   return { ok: true, providerMessageId: result.providerMessageId };
 }

@@ -3,6 +3,7 @@ import { pool } from "@workspace/db";
 import { isStale, pickNudges, reviewByFrom } from "./wa-knowledge-rules";
 import { ensureWaInboundTables } from "./wa-webhook";
 import { ensureIgTables } from "./ig-repo";
+import type { Gap } from "./wa-knowledge-gaps-rules";
 import { buildProposals, mergeMinedCandidates, pairOwnerAnswers, type MineRow } from "./wa-knowledge-mine-rules";
 
 const KEY = "whatsapp_business_knowledge_v1";
@@ -26,6 +27,8 @@ export type KnowledgeEntry = {
   kind?: "manual" | "mined";
   evidenceCount?: number;
   minedKey?: string;
+  /** Where a proposed answer came from. Unset on an entry with an empty fact: the owner still has to answer it. */
+  answerFrom?: string;
   /** "guest" facts feed Hermes guest replies; "owner_strategy" facts come from owner Reels and are reviewed separately, never leaked to guests. Defaults to "guest". */
   scope?: "guest" | "owner_strategy";
 };
@@ -120,7 +123,7 @@ export async function addKnowledgeCandidate(input: { topic: string; fact: string
   });
 }
 
-export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject" | "reconfirm" | "retire", reviewer: string): Promise<KnowledgeEntry | null> {
+export async function reviewKnowledgeCandidate(id: string, decision: "approve" | "reject" | "reconfirm" | "retire", reviewer: string, answer?: string): Promise<KnowledgeEntry | null> {
   return mutateStore((store) => {
     const entry = store.entries.find(e => e.id === id);
     if (!entry) return null;
@@ -134,6 +137,10 @@ export async function reviewKnowledgeCandidate(id: string, decision: "approve" |
       return entry;
     }
     if (entry.status !== "pending") return entry;
+    if (decision === "approve") {
+      if (answer) { entry.fact = answer.slice(0, 2000); entry.source = "Owner's own answer."; delete entry.answerFrom; }
+      if (!entry.fact) return entry; // nothing to approve until the owner answers it
+    }
     entry.status = decision === "approve" ? "approved" : "rejected";
     entry.updatedAt = now;
     if (decision === "approve") {
@@ -163,8 +170,8 @@ export async function approvedKnowledgeText(): Promise<string> {
   return entries.map(e => `[${e.topic}] ${e.fact}`).join("\n");
 }
 
-/** Proposes PENDING candidates from owner replies on WhatsApp and Instagram. Never approves; raw guest text stays in memory. */
-export async function mineKnowledgeCandidates() {
+/** Every WhatsApp and Instagram message of the last year, ordered by guest, then time. */
+export async function chatRows(): Promise<MineRow[]> {
   await ensureWaInboundTables();
   await ensureIgTables();
   // shortcut: 1-year/20k-row window per channel, add a watermark when volume outgrows it
@@ -180,11 +187,34 @@ export async function mineKnowledgeCandidates() {
      WHERE created_at > now() - interval '365 days' AND body_text IS NOT NULL ORDER BY igsid, created_at LIMIT 20000`,
   );
   const rows = [...wa.rows, ...ig.rows];
-  const mine: MineRow[] = rows.map((r) => ({ phone: r.phone, direction: r.direction, source: r.source, body: r.body_text, at: r.created_at }));
-  const pairs = pairOwnerAnswers(mine);
+  return rows.map((r) => ({ phone: r.phone, direction: r.direction, source: r.source, body: r.body_text, at: r.created_at }));
+}
+
+/** Proposes PENDING candidates from owner replies on WhatsApp and Instagram. Never approves; raw guest text stays in memory. */
+export async function mineKnowledgeCandidates() {
+  const rows = await chatRows();
+  const pairs = pairOwnerAnswers(rows);
   const proposals = buildProposals(pairs);
   const result = await mutateStore((store) => mergeMinedCandidates(store.entries, proposals, new Date().toISOString(), randomUUID));
   return { scanned: rows.length, pairs: pairs.length, ...result };
+}
+
+/** Lists questions Hermes couldn't answer as PENDING, once per question. Never approves. */
+export async function addKnowledgeGaps(gaps: Gap[]): Promise<number> {
+  return mutateStore((store) => {
+    let added = 0;
+    for (const g of gaps) {
+      if (store.entries.some((e) => e.minedKey === g.key)) continue;
+      const now = new Date().toISOString();
+      store.entries.push({
+        id: randomUUID(), topic: g.topic, fact: g.fact, status: "pending", createdAt: now, updatedAt: now,
+        kind: "mined", evidenceCount: 0, minedKey: g.key, ...(g.answerFrom ? { answerFrom: g.answerFrom } : {}),
+        source: `Hermes couldn't answer this on ${g.at.toISOString().slice(0, 10)}. ${g.answerFrom ? `Proposed answer from ${g.answerFrom}.` : "Needs your answer."}`,
+      });
+      added++;
+    }
+    return added;
+  });
 }
 
 export async function knowledgeToNudge(): Promise<KnowledgeEntry[]> {

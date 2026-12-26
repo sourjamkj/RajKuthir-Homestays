@@ -41,7 +41,7 @@ router.post("/ops/guest-drafts", async (req, res) => {
       if (found?.channel === "instagram") {
         const chat = await igLastInbound(found.target);
         target = { channel: "instagram", target: found.target, who: chat.username ? `@${chat.username}` : "the guest", lastInboundAt: chat.lastInboundAt };
-      } else if (found) {
+      } else if (found?.channel === "whatsapp") {
         target = { channel: "whatsapp", target: found.target, who: `the guest on +${found.target.slice(0, 2)}…${found.target.slice(-4)}`, lastInboundAt: await waLastInbound(found.target) };
       }
     }

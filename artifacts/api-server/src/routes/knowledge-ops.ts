@@ -26,7 +26,9 @@ router.post("/ops/knowledge/review", async (req, res) => {
     return;
   }
   const done = { approve: "approved", reject: "rejected", reconfirm: "approved", retire: "rejected" }[action];
-  const text = entry.status !== done
+  const text = action === "approve" && !entry.fact
+    ? "There is no answer to approve yet. Reply to that message with the answer."
+    : entry.status !== done
     ? `Already handled: "${entry.topic}" is now ${entry.status}.`
     : action === "approve" ? `Approved: "${entry.topic}". Hermes can use it until ${entry.reviewBy?.slice(0, 10)}.`
     : action === "reconfirm" ? `Thanks, "${entry.topic}" stays active until ${entry.reviewBy?.slice(0, 10)}.`

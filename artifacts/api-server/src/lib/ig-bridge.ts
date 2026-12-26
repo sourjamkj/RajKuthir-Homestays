@@ -29,6 +29,7 @@ import {
   type IgAnsweredBy,
   type IgModelAlias,
 } from "./ig-bridge-rules";
+import { checkKnowledgeSoon } from "./knowledge-cron";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
@@ -111,6 +112,7 @@ async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Prom
   const body = code
     ? handoffTelegramBody({ channel: "instagram", guestLabel: ctx.label, firstName: null, stay: null, questions: ctx.questions, code, collab })
     : "Open the console to answer it yourself.";
+  if (reason === "handoff" && !collab) checkKnowledgeSoon();
   const dedupeKey = `ig-handoff:${igsid}:${new Date().toISOString().slice(0, 13)}`;
   await notifyOwner({ event: "guest_wants_host", title, body, dedupeKey, href: "/admin/instagram", email: { subject: title, text: body } }).catch(
     () => undefined,
