@@ -8,6 +8,8 @@ import { splitMessage } from "./ig-rules";
 import { queueWaResumeReply } from "./ai-retry-queue";
 import { logger } from "./logger";
 import { sendOwnerWhatsappReply } from "./wa-owner-reply";
+import { sendCollabBookButton } from "./collab-handoff";
+import { collabCodeIn, needsBookButton } from "./collab-booking-rules";
 import { getOrCreateConversation, setConversationState } from "./wa-webhook";
 
 const channelName = (d: GuestDraft) => (d.channel === "instagram" ? "Instagram" : "WhatsApp");
@@ -71,6 +73,7 @@ export async function actOnDraft(draft: GuestDraft, action: DraftAction): Promis
     return relayAnswer(false, `Not sent to ${draft.who} on WhatsApp: ${result.error}`);
   }
   await finishDraft(draft.code, "sent", result.providerMessageId);
+  const button = needsBookButton(draft.body) ? await sendCollabBookButton(draft.target, collabCodeIn(draft.body)) : ({ ok: true } as const);
   void audit({ via: "web", deviceId: null, action: "whatsapp.owner_reply", detail: { providerMessageId: result.providerMessageId, characterCount: draft.body.length, actor: "ryan-draft" } });
-  return relayAnswer(true, `Sent to ${draft.who} on WhatsApp at ${istTime(new Date())}, exactly as drafted (Draft #${draft.code}). Hermes answers their next message, knowing what you said.`);
+  return relayAnswer(true, `Sent to ${draft.who} on WhatsApp at ${istTime(new Date())}, exactly as drafted (Draft #${draft.code}).${button.ok ? "" : ` The Book online button didn't go (${button.error}), so they have no link to the booking page.`} Hermes answers their next message, knowing what you said.`);
 }

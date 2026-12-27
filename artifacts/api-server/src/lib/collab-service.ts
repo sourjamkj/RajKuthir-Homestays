@@ -33,6 +33,8 @@ import { createCoupon, ensureCouponTables } from "./coupons-repo";
 import { igConnected, sendIgButtonCard, sendIgText, type IgSendResult } from "./ig-client";
 import { getIgBotContext, recordOutboundIg, setIgConversationCategory } from "./ig-repo";
 import { splitMessage, withinReplyWindow } from "./ig-rules";
+import { handoffPhoneFor, sendCollabBookButton, sendDeskText } from "./collab-handoff";
+import { needsBookButton } from "./collab-booking-rules";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { collabCeilings, hermesCollabOn } from "./owner-settings-state";
@@ -260,24 +262,20 @@ export async function reviewCollabOffer(
     expiresOn: claimed.expiresOn,
   });
 
-  const offerText = formatApprovedCollabOffer({
-    channel: claimed.channel,
-    handle: claimed.handle,
-    couponCode: coupon.code,
-    proposedKind: claimed.proposedKind,
-    proposedValue: claimed.proposedValue,
-    minNights: claimed.minNights,
-    maxNights: claimed.maxNights,
-    maxGuests: claimed.maxGuests,
-    allowPets: claimed.allowPets,
-    weekdaysOnly: claimed.weekdaysOnly,
-    stayFrom: claimed.stayFrom,
-    stayTo: claimed.stayTo,
-    expiresOn: claimed.expiresOn,
-    deliverablesNote: claimed.deliverablesNote,
-  });
+  const offerText = formatApprovedCollabOffer({ ...offerInputFor(claimed, coupon.code), channel: claimed.channel });
 
   if (claimed.channel === "instagram") {
+    // A creator who moved to the WhatsApp booking desk gets the code there while that chat is open; never on both.
+    const waPhone = await handoffPhoneFor(claimed.senderId).catch(() => null);
+    if (waPhone) {
+      const waText = formatApprovedCollabOffer({ ...offerInputFor(claimed, coupon.code), channel: "whatsapp" });
+      const onWa = await sendDeskText(waPhone, waText, coupon.code);
+      if (onWa.ok) {
+        const updated = await markCollabCouponAndDelivery(id, { status: "sent", couponId: coupon.id, couponCode: coupon.code, offerText: waText });
+        return { ok: true, status: "sent", text: `Approved ${claimed.handle}: created ${coupon.code} and sent it on WhatsApp (booking desk).${onWa.buttonError ? ` The Book online button didn't go (${onWa.buttonError}), so they have the code but no link to the booking page.` : ""}`, offer: updated ?? undefined };
+      }
+      logger.info({ collabId: id, reason: onWa.error }, "Collab code not sent on WhatsApp; trying Instagram");
+    }
     const ctx = igConnected() ? await getIgBotContext(claimed.senderId).catch(() => null) : null;
     if (ctx && withinReplyWindow(ctx.lastInboundAt)) {
       // Instagram takes 1000 bytes a message: the offer and its "How to book" steps go as whole paragraphs.
@@ -342,6 +340,7 @@ export async function reviewCollabOffer(
   // WhatsApp: send free-form inside 24h window (zero raw links in text!), else draft for manual send.
   const wa = await sendOwnerWhatsappReply(claimed.senderId, offerText, "telegram");
   if (wa.ok) {
+    const button = needsBookButton(offerText) ? await sendCollabBookButton(claimed.senderId, coupon.code) : ({ ok: true } as const);
     const updated = await markCollabCouponAndDelivery(id, {
       status: "sent",
       couponId: coupon.id,
@@ -351,7 +350,7 @@ export async function reviewCollabOffer(
     return {
       ok: true,
       status: "sent",
-      text: `Approved ${claimed.handle}: created ${coupon.code} and sent invite on WhatsApp.`,
+      text: `Approved ${claimed.handle}: created ${coupon.code} and sent invite on WhatsApp.${button.ok ? "" : ` The Book online button didn't go (${button.error}), so they have the code but no link to the booking page.`}`,
       offer: updated ?? undefined,
     };
   }
@@ -370,5 +369,24 @@ export async function reviewCollabOffer(
     status: "approved",
     text: `Approved ${claimed.handle}: created ${coupon.code}. WhatsApp reply unavailable (${wa.error}) — copy offer from Console / WhatsApp inbox.`,
     offer: updated ?? undefined,
+  };
+}
+
+/** The approved-code message's inputs from a stored offer. */
+function offerInputFor(o: StoredCollabOffer, couponCode: string) {
+  return {
+    handle: o.handle,
+    couponCode,
+    proposedKind: o.proposedKind,
+    proposedValue: o.proposedValue,
+    minNights: o.minNights,
+    maxNights: o.maxNights,
+    maxGuests: o.maxGuests,
+    allowPets: o.allowPets,
+    weekdaysOnly: o.weekdaysOnly,
+    stayFrom: o.stayFrom,
+    stayTo: o.stayTo,
+    expiresOn: o.expiresOn,
+    deliverablesNote: o.deliverablesNote,
   };
 }

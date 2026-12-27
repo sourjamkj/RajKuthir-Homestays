@@ -167,17 +167,12 @@ export function collabCallLater(nextStep: string | null): string {
   return `${COLLAB_CALL_LATER} ${nextStep ?? COLLAB_CALL_LATER_HOST}`;
 }
 
-/** Once the creator has accepted: the handover to the host, with the number. */
-export function collabCallHandover(hostPhone: string): string {
-  return `Our host, Sourja, will take it from here. You can call or WhatsApp on ${hostPhone} to talk it through.`;
-}
-
 /** What a creator who asked for a call gets: the negotiation's next step before the deal is settled, the handover after. */
-export function collabCallAnswer(reply: string | null, settled: boolean, hostPhone: string, bookingSteps: string | null = null): string {
+export function collabCallAnswer(reply: string | null, settled: boolean, handover: string, bookingSteps: string | null = null): string {
   if (!settled) return collabCallLater(reply);
   // The handover keeps the booking steps when the reply it follows doesn't already carry them.
   const steps = reply?.includes("How to book:") ? null : bookingSteps;
-  return [reply, steps, collabCallHandover(hostPhone)].filter(Boolean).join("\n\n");
+  return [reply, steps, handover].filter(Boolean).join("\n\n");
 }
 
 /** The deal, as the host's alert shows it at handover. */
