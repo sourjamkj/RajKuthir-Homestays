@@ -5,6 +5,7 @@ import { COLLAB_INTRO, MAX_PIECES } from "./ig-bridge-rules.ts";
 import { formatHostingOffer } from "./collab-cmo-rules.ts";
 import { collabCallAnswer, collabCallLater } from "./collab-negotiation-rules.ts";
 import { creatorDatesReply } from "./collab-dates-rules.ts";
+import { deskHandover, deskLink } from "./collab-handoff-rules.ts";
 import { formatApprovedCollabOffer } from "./collab-rules.ts";
 import { splitMessage } from "./ig-rules.ts";
 import { composeReply } from "./ig-bridge-rules.ts";
@@ -58,7 +59,7 @@ describe("collab booking steps", () => {
 
 describe("the longest collab messages fit Instagram's pieces without losing their end", () => {
   const steps = collabBookingSteps({ ...base, code: null, channel: "instagram", stayFrom: null, stayTo: null });
-  const phone = "+91 62903 99165";
+  const handover = deskHandover(deskLink("abcdefghijklmnop", "@potherpanchali_"));
   const offer = formatHostingOffer("@potherpanchali_", { nights: 2, guests: 4 });
   const acceptance =
     "Wonderful, @potherpanchali_! We're so glad to have you. Our host Sourja will confirm your 2-night weeknight stay and send your booking code shortly. " +
@@ -67,8 +68,8 @@ describe("the longest collab messages fit Instagram's pieces without losing thei
   const dates = creatorDatesReply({ nights: 2, asked: { from: "2026-12-28", to: "2026-12-30" }, todayIso: "2026-12-27", cal }).reply + "\n\n" + steps;
   const longest = {
     "call ask with the offer": collabCallLater(offer),
-    "acceptance, steps and handover": collabCallAnswer(acceptance, true, phone),
-    "dates, steps and handover": collabCallAnswer(dates, true, phone, steps),
+    "acceptance, steps and handover": collabCallAnswer(acceptance, true, handover),
+    "dates, steps and handover": collabCallAnswer(dates, true, handover, steps),
   };
   for (const [name, text] of Object.entries(longest)) {
     it(name, () => {

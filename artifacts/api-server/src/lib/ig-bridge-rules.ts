@@ -6,6 +6,7 @@
  */
 
 import { splitMessage, stripUrls } from "./ig-rules.ts";
+import { DESK_LINK_RE } from "./collab-handoff-rules.ts";
 import { looksLikeCollab } from "./handoff-rules.ts";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
@@ -193,7 +194,9 @@ export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: 
 
 function preserveSafeActionUrls(text: string): string {
   const kept: string[] = [];
-  const masked = text.replace(SAFE_IG_ACTION_URL, (m) => {
+  // The booking desk's wa.me link (accepted creators, collab-handoff-rules) is kept too, never as a CTA button.
+  const keep = new RegExp(`${SAFE_IG_ACTION_URL.source}|${DESK_LINK_RE.source}`, "gi");
+  const masked = text.replace(keep, (m) => {
     const idx = kept.push(m) - 1;
     return `RKACTIONURLTOKEN${idx}X`;
   });

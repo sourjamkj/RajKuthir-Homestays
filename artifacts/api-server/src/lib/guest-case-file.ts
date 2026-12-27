@@ -6,6 +6,9 @@ import { guestKeyForIg, listGuestRequests } from "./guest-requests";
 import { bookingLine } from "./handoff-repo";
 import { listIgMessages } from "./ig-repo";
 import { hermesGuestThreadsOn } from "./owner-settings-state";
+import { handoffIgsidFor } from "./collab-handoff";
+import { getCollabEntryState } from "./collab-negotiate";
+import { latestCollabOfferForSender } from "./collab-repo";
 
 /** The WhatsApp chat, oldest first, with each message marked as the guest's, our host's or the assistant's. */
 export async function waCaseLines(phone: string, limit = 12): Promise<CaseLine[]> {
@@ -26,17 +29,28 @@ async function requestsSection(guestKey: string | null): Promise<string | null> 
   return formatRequests(await listGuestRequests(guestKey, true).catch(() => []));
 }
 
+/** A creator who moved here from Instagram: their deal, so Hermes never asks them for it again. */
+async function creatorDealLine(phone: string): Promise<string | null> {
+  const igsid = await handoffIgsidFor(phone).catch(() => null);
+  if (!igsid) return null;
+  const [entry, offer] = await Promise.all([getCollabEntryState(igsid).catch(() => null), latestCollabOfferForSender(igsid).catch(() => null)]);
+  const stay = entry?.proposedNights ? `${entry.proposedNights} nights, up to ${entry.proposedParty ?? "?"} guests` : "a creator stay";
+  const code = offer?.couponCode ? (offer.status === "sent" ? `their code ${offer.couponCode} has been sent` : `their code ${offer.couponCode} is approved`) : "their code waits for the host's approval";
+  return `Creator deal: ${entry?.creatorHandle ?? offer?.handle ?? "a creator"} accepted a collab offer on Instagram (${stay}); ${code}. Don't ask for their handle or Insights again. Help them book on the website with the code, and never give the host's own number.`;
+}
+
 export async function waCaseFile(phone: string): Promise<string> {
-  const [lines, stay, requests] = await Promise.all([
+  const [lines, stay, requests, deal] = await Promise.all([
     waCaseLines(phone),
     bookingLine(phone).catch(() => ({ line: null })),
     requestsSection(guestKeyFromPhone(phone)),
+    creatorDealLine(phone),
   ]);
   // Counts come from the whole recent chat; only the part Hermes hasn't seen is sent (token cost, Sourja 15 Dec 2026).
   const file = formatCaseFile({ stay: stay.line, lines, includeChat: false });
   const gap = sinceAssistant(lines);
   const gapText = gap.length ? formatChatLines(gap, "Since your last reply, oldest first (our host's replies included):") : "";
-  return [file, gapText, requests].filter(Boolean).join("\n");
+  return [deal, file, gapText, requests].filter(Boolean).join("\n");
 }
 
 /**

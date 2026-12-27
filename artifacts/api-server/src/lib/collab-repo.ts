@@ -239,6 +239,13 @@ export async function listCollabOffers(limit = 50): Promise<StoredCollabOffer[]>
   return rows.map(mapRow);
 }
 
+/** The newest offer for one creator chat (Instagram igsid or WhatsApp number). */
+export async function latestCollabOfferForSender(senderId: string): Promise<StoredCollabOffer | null> {
+  await ensureCollabTables();
+  const { rows } = await pool.query<DbRow>(`SELECT * FROM collab_offers WHERE sender_id = $1 ORDER BY created_at DESC LIMIT 1`, [senderId]);
+  return rows[0] ? mapRow(rows[0]) : null;
+}
+
 /** Single-use state transition: claims a `pending` offer once, atomically. */
 export async function claimPendingCollabOffer(
   id: string,
