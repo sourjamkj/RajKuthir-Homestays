@@ -120,11 +120,83 @@ export function initialCollabEntry(igsid: string, channel: "instagram" | "whatsa
   };
 }
 
-/** First reply to a collab outreach: thanks + ask for handle + Insights only. NEVER reveals terms. */
-export function collabAskHandle(channel: "instagram" | "whatsapp"): string {
+/**
+ * First reply to a collab outreach: thanks + ask for what we still need. NEVER reveals terms.
+ * On Instagram the account they write from is their handle, so with `handle` known only Insights are asked for.
+ */
+export function collabAskHandle(channel: "instagram" | "whatsapp", handle?: string | null): string {
   // Instagram gets its greeting from COLLAB_INTRO in the same message; WhatsApp has none, so it is added here.
   const hi = channel === "whatsapp" ? "Hi, this is the Raj Kuthir Marketing Team 🙂 " : "";
-  return `${hi}Thanks so much for reaching out! We're a private villa with an attached café on campus in Santiniketan. Could you share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days? Our host will review it and get back to you. Looking forward to hearing from you!`;
+  const ask = handle
+    ? "Could you share a screenshot of your Instagram Insights for the last 30 days?"
+    : "Could you share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days?";
+  return `${hi}Thanks so much for reaching out! We're a private villa with an attached café on campus in Santiniketan. ${ask} Our host will review it and get back to you. Looking forward to hearing from you!`;
+}
+
+/** The handle of an Instagram account, as the rest of the collab code writes it ("@name"). */
+export function instagramHandle(username: string | null | undefined): string | null {
+  const name = username?.trim().replace(/^@/, "").toLowerCase();
+  return name ? `@${name}` : null;
+}
+
+const CALL_ASK_RE =
+  /\b((share|send|give)( me)? (your|ur|the) (number|phone|contact|whats ?app)|(your|ur|contact|phone|mobile|whats ?app) (number|no)|phone call|(call|talk to|speak (to|with)) (you|the host|sourja)|(talk|speak) (over|on) (a )?(phone|call)|on (a )?call)\b/i;
+
+/** True when the creator asks for a phone number or a call. */
+export function asksForCall(text: string | null | undefined): boolean {
+  return Boolean(text && CALL_ASK_RE.test(text));
+}
+
+/**
+ * The negotiation is settled only on a recorded acceptance: the creator said yes to Hermes's offer or to
+ * the host's own offer in the chat. A chat that reached the host's card with just a handle and Insights
+ * (offer switch off, or an older row) is not settled, whatever its state.
+ */
+export function acceptanceRecorded(outcomes: readonly string[]): boolean {
+  return outcomes.includes("accepted");
+}
+
+/** Said before the terms are agreed when a creator asks for a call: no number yet, the negotiation carries on in the same message. */
+export const COLLAB_CALL_LATER = "We'd love to talk on a call, and we'll set one up as soon as the details are settled.";
+
+/** When the engine has nothing else to say (the host already has the chat). */
+export const COLLAB_CALL_LATER_HOST = "Our host, Sourja, has your details and will get back to you to settle them.";
+
+/** Before the terms are agreed: the call answer, followed by whatever the negotiation needs next. */
+export function collabCallLater(nextStep: string | null): string {
+  return `${COLLAB_CALL_LATER} ${nextStep ?? COLLAB_CALL_LATER_HOST}`;
+}
+
+/** Once the creator has accepted: the handover to the host, with the number. */
+export function collabCallHandover(hostPhone: string): string {
+  return `Our host, Sourja, will take it from here. You can call or WhatsApp on ${hostPhone} to talk it through.`;
+}
+
+/** What a creator who asked for a call gets: the negotiation's next step before the deal is settled, the handover after. */
+export function collabCallAnswer(reply: string | null, settled: boolean, hostPhone: string, bookingSteps: string | null = null): string {
+  if (!settled) return collabCallLater(reply);
+  // The handover keeps the booking steps when the reply it follows doesn't already carry them.
+  const steps = reply?.includes("How to book:") ? null : bookingSteps;
+  return [reply, steps, collabCallHandover(hostPhone)].filter(Boolean).join("\n\n");
+}
+
+/** The deal, as the host's alert shows it at handover. */
+export function collabDealSummary(entry: CollabEntry, deliverables: string | null): string {
+  const n = (v: number | null) => (v === null ? null : v.toLocaleString("en-IN"));
+  return [
+    `Handle: ${entry.creatorHandle ?? "not known"}`,
+    entry.followers !== null ? `Followers: ${n(entry.followers)}` : null,
+    entry.avgViews !== null ? `Views: ${n(entry.avgViews)}` : null,
+    entry.insightsSummary ? `Insights: ${entry.insightsSummary.slice(0, 200)}` : null,
+    `Stay: ${entry.proposedNights ?? "?"} nights, ${entry.proposedParty ?? "?"} guests${entry.proposedCheckIn ? `, ${entry.proposedCheckIn} to ${entry.proposedCheckOut ?? "?"}` : ", dates not fixed"}`,
+    deliverables ? `Deliverables: ${deliverables}` : null,
+  ].filter(Boolean).join("\n");
+}
+
+/** True when this exact reply already went out in the chat, so it is never sent twice. */
+export function alreadySent(events: readonly IgEvent[], reply: string): boolean {
+  const line = reply.trim();
+  return events.some((e) => e.direction === "echo" && typeof e.text === "string" && e.text.includes(line));
 }
 
 /** Reply when we have the handle but still need Insights. */
@@ -213,7 +285,9 @@ export function collabNegotiateStep(
     };
   }
   if (creatorHandle) {
-    return { next: { ...merged, state: "asking_insights" }, reply: collabAskInsights(creatorHandle), submitProposal: false };
+    // First contact with the handle already known (Instagram): the opening line asks for Insights only.
+    const reply = state === "asking_handle" ? collabAskHandle(entry.channel, creatorHandle) : collabAskInsights(creatorHandle);
+    return { next: { ...merged, state: "asking_insights" }, reply, submitProposal: false };
   }
   if (state === "asking_insights") {
     return { next: merged, reply: collabAskInsights(""), submitProposal: false };

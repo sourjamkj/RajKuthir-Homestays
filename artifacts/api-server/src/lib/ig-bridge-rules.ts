@@ -5,7 +5,7 @@
  * booking/payment action URLs returned by those tools.
  */
 
-import { splitByBytes, stripUrls } from "./ig-rules.ts";
+import { splitMessage, stripUrls } from "./ig-rules.ts";
 import { looksLikeCollab } from "./handoff-rules.ts";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
@@ -180,7 +180,7 @@ const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;
 const IG_NO_MODEL_REPLY = "Our Marketing Team uses an assistant to reply quickly, and our host reviews everything. I can't go into the technology behind it, but I'd love to help with staying with us or your dates!";
 
-const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates\?[A-Za-z0-9_=&%+-]+#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
+const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates(?:\?[A-Za-z0-9_=&%+-]+)?#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
 
 /** Extracts the primary verified booking/payment link from a reply, for native IG CTA buttons. */
 export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: string } | null {
@@ -219,7 +219,7 @@ export function composeReply(modelText: string, withIntro: boolean, introText: s
   if (!safe.ok) return [];
   const body = preserveSafeActionUrls(safe.text);
   if (!body) return [];
-  return splitByBytes(withIntro ? `${introText}\n\n${body}` : body).slice(0, MAX_PIECES);
+  return splitMessage(withIntro ? `${introText}\n\n${body}` : body).slice(0, MAX_PIECES);
 }
 
 const IG_HANDOFF_GUEST_RE =
@@ -231,4 +231,13 @@ export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | nul
   if (botReply === null) return true;
   if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;
   return IG_HANDOFF_BOT_RE.test(botReply);
+}
+
+/** How long a guest's pause must be before Hermes answers, so a burst of messages gets one reply. */
+export const SETTLE_MS = 8_000;
+
+/** Milliseconds to wait before answering: none once the newest inbound message is SETTLE_MS old. */
+export function settleWaitMs(lastInboundAt: Date | null, nowMs: number, settleMs = SETTLE_MS): number {
+  if (!lastInboundAt) return 0;
+  return Math.max(0, Math.min(settleMs, lastInboundAt.getTime() + settleMs - nowMs));
 }

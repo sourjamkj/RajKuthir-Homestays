@@ -13,6 +13,7 @@
 import type { CouponKind } from "./coupon-rules.ts";
 import { nightsOf } from "./enquiry-quote.ts";
 import type { CollabCeilings } from "./owner-settings-rules.ts";
+import { collabBookingSteps } from "./collab-booking-rules.ts";
 
 export type CollabOfferStatus = "pending" | "approved" | "rejected" | "sent" | "send_failed";
 
@@ -270,23 +271,33 @@ export function formatApprovedCollabOffer(input: {
 
   const deliverables = input.deliverablesNote
     ? `Deliverables agreed: ${input.deliverablesNote} (with Instagram Paid Partnership label & tagging us). `
-    : "Collaboration content includes Instagram Paid Partnership label and tagging our official handle. ";
+    : "Collaboration content includes Instagram Paid Partnership label, tagging our official handle, and showing in your Reel how you booked on our website with the code. ";
+
+  const steps = collabBookingSteps({
+    channel: input.channel,
+    code: input.couponCode,
+    free: input.proposedKind === "free",
+    minNights: input.minNights,
+    maxNights: input.maxNights,
+    maxGuests: input.maxGuests,
+    weekdaysOnly: input.weekdaysOnly,
+    stayFrom: input.stayFrom,
+    stayTo: input.stayTo,
+  });
 
   if (input.channel === "whatsapp") {
     return (
       `Hi ${input.handle}, Sourja has approved your creator stay invitation at Raj Kuthir Homestays – Sobuj Potro! We'd love to extend ${headline}. ` +
       `Your single-use code is ${input.couponCode} (${conditions}). ` +
-      `${deliverables}` +
-      `Please note a refundable ₹2,500 security deposit is compulsory for every stay (refunded after check-out inspection). ` +
-      `Reply here with your preferred dates to lock your booking right away. Team Raj Kuthir Homestays – Sobuj Potro`
+      `${deliverables}\n\n${steps}\n\n` +
+      `The deposit is refunded after the check-out inspection. If you get stuck while booking, just message us here. Team Raj Kuthir Homestays – Sobuj Potro`
     );
   }
 
   return (
     `Hi ${input.handle}, our host Sourja has reviewed your profile and we'd love to host you at Raj Kuthir Homestays – Sobuj Potro with ${headline}! ` +
     `Your single-use booking code is ${input.couponCode} (${conditions}). ` +
-    `${deliverables}` +
-    `Please note a compulsory ₹2,500 refundable security deposit applies to every stay at check-in (returned after check-out inspection). ` +
-    `You can check live dates at rajkuthirhomestays.casa or reply here / message us on WhatsApp +91 84201 13934 with your dates. Team Raj Kuthir Homestays – Sobuj Potro`
+    `${deliverables}\n\n${steps}\n\n` +
+    `The deposit is refunded after the check-out inspection. If you get stuck while booking, message us here or on WhatsApp +91 84201 13934. Team Raj Kuthir Homestays – Sobuj Potro`
   );
 }

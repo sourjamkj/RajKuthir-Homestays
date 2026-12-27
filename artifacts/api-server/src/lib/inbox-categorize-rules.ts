@@ -64,12 +64,15 @@ export function lastMessageIsUnansweredInbound(
   return last.direction === "in" || last.direction === "inbound";
 }
 
-/** First auto-reply body for a collab: thanks (+ villa/café clarification if relevant) + ask for handle & Insights ONLY. */
-export function collabFirstReply(channel: "whatsapp" | "instagram", texts: string[] = []): string {
+/**
+ * First auto-reply body for a collab: thanks (+ villa/café clarification if relevant) + ask for handle & Insights ONLY.
+ * On Instagram the account they write from is their handle (`handle`), so only Insights are asked for.
+ */
+export function collabFirstReply(channel: "whatsapp" | "instagram", texts: string[] = [], handle: string | null = null): string {
   const cafeNote = texts.some((t) => CAFE_MENTION_RE.test(t))
     ? "To clarify, we're a private 2-bedroom villa homestay in Santiniketan with an attached café on campus. "
     : "We're a private 2-bedroom villa homestay with an attached café on campus in Santiniketan. ";
-  return `Thank you for reaching out to Raj Kuthir Homestays – Sobuj Potro! ${cafeNote}Could you please share your Instagram handle and screenshots of your Instagram Insights for the last 30 days? Our host will review and get back to you. Team Raj Kuthir Homestays – Sobuj Potro`;
+  return `Thank you for reaching out to Raj Kuthir Homestays – Sobuj Potro! ${cafeNote}Could you please share ${channel === "instagram" && handle ? "" : "your Instagram handle and "}screenshots of your Instagram Insights for the last 30 days? Our host will review and get back to you. Team Raj Kuthir Homestays – Sobuj Potro`;
 }
 
 /**

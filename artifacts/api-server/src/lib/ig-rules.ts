@@ -289,6 +289,30 @@ function prefixWithin(s: string, max: number): string {
 }
 
 /**
+ * Splits a message for Instagram (1000 bytes a message) at paragraph breaks where it can, so a
+ * list like "How to book" stays in one piece; a paragraph too long by itself falls back to splitByBytes.
+ */
+export function splitMessage(text: string, max = 1000): string[] {
+  const pieces: string[] = [];
+  let cur = "";
+  for (const para of text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+    const joined = cur ? `${cur}\n\n${para}` : para;
+    if (bytes(joined) <= max) {
+      cur = joined;
+      continue;
+    }
+    if (cur) pieces.push(cur);
+    if (bytes(para) <= max) cur = para;
+    else {
+      pieces.push(...splitByBytes(para, max));
+      cur = "";
+    }
+  }
+  if (cur) pieces.push(cur);
+  return pieces;
+}
+
+/**
  * Splits text into pieces of at most `max` UTF-8 bytes, breaking at spaces. A single word longer
  * than the limit is cut between code points, never inside one. Sentence-aware breaks are not done.
  */

@@ -4,6 +4,7 @@ import { type DraftAction, istTime } from "./guest-drafts-rules";
 import { relayAnswer } from "./handoff-rules";
 import { resumeIgChat } from "./ig-bridge";
 import { sendOwnerIgReply } from "./ig-owner-reply";
+import { splitMessage } from "./ig-rules";
 import { queueWaResumeReply } from "./ai-retry-queue";
 import { logger } from "./logger";
 import { sendOwnerWhatsappReply } from "./wa-owner-reply";
@@ -41,7 +42,18 @@ export async function actOnDraft(draft: GuestDraft, action: DraftAction): Promis
 
   if (!(await claimDraft(draft.code, "sending"))) return relayAnswer(false, `Draft #${draft.code} was already handled. Nothing new was sent.`);
   if (draft.channel === "instagram") {
-    const result = await sendOwnerIgReply(draft.target, draft.body);
+    // Instagram takes 1000 bytes a message: a long draft goes as whole paragraphs, a second apart (the send throttle).
+    const pieces = splitMessage(draft.body);
+    let result: Awaited<ReturnType<typeof sendOwnerIgReply>> = { ok: false, status: 400, error: "empty draft" };
+    for (const [i, piece] of pieces.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 1_100));
+      result = await sendOwnerIgReply(draft.target, piece);
+      if (!result.ok && i > 0) {
+        await finishDraft(draft.code, "failed", `part ${i + 1} of ${pieces.length}: ${result.error}`);
+        return relayAnswer(false, `Only part of Draft #${draft.code} reached ${draft.who} on Instagram (${i} of ${pieces.length} messages): ${result.error}`);
+      }
+      if (!result.ok) break;
+    }
     if (!result.ok) {
       // Nothing left Meta: the draft can be sent again once the reason is fixed.
       await finishDraft(draft.code, "draft", result.error);

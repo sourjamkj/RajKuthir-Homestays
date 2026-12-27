@@ -70,7 +70,14 @@ describe("formatHostingOffer", () => {
     assert.ok(msg.includes("₹2,500 security deposit"));
     assert.ok(/weeknight/i.test(msg));
     assert.ok(msg.includes("Cafe Soi"));
-    assert.ok(!/https?:\/\//.test(msg));
+    // The only link is the booking page, which the Instagram link filter keeps.
+    assert.deepEqual(msg.match(/https?:\/\/\S+/g), ["https://rajkuthirhomestays.casa/rates#rates-book-online"]);
+  });
+  it("carries the booking steps and asks the Reel to show the booking", () => {
+    for (const s of ["How to book:", "Enter the code our host sends you at checkout", "security deposit online before check-in", "uploads their ID", "from 12 noon", "by 11 AM", "The code works once"]) {
+      assert.ok(msg.includes(s), s);
+    }
+    assert.ok(msg.includes("Show in your Reel how you booked on our website with the code"));
   });
   it("never offers cash or promises meals", () => {
     assert.ok(!/\b(fee|payment|paid stay|meals included|free food)\b/i.test(msg));
