@@ -99,6 +99,17 @@ export default function Deposit() {
     void load();
   }, [load]);
 
+  // Back on an open stay page (another app, a locked phone): fetch it again, so a changed Wi-Fi password or QR shows at once.
+  const staying = Boolean(view?.stay);
+  useEffect(() => {
+    if (!staying) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [staying, load]);
+
   const pay = async () => {
     setBusy(true);
     setError(null);
