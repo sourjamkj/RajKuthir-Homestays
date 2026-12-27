@@ -45,6 +45,23 @@ patch(
     "            continue\n",
 )
 
+# The guest's own context in the system prompt changes between messages, so Claude also refused the thinking kept from
+# its previous reply; that cost a failed call and a retry (27 Dec). Thinking is now kept only inside one turn.
+patch(
+    "agent.anthropic_adapter",
+    "            last_assistant_idx = i\n"
+    "            break\n"
+    "\n"
+    "    for idx, m in enumerate(result):\n",
+    "            last_assistant_idx = i\n"
+    "            break\n"
+    "    from agent import rk_cache as _rk_cache\n"
+    "    if _rk_cache.starts_turn(result):\n"
+    "        last_assistant_idx = None\n"
+    "\n"
+    "    for idx, m in enumerate(result):\n",
+)
+
 # Hermes's own recovery from that 400 left the thinking in when it came with a tool call, so the retry failed the same way.
 patch(
     "agent.conversation_loop",
