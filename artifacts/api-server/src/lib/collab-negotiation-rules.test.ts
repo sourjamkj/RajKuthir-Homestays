@@ -12,7 +12,9 @@ import {
   latestHostOffer,
   alreadySent,
   asksForCall,
-  collabCallReply,
+  collabCallAnswer,
+  collabSettled,
+  COLLAB_CALL_LATER,
   instagramHandle,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
@@ -254,12 +256,41 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
     assert.equal(step.reply, null);
   });
 
-  it("their ask for a number gets the host number", () => {
+  it("spots their ask for a number or a call", () => {
     assert.equal(asksForCall("You can share your number so that we can talk over a phone call.\nThanks."), true);
     assert.equal(asksForCall("Can we talk on a call?"), true);
     assert.equal(asksForCall("Shared my Instagram insights"), false);
     assert.equal(asksForCall("And i would like in January...and number of head will be 4 to 5 max."), false);
-    assert.match(collabCallReply("+91 62903 99165", handle), /\+91 62903 99165/);
+  });
+
+  it("before the terms are agreed, a call ask gets no number and the negotiation goes on", () => {
+    const next = "Thanks, @potherpanchali_. Could you also share a screenshot of your Instagram Insights for the last 30 days? Our host will review and get back to you.";
+    const text = collabCallAnswer(next, false, "+91 62903 99165");
+    assert.ok(text.startsWith(COLLAB_CALL_LATER));
+    assert.ok(text.includes(next));
+    assert.doesNotMatch(text, /\d{5}/);
+    assert.doesNotMatch(collabCallAnswer(null, false, "+91 62903 99165"), /\d{5}/);
+  });
+
+  it("continued to an accepted offer, the call ask gets the handover with the number", () => {
+    const ceilings = { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never;
+    const offerOn = { offerMode: true, ceilings, peaks: [], todayIso: "2026-12-27", publicStats: null } as never;
+    const strong: IgMediaAnalysis = {
+      handle: null, followers: 120_000, avgViews: 90_000, contentTheme: "travel", mentionsStay: false, summary: "30-day views 2,805,812", raw: null,
+    } as IgMediaAnalysis;
+    const asking = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle, state: "asking_insights" as const };
+    const offered = collabNegotiateStep(asking, [at("image", 10)], strong, offerOn);
+    assert.equal(offered.next.state, "offered");
+    assert.ok(offered.reply);
+
+    const askText = "Sounds good, we'd love to come in January. You can share your number so that we can talk over a phone call.";
+    assert.equal(asksForCall(askText), true);
+    const accepted = collabNegotiateStep(offered.next, [at(offered.reply, 11, "echo"), at(askText, 12)], null, offerOn);
+    assert.equal(accepted.submitProposal, true, "the acceptance in the same message as the call ask still counts");
+    const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165");
+    assert.match(handover, /Our host, Sourja, will take it from here\. You can call or WhatsApp on \+91 62903 99165/);
+    assert.equal(collabSettled("awaiting_owner_approval"), true);
+    assert.equal(collabSettled("offered"), false);
   });
 
   it("the handle line Hermes sent four times would now be held back after the first", () => {

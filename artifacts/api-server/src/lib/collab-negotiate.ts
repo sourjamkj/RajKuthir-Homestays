@@ -27,7 +27,9 @@ import {
   collabNegotiateStep,
   alreadySent,
   asksForCall,
-  collabCallReply,
+  collabCallAnswer,
+  collabDealSummary,
+  collabSettled,
   latestHostOffer,
   type CollabEntry,
 } from "./collab-negotiation-rules";
@@ -170,13 +172,52 @@ export async function runCollabNegotiationStep(
   /** The Instagram account the creator writes from ("@name"): that is their handle, so it is never asked for. */
   accountHandle: string | null = null,
 ): Promise<StepOutcome> {
-  const out = await negotiationStep(igsid, channel, events, mediaAnalysis, accountHandle);
+  const before = await getCollabEntryState(igsid).catch(() => null);
+  const latestIn = [...events].reverse().find((e) => e.direction === "in");
+  const callAsk = asksForCall(latestIn?.text);
+  // The step runs first, so dates, guest numbers or an acceptance sent with the call request still count.
+  let out = await negotiationStep(igsid, channel, events, mediaAnalysis, accountHandle);
+  if (callAsk) out = await answerCallAsk(igsid, channel, events, out, before, latestIn);
   if (out.reply && alreadySent(events, out.reply)) {
     // Several messages close together, or a repeat question: the same line never goes out twice in one chat.
     await recordCollabTrace({ channel, senderRef: igsid, handle: accountHandle, event: "engine", detail: "same reply already sent in this chat, not repeated" });
     return { ...out, reply: null };
   }
   return out;
+}
+
+/**
+ * A creator asking for a number or a call (owner's rule, 27 Dec: "complete the negotiations and then transfer to me").
+ * Before the terms are agreed: no number, the negotiation goes on. Once the creator has accepted: the handover,
+ * with the host number, and the host gets the whole deal.
+ */
+async function answerCallAsk(
+  igsid: string,
+  channel: "instagram" | "whatsapp",
+  events: IgEvent[],
+  out: StepOutcome,
+  before: CollabEntry | null,
+  latestIn: IgEvent | undefined,
+): Promise<StepOutcome> {
+  const entry = await getCollabEntryState(igsid).catch(() => null);
+  // Settled = the creator accepted an offer (Hermes's or the host's own in the chat), not just a complete submission.
+  const acceptedNow = out.submitted && (before?.state === "offered" || latestHostOffer(events) !== null);
+  const settled = acceptedNow || (before !== null && collabSettled(before.state));
+  if (!settled || !entry) {
+    await recordCollabTrace({ channel, senderRef: igsid, handle: entry?.creatorHandle ?? null, event: "engine", detail: "asked for a call before the terms were agreed: no number, negotiation goes on" });
+    return { ...out, reply: collabCallAnswer(out.reply, false, HOST_PHONE) };
+  }
+  const deliverables = buildProposalInput(entry, collabCeilings())?.deliverablesNote ?? null;
+  const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls?.length ? "[picture]" : "")).filter(Boolean);
+  await notifyOwner({
+    event: "guest_wants_host",
+    title: `${entry.creatorHandle ?? "A creator"} accepted and wants a call`,
+    body: `${collabDealSummary(entry, deliverables)}\n\nThey were given ${HOST_PHONE}. Their last messages:\n${sent.join("\n")}\n\nThe stay and the code still wait for your Approve.`,
+    dedupeKey: `collab-call:${igsid}:${latestIn?.timestampMs ?? ""}`,
+    href: channel === "instagram" ? "/admin/instagram" : "/admin/whatsapp",
+  }).catch(() => undefined);
+  await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "engine", detail: "accepted and asked for a call: handed to the host with the number, owner alerted" });
+  return { ...out, reply: collabCallAnswer(out.reply, true, HOST_PHONE) };
 }
 
 async function negotiationStep(
@@ -188,22 +229,6 @@ async function negotiationStep(
 ): Promise<StepOutcome> {
   const saved = await getOrCreateCollabEntry(igsid, channel);
   const stored = channel === "instagram" && !saved.creatorHandle && accountHandle ? { ...saved, creatorHandle: accountHandle } : saved;
-  const latestIn = [...events].reverse().find((e) => e.direction === "in");
-  if (asksForCall(latestIn?.text)) {
-    // A direct ask for a number or a call gets the host's number, and the host gets what the creator sent.
-    const who = stored.creatorHandle ?? "A creator";
-    const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls?.length ? "[picture]" : "")).filter(Boolean);
-    await notifyOwner({
-      event: "guest_wants_host",
-      title: `${who} asked to talk on a call`,
-      body: `They were given ${HOST_PHONE}. What they sent:\n${sent.join("\n")}`,
-      dedupeKey: `collab-call:${igsid}:${latestIn?.timestampMs ?? ""}`,
-      href: channel === "instagram" ? "/admin/instagram" : "/admin/whatsapp",
-    }).catch(() => undefined);
-    if (stored !== saved) await saveCollabEntry(stored);
-    await recordCollabTrace({ channel, senderRef: igsid, handle: stored.creatorHandle, event: "engine", detail: "asked for a call: given the host number, owner alerted" });
-    return { reply: collabCallReply(HOST_PHONE, stored.creatorHandle), submitted: false, handToHost: false, cmoNote: null };
-  }
   const hostOffer = latestHostOffer(events);
   const guestHandle = [...events].reverse().map((e) => (e.direction === "in" ? extractCreatorHandle(e.text) : null)).find(Boolean) ?? null;
   const adopted = hostOffer ? adoptHostOffer(stored, hostOffer, mediaAnalysis?.handle ?? guestHandle, collabCeilings().maxGuests) : null;

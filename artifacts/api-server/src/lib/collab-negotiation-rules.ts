@@ -147,9 +147,43 @@ export function asksForCall(text: string | null | undefined): boolean {
   return Boolean(text && CALL_ASK_RE.test(text));
 }
 
-/** Answer to a creator who asks for a number or a call. */
-export function collabCallReply(hostPhone: string, handle: string | null): string {
-  return `Of course${handle ? `, ${handle}` : ""}. You can call or WhatsApp our host, Sourja, on ${hostPhone}. I've let Sourja know you'd like to talk.`;
+/** States where the creator has accepted and the deal is with the host: the negotiation is settled. */
+export function collabSettled(state: CollabState): boolean {
+  return state === "awaiting_owner_approval" || state === "proposed" || state === "approved";
+}
+
+/** Said before the terms are agreed when a creator asks for a call: no number yet, the negotiation carries on in the same message. */
+export const COLLAB_CALL_LATER = "We'd love to talk on a call, and we'll set one up as soon as the details are settled.";
+
+/** When the engine has nothing else to say (the host already has the chat). */
+export const COLLAB_CALL_LATER_HOST = "Our host, Sourja, has your details and will get back to you to settle them.";
+
+/** Before the terms are agreed: the call answer, followed by whatever the negotiation needs next. */
+export function collabCallLater(nextStep: string | null): string {
+  return `${COLLAB_CALL_LATER} ${nextStep ?? COLLAB_CALL_LATER_HOST}`;
+}
+
+/** Once the creator has accepted: the handover to the host, with the number. */
+export function collabCallHandover(hostPhone: string): string {
+  return `Our host, Sourja, will take it from here. You can call or WhatsApp on ${hostPhone} to talk it through.`;
+}
+
+/** What a creator who asked for a call gets: the negotiation's next step before the deal is settled, the handover after. */
+export function collabCallAnswer(reply: string | null, settled: boolean, hostPhone: string): string {
+  return settled ? [reply, collabCallHandover(hostPhone)].filter(Boolean).join("\n\n") : collabCallLater(reply);
+}
+
+/** The deal, as the host's alert shows it at handover. */
+export function collabDealSummary(entry: CollabEntry, deliverables: string | null): string {
+  const n = (v: number | null) => (v === null ? null : v.toLocaleString("en-IN"));
+  return [
+    `Handle: ${entry.creatorHandle ?? "not known"}`,
+    entry.followers !== null ? `Followers: ${n(entry.followers)}` : null,
+    entry.avgViews !== null ? `Views: ${n(entry.avgViews)}` : null,
+    entry.insightsSummary ? `Insights: ${entry.insightsSummary.slice(0, 200)}` : null,
+    `Stay: ${entry.proposedNights ?? "?"} nights, ${entry.proposedParty ?? "?"} guests${entry.proposedCheckIn ? `, ${entry.proposedCheckIn} to ${entry.proposedCheckOut ?? "?"}` : ", dates not fixed"}`,
+    deliverables ? `Deliverables: ${deliverables}` : null,
+  ].filter(Boolean).join("\n");
 }
 
 /** True when this exact reply already went out in the chat, so it is never sent twice. */
