@@ -192,7 +192,7 @@ async function negotiationStep(
   if (asksForCall(latestIn?.text)) {
     // A direct ask for a number or a call gets the host's number, and the host gets what the creator sent.
     const who = stored.creatorHandle ?? "A creator";
-    const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls.length ? "[picture]" : "")).filter(Boolean);
+    const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls?.length ? "[picture]" : "")).filter(Boolean);
     await notifyOwner({
       event: "guest_wants_host",
       title: `${who} asked to talk on a call`,
