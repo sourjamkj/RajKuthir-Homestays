@@ -120,11 +120,42 @@ export function initialCollabEntry(igsid: string, channel: "instagram" | "whatsa
   };
 }
 
-/** First reply to a collab outreach: thanks + ask for handle + Insights only. NEVER reveals terms. */
-export function collabAskHandle(channel: "instagram" | "whatsapp"): string {
+/**
+ * First reply to a collab outreach: thanks + ask for what we still need. NEVER reveals terms.
+ * On Instagram the account they write from is their handle, so with `handle` known only Insights are asked for.
+ */
+export function collabAskHandle(channel: "instagram" | "whatsapp", handle?: string | null): string {
   // Instagram gets its greeting from COLLAB_INTRO in the same message; WhatsApp has none, so it is added here.
   const hi = channel === "whatsapp" ? "Hi, this is the Raj Kuthir Marketing Team 🙂 " : "";
-  return `${hi}Thanks so much for reaching out! We're a private villa with an attached café on campus in Santiniketan. Could you share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days? Our host will review it and get back to you. Looking forward to hearing from you!`;
+  const ask = handle
+    ? "Could you share a screenshot of your Instagram Insights for the last 30 days?"
+    : "Could you share your Instagram handle and a screenshot of your Instagram Insights for the last 30 days?";
+  return `${hi}Thanks so much for reaching out! We're a private villa with an attached café on campus in Santiniketan. ${ask} Our host will review it and get back to you. Looking forward to hearing from you!`;
+}
+
+/** The handle of an Instagram account, as the rest of the collab code writes it ("@name"). */
+export function instagramHandle(username: string | null | undefined): string | null {
+  const name = username?.trim().replace(/^@/, "").toLowerCase();
+  return name ? `@${name}` : null;
+}
+
+const CALL_ASK_RE =
+  /\b((share|send|give)( me)? (your|ur|the) (number|phone|contact|whats ?app)|(your|ur|contact|phone|mobile|whats ?app) (number|no)|phone call|(call|talk to|speak (to|with)) (you|the host|sourja)|(talk|speak) (over|on) (a )?(phone|call)|on (a )?call)\b/i;
+
+/** True when the creator asks for a phone number or a call. */
+export function asksForCall(text: string | null | undefined): boolean {
+  return Boolean(text && CALL_ASK_RE.test(text));
+}
+
+/** Answer to a creator who asks for a number or a call. */
+export function collabCallReply(hostPhone: string, handle: string | null): string {
+  return `Of course${handle ? `, ${handle}` : ""}. You can call or WhatsApp our host, Sourja, on ${hostPhone}. I've let Sourja know you'd like to talk.`;
+}
+
+/** True when this exact reply already went out in the chat, so it is never sent twice. */
+export function alreadySent(events: readonly IgEvent[], reply: string): boolean {
+  const line = reply.trim();
+  return events.some((e) => e.direction === "echo" && typeof e.text === "string" && e.text.includes(line));
 }
 
 /** Reply when we have the handle but still need Insights. */
@@ -213,7 +244,9 @@ export function collabNegotiateStep(
     };
   }
   if (creatorHandle) {
-    return { next: { ...merged, state: "asking_insights" }, reply: collabAskInsights(creatorHandle), submitProposal: false };
+    // First contact with the handle already known (Instagram): the opening line asks for Insights only.
+    const reply = state === "asking_handle" ? collabAskHandle(entry.channel, creatorHandle) : collabAskInsights(creatorHandle);
+    return { next: { ...merged, state: "asking_insights" }, reply, submitProposal: false };
   }
   if (state === "asking_insights") {
     return { next: merged, reply: collabAskInsights(""), submitProposal: false };

@@ -232,3 +232,12 @@ export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | nul
   if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;
   return IG_HANDOFF_BOT_RE.test(botReply);
 }
+
+/** How long a guest's pause must be before Hermes answers, so a burst of messages gets one reply. */
+export const SETTLE_MS = 8_000;
+
+/** Milliseconds to wait before answering: none once the newest inbound message is SETTLE_MS old. */
+export function settleWaitMs(lastInboundAt: Date | null, nowMs: number, settleMs = SETTLE_MS): number {
+  if (!lastInboundAt) return 0;
+  return Math.max(0, Math.min(settleMs, lastInboundAt.getTime() + settleMs - nowMs));
+}

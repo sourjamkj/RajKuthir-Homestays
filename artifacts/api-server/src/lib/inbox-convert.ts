@@ -252,7 +252,7 @@ export async function syncAndCategorizeInboxes(options: { fetchIgGraph?: boolean
       const collabSubmissionReady = category === "collab" && hasCollabSubmission(inboundTexts, attachmentCount);
       const draftReply =
         category === "collab" && !collabSubmissionReady
-          ? collabFirstReply("instagram", inboundTexts)
+          ? collabFirstReply("instagram", inboundTexts, row.username ?? null)
           : category === "lead"
             ? leadFollowUpReply("instagram", inboundTexts)
             : null;

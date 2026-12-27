@@ -23,6 +23,7 @@ import {
   needsIntro,
   ownerReelInsight,
   selectIgModelOrder,
+  settleWaitMs,
   HANDBACK_HISTORY_MAX,
   HISTORY_MAX,
   type IgChatRow,
@@ -37,7 +38,7 @@ import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
-import { latestHostOffer } from "./collab-negotiation-rules";
+import { instagramHandle, latestHostOffer } from "./collab-negotiation-rules";
 import { recordCollabTrace } from "./collab-repo";
 import { notifyOwner } from "./owner-alerts";
 import {
@@ -60,6 +61,8 @@ import { HANDBACK_NOTE } from "./guest-case-file-rules";
 const HERMES_TIMEOUT_MS = 120_000;
 // shortcut: in-memory, single instance; a second instance could answer one burst twice. Add a DB lock if the API ever scales out.
 const busy = new Set<string>();
+// Chats that got a message while their reply was being worked on: answered again once it is done.
+const again = new Set<string>();
 
 const tag = (igsid: string) => createHash("sha256").update(igsid).digest("hex").slice(0, 12);
 
@@ -130,7 +133,10 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
     logger.warn({ who }, "Instagram auto-reply skipped: Instagram credentials not configured");
     return;
   }
-  if (busy.has(igsid)) return;
+  if (busy.has(igsid)) {
+    again.add(igsid);
+    return;
+  }
   busy.add(igsid);
   let sending = false;
   try {
@@ -143,6 +149,9 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
       logger.info({ who, state: ctx.state }, "Instagram auto-reply skipped: conversation handled by host");
       return;
     }
+    // Messages and pictures sent close together get one answer: wait until the guest has paused.
+    const wait = settleWaitMs(ctx.lastInboundAt, Date.now());
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     const rows = await listIgMessages(igsid, 60).catch(() => [] as IgChatRow[]);
     const ownerCaption = ownerReelInsight(igsid, [...ownerIgIds()], rows);
     if (ownerCaption !== null) {
@@ -220,7 +229,7 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
       });
     }
     if (engine) {
-      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis);
+      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, instagramHandle(ctx.username));
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }
@@ -374,6 +383,7 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
   } finally {
     if (sending) await markIgBotSending(igsid, false).catch(() => undefined);
     busy.delete(igsid);
+    if (again.delete(igsid)) void maybeAutoReply(igsid);
   }
 }
 

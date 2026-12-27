@@ -10,6 +10,10 @@ import {
   adoptHostOffer,
   buildProposalInput,
   latestHostOffer,
+  alreadySent,
+  asksForCall,
+  collabCallReply,
+  instagramHandle,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
@@ -204,7 +208,7 @@ describe("host's own offer typed in the chat", () => {
 });
 
 describe("a first-message collab request (@potherpanchali_, 25 Dec 2026)", () => {
-  it("gets the handle question, with no booking greeting or dates line", () => {
+  it("without the account (WhatsApp) gets the handle question, with no booking greeting or dates line", () => {
     const events = ["Hi.", "Can we collaborate", "!?"].map((t, i) => ({ ...baseEvent(t), mid: `m${i}`, timestampMs: i }));
     const step = collabNegotiateStep(initialCollabEntry("1", "instagram"), events, null, {
       offerMode: true,
@@ -217,5 +221,51 @@ describe("a first-message collab request (@potherpanchali_, 25 Dec 2026)", () =>
     assert.ok(step.reply);
     assert.match(step.reply!, /handle/i);
     assert.doesNotMatch(step.reply!, /dates|number of guests|quote|availability/i);
+  });
+});
+
+describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the handle", () => {
+  const offerOff = { offerMode: false, ceilings: {} as never, peaks: [], todayIso: "2026-12-27", publicStats: null } as never;
+  const handle = instagramHandle("potherpanchali_");
+  const at = (text: string | null, i: number, direction: "in" | "echo" = "in"): IgEvent => ({ ...baseEvent(text ?? ""), text, direction, mid: `m${i}`, timestampMs: i });
+
+  it("reads the account as the handle", () => {
+    assert.equal(instagramHandle("PotherPanchali_"), "@potherpanchali_");
+    assert.equal(instagramHandle("@x.y"), "@x.y");
+    assert.equal(instagramHandle(null), null);
+  });
+
+  it("first reply asks only for Insights, never the handle", () => {
+    const entry = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle };
+    const step = collabNegotiateStep(entry, ["Hi.", "Can we collaborate", "!?"].map((t, i) => at(t, i)), null, offerOff);
+    assert.equal(step.next.state, "asking_insights");
+    assert.match(step.reply!, /Insights/);
+    assert.doesNotMatch(step.reply!, /handle|dates|quote|availability/i);
+  });
+
+  it("the Insights screenshots complete the submission with no handle question", () => {
+    const entry = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle, state: "asking_insights" as const };
+    const insights: IgMediaAnalysis = {
+      handle: null, followers: null, avgViews: 2_805_812, contentTheme: "insights", mentionsStay: false, summary: "30-day views 2,805,812", raw: null,
+    } as IgMediaAnalysis;
+    const step = collabNegotiateStep(entry, [at("image", 10)], insights, offerOff);
+    assert.equal(step.submitProposal, true);
+    assert.equal(step.next.creatorHandle, "@potherpanchali_");
+    assert.equal(step.reply, null);
+  });
+
+  it("their ask for a number gets the host number", () => {
+    assert.equal(asksForCall("You can share your number so that we can talk over a phone call.\nThanks."), true);
+    assert.equal(asksForCall("Can we talk on a call?"), true);
+    assert.equal(asksForCall("Shared my Instagram insights"), false);
+    assert.equal(asksForCall("And i would like in January...and number of head will be 4 to 5 max."), false);
+    assert.match(collabCallReply("+91 62903 99165", handle), /\+91 62903 99165/);
+  });
+
+  it("the handle line Hermes sent four times would now be held back after the first", () => {
+    const line = "Thanks for sharing your Insights! Could you also share your Instagram @handle so our host can review?";
+    const events = [at("image", 1), at(line, 2, "echo"), at("image", 3)];
+    assert.equal(alreadySent(events, line), true);
+    assert.equal(alreadySent(events.slice(0, 1), line), false);
   });
 });

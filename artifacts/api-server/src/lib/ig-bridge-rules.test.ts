@@ -1,7 +1,7 @@
 import test from "node:test";
 import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
-import { buildChat, composeReply, igCollabEngineRuns, igCollabRouteNote, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
+import { buildChat, composeReply, igCollabEngineRuns, igCollabRouteNote, extractIgActionLink, igNeedsOwnerHandoff, igSharedPrompt, igSystemPromptWithFacts, needsIntro, ownerReelInsight, sanitizeIgModelReply, selectIgModelOrder, settleWaitMs, INTRO, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const h = (n: number) => new Date(now.getTime() - n * 3_600_000);
@@ -177,4 +177,12 @@ test("igCollabRouteNote names the path and every switch behind it", () => {
     "Hermes (passes to host, no offer) · WhatsApp engine for Instagram on · collab deals on · hosting offer off · engine state new",
   );
   assert.match(igCollabRouteNote({ engine: true, shared: true, collab: true, offer: true, state: "offered" }), /^offer engine · .* engine state offered$/);
+});
+
+test("settleWaitMs: a burst of messages waits for the pause, a quiet chat answers at once", () => {
+  const now = 1_000_000;
+  assert.equal(settleWaitMs(null, now), 0);
+  assert.equal(settleWaitMs(new Date(now - 2_000), now, 8_000), 6_000);
+  assert.equal(settleWaitMs(new Date(now - 60_000), now, 8_000), 0);
+  assert.equal(settleWaitMs(new Date(now + 5_000), now, 8_000), 8_000);
 });
