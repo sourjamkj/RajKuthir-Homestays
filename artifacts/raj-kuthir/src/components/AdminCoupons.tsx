@@ -10,7 +10,7 @@ import { getCollabOffers, getCollabTrace, reviewCollabOfferApi, type CollabOffer
  */
 type Coupon = {
   id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
-  minNights: number; maxNights: number | null; maxGuests: number | null; allowPets: boolean; weekdaysOnly: boolean;
+  minNights: number; maxNights: number | null; allowPets: boolean; weekdaysOnly: boolean;
   stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
   active: boolean; used: number; references: string[]; deliverablesReceived: boolean;
 };
@@ -20,13 +20,12 @@ const COLLABS_KEY = ['/api/admin/collab/offers'];
 const TRACE_KEY = ['/api/admin/collab/trace'];
 const FLOOR_RUPEES = 2900;
 const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
-const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', maxGuests: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
+const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
 
 const summary = (c: Coupon) =>
   [
     c.kind === 'free' ? 'Free stay' : c.kind === 'percent' ? `${c.value}% off the whole bill` : `₹${c.value / 100}/night room rate`,
     `${c.minNights}${c.maxNights ? `–${c.maxNights}` : '+'} nights`,
-    c.maxGuests ? `up to ${c.maxGuests} guests` : null,
     c.allowPets ? 'pets ok' : 'no pets',
     c.weekdaysOnly ? 'Sun–Thu nights' : null,
     c.stayFrom || c.stayTo ? `stays ${c.stayFrom ?? '…'} to ${c.stayTo ?? '…'}` : null,
@@ -64,7 +63,7 @@ export function AdminCoupons() {
         body: JSON.stringify({
           ...form,
           value: form.kind === 'nightly' ? Number(form.value) * 100 : Number(form.value),
-          maxNights: form.maxNights || null, maxGuests: form.maxGuests || null,
+          maxNights: form.maxNights || null,
           stayFrom: form.stayFrom || null, stayTo: form.stayTo || null, expiresOn: form.expiresOn || null,
         }),
       }),
@@ -99,7 +98,6 @@ export function AdminCoupons() {
         )}
         <label>Min nights<input type="number" min={1} value={form.minNights} onChange={(e) => set({ minNights: e.target.value })} className={`${input} w-20`} /></label>
         <label>Max nights<input type="number" min={1} value={form.maxNights} onChange={(e) => set({ maxNights: e.target.value })} className={`${input} w-20`} /></label>
-        <label>Max guests<input type="number" min={1} value={form.maxGuests} onChange={(e) => set({ maxGuests: e.target.value })} className={`${input} w-20`} /></label>
         <label>Uses<input type="number" min={1} value={form.maxUses} onChange={(e) => set({ maxUses: e.target.value })} className={`${input} w-20`} /></label>
         <label>Stays from<input type="date" value={form.stayFrom} onChange={(e) => set({ stayFrom: e.target.value })} className={input} /></label>
         <label>Stays until (check-out)<input type="date" value={form.stayTo} onChange={(e) => set({ stayTo: e.target.value })} className={input} /></label>

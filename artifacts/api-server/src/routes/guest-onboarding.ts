@@ -36,9 +36,9 @@ import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { idCheckOn } from "../lib/id-check-rules";
 import { checkUploadedIds } from "../lib/id-check";
-import { digilockerHelpOn, maxCards, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
+import { digilockerHelpOn, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
-import { EXTRA_ADULT_PAISE } from "../lib/party";
+import { EXTRA_GUEST_PAISE } from "../lib/party";
 
 const router: IRouter = Router();
 const MAX_TEXT = 500;
@@ -122,11 +122,10 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
     rejection: await currentRejection(found.booking.id),
     // Show the "download from DigiLocker, then upload" help (owner's switch).
     digilockerHelp: digilockerHelpOn(),
-    // One card per guest: who is already accepted, who must re-upload, the
-    // most cards allowed, and what an extra guest costs per night.
+    // One card per guest: who is already accepted, who must re-upload, and
+    // what an extra guest costs per night.
     party: {
       booked: found.booking.guests ?? 1,
-      maxCards: maxCards(found.booking.guests ?? 1),
       ...(await partyForPage(found.booking.id)),
       extraRates: await extraRates(),
     },
@@ -136,7 +135,7 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
 async function extraRates() {
   try {
     const ladder = await getLadder();
-    return { includedGuests: ladder.includedGuests, ladderPaise: ladder.extraGuestPaise, ladderMax: RATE_LADDER_MAX, abovePaise: EXTRA_ADULT_PAISE };
+    return { includedGuests: ladder.includedGuests, ladderPaise: ladder.extraGuestPaise, ladderMax: RATE_LADDER_MAX, abovePaise: EXTRA_GUEST_PAISE };
   } catch {
     return null;
   }
@@ -152,7 +151,7 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     res.status(400).json({ error: "This page was updated. Please reload it and add one ID for each guest." });
     return;
   }
-  const party = (body.guests as any[]).slice(0, 8).map((g) => ({
+  const party = (body.guests as any[]).slice(0, MAX_FILES_PER_SUBMIT).map((g) => ({
     slot: Number(g?.slot),
     name: clean(g?.name, 120) ?? "",
     age: (g?.age === "child" ? "child" : "adult") as GuestAge,

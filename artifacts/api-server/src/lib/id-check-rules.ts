@@ -60,6 +60,14 @@ export const CHECK_SCHEMA = {
 
 const withArticle = (label: string) => `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label}`;
 
+/** Most files in one model call: above 20 the API refuses large photos. */
+export const CHECK_BATCH = 18;
+
+/** A big group's files in calls of at most CHECK_BATCH; each file is judged on its own, so the split changes no answer. */
+export function checkBatches<T>(files: T[]): T[][] {
+  return Array.from({ length: Math.ceil(files.length / CHECK_BATCH) }, (_, i) => files.slice(i * CHECK_BATCH, (i + 1) * CHECK_BATCH));
+}
+
 /** One line per file telling the model what the guest said it is. */
 export function expectedLine(index: number, file: ExpectedFile): string {
   return `File ${index}: should be the ${file.side.toLowerCase()} of ${withArticle(ID_TYPES[file.idType]?.label ?? "photo ID")} for a guest named "${file.name}".`;

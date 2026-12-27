@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertIcon, CalendarIcon, SpinnerIcon, WhatsappIcon } from '@/components/icons';
 
-import { stayFromLink } from '@/lib/book-link';
+import { MAX_HEADS_INPUT, stayFromLink } from '@/lib/book-link';
 import { formatRupees, useRatePlan } from '@/lib/rates';
 import { basePath, track } from '@/lib/site';
 
@@ -89,8 +89,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
     stay.checkIn && stay.checkOut && stay.checkOut > stay.checkIn
       ? Math.round((Date.parse(stay.checkOut) - Date.parse(stay.checkIn)) / 86_400_000)
       : 0;
-  // Larger parties and long stays are booked by message (WhatsApp), not online.
-  const enquiryOnly = totalGuests > 5 || stayNights > 30;
+  // Long stays are booked by message (WhatsApp), not online.
+  const enquiryOnly = stayNights > 30;
   const upcomingPeaks = useMemo(
     () => (ratePlan.data?.peaks ?? []).filter((peak) => peak.endDate > today),
     [ratePlan.data?.peaks, today],
@@ -104,8 +104,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
 
   /*
     No enquiries from this form (the owner's decision, November 2026): the
-    form books. What the site cannot book (six or more guests, over thirty
-    nights, online booking paused) goes to the host on WhatsApp, with the
+    form books. What the site cannot book (over thirty nights, online
+    booking paused) goes to the host on WhatsApp, with the
     dates and party already typed. Nothing is filed as an enquiry.
   */
   const bookByWhatsappUrl = (() => {
@@ -205,7 +205,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
       {ladder && (
         <p className="mt-4 text-[13px] leading-6 text-primary/75" data-testid="text-book-ladder">
           Sun–Thu <strong>{formatRupees(ladder.weekdayBasePaise)}</strong> · Fri–Sat <strong>{formatRupees(ladder.weekendBasePaise)}</strong> per night
-          for up to {ladder.includedGuests} guests, +{formatRupees(ladder.extraGuestPaise)} per extra guest per night (up to 5).
+          for up to {ladder.includedGuests} guests, +{formatRupees(ladder.extraGuestPaise)} per extra guest per night up to {ratePlan.data?.maxGuests ?? 5}{ratePlan.data?.extras ? `, then ${formatRupees(ratePlan.data.extras.extraGuestPaise)} each` : ''}.
           {ladder.weeklyDiscountPercent > 0 && ` ${ladder.weeklyDiscountPercent}% off stays of ${ladder.weeklyMinNights}+ nights.`}
         </p>
       )}
@@ -238,7 +238,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
                 id={`${id}-${key}`}
                 type="number"
                 min={key === 'adults' ? 1 : 0}
-                max={key === 'pets' ? 4 : 20}
+                max={key === 'pets' ? 4 : MAX_HEADS_INPUT}
                 required
                 value={stay[key]}
                 onChange={(e) => update(key, e.target.value)}
@@ -254,7 +254,7 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
         </label>
         {enquiryOnly && (
           <p className="rounded-xl bg-secondary/60 px-4 py-3 text-[13px] leading-5 text-primary" data-testid="text-book-by-message">
-            {totalGuests > 5 ? `For ${totalGuests} guests` : 'For stays over 30 nights'} we book by message. WhatsApp opens with your dates and party already filled in.
+            For stays over 30 nights we book by message. WhatsApp opens with your dates and party already filled in.
           </p>
         )}
         <button

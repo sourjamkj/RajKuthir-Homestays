@@ -22,8 +22,8 @@ export const DARK_LIMIT = 45;
 export const BLUR_REFUSE = 35;
 export const BLUR_WARN = 80;
 export const MAX_PDF_BYTES = 4 * 1024 * 1024;
-/** Raw bytes for one submit, so the request stays under the server's 12 MB body limit. */
-export const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+/** Raw bytes for one submit, so the request stays under the server's 40 MB limit for this page (about 30 guests' photos). */
+export const MAX_TOTAL_BYTES = 28 * 1024 * 1024;
 
 const LONG_SIDE = 1600;
 const QUALITY = 0.82;

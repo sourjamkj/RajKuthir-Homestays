@@ -79,7 +79,7 @@ export function collabBookingSteps(input: CollabBookingInput): string {
     "How to book:",
     `• ${open}`,
     `• Pick ${nights} nights ${when}. The website shows which dates are open`,
-    `• ${code}${input.free ? " and the stay becomes complimentary" : " and your creator price is applied"}, for up to ${input.maxGuests} guests`,
+    `• ${code}${input.free ? " and the stay becomes complimentary" : " and your creator price is applied"}, for any number of guests`,
     `• Pay the refundable ${deposit} security deposit online before check-in`,
     "• Each guest uploads their ID on the link we send after booking",
     `• Check-in is from ${houseTime(CHECK_IN_LOCAL)} and check-out is by ${houseTime(CHECK_OUT_LOCAL)}`,

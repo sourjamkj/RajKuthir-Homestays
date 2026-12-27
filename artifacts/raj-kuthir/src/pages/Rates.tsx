@@ -231,10 +231,9 @@ export default function Rates() {
                 and two little ones are a party of four, at the four-guest price, with no separate child fee.
               </li>
               <li className="rounded-[1.4rem] border border-border bg-card p-7 text-sm leading-6 text-muted-foreground">
-                Above {maxGuests} guests, each extra person is{' '}
-                {formatRupees(extras.extraAdultPaise)} a night, or{' '}
-                {formatRupees(extras.extraChildPaise)} for a child under{' '}
-                {extras.childUnderAge}.
+                Above {maxGuests} guests, each extra guest is{' '}
+                {formatRupees(extras.extraGuestPaise)} a night, children included.
+                Any number is welcome.
               </li>
               <li className="rounded-[1.4rem] border border-border bg-card p-7 text-sm leading-6 text-muted-foreground">
                 {petChargeText(extras, formatRupees)} {securityDepositText(extras, formatRupees)} Everything else about bringing one is on the page for

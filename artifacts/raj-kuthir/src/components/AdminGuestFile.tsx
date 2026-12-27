@@ -13,6 +13,7 @@ import {
   type GuestFileQuote,
   rupees,
 } from '@/lib/guest-file';
+import { MAX_HEADS_INPUT } from '@/lib/book-link';
 
 export type GuestFileContext = {
   phone: string;
@@ -341,7 +342,7 @@ export function AdminGuestFile(props: {
           <div className="grid grid-cols-3 gap-2">
             {(['adults', 'children', 'pets'] as const).map((k) => (
               <label key={k}><span className="mb-1 block text-xs capitalize text-muted-foreground">{k}</span>
-                <input type="number" min={k === 'adults' ? 1 : 0} max={k === 'adults' ? 5 : 4} value={quote[k]}
+                <input type="number" min={k === 'adults' ? 1 : 0} max={k === 'pets' ? 4 : MAX_HEADS_INPUT} value={quote[k]}
                   onChange={(e) => setQuote({ ...quote, [k]: Number(e.target.value) })} className={field + ' font-mono'} /></label>
             ))}
           </div>

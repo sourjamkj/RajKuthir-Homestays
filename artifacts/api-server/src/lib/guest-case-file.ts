@@ -34,7 +34,7 @@ async function creatorDealLine(phone: string): Promise<string | null> {
   const igsid = await handoffIgsidFor(phone).catch(() => null);
   if (!igsid) return null;
   const [entry, offer] = await Promise.all([getCollabEntryState(igsid).catch(() => null), latestCollabOfferForSender(igsid).catch(() => null)]);
-  const stay = entry?.proposedNights ? `${entry.proposedNights} nights, up to ${entry.proposedParty ?? "?"} guests` : "a creator stay";
+  const stay = entry?.proposedNights ? `${entry.proposedNights} nights, any number of guests, free with a free-stay code` : "a creator stay";
   const code = offer?.couponCode ? (offer.status === "sent" ? `their code ${offer.couponCode} has been sent` : `their code ${offer.couponCode} is approved`) : "their code waits for the host's approval";
   return `Creator deal: ${entry?.creatorHandle ?? offer?.handle ?? "a creator"} accepted a collab offer on Instagram (${stay}); ${code}. Don't ask for their handle or Insights again. Help them book on the website with the code, and never give the host's own number.`;
 }

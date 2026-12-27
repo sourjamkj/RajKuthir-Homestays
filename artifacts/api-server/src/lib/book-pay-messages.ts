@@ -80,6 +80,7 @@ export function expiredMessage(input: {
 
 /** The owner's alert when a guest submits a UTR. */
 export function ownerUtrAlert(input: {
+  party: string;
   guestName: string;
   guestPhone: string;
   reference: string;
@@ -99,7 +100,7 @@ export function ownerUtrAlert(input: {
       `Amount: ₹${rupees(input.advancePaise)}`,
       `UTR: ${input.utr}`,
       `UPI note: ${input.reference}`,
-      `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)}`,
+      `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)} · ${input.party}`,
       `Screenshot: ${input.hasScreenshot ? "attached in the console" : "none"}`,
       "",
       `Check your bank app for this UTR, then confirm or reject: ${input.adminUrl}`,
@@ -114,6 +115,7 @@ export function ownerUtrAlert(input: {
  * says why and the owner decides (and refunds if needed) from the console.
  */
 export function ownerOnlinePaymentAlert(input: {
+  party: string;
   guestName: string;
   guestPhone: string;
   reference: string;
@@ -142,7 +144,7 @@ export function ownerOnlinePaymentAlert(input: {
       `Amount: ₹${rupees(input.amountPaise)} (${input.method})` +
         (input.feePaise ? ` — includes ₹${rupees(input.feePaise)} convenience fee (not refundable)` : ""),
       `Cashfree payment ID: ${input.cfPaymentId ?? "—"}`,
-      `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)}`,
+      `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)} · ${input.party}`,
       "",
       input.confirmed
         ? `Details: ${input.adminUrl}`
@@ -157,6 +159,8 @@ export function ownerOnlinePaymentAlert(input: {
  * The guest's never says "confirmed" — it says what to do to confirm.
  */
 export function bookingSummaryMessages(input: {
+  /** "8 guests", for the owner. */
+  party: string;
   guestName: string;
   guestPhone: string;
   reference: string;
@@ -192,7 +196,7 @@ export function bookingSummaryMessages(input: {
       text: [
         `${input.guestName} (${input.guestPhone}) booked online. Not paid yet.`,
         "",
-        `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)}`,
+        `Stay: ${prettyDate(input.checkIn)} → ${prettyDate(input.checkOut)} · ${input.party}`,
         `Total ₹${rupees(input.totalPaise)} · advance due ₹${rupees(input.advancePaise)}`,
         `Dates held until ${deadline}.`,
         "",

@@ -198,7 +198,7 @@ export function describeProposalTerms(p: Pick<NormalizedCollabProposal, "propose
     benefit,
     `${p.minNights}${p.maxNights && p.maxNights > p.minNights ? `–${p.maxNights}` : "+"} nights`,
     p.weekdaysOnly ? "Sun–Thu (off-peak only)" : "Off-peak dates",
-    `up to ${p.maxGuests} guests`,
+    "any number of guests",
     p.allowPets ? "pets allowed" : "no pets",
     p.stayFrom && p.stayTo ? `${p.stayFrom} → ${p.stayTo}` : null,
   ]
@@ -253,7 +253,7 @@ export function formatApprovedCollabOffer(input: {
   deliverablesNote: string | null;
 }): string {
   const nights = input.maxNights === null ? `${input.minNights}-night or longer` : input.maxNights > input.minNights ? `${input.minNights} to ${input.maxNights}-night` : `${input.minNights}-night`;
-  const who = `up to ${input.maxGuests} guests${input.allowPets ? ", pets welcome" : ""}`;
+  const who = `for any number of guests${input.allowPets ? ", pets welcome" : ""}`;
   const headline =
     input.proposedKind === "free"
       ? `a complimentary ${nights} stay, ${who}`

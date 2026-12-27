@@ -6,6 +6,7 @@
  * Pure: no DB, no network. Shown only to an in-house guest with the deposit paid (routes/deposit.ts).
  */
 import type { GuestContact, GuestInfo } from "./guest-info-repo";
+import { extraGuestNote } from "./party.ts";
 
 const SITE = "https://rajkuthirhomestays.casa";
 
@@ -29,7 +30,7 @@ export const HELPLINES = "All emergencies 112 · Police 100 · Fire 101 · Ambul
 /** The house-rules poster, in its own words and charges, plus the owner's later additions. */
 export const HOUSE_RULES: Array<{ title: string; text: string; charge?: string }> = [
   { title: "Check-in / check-out", text: "Check-in 12:00 PM · Check-out 11:00 AM. Valid photo ID mandatory. Early/late timing needs prior approval from the owner.", charge: "Without approval: ₹500/hr" },
-  { title: "Guest count", text: "Occupancy must match your booking. Extra guests need prior approval.", charge: "Extra: ₹1,000/person/night" },
+  { title: "Guest count", text: `Occupancy must match your booking. Bringing more people? Tell us before they arrive and we add them. ${extraGuestNote()}.`, charge: "Guests not declared: ₹1,000/person/night" },
   { title: "Smoking, allowed with care", text: "Ashtrays provided, please use them. No stubbing on floors, furniture, railings or grass mat.", charge: "Burn marks: ₹500–₹2,000" },
   { title: "Alcohol & parties, enjoy!", text: "Speakers & lights are yours to enjoy. Handle gently; keep music low after 10 PM.", charge: "Damage: repair cost (min ₹1,000)" },
   { title: "Pets, warmly welcome", text: "Please ensure pets don't damage furniture, linen, hammock or grass mat. Clean up after them.", charge: "Damage/soiling: from ₹1,000" },

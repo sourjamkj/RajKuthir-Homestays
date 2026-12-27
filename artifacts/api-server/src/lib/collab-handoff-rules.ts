@@ -63,7 +63,7 @@ export function claimOutcome(row: HandoffRow, phone: string, now: Date): ClaimRe
 
 /** The desk's first message on WhatsApp. */
 export function deskWelcome(input: { handle: string | null; nights: number | null; guests: number | null; codeFollows: boolean }): string {
-  const stay = input.nights ? `${input.nights} nights${input.guests ? `, up to ${input.guests} guests` : ""}` : "your creator stay";
+  const stay = input.nights ? `${input.nights} nights, any number of guests` : "your creator stay";
   const next = input.codeFollows
     ? "Your booking code and the booking steps are in the next message."
     : "Sourja is reviewing it now, and your booking code will come here in this chat.";

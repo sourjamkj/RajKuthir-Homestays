@@ -1,3 +1,5 @@
+import { MAX_HEADS_INPUT } from "./party.ts";
+
 export type WaFlowAnswers = {
   check_in: string;
   check_out: string;
@@ -57,8 +59,8 @@ export function parseWaFlowAnswers(
   };
   const checkIn = data.check_in;
   const checkOut = data.check_out;
-  const adults = count(data.adults, 1, 5);
-  const children = count(data.children, 0, 5);
+  const adults = count(data.adults, 1, MAX_HEADS_INPUT);
+  const children = count(data.children, 0, MAX_HEADS_INPUT);
   const petsValue = data.bringing_pets;
   const bringingPets =
     petsValue === true || petsValue === "true" || petsValue === "yes";
@@ -79,7 +81,7 @@ export function parseWaFlowAnswers(
       30 ||
     adults === null ||
     children === null ||
-    adults + children > 5 ||
+    adults + children > MAX_HEADS_INPUT ||
     (!bringingPets && !noPets) ||
     (bringingPets && suppliedPetCount === null) ||
     (noPets && suppliedPetCount !== 0)

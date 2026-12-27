@@ -7,7 +7,7 @@ import {
   quoteForEnquiry,
   type NightlyRate,
 } from "./enquiry-quote.ts";
-import { EXTRA_CHILD_PAISE, PET_NIGHTLY_PAISE, PET_SHORT_STAY_PAISE } from "./party.ts";
+import { EXTRA_GUEST_PAISE, PET_NIGHTLY_PAISE, PET_SHORT_STAY_PAISE } from "./party.ts";
 
 /**
  * These numbers end up in a WhatsApp message asking a stranger to send money.
@@ -54,9 +54,9 @@ test("quote · the sixth head adds a surcharge to every night", () => {
   assert.ok(six.ok);
   assert.equal(six.guests, 6);
   assert.equal(six.breakdown.ratedGuests, 5);
-  // One head over, and it is a child: three nights at ₹500.
-  assert.equal(six.extraGuestPaise, 3 * EXTRA_CHILD_PAISE);
-  assert.equal(six.totalPaise, six.roomPaise + 3 * EXTRA_CHILD_PAISE);
+  // One head over, for three nights.
+  assert.equal(six.extraGuestPaise, 3 * EXTRA_GUEST_PAISE);
+  assert.equal(six.totalPaise, six.roomPaise + 3 * EXTRA_GUEST_PAISE);
 });
 
 test("quote · a pet on a three-night stay is ₹375 a night", () => {

@@ -5,6 +5,9 @@
  * approval and payment. So: Hermes files the request with the suggested price;
  * Sourja taps Approve or Reject on Telegram; Approve sends the guest a payment
  * link; the stay changes only once that link is paid. Pure rules here.
+ *
+ * Adding guests alone needs no approval since 27 Dec 2026 ("allow every number
+ * of guests … Don't forward anything to me"): the link goes out at once.
  */
 
 export const STAY_CHANGE_STATUSES = ["pending", "rejected", "link_sent", "applied", "failed", "expired", "refunding", "refunded"] as const;
@@ -39,6 +42,18 @@ export function prettyDay(iso: string): string {
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y!, m! - 1, d!)));
 }
 
+/** More guests and nothing else: priced and sent straight to the guest, with no Approve (owner, 27 Dec 2026). */
+export function onlyAddsGuests(view: Pick<StayChangeView, "old" | "next"> & { parts?: Pick<StayChangeView["parts"], "heaterDays"> }): boolean {
+  return (
+    view.old.checkIn === view.next.checkIn &&
+    view.old.checkOut === view.next.checkOut &&
+    (view.old.pets ?? 0) === view.next.pets &&
+    (view.parts?.heaterDays ?? 0) === 0 &&
+    view.old.guests !== null &&
+    view.next.guests > view.old.guests
+  );
+}
+
 const firstName = (name: string | null) => (name ?? "").trim().split(/\s+/)[0] || "Guest";
 
 /** What changes, in plain words: "26–29 Dec → 26–30 Dec, 3 → 4 guests, room heater for 2 days". */
@@ -54,12 +69,15 @@ export function changeSummary(view: Pick<StayChangeView, "old" | "next"> & { par
   return parts.join(", ");
 }
 
+/** " × ₹750 a night", or nothing when the added guests don't all cost the same (some within five, some above). */
+const rateText = (p: StayChangeView["parts"]) => (p.extraGuestNightPaise > 0 ? ` × ${rupees(p.extraGuestNightPaise)} a night` : "");
+
 /** The owner's Telegram card: who, what, the suggested price and what each button does. */
 export function ownerCardText(view: StayChangeView): string {
   const p = view.parts;
   const breakdown = [
     p.addedNights > 0 ? `${p.addedNights} added night${p.addedNights === 1 ? "" : "s"} ${rupees(p.roomPaise)}` : null,
-    p.addedGuests > 0 ? `${p.addedGuests} added guest${p.addedGuests === 1 ? "" : "s"} × ${rupees(p.extraGuestNightPaise)} a night ${rupees(p.extraGuestPaise)}` : null,
+    p.addedGuests > 0 ? `${p.addedGuests} added guest${p.addedGuests === 1 ? "" : "s"}${rateText(p)} ${rupees(p.extraGuestPaise)}` : null,
     p.petPaise > 0 ? `pets ${rupees(p.petPaise)}` : null,
     p.heaterPaise > 0 ? `room heater ${p.heaterDays} day${p.heaterDays === 1 ? "" : "s"} × ${rupees(HEATER_PAISE_PER_DAY)} ${rupees(p.heaterPaise)}` : null,
   ].filter(Boolean);
@@ -73,6 +91,14 @@ export function ownerCardText(view: StayChangeView): string {
 
 /** The guest's WhatsApp message with the Pay button (no raw link in the text). */
 export function guestLinkText(view: StayChangeView): string {
+  if (onlyAddsGuests(view)) {
+    const p = view.parts;
+    return [
+      `Hello ${firstName(view.guestName)}, everyone is welcome! Going from ${view.old.guests} to ${view.next.guests} guests adds *${rupees(view.quotedPaise)}* to your stay (${p.addedGuests} more guest${p.addedGuests === 1 ? "" : "s"}${rateText(p)}).`,
+      `Please pay it with the button below within ${STAY_CHANGE_LINK_MINUTES} minutes. Your booking is updated as soon as it is paid.`,
+      "Team Raj Kuthir Homestays – Sobuj Potro",
+    ].join("\n\n");
+  }
   return [
     `Hello ${firstName(view.guestName)}, our host has approved your change: ${changeSummary(view)}.`,
     `The extra is *${rupees(view.quotedPaise)}*. Please pay it with the button below within ${STAY_CHANGE_LINK_MINUTES} minutes; we are holding the dates for you until then, and your booking is updated as soon as it is paid.`,

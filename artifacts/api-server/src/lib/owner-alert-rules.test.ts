@@ -5,7 +5,7 @@ import {
   checkinTomorrowAlert,
   eventForActivity,
   handoffAlert,
-  holdAlert,
+  freeStayAlert, holdAlert, partyText,
   isEveningRun,
   istTomorrow,
   phoneNeededAlert,
@@ -19,10 +19,14 @@ import { OWNER_EVENTS, applySettingsPatch, eventEnabled, inQuietHours, settingsV
 
 test("alert text: short, specific, with what to do next", () => {
   assert.deepEqual(
-    holdAlert({ guestName: "Ananya Sen", checkIn: "2026-12-15", checkOut: "2026-12-17", advancePaise: 370000, payBy: new Date("2026-11-01T13:15:00Z") }),
-    { title: "New booking: Ananya Sen", body: "15 Dec → 17 Dec · ₹3,700 advance due by 6:45 pm. Payment pending." },
+    holdAlert({ party: partyText(8, 0), guestName: "Ananya Sen", checkIn: "2026-12-15", checkOut: "2026-12-17", advancePaise: 370000, payBy: new Date("2026-11-01T13:15:00Z") }),
+    { title: "New booking: Ananya Sen", body: "15 Dec → 17 Dec · 8 guests · ₹3,700 advance due by 6:45 pm. Payment pending." },
   );
-  assert.match(utrAlert({ guestName: "A", checkIn: "2026-12-15", checkOut: "2026-12-17", advancePaise: 370000, utr: "123456789012", hasScreenshot: true }).body, /₹3,700 advance · UTR 123456789012 \+ screenshot · 15 Dec → 17 Dec\. Check the bank, then confirm\./);
+  assert.match(utrAlert({ party: partyText(1, 0), guestName: "A", checkIn: "2026-12-15", checkOut: "2026-12-17", advancePaise: 370000, utr: "123456789012", hasScreenshot: true }).body, /₹3,700 advance · UTR 123456789012 \+ screenshot · 15 Dec → 17 Dec · 1 guest\. Check the bank, then confirm\./);
+  assert.deepEqual(freeStayAlert({ guestName: "Roshni", reference: "RK-18JAN-ABCDE", checkIn: "2027-01-18", checkOut: "2027-01-20", party: partyText(6, 2), codeLabel: "Creator stay" }), {
+    title: "New booking with a code: Roshni",
+    body: "18 Jan → 20 Jan · 8 guests (6 adults, 2 children) · RK-18JAN-ABCDE · Creator stay. Confirmed, nothing to pay for the stay.",
+  });
   assert.equal(reviewAlert({ reviewerName: "Rana", rating: 5, text: "Lovely   stay" }).title, "5★ Google review from Rana");
   assert.match(reviewAlert({ reviewerName: null, rating: 4, text: "x".repeat(300) }).body, /…$/);
   assert.deepEqual(checkinTomorrowAlert({ guestName: null, source: "bookingCom", checkIn: "2026-11-02", checkOut: "2026-11-04", guests: 2 }), {

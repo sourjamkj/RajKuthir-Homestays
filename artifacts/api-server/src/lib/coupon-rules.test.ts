@@ -40,7 +40,8 @@ test("each condition refuses with its own reason", () => {
   assert.match(couponProblem(coupon(), ctx({ touchesPeak: true }))!, /peak/);
   assert.match(couponProblem(coupon(), ctx({ checkOut: "2026-12-15" }))!, /at least 2 nights/);
   assert.match(couponProblem(coupon({ maxNights: 2 }), ctx({ checkOut: "2026-12-17" }))!, /at most 2 nights/);
-  assert.match(couponProblem(coupon({ maxGuests: 2 }), ctx({ guests: 3 }))!, /up to 2 guests/);
+  assert.equal(couponProblem(coupon({ maxGuests: 4 }), ctx({ guests: 8 })), null, "codes issued with a 4-guest limit work for any group");
+  assert.equal(applyCoupon({ roomPaise: 700_000, extraGuestPaise: 450_000, petPaise: 0, totalPaise: 1_150_000, advancePercent: 50 } as Parameters<typeof applyCoupon>[0], coupon({ kind: "free", value: 0 })).totalPaise, 0, "a free code covers guests above five too (owner, 27 Dec 2026)");
   assert.match(couponProblem(coupon(), ctx({ pets: 1 }))!, /pets/);
   assert.equal(couponProblem(coupon({ allowPets: true }), ctx({ pets: 1 })), null);
   assert.match(couponProblem(coupon({ stayFrom: "2026-12-15" }), ctx())!, /those dates/);

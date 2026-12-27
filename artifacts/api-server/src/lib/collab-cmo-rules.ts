@@ -168,7 +168,7 @@ export function formatHostingOffer(handle: string, offer: HostingOffer): string 
   return [
     `Thanks${handle ? `, ${handle}` : ""}! We've gone through your Insights and we'd love to host you.`,
     "",
-    `Our offer: a complimentary ${nightAdj(offer.nights)} weeknight stay (Sunday to Thursday, when the villa and garden are calmest for shooting) at our private 2-bedroom villa, up to ${offer.guests} guests, pets welcome. This season our creator budget covers hosting, not paid fees.`,
+    `Our offer: a complimentary ${nightAdj(offer.nights)} weeknight stay (Sunday to Thursday, when the villa and garden are calmest for shooting) at our private 2-bedroom villa, for any number of guests, pets welcome. This season our creator budget covers hosting, not paid fees.`,
     "",
     "In return:",
     ...DEFAULT_DELIVERABLES.map((d) => `• ${d}`),

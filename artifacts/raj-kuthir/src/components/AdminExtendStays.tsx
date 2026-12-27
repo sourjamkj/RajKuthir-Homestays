@@ -6,12 +6,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ConfirmBox } from '@/components/ConfirmBox';
 import { adminFetch } from '@/lib/admin-api';
 import { formatRupees } from '@/lib/ledger-api';
+import { MAX_HEADS_INPUT } from '@/lib/book-link';
 
 /**
  * Current and upcoming stays. "Change" opens a window to add nights (where
  * the nights next to the stay are free), guests or pets, or an extra charge
  * alone. It suggests a price by your rule: added nights at the stay's own
- * price per night (never below the rate card), ₹500 per added guest per night
+ * price per night (never below the rate card), added guests by the site's rule
  * (editable), pets by the pet charge; you can change the amount. On confirm
  * the booking changes (the guest's reminders follow) and the confirmation
  * shows what is left to pay with a fresh QR, channel bookings included.
@@ -46,7 +47,7 @@ type Quote = {
   roomPaise: number;
   ownNightPaise: number;
   addedGuests: number;
-  extraGuestNightPaise: number;
+  extraGuestNightPaise: number | null;
   extraGuestPaise: number;
   petPaise: number;
   totalPaise: number;
@@ -151,12 +152,12 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
   const [after, setAfter] = useState(0);
   const [guests, setGuests] = useState(stay.guests ?? 1);
   const [pets, setPets] = useState(stay.pets ?? 0);
-  const [guestRate, setGuestRate] = useState('500');
+  const [guestRate, setGuestRate] = useState('');
   const [what, setWhat] = useState('');
   const [amount, setAmount] = useState('');
   const checkIn = addDays(stay.checkIn, -before);
   const checkOut = addDays(stay.checkOut, after);
-  const guestRateValid = /^\d+$/.test(guestRate);
+  const guestRateValid = /^\d*$/.test(guestRate);
   const adding = before + after > 0 || guests !== (stay.guests ?? 1) || pets !== (stay.pets ?? 0);
 
   const quote = useQuery({
@@ -164,7 +165,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
     queryFn: () =>
       adminFetch<{ quote: Quote }>(`/api/admin/bookings/${stay.id}/extension/quote`, {
         method: 'POST',
-        body: JSON.stringify({ checkIn, checkOut, guests, pets, extraGuestNightRupees: Number(guestRate) }),
+        body: JSON.stringify({ checkIn, checkOut, guests, pets, extraGuestNightRupees: guestRate === '' ? undefined : Number(guestRate) }),
       }),
     enabled: guestRateValid,
     retry: false,
@@ -186,7 +187,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
           checkOut,
           guests,
           pets,
-          extraGuestNightRupees: Number(guestRate),
+          extraGuestNightRupees: guestRate === '' ? undefined : Number(guestRate),
           what: what.trim() || undefined,
           expectedCheckIn: stay.checkIn,
           expectedCheckOut: stay.checkOut,
@@ -242,11 +243,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
         <div className="grid grid-cols-3 gap-3 text-sm">
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">Guests</span>
-            <select value={guests} onChange={(e) => { setGuests(Number(e.target.value)); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="select-change-guests">
-              {Array.from({ length: Math.min(20, (stay.guests ?? 1) + 6) - (stay.guests ?? 1) + 1 }, (_, n) => (stay.guests ?? 1) + n).map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </select>
+            <input type="number" min={stay.guests ?? 1} max={MAX_HEADS_INPUT} value={guests} onChange={(e) => { setGuests(Number(e.target.value)); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="select-change-guests" />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">Pets</span>
@@ -258,7 +255,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-[.08em] text-muted-foreground">₹ per added guest a night</span>
-            <input inputMode="numeric" value={guestRate} onChange={(e) => { setGuestRate(e.target.value.trim()); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="input-change-guest-rate" />
+            <input inputMode="numeric" placeholder="Usual rate" value={guestRate} onChange={(e) => { setGuestRate(e.target.value.trim()); setEdited(false); }} className="rounded-lg border border-border bg-background px-2 py-2" data-testid="input-change-guest-rate" />
           </label>
         </div>
 
@@ -278,7 +275,7 @@ function ExtendDialog({ stay, onClose, onDone }: { stay: Stay; onClose: () => vo
                 <li key={n.date} className="flex justify-between"><span>{day(n.date)}</span><span>{formatRupees(n.paise)}</span></li>
               ))}
               {priced.extraGuestPaise > 0 && (
-                <li className="flex justify-between"><span>{priced.addedGuests} added guest{priced.addedGuests === 1 ? '' : 's'} × {formatRupees(priced.extraGuestNightPaise)} a night</span><span>{formatRupees(priced.extraGuestPaise)}</span></li>
+                <li className="flex justify-between"><span>{priced.addedGuests} added guest{priced.addedGuests === 1 ? '' : 's'}{priced.extraGuestNightPaise === null ? '' : ` × ${formatRupees(priced.extraGuestNightPaise)}`} a night</span><span>{formatRupees(priced.extraGuestPaise)}</span></li>
               )}
               {priced.petPaise > 0 && <li className="flex justify-between"><span>Pets</span><span>{formatRupees(priced.petPaise)}</span></li>}
             </ul>

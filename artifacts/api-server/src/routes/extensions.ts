@@ -3,6 +3,7 @@ import { Router, type IRouter } from "express";
 import { requireAdmin } from "../lib/admin-auth";
 import { confirmExtension, listExtendable, quoteExtension, undoLastExtension } from "../lib/booking-extension-repo";
 import { logger } from "../lib/logger";
+import { MAX_HEADS_INPUT } from "../lib/party";
 import { recordOwnerAudit } from "./wa-inbox";
 
 /**
@@ -28,7 +29,7 @@ const wholeIn = (raw: unknown, min: number, max: number): number | undefined | n
 /** The new dates plus any new guest and pet counts, and the owner's rate per added guest per night. */
 function changeOf(body: Record<string, unknown>) {
   const stay = stayOf(body);
-  const guests = wholeIn(body.guests, 1, 20);
+  const guests = wholeIn(body.guests, 1, MAX_HEADS_INPUT);
   const pets = wholeIn(body.pets, 0, 6);
   const guestRupees = wholeIn(body.extraGuestNightRupees, 0, 10_000);
   if (!stay || guests === null || pets === null || guestRupees === null) return null;

@@ -24,17 +24,33 @@ export function istTime(at: Date): string {
   return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).format(at).toLowerCase();
 }
 
-export function holdAlert(x: { guestName: string; checkIn: string | null; checkOut: string | null; advancePaise: number; payBy: Date }) {
+/** "8 guests", or "8 guests (6 adults, 2 children)". */
+export function partyText(adults: number | null, children: number | null): string {
+  const a = adults ?? 0;
+  const c = children ?? 0;
+  const total = `${a + c} guest${a + c === 1 ? "" : "s"}`;
+  return c > 0 ? `${total} (${a} adult${a === 1 ? "" : "s"}, ${c} child${c === 1 ? "" : "ren"})` : total;
+}
+
+/** A code that makes the stay free confirms it at once with no hold or payment alert, so this is the owner's booking alert. */
+export function freeStayAlert(x: { guestName: string; reference: string; checkIn: string | null; checkOut: string | null; party: string; codeLabel: string }) {
   return {
-    title: `New booking: ${x.guestName}`,
-    body: `${stayText(x.checkIn, x.checkOut)} · ${rupees(x.advancePaise)} advance due by ${istTime(x.payBy)}. Payment pending.`,
+    title: `New booking with a code: ${x.guestName}`,
+    body: `${stayText(x.checkIn, x.checkOut)} · ${x.party} · ${x.reference} · ${x.codeLabel}. Confirmed, nothing to pay for the stay.`,
   };
 }
 
-export function utrAlert(x: { guestName: string; checkIn: string | null; checkOut: string | null; advancePaise: number; utr: string; hasScreenshot: boolean }) {
+export function holdAlert(x: { party: string; guestName: string; checkIn: string | null; checkOut: string | null; advancePaise: number; payBy: Date }) {
+  return {
+    title: `New booking: ${x.guestName}`,
+    body: `${stayText(x.checkIn, x.checkOut)} · ${x.party} · ${rupees(x.advancePaise)} advance due by ${istTime(x.payBy)}. Payment pending.`,
+  };
+}
+
+export function utrAlert(x: { party: string; guestName: string; checkIn: string | null; checkOut: string | null; advancePaise: number; utr: string; hasScreenshot: boolean }) {
   return {
     title: `Payment to confirm: ${x.guestName}`,
-    body: `${rupees(x.advancePaise)} advance · UTR ${x.utr}${x.hasScreenshot ? " + screenshot" : ""} · ${stayText(x.checkIn, x.checkOut)}. Check the bank, then confirm.`,
+    body: `${rupees(x.advancePaise)} advance · UTR ${x.utr}${x.hasScreenshot ? " + screenshot" : ""} · ${stayText(x.checkIn, x.checkOut)} · ${x.party}. Check the bank, then confirm.`,
   };
 }
 

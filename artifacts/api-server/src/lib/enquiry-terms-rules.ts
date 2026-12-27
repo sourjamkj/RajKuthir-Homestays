@@ -1,5 +1,5 @@
 import { advanceOf, ADVANCE_PERCENT, nightsOf, type QuoteResult } from "./enquiry-quote.ts";
-import { breakdownOf } from "./party.ts";
+import { breakdownOf, MAX_HEADS_INPUT } from "./party.ts";
 
 /**
  * What the owner knows about an enquiry beyond the form fields: the
@@ -99,7 +99,7 @@ export function parseEnquiryEdit(
     fields[key] = value;
   }
 
-  for (const [key, max] of [["adults", 50], ["children", 50], ["pets", 10]] as const) {
+  for (const [key, max] of [["adults", MAX_HEADS_INPUT], ["children", MAX_HEADS_INPUT], ["pets", 10]] as const) {
     if (!has(body, key)) continue;
     const n = countOf(body[key], max);
     if (n === "bad") return { ok: false, error: `Check the number of ${key}.` };

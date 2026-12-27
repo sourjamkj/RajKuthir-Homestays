@@ -5,11 +5,14 @@
  */
 export type LinkedStay = { checkIn: string; checkOut: string; adults: string; children: string; pets: string };
 
+/** Mirrors the server's party.ts: a typing guard, not a house limit. */
+export const MAX_HEADS_INPUT = 500;
+
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 function count(raw: string | null, min: number, max: number, fallback: number): string | null {
   if (raw === null || raw === '') return String(fallback);
-  if (!/^\d{1,2}$/.test(raw)) return null;
+  if (!/^\d{1,3}$/.test(raw)) return null;
   const n = Number(raw);
   return n >= min && n <= max ? String(n) : null;
 }
@@ -20,8 +23,8 @@ export function stayFromLink(search: string, today: string): LinkedStay | null {
   const checkIn = params.get('in') ?? '';
   const checkOut = params.get('out') ?? '';
   if (!ISO.test(checkIn) || !ISO.test(checkOut) || checkOut <= checkIn || checkIn < today) return null;
-  const adults = count(params.get('adults'), 1, 5, 2);
-  const children = count(params.get('children'), 0, 5, 0);
+  const adults = count(params.get('adults'), 1, MAX_HEADS_INPUT, 2);
+  const children = count(params.get('children'), 0, MAX_HEADS_INPUT, 0);
   const pets = count(params.get('pets'), 0, 4, 0);
   if (!adults || !children || !pets) return null;
   return { checkIn, checkOut, adults, children, pets };
