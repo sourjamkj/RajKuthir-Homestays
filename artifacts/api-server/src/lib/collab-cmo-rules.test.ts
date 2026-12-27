@@ -10,6 +10,7 @@ import {
   formatHostingOffer,
   openingOffer,
   parsePublicStats,
+  publicStatsFailure,
   summarizeNegotiations,
   touchesPeak,
   MAX_ROUNDS,
@@ -36,6 +37,9 @@ const state = (over: Partial<CmoState> = {}): CmoState => ({
   ...over,
 });
 
+const publicStats = (business_discovery: object) => parsePublicStats({ business_discovery })!;
+const reel = (view_count: number, like_count: number, caption = "") => ({ view_count, like_count, comments_count: 10, caption });
+
 describe("assessCreator", () => {
   it("rates a big travel creator strong and a tiny account too small", () => {
     assert.equal(assessCreator({ followers: 80_000, avgViews: 30_000, contentTheme: "travel", mentionsStay: true }).tier, "strong");
@@ -45,7 +49,7 @@ describe("assessCreator", () => {
   });
 
   it("flags Insights that disagree with the public profile", () => {
-    const a = assessCreator({ followers: 60_000, avgViews: 20_000, contentTheme: "travel", mentionsStay: false, publicFollowers: 8_000 });
+    const a = assessCreator({ followers: 60_000, avgViews: 20_000, contentTheme: "travel", mentionsStay: false, publicStats: publicStats({ followers_count: 8_000 }) });
     assert.equal(a.statsMismatch, true);
   });
 });
@@ -174,12 +178,39 @@ describe("deliverablesNote", () => {
 });
 
 describe("parsePublicStats", () => {
-  it("reads followers and average engagement", () => {
-    const s = parsePublicStats({
-      business_discovery: { followers_count: 42_000, media: { data: [{ like_count: 900, comments_count: 100 }, { like_count: 1900, comments_count: 100 }] } },
-    });
-    assert.deepEqual(s, { followers: 42_000, avgEngagement: 1500 });
+  it("takes medians, so one viral Reel doesn't set the figure", () => {
+    const s = publicStats({ followers_count: 42_000, follows_count: 300, media: { data: [reel(1_000, 100), reel(3_000, 300), reel(900_000, 9_000)] } });
+    assert.equal(s.followers, 42_000);
+    assert.equal(s.following, 300);
+    assert.equal(s.views, 3_000);
+    assert.equal(s.likes, 300);
+    assert.equal(s.per100Views, 10.333333333333334);
+  });
+  it("leaves hidden likes out instead of reading them as 0", () => {
+    const s = publicStats({ media: { data: [reel(1_000, 200), { view_count: 5_000, comments_count: 10 }, { view_count: 5_000, comments_count: 10 }] } });
+    assert.equal(s.likes, 200);
+    assert.equal(s.likesHidden, 2);
+  });
+  it("sets ad-like captions apart from the rest", () => {
+    const s = publicStats({ media: { data: [reel(100_000, 9, "Morning in Birbhum"), reel(80_000, 9), reel(4_000, 9, "Stay here! Use code X10 #ad"), reel(3_000, 9, "In collaboration with a cafe")] } });
+    assert.deepEqual([s.promoPosts, s.promoViews, s.regularViews], [2, 3_500, 90_000]);
+  });
+  it("is null when Meta sent no numbers", () => {
     assert.equal(parsePublicStats({ error: { message: "x" } }), null);
+    assert.equal(parsePublicStats({ business_discovery: { id: "1" } }), null);
+  });
+});
+
+describe("publicStatsFailure", () => {
+  it("says what stopped the lookup, never Meta's own text", () => {
+    const say = (code: number, error_subcode?: number) => publicStatsFailure(400, { error: { code, error_subcode, message: "SECRET" } });
+    assert.match(say(110, 2207013), /no business or creator account/);
+    assert.match(say(190), /needs a new one/);
+    assert.match(say(10), /instagram_manage_insights/);
+    assert.match(say(4), /limit/);
+    assert.match(say(100), /code 100/);
+    assert.match(publicStatsFailure(502, null), /HTTP 502/);
+    assert.doesNotMatch([10, 100, 190].map((c) => say(c)).join(), /SECRET/);
   });
 });
 
@@ -276,5 +307,33 @@ describe("creatorAnalysis", () => {
     assert.match(text, /followers not shown/);
     assert.match(text, /Engagement: not shown/);
     assert.doesNotMatch(text, /Following:/);
+  });
+
+  it("shows Meta's figures, promo posts against the rest, and the gain", () => {
+    const data = [...Array.from({ length: 8 }, () => reel(100_000, 13_000, "Village stay trip")), reel(4_000, 100, "#ad"), reel(4_000, 100, "#ad")];
+    const text = creatorAnalysis({
+      handle: "@x", followers: null, avgViews: 2_805_812, contentTheme: null, mentionsStay: false,
+      publicStats: publicStats({ followers_count: 50_000, follows_count: 100, media: { data } }),
+    });
+    assert.match(text, /Reach: 50,000 followers; 28,05,812 views in 30 days/);
+    assert.match(text, /Engagement: 1,00,000 views on a typical Reel \(10 read\), 13,000 likes, 10 comments; 13\.0 likes and comments per 100 views, good \(Meta, last 10 posts\)\./);
+    assert.match(text, /Promo posts: 2 of the last 10 captions read like an ad \(a guess from the wording\); 4,000 views on those Reels against 1,00,000 on the rest/);
+    assert.match(text, /You gain: a collab Reel that may reach about 4,000 to 1,00,000 views/);
+    assert.match(text, /already features stays or trips/);
+    assert.ok(text.length < 1500, "fits the trace's analysis limit");
+  });
+
+  it("never reads hidden likes as low engagement", () => {
+    const text = creatorAnalysis({
+      handle: "@x", followers: null, avgViews: null, contentTheme: null, mentionsStay: false,
+      publicStats: publicStats({ followers_count: 9_000, media: { data: [{ view_count: 20_000, comments_count: 40 }] } }),
+    });
+    assert.match(text, /likes hidden by the creator on 1 of 1 posts, which is a setting and not low engagement/);
+    assert.doesNotMatch(text, /weak| 0 likes/);
+  });
+
+  it("says why Meta gave nothing", () => {
+    const text = creatorAnalysis({ handle: "@x", followers: null, avgViews: null, contentTheme: null, mentionsStay: false, lookupReason: "Meta didn't answer in time" });
+    assert.match(text, /Meta lookup: no figures\. Meta didn't answer in time\./);
   });
 });

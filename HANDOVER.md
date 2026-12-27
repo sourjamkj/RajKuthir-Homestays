@@ -444,3 +444,13 @@ Sourja (21 Dec): "Hermes can do it on my approval the whole modification"; "Any 
 - IDs: any number of guest cards; one upload takes about 30 guests' photos (28 MB / 100 files). Claude reads them 18 files at a time.
 - "₹1,000/person/night" in the house rules is only for guests nobody declared; the wording says so and Hermes is told never to quote it.
 - After merge: restart hermes (it reads SOUL.md and the tool list at start). The WhatsApp booking form in Meta keeps its old limits until `assets/wa-flow-01-booking-enquiry.json` is published there.
+
+## 27 Dec 2026: Creator checks from Meta's own data on every Approve card (Claude; branch claude/creator-stats-meta, draft)
+- Why: Sourja, 27 Dec: creator engagement should come from the Meta setup, not paid third-party credits. A card that day showed no followers or likes.
+- Cause: the Business Discovery lookup ran only just before Hermes's own opening offer. When Sourja typed the offer in Instagram, or Hermes proposed on WhatsApp, it was never called; and any failure returned null with no reason.
+- Now `proposeCollabDeal` runs the lookup for every new card. It reads the last 25 posts: followers, following, median Reel views, likes, comments, ad-like captions against the rest, and the gain. Hidden like counts are left out, never read as 0. With no figures, the card says why.
+- "Check @handle" to Ryan runs `scripts/creator.py` (`GET /api/ops/collab/creator`, Bearer RYAN_TOKEN): same analysis, no paid lookup.
+- The creator score uses a typical Reel's views when Meta gives them; the Insights figure is a 30-day total. This can change the tier behind Hermes's automatic offer.
+- Not verified: whether the live token has `instagram_manage_insights`. Meta's reference lists it with `instagram_basic` and `pages_read_engagement`; the App Review draft of 13 Dec left it out. The first card or Ryan check after the merge shows it; "lacks a permission" means Sourja makes a new token with it.
+- Meta Business Agent only answers customers; it has no creator or profile analysis.
+- Backup before the change: branch `claude/prod-backup-2026-12-27-pre-creator-stats` at 604c375 (#381).

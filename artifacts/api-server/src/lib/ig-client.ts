@@ -4,8 +4,8 @@
  * Environment: INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_ACCOUNT_ID.
  */
 
-import { IG_API_VERSION, igGraphHost } from "./ig-token-rules.ts";
-import { graphUsername, parsePublicStats } from "./collab-cmo-rules.ts";
+import { IG_API_VERSION, igGraphHost, isUnifiedLoginToken } from "./ig-token-rules.ts";
+import { graphUsername, parsePublicStats, PUBLIC_POSTS, publicStatsFailure, type CreatorLookup } from "./collab-cmo-rules.ts";
 
 const TIMEOUT_MS = 10_000;
 const SAFE_ORIGIN = "https://rajkuthirhomestays.casa/";
@@ -114,27 +114,28 @@ export async function fetchIgConversationsPage(
 }
 
 /**
- * Public profile numbers for a creator (Business Discovery on the Facebook Graph host).
- * Best effort: null when the token, the account type or Meta's access level does not allow it.
- * Only counts come back; nothing is stored or logged.
+ * Public profile numbers for a creator (Meta's Business Discovery, on the Facebook Graph host; free, read-only).
+ * Never throws: without numbers it says why. Captions are only matched against patterns, never returned.
  */
-export async function fetchCreatorPublicStats(
-  handle: string,
-  fetchFn: typeof fetch = fetch,
-): Promise<{ followers: number | null; avgEngagement: number | null } | null> {
+export async function fetchCreatorPublicStats(handle: string, fetchFn: typeof fetch = fetch): Promise<CreatorLookup> {
+  const none = (reason: string): CreatorLookup => ({ stats: null, reason });
   const token = activeToken();
   const accountId = process.env["INSTAGRAM_ACCOUNT_ID"]?.trim();
   const username = graphUsername(handle);
-  if (!token || !accountId || !username || !igGraphHost(token).includes("facebook")) return null;
-  const fields = `business_discovery.username(${username}){followers_count,media.limit(12){like_count,comments_count}}`;
+  if (!token || !accountId) return none("Instagram isn't connected on the site");
+  if (!username) return none("This isn't a valid Instagram name");
+  if (!isUnifiedLoginToken(token)) return none("The site's Instagram sign-in is a kind that can't look up other accounts");
+  const fields = `business_discovery.username(${username}){followers_count,follows_count,media.limit(${PUBLIC_POSTS}){caption,like_count,comments_count,view_count}}`;
   try {
     const response = await fetchFn(
       `${igGraphHost(token)}/${IG_API_VERSION}/${accountId}?fields=${encodeURIComponent(fields)}`,
       { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT_MS) },
     );
-    if (!response.ok) return null;
-    return parsePublicStats(await response.json().catch(() => null));
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return none(publicStatsFailure(response.status, body));
+    const stats = parsePublicStats(body);
+    return stats ? { stats, reason: null } : none("Meta answered without any numbers");
   } catch {
-    return null;
+    return none("Meta didn't answer in time");
   }
 }
