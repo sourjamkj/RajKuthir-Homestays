@@ -402,6 +402,15 @@ export function settledByCode(entry: CollabEntry, hasCode: boolean): CollabEntry
 }
 
 /**
+ * A settled creator whose code has since expired starts afresh (keeping who they are), so a new offer and a
+ * new Approve card can follow. Null while the code is still valid or the chat isn't settled.
+ */
+export function reopenedAfterExpiry(entry: CollabEntry, hasLiveCode: boolean): CollabEntry | null {
+  if (hasLiveCode || entry.state !== "approved") return null;
+  return { ...initialCollabEntry(entry.igsid, entry.channel), creatorHandle: entry.creatorHandle };
+}
+
+/**
  * The host made the offer himself after the chat left the engine (handed off, stuck on an Approve card, or
  * never reached it), so the creator's next message is read as the answer to that offer: accept goes to the
  * Approve card, a counter to the CMO. Null when the engine already holds a live offer or a deal.

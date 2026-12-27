@@ -246,12 +246,18 @@ export async function latestCollabOfferForSender(senderId: string): Promise<Stor
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-/** The creator's approved offer that already carries a code (sent, or saved as a draft), newest first. */
-export async function codedCollabOfferForSender(senderId: string): Promise<StoredCollabOffer | null> {
+/**
+ * The creator's approved offer whose code is still valid (sent, or saved as a draft), newest first. Validity is
+ * the code's own use-by date in the coupons table, as at checkout; once it has passed, a new card is allowed
+ * (owner, 27 Dec 2026: "Only present a new approve or reject code once the previous one is already expired").
+ */
+export async function codedCollabOfferForSender(senderId: string, todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)): Promise<StoredCollabOffer | null> {
   await ensureCollabTables();
   const { rows } = await pool.query<DbRow>(
-    `SELECT * FROM collab_offers WHERE sender_id = $1 AND coupon_code IS NOT NULL AND status IN ('approved', 'sent', 'send_failed') ORDER BY created_at DESC LIMIT 1`,
-    [senderId],
+    `SELECT o.* FROM collab_offers o JOIN coupons c ON c.id = o.coupon_id
+      WHERE o.sender_id = $1 AND o.status IN ('approved', 'sent', 'send_failed') AND (c.expires_on IS NULL OR c.expires_on >= $2::date)
+      ORDER BY o.created_at DESC LIMIT 1`,
+    [senderId, todayIst],
   );
   return rows[0] ? mapRow(rows[0]) : null;
 }

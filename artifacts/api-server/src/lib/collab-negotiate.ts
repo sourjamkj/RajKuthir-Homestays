@@ -18,7 +18,7 @@ import { NEGOTIATION_SQL } from "./collab-negotiate-sql";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import { settledByCode,
+import { reopenedAfterExpiry, settledByCode,
   adoptHostOffer,
   buildProposalInput,
   collabAwaitingOwner,
@@ -247,10 +247,12 @@ async function negotiationStep(
 ): Promise<StepOutcome> {
   const loaded = await getOrCreateCollabEntry(igsid, channel);
   const coded = await codedCollabOfferForSender(igsid).catch(() => null);
-  const settled = settledByCode(loaded, Boolean(coded));
+  // While their code is valid the deal is settled; once it has expired, a fresh offer is allowed.
+  const settled = settledByCode(loaded, Boolean(coded)) ?? reopenedAfterExpiry(loaded, Boolean(coded));
   if (settled) {
     await saveCollabEntry(settled);
-    await recordCollabTrace({ channel, senderRef: igsid, handle: settled.creatorHandle, event: "engine", detail: `${loaded.state} → approved · already has code ${coded!.couponCode}: no new card` });
+    const why = coded ? `already has code ${coded.couponCode}: no new card` : "earlier code expired: a new offer is allowed";
+    await recordCollabTrace({ channel, senderRef: igsid, handle: settled.creatorHandle, event: "engine", detail: `${loaded.state} → ${settled.state} · ${why}` });
   }
   const saved = settled ?? loaded;
   const stored = channel === "instagram" && !saved.creatorHandle && accountHandle ? { ...saved, creatorHandle: accountHandle } : saved;

@@ -17,6 +17,7 @@ import {
   COLLAB_CALL_LATER,
   instagramHandle,
   settledByCode,
+  reopenedAfterExpiry,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
 import { deskHandover, deskLink, deskWelcome } from "./collab-handoff-rules.ts";
@@ -363,6 +364,25 @@ describe("a creator who already has a code stays settled (@potherpanchali_, 27 D
     assert.doesNotMatch(welcome, /code will come|reviewing/);
     // Before any code, the old wording stands.
     assert.match(creatorDatesReply({ nights: 2, asked: null, todayIso: "2026-12-27", cal }).reply, /sends your booking code/);
+  });
+
+  it("a new card waits until the earlier code has expired (owner, 27 Dec)", () => {
+    // Unexpired code: the reply settles the chat and nothing new is offered.
+    const settled = settledByCode(parked, true)!;
+    assert.equal(reopenedAfterExpiry(settled, true), null);
+    const held = collabNegotiateStep(settled, [...events, ev("in", "Can we do another collab?", 4000)], null, { offerMode: true, ceilings: { minNights: 2, maxNights: 3, maxGuests: 4, weekdaysOnly: true } as never, peaks: [], todayIso: "2026-12-27", publicStats: null });
+    assert.equal(held.submitProposal, false);
+    assert.equal(held.reply, null);
+    // Expired code: the chat starts afresh, keeping who they are, so a new offer and card can follow.
+    assert.equal(settledByCode(settled, false), null);
+    const fresh = reopenedAfterExpiry(settled, false);
+    assert.equal(fresh?.state, "asking_handle");
+    assert.equal(fresh?.creatorHandle, "@potherpanchali_");
+    assert.equal(fresh?.proposedNights, null);
+    // A host offer typed after that is picked up again, which is what leads to a new Approve card.
+    assert.equal(adoptHostOffer(fresh!, { nights: 2, guests: null, atMs: Date.now() + 1000 }, null, 4)?.state, "offered");
+    // A chat that isn't settled is left alone.
+    assert.equal(reopenedAfterExpiry(parked, false), null);
   });
 });
 
