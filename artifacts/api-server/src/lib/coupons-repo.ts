@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS coupon_redemptions (
 );
 CREATE INDEX IF NOT EXISTS coupon_redemptions_coupon_idx ON coupon_redemptions (coupon_id);
 ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS deliverables_done_at timestamptz;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS cafe_dinner boolean NOT NULL DEFAULT true;
 `;
 
 let migration: Promise<boolean> | null = null;
@@ -61,19 +62,19 @@ type Row = {
   id: string; code: string; label: string; kind: string; value: number;
   min_nights: number; max_nights: number | null; max_guests: number | null;
   allow_pets: boolean; weekdays_only: boolean; stay_from: string | null; stay_to: string | null;
-  hermes_allowed: boolean; max_uses: number; expires_on: string | null; active: boolean;
+  hermes_allowed: boolean; max_uses: number; expires_on: string | null; active: boolean; cafe_dinner: boolean;
 };
 
 const toCoupon = (r: Row): Coupon => ({
   id: r.id, code: r.code, label: r.label, kind: r.kind as CouponKind, value: r.value,
   minNights: r.min_nights, maxNights: r.max_nights, maxGuests: r.max_guests,
   allowPets: r.allow_pets, weekdaysOnly: r.weekdays_only, stayFrom: r.stay_from, stayTo: r.stay_to,
-  hermesAllowed: r.hermes_allowed, maxUses: r.max_uses, expiresOn: r.expires_on, active: r.active,
+  hermesAllowed: r.hermes_allowed, maxUses: r.max_uses, expiresOn: r.expires_on, active: r.active, cafeDinner: r.cafe_dinner,
 });
 
 // Dates come back as 'YYYY-MM-DD' text so they compare with the stay's ISO dates.
 const COLUMNS = sql.raw(
-  "id, code, label, kind, value, min_nights, max_nights, max_guests, allow_pets, weekdays_only, to_char(stay_from,'YYYY-MM-DD') AS stay_from, to_char(stay_to,'YYYY-MM-DD') AS stay_to, hermes_allowed, max_uses, to_char(expires_on,'YYYY-MM-DD') AS expires_on, active",
+  "id, code, label, kind, value, min_nights, max_nights, max_guests, allow_pets, weekdays_only, to_char(stay_from,'YYYY-MM-DD') AS stay_from, to_char(stay_to,'YYYY-MM-DD') AS stay_to, hermes_allowed, max_uses, to_char(expires_on,'YYYY-MM-DD') AS expires_on, active, cafe_dinner",
 );
 
 export async function findCoupon(executor: Executor, code: string): Promise<Coupon | null> {
@@ -109,9 +110,9 @@ export async function recordRedemption(executor: Executor, input: { paymentReque
 
 export async function createCoupon(input: NewCouponInput): Promise<Coupon> {
   const result = await db.execute(sql`
-    INSERT INTO coupons (code, label, kind, value, min_nights, max_nights, max_guests, allow_pets, weekdays_only, stay_from, stay_to, hermes_allowed, max_uses, expires_on)
+    INSERT INTO coupons (code, label, kind, value, min_nights, max_nights, max_guests, allow_pets, weekdays_only, stay_from, stay_to, hermes_allowed, max_uses, expires_on, cafe_dinner)
     VALUES (${newCode()}, ${input.label}, ${input.kind}, ${input.value}, ${input.minNights}, ${input.maxNights}, ${input.maxGuests}, ${input.allowPets}, ${input.weekdaysOnly},
-            ${input.stayFrom}, ${input.stayTo}, ${input.hermesAllowed}, ${input.maxUses}, ${input.expiresOn})
+            ${input.stayFrom}, ${input.stayTo}, ${input.hermesAllowed}, ${input.maxUses}, ${input.expiresOn}, ${input.cafeDinner})
     RETURNING id`);
   const id = (result.rows as { id: string }[])[0]!.id;
   const found = await db.execute(sql`SELECT ${COLUMNS} FROM coupons WHERE id = ${id}`);
@@ -120,6 +121,11 @@ export async function createCoupon(input: NewCouponInput): Promise<Coupon> {
 
 export async function setCouponActive(id: string, active: boolean): Promise<void> {
   await db.execute(sql`UPDATE coupons SET active = ${active} WHERE id = ${id}`);
+}
+
+/** The free Cafe Soi dinner for stays on this code. A booked stay follows it too, until its check-in notes go out (notifications.ts). */
+export async function setCouponDinner(id: string, cafeDinner: boolean): Promise<void> {
+  await db.execute(sql`UPDATE coupons SET cafe_dinner = ${cafeDinner} WHERE id = ${id}`);
 }
 
 export type CouponListing = Coupon & { used: number; references: string[]; deliverablesReceived: boolean };
@@ -150,13 +156,13 @@ export async function redemptionFor(
   return row ? { code: row.code, label: row.label, listTotalPaise: row.list_total_paise } : null;
 }
 
-export type CollabStay = { couponId: string; code: string; free: boolean; deliverablesNote: string | null; deliverablesDone: boolean };
+export type CollabStay = { couponId: string; code: string; free: boolean; cafeDinner: boolean; deliverablesNote: string | null; deliverablesDone: boolean };
 
 /** The collab code a confirmed booking was paid with (by its RK- reference), or null for every other stay. */
 export async function collabStayOf(reference: string | null): Promise<CollabStay | null> {
   if (!reference || !(await ensureCouponTables())) return null;
-  const { rows } = await pool.query<{ coupon_id: string; code: string; free: boolean; done: boolean }>(
-    `SELECT c.id AS coupon_id, c.code, c.kind = 'free' AS free, r.deliverables_done_at IS NOT NULL AS done
+  const { rows } = await pool.query<{ coupon_id: string; code: string; free: boolean; dinner: boolean; done: boolean }>(
+    `SELECT c.id AS coupon_id, c.code, c.kind = 'free' AS free, c.cafe_dinner AS dinner, r.deliverables_done_at IS NOT NULL AS done
      FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id JOIN coupons c ON c.id = r.coupon_id
      WHERE p.reference = $1 AND p.status = 'confirmed' LIMIT 1`,
     [reference],
@@ -167,7 +173,7 @@ export async function collabStayOf(reference: string | null): Promise<CollabStay
   const note = await pool
     .query<{ deliverables_note: string | null }>("SELECT deliverables_note FROM collab_offers WHERE coupon_id = $1 AND deliverables_note IS NOT NULL LIMIT 1", [row.coupon_id])
     .then((r) => r.rows[0]?.deliverables_note ?? null, () => null);
-  return { couponId: row.coupon_id, code: row.code, free: row.free, deliverablesNote: note, deliverablesDone: row.done };
+  return { couponId: row.coupon_id, code: row.code, free: row.free, cafeDinner: row.dinner, deliverablesNote: note, deliverablesDone: row.done };
 }
 
 /** The owner has the creator's posts: stops the reminders for every stay on this code. */

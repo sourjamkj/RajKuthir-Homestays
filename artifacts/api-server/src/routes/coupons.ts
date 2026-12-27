@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
 import { parseNewCoupon, windowPeakProblem } from "../lib/coupon-rules";
-import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive } from "../lib/coupons-repo";
+import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive, setCouponDinner } from "../lib/coupons-repo";
 import { logger } from "../lib/logger";
 import { getPeaks } from "../lib/rates-repo";
 
@@ -58,6 +58,24 @@ router.post("/admin/coupons/:id/active", requireAdmin, async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Could not switch coupon");
     res.status(500).json({ error: "Could not change the code." });
+  }
+});
+
+/** The free Cafe Soi dinner on or off for a code. */
+router.post("/admin/coupons/:id/cafe-dinner", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/.test(id) || typeof req.body?.cafeDinner !== "boolean") {
+    res.status(400).json({ error: "Say which code and whether the dinner is included." });
+    return;
+  }
+  try {
+    await setCouponDinner(id, req.body.cafeDinner);
+    logger.info({ couponId: id, cafeDinner: req.body.cafeDinner }, "Coupon dinner changed");
+    res.status(204).end();
+  } catch (error) {
+    logger.error({ err: error }, "Could not change coupon dinner");
+    res.status(500).json({ error: "Could not change the dinner." });
   }
 });
 

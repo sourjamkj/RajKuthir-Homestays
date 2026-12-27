@@ -84,6 +84,9 @@ test("admin input is checked", () => {
 test("a create-code request is parsed and refused with a reason", () => {
   const ok = parseNewCoupon({ label: "Triparna", kind: "percent", value: 30, minNights: 2, maxNights: "", allowPets: true, stayFrom: "2026-12-14", stayTo: "2026-12-21" });
   assert.ok(ok.ok && ok.value.value === 30 && ok.value.maxNights === null && ok.value.allowPets && !ok.value.hermesAllowed && ok.value.maxUses === 1);
+  assert.equal(ok.ok && ok.value.cafeDinner, true); // every code keeps the dinner unless it is switched off
+  const noDinner = parseNewCoupon({ label: "Collab", kind: "free", cafeDinner: false });
+  assert.equal(noDinner.ok && noDinner.value.cafeDinner, false);
   const free = parseNewCoupon({ label: "Collab", kind: "free", value: 999 });
   assert.ok(free.ok && free.value.value === 0 && free.value.minNights === 2);
   assert.equal(parseNewCoupon({ label: "x", kind: "free" }).ok, false);

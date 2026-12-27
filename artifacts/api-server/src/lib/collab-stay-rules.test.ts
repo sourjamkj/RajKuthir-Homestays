@@ -52,3 +52,12 @@ test("templates carry no line breaks in parameters (Meta refuses them)", () => {
   assert.match(buildTemplate("collab_deliverables", booking, "1 Reel").preview, /the posts agreed for your booking are 1 Reel, due by 27 Jan 2027/);
   assert.match(buildTemplate("collab_cafe_dinner", booking).preview, /Roshni Das, staying 18 Jan 2027 to 20 Jan 2027 \(ref RK-18JAN-TEST1\)\. One dinner for all 3 guests/);
 });
+
+test("a code without the dinner: the check-in note has the posts and no dinner", () => {
+  const booking = { guestName: "Roshni Das", checkIn: "2027-01-18", checkOut: "2027-01-20", reference: "RK-18JAN-TEST1", guests: 8 } as unknown as Booking;
+  const spec = buildTemplate("collab_welcome", booking, "1 Reel; 1 carousel", false);
+  assert.equal(spec.name, "rk_collab_deliverables"); // approved, same three parameters
+  assert.deepEqual(spec.params, buildTemplate("collab_welcome", booking, "1 Reel; 1 carousel").params);
+  assert.doesNotMatch(spec.preview, /dinner|cafe/i);
+  assert.match(spec.preview, /the posts agreed for your booking are 1 Reel; 1 carousel, due by 27 Jan 2027/);
+});

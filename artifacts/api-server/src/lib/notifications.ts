@@ -1,6 +1,6 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
-import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
+import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, renderTemplatePreview, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
@@ -28,6 +28,7 @@ import {
   hasOptedOutOfMarketing,
   hasSaidStop,
   cancelWithReason,
+  dropUnsentMessage,
   markAttempt,
   markFailed,
   openCircuit,
@@ -46,7 +47,7 @@ import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
-import { cafePhone, collabMessagesOn, collabWelcomeAt, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
+import { cafePhone, collabMessagesOn, collabWelcomeAt, collabWelcomeTemplate, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
 import { collabStayOf } from "./coupons-repo";
 import { ensureReviewTables } from "./reviews-migrate";
 import { ID_REJECTED, sendRejection, untoldRejection, type Rejection } from "./id-rejection";
@@ -201,6 +202,10 @@ export async function scheduleForBooking(
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
     if (isCollabKind(kind) && (!collab || (kind === "collab_deliverables" && collab.deliverablesDone))) continue;
+    if (kind === "collab_cafe_dinner" && !collab!.cafeDinner) {
+      await dropUnsentMessage(booking.id, kind); // queued before the dinner was switched off
+      continue;
+    }
     let refundRef: string | null = null;
     if (kind === "deposit_refunded") {
       refundRef = await depositRefundReference(booking.id);
@@ -213,7 +218,7 @@ export async function scheduleForBooking(
     // after arrival is worse than no reminder.
     if (at.getTime() < now.getTime() - 24 * 60 * 60 * 1000) continue;
 
-    const spec = buildTemplate(kind, booking, collab?.deliverablesNote ?? undefined);
+    const spec = buildTemplate(kind, booking, collab?.deliverablesNote ?? undefined, collab?.cafeDinner);
     // The approved rk_deposit_refunded takes a second variable: the refund reference.
     if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
 
@@ -546,25 +551,40 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       }
     }
 
-    // Collab-code messages: only while the switch is on; post reminders stop once the owner marks the posts received,
+    // Collab-code messages: only while the switch is on; no dinner is promised where the code has none; post reminders stop once the owner marks the posts received,
     // and the step after the last reminder is a Telegram alert to the owner, not a fourth message to the guest.
     if (isCollabKind(message.kind)) {
       if (!collabMessagesOn(process.env)) {
         await cancelWithReason(message.id, "Not sent: collab messages are off (COLLAB_MESSAGES)", message.claimToken);
         continue;
       }
-      if (message.kind === "collab_deliverables" && message.bookingId) {
+      if (message.bookingId) {
         const { rows } = await pool.query<{ reference: string | null; guest_name: string | null; check_out: string }>(
           "SELECT reference, guest_name, check_out::text FROM bookings WHERE id = $1",
           [message.bookingId],
         );
         const stay = rows[0];
         const collab = stay ? await collabStayOf(stay.reference) : null;
-        if (!stay || !collab || collab.deliverablesDone) {
+        if (!stay || !collab) {
+          await cancelWithReason(message.id, "Not sent: no confirmed collab code on this stay", message.claimToken);
+          continue;
+        }
+        // The dinner is read again now: it may have been switched off or on since this was queued.
+        if (message.kind === "collab_cafe_dinner" && !collab.cafeDinner) {
+          await cancelWithReason(message.id, "Not sent: the free dinner is off for this code", message.claimToken);
+          continue;
+        }
+        if (message.kind === "collab_welcome" && message.templateName !== collabWelcomeTemplate(collab.cafeDinner)) {
+          message.templateName = collabWelcomeTemplate(collab.cafeDinner);
+          message.preview = renderTemplatePreview(message.templateName, message.templateParams);
+          // Saved too, so the Outbox shows what the guest got.
+          await pool.query("UPDATE whatsapp_messages SET template_name = $2, preview = $3 WHERE id = $1", [message.id, message.templateName, message.preview]);
+        }
+        if (message.kind === "collab_deliverables" && collab.deliverablesDone) {
           await cancelWithReason(message.id, "Not sent: posts marked received", message.claimToken);
           continue;
         }
-        if (isOwnerAlertStep(stay.check_out, now)) {
+        if (message.kind === "collab_deliverables" && isOwnerAlertStep(stay.check_out, now)) {
           await notifyOwner({
             event: "collab_posts_overdue",
             title: `Collab posts not received: ${stay.guest_name ?? "guest"}`,

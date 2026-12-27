@@ -34,6 +34,8 @@ export type Coupon = {
   /** Last day the code can be used (India date), or null. */
   expiresOn: string | null;
   active: boolean;
+  /** One free dinner at Cafe Soi for everyone in the booking. */
+  cafeDinner: boolean;
 };
 
 /** Crockford base32 without I L O U: no look-alikes. 8 characters = 40 bits, shown as RK-XXXX-XXXX. */
@@ -173,6 +175,8 @@ export function parseNewCoupon(body: unknown): { ok: true; value: NewCouponInput
     allowPets: b.allowPets === true, weekdaysOnly: b.weekdaysOnly === true,
     stayFrom: date(b.stayFrom), stayTo: date(b.stayTo), hermesAllowed: b.hermesAllowed === true,
     maxUses: Number(b.maxUses ?? 1), expiresOn: date(b.expiresOn),
+    // On unless switched off, as every code had it before there was a choice.
+    cafeDinner: b.cafeDinner !== false,
   };
   if (value.stayFrom && value.stayTo && value.stayTo <= value.stayFrom) return { ok: false, error: "The stay window must end after it starts." };
   const problem = couponInputProblem(value);

@@ -456,6 +456,13 @@ export async function cancelWithReason(id: string, reason: string, claimToken?: 
     .where(heldBy(id, claimToken));
 }
 
+/** Removes a queued message that no longer applies, so it can be queued again if that changes. Never one already attempted. */
+export async function dropUnsentMessage(bookingId: string, kind: WhatsappMessage["kind"]): Promise<void> {
+  await db
+    .delete(whatsappMessages)
+    .where(and(eq(whatsappMessages.bookingId, bookingId), eq(whatsappMessages.kind, kind), inArray(whatsappMessages.status, ["draft", "pending"]), eq(whatsappMessages.attempts, 0)));
+}
+
 /* ----- Owner controls: pause, reschedule, edit, per booking or per message ----- */
 
 const UNSENT = ["draft", "pending", "failed"] as const;

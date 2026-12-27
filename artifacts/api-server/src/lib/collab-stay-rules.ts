@@ -4,12 +4,15 @@ import { addDays, istMoment } from "./review-rules.ts";
 /**
  * Extra messages for a stay booked with a collab code (owner, 23 Dec 2026): the guest gets the
  * normal confirmation and ID reminders, plus a check-in note with the one dinner on the house
- * and the agreed posts, then reminders for the posts after check-out. Other guests get none of these.
+ * (unless it is switched off for the code) and the agreed posts, then reminders for the posts after check-out. Other guests get none of these.
  */
 
 export const COLLAB_WELCOME_TEMPLATE = "rk_collab_welcome";
 export const COLLAB_DELIVERABLES_TEMPLATE = "rk_collab_deliverables";
 export const COLLAB_CAFE_TEMPLATE = "rk_collab_cafe_dinner";
+
+/** The guest's check-in note. Without the dinner it is the posts note, which takes the same three parameters. */
+export const collabWelcomeTemplate = (cafeDinner: boolean): string => (cafeDinner ? COLLAB_WELCOME_TEMPLATE : COLLAB_DELIVERABLES_TEMPLATE);
 
 /** Cafe Soi's WhatsApp: COLLAB_CAFE_PHONE, else the order number on the website's Cafe Soi page. */
 export function cafePhone(env: Record<string, string | undefined>): string {

@@ -260,6 +260,7 @@ export async function reviewCollabOffer(
     hermesAllowed: false,
     maxUses: 1,
     expiresOn: claimed.expiresOn,
+    cafeDinner: true, // switched off per code under Collaborator codes
   });
 
   const offerText = formatApprovedCollabOffer({ ...offerInputFor(claimed, coupon.code), channel: claimed.channel });
