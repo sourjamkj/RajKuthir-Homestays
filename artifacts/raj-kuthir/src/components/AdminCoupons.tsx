@@ -6,13 +6,13 @@ import { getCollabOffers, getCollabTrace, reviewCollabOfferApi, type CollabOffer
 
 /**
  * Collaborator codes: create one with its conditions (like a BookMyShow offer), see its uses, switch it off.
- * The booking page does not read them yet. The refundable deposit is never part of a code.
+ * The refundable deposit is never part of a code.
  */
 type Coupon = {
   id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
   minNights: number; maxNights: number | null; allowPets: boolean; weekdaysOnly: boolean;
   stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
-  active: boolean; used: number; references: string[]; deliverablesReceived: boolean;
+  active: boolean; cafeDinner: boolean; used: number; references: string[]; deliverablesReceived: boolean;
 };
 
 const KEY = ['/api/admin/coupons'];
@@ -20,7 +20,7 @@ const COLLABS_KEY = ['/api/admin/collab/offers'];
 const TRACE_KEY = ['/api/admin/collab/trace'];
 const FLOOR_RUPEES = 2900;
 const input = 'mt-1 block rounded-lg border border-border bg-background px-3 py-2 text-primary';
-const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '' };
+const empty = { label: '', kind: 'percent', value: '20', minNights: '2', maxNights: '', allowPets: false, weekdaysOnly: false, stayFrom: '', stayTo: '', hermesAllowed: false, maxUses: '1', expiresOn: '', cafeDinner: true };
 
 const summary = (c: Coupon) =>
   [
@@ -29,6 +29,7 @@ const summary = (c: Coupon) =>
     c.allowPets ? 'pets ok' : 'no pets',
     c.weekdaysOnly ? 'Sun–Thu nights' : null,
     c.stayFrom || c.stayTo ? `stays ${c.stayFrom ?? '…'} to ${c.stayTo ?? '…'}` : null,
+    c.cafeDinner ? 'free Cafe Soi dinner' : 'no free dinner',
     c.hermesAllowed ? 'website + WhatsApp' : 'website only',
     c.expiresOn ? `use by ${c.expiresOn}` : null,
     'never on peak dates',
@@ -73,6 +74,10 @@ export function AdminCoupons() {
     mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/active`, { method: 'POST', body: JSON.stringify({ active: !c.active }) }),
     onSuccess: refresh,
   });
+  const dinner = useMutation({
+    mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/cafe-dinner`, { method: 'POST', body: JSON.stringify({ cafeDinner: !c.cafeDinner }) }),
+    onSuccess: refresh,
+  });
   const received = useMutation({
     mutationFn: (c: Coupon) => adminFetch(`/api/admin/coupons/${c.id}/deliverables-received`, { method: 'POST' }),
     onSuccess: refresh,
@@ -105,6 +110,7 @@ export function AdminCoupons() {
         <label className="flex items-center gap-2"><input type="checkbox" checked={form.allowPets} onChange={(e) => set({ allowPets: e.target.checked })} />Pets allowed</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={form.weekdaysOnly} onChange={(e) => set({ weekdaysOnly: e.target.checked })} />Sun–Thu nights only</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={form.hermesAllowed} onChange={(e) => set({ hermesAllowed: e.target.checked })} />Also usable on WhatsApp (Hermes)</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={form.cafeDinner} onChange={(e) => set({ cafeDinner: e.target.checked })} data-testid="input-coupon-dinner" />Free Cafe Soi dinner</label>
         <button type="submit" disabled={create.isPending} className="rounded-full bg-primary px-4 py-2 text-[11px] font-bold uppercase tracking-[.08em] text-primary-foreground disabled:opacity-50" data-testid="button-coupon-create">Create code</button>
         {belowFloor && <p className="w-full text-[#A65E45]" role="status">This rate is below your ₹{FLOOR_RUPEES}/night floor. Codes may go under it, so check it is what you mean.</p>}
         <p className="w-full">Never valid on peak dates. The ₹2,500 refundable deposit is always required and no code can waive it. Percent takes off the whole bill; a rate caps the room price per night (extra guests and pets stay at list).</p>
@@ -127,6 +133,11 @@ export function AdminCoupons() {
               </button>
             </div>
             <p className="mt-1">{c.active ? '' : 'OFF · '}{summary(c)}</p>
+            <label className="mt-1 inline-flex items-center gap-2">
+              <input type="checkbox" checked={c.cafeDinner} disabled={dinner.isPending} onChange={() => dinner.mutate(c)} data-testid={`input-dinner-${c.code}`} />
+              Free Cafe Soi dinner
+            </label>
+            {dinner.isError && dinner.variables?.id === c.id && <p className="mt-1 text-[#A65E45]" role="alert">{(dinner.error as Error).message}</p>}
             {c.references.length > 0 && (
               <p className="mt-1 flex flex-wrap items-center gap-2">
                 Bookings: {c.references.join(', ')}

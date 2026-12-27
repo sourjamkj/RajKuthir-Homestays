@@ -4,7 +4,7 @@ import { buildEnquiryFollowUp } from "./enquiry-followup.ts";
 import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
-import { COLLAB_CAFE_TEMPLATE, COLLAB_DELIVERABLES_TEMPLATE, COLLAB_WELCOME_TEMPLATE, deliverablesParam, dueDateOf } from "./collab-stay-rules.ts";
+import { COLLAB_CAFE_TEMPLATE, COLLAB_DELIVERABLES_TEMPLATE, collabWelcomeTemplate, deliverablesParam, dueDateOf } from "./collab-stay-rules.ts";
 import { CONFIRMATION_V2_TEMPLATE, v2Preview, v2TemplateName } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
@@ -132,6 +132,8 @@ export function buildTemplate(
   booking: Booking,
   /** collab_* only: the agreed posts, as one line (collab-stay-rules deliverablesParam). */
   deliverables?: string,
+  /** collab_welcome only: the code includes the free Cafe Soi dinner. */
+  cafeDinner = true,
 ): TemplateSpec {
   const guest = firstName(booking.guestName);
   const arrive = prettyDate(booking.checkIn);
@@ -217,11 +219,11 @@ export function buildTemplate(
       const posts = deliverablesParam(deliverables);
       const due = prettyDate(dueDateOf(booking.checkOut));
       return {
-        name: COLLAB_WELCOME_TEMPLATE,
+        name: collabWelcomeTemplate(cafeDinner),
         category: "utility",
         languageCode: "en",
         params: [guest, posts, due],
-        preview: renderTemplatePreview(COLLAB_WELCOME_TEMPLATE, [guest, posts, due]),
+        preview: renderTemplatePreview(collabWelcomeTemplate(cafeDinner), [guest, posts, due]),
       };
     }
 

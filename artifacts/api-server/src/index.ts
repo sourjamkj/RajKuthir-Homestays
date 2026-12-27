@@ -65,6 +65,8 @@ if (Number.isNaN(port) || port <= 0) {
 
 // Every enquiry query reads hold_expires_at, so the column exists before the first request.
 await ensureEnquiryHoldColumn().catch((error) => logger.error({ err: error }, "Could not add enquiries.hold_expires_at"));
+// Likewise every code check at checkout reads coupons.cafe_dinner.
+await ensureCouponTables();
 
 app.listen(port, (err) => {
   if (err) {
