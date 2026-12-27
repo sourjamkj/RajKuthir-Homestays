@@ -95,6 +95,8 @@ async function withBookingSteps(text: string, channel: "instagram" | "whatsapp",
     weekdaysOnly: coupon?.weekdaysOnly ?? c.weekdaysOnly,
     stayFrom: coupon?.stayFrom ?? null,
     stayTo: coupon?.stayTo ?? null,
+    orMore: coupon ? coupon.maxNights === null : false,
+    bookBy: coupon?.expiresOn ?? null,
   });
   return `${text}\n\n${steps}`;
 }
