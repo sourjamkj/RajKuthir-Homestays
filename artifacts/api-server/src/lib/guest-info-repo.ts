@@ -135,10 +135,3 @@ export async function seedWifiFromPosterOnce(read = posterWifi): Promise<"filled
     return "filled";
   });
 }
-
-/** True when there is enough here to be worth showing a guest. The network name alone is always there, so it doesn't count. */
-export function hasGuestInfo(info: GuestInfo): boolean {
-  return Boolean(
-    info.wifiPassword || info.arrival || info.contacts.length,
-  );
-}
