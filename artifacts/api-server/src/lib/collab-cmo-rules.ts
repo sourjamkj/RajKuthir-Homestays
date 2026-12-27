@@ -121,6 +121,19 @@ export const DEFAULT_DELIVERABLES = [
 /** What an extra night costs the creator when we stretch the offer. */
 export const EXTRA_NIGHT_DELIVERABLE = "one more Reel";
 
+/**
+ * The deliverables as lines for the code message, matching the offer the creator accepted. The stored note is
+ * deliverablesNote()'s short form (or the owner's own words); the standard notes map back to the full list.
+ */
+export function agreedDeliverables(note: string | null): string[] {
+  if (!note || note === deliverablesNote(false)) return [...DEFAULT_DELIVERABLES];
+  if (note === deliverablesNote(true)) return ["2 Reels of your stay as collab posts with @rajkuthirhomestays", ...DEFAULT_DELIVERABLES.slice(1)];
+  const own = note.split(";").map((s) => s.trim()).filter(Boolean);
+  if (!own.some((s) => /paid partnership/i.test(s))) own.push("Posted with the Paid Partnership label, tagging @rajkuthirhomestays");
+  if (!own.some((s) => /book/i.test(s))) own.push(BOOKING_REEL_DELIVERABLE);
+  return own;
+}
+
 /** Short form for the owner's card and the approved offer (stored up to 300 characters). */
 export function deliverablesNote(extraNight = false): string {
   return [

@@ -18,6 +18,7 @@ import {
   instagramHandle,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
+import { deskHandover, deskLink } from "./collab-handoff-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
 
@@ -265,11 +266,11 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
 
   it("before the terms are agreed, a call ask gets no number and the negotiation goes on", () => {
     const next = "Thanks, @potherpanchali_. Could you also share a screenshot of your Instagram Insights for the last 30 days? Our host will review and get back to you.";
-    const text = collabCallAnswer(next, false, "+91 62903 99165");
+    const text = collabCallAnswer(next, false, "");
     assert.ok(text.startsWith(COLLAB_CALL_LATER));
     assert.ok(text.includes(next));
     assert.doesNotMatch(text, /\d{5}/);
-    assert.doesNotMatch(collabCallAnswer(null, false, "+91 62903 99165"), /\d{5}/);
+    assert.doesNotMatch(collabCallAnswer(null, false, ""), /\d{5}/);
   });
 
   it("continued to an accepted offer, the call ask gets the handover with the number", () => {
@@ -288,9 +289,11 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
     const accepted = collabNegotiateStep(offered.next, [at(offered.reply, 11, "echo"), at(askText, 12)], null, offerOn);
     assert.equal(accepted.submitProposal, true, "the acceptance in the same message as the call ask still counts");
     assert.ok(accepted.reply!.includes("How to book:"), "the acceptance carries the booking steps");
-    const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165", "How to book:\n• steps");
+    const handover = collabCallAnswer(accepted.reply, true, deskHandover(deskLink("abcdefghijklmnop", "@potherpanchali_")), "How to book:\n• steps");
     assert.equal(handover.split("How to book:").length, 2, "the steps appear once");
-    assert.match(handover, /Our host, Sourja, will take it from here\. You can call or WhatsApp on \+91 62903 99165/);
+    assert.match(handover, /Our host, Sourja, will take it from here\. Tap this link to continue on WhatsApp with our booking desk/);
+    assert.match(handover, /https:\/\/wa\.me\/918420113934\?text=/);
+    assert.doesNotMatch(handover, /62903/, "the host's own number stays private");
     assert.equal(acceptanceRecorded(["accepted"]), true, "the acceptance this turn is logged before the call answer");
   });
 
@@ -306,7 +309,7 @@ describe("a call ask is settled only on a recorded acceptance", () => {
   it("an Insights-only chat at the host's card (offer switch off) gets no number", () => {
     // Handle and Insights reached awaiting_owner_approval with no offer made: nothing was accepted, nothing logged.
     assert.equal(acceptanceRecorded([]), false);
-    assert.doesNotMatch(collabCallAnswer(null, acceptanceRecorded([]), "+91 62903 99165"), /62903/);
+    assert.doesNotMatch(collabCallAnswer(null, acceptanceRecorded([]), "x"), /62903/);
   });
   it("a legacy row from the old rate negotiation gets no number", () => {
     assert.equal(acceptanceRecorded(["countered", "to_host"]), false);

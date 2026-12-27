@@ -14,6 +14,7 @@ import type { CouponKind } from "./coupon-rules.ts";
 import { nightsOf } from "./enquiry-quote.ts";
 import type { CollabCeilings } from "./owner-settings-rules.ts";
 import { collabBookingSteps } from "./collab-booking-rules.ts";
+import { agreedDeliverables } from "./collab-cmo-rules.ts";
 
 export type CollabOfferStatus = "pending" | "approved" | "rejected" | "sent" | "send_failed";
 
@@ -251,27 +252,14 @@ export function formatApprovedCollabOffer(input: {
   expiresOn: string;
   deliverablesNote: string | null;
 }): string {
+  const nights = input.maxNights === null ? `${input.minNights}-night or longer` : input.maxNights > input.minNights ? `${input.minNights} to ${input.maxNights}-night` : `${input.minNights}-night`;
+  const who = `up to ${input.maxGuests} guests${input.allowPets ? ", pets welcome" : ""}`;
   const headline =
     input.proposedKind === "free"
-      ? `a complimentary creator stay (${input.maxNights ?? input.minNights} nights, off-peak)`
+      ? `a complimentary ${nights} stay, ${who}`
       : input.proposedKind === "percent"
-        ? `a ${input.proposedValue}% creator privilege on the total stay`
-        : `a special creator room rate of ₹${Math.round(input.proposedValue / 100).toLocaleString("en-IN")}/night`;
-
-  const conditions = [
-    `${input.minNights}${input.maxNights && input.maxNights > input.minNights ? `–${input.maxNights}` : "+"} nights`,
-    input.weekdaysOnly ? "Sunday–Thursday nights (non-peak)" : "non-peak dates",
-    `up to ${input.maxGuests} guests`,
-    input.allowPets ? "pets welcome" : "no pets",
-    input.stayFrom && input.stayTo ? `valid ${input.stayFrom} to ${input.stayTo}` : null,
-    `valid until ${input.expiresOn}`,
-  ]
-    .filter(Boolean)
-    .join(" • ");
-
-  const deliverables = input.deliverablesNote
-    ? `Deliverables agreed: ${input.deliverablesNote} (with Instagram Paid Partnership label & tagging us). `
-    : "Collaboration content includes Instagram Paid Partnership label, tagging our official handle, and showing in your Reel how you booked on our website with the code. ";
+        ? `a ${input.proposedValue}% creator privilege on a ${nights} stay, ${who}`
+        : `a special creator rate of ₹${Math.round(input.proposedValue / 100).toLocaleString("en-IN")} a night for a ${nights} stay, ${who}`;
 
   const steps = collabBookingSteps({
     channel: input.channel,
@@ -279,25 +267,26 @@ export function formatApprovedCollabOffer(input: {
     free: input.proposedKind === "free",
     minNights: input.minNights,
     maxNights: input.maxNights,
+    orMore: input.maxNights === null,
     maxGuests: input.maxGuests,
     weekdaysOnly: input.weekdaysOnly,
     stayFrom: input.stayFrom,
     stayTo: input.stayTo,
+    bookBy: input.expiresOn,
   });
+  const help = input.channel === "whatsapp" ? "just message us here" : "message us here or on WhatsApp +91 84201 13934";
 
-  if (input.channel === "whatsapp") {
-    return (
-      `Hi ${input.handle}, Sourja has approved your creator stay invitation at Raj Kuthir Homestays – Sobuj Potro! We'd love to extend ${headline}. ` +
-      `Your single-use code is ${input.couponCode} (${conditions}). ` +
-      `${deliverables}\n\n${steps}\n\n` +
-      `The deposit is refunded after the check-out inspection. If you get stuck while booking, just message us here. Team Raj Kuthir Homestays – Sobuj Potro`
-    );
-  }
-
-  return (
-    `Hi ${input.handle}, our host Sourja has reviewed your profile and we'd love to host you at Raj Kuthir Homestays – Sobuj Potro with ${headline}! ` +
-    `Your single-use booking code is ${input.couponCode} (${conditions}). ` +
-    `${deliverables}\n\n${steps}\n\n` +
-    `The deposit is refunded after the check-out inspection. If you get stuck while booking, message us here or on WhatsApp +91 84201 13934. Team Raj Kuthir Homestays – Sobuj Potro`
-  );
+  return [
+    `Hi ${input.handle}, Sourja has approved your creator stay at Raj Kuthir Homestays – Sobuj Potro! We'd love to host you for ${headline}.`,
+    "",
+    `Your booking code: ${input.couponCode}`,
+    "",
+    steps,
+    "",
+    "What we agreed in return:",
+    ...agreedDeliverables(input.deliverablesNote).map((d) => `• ${d}`),
+    "",
+    `The deposit is refunded after the check-out inspection. If you get stuck while booking, ${help}.`,
+    "Team Raj Kuthir Homestays – Sobuj Potro",
+  ].join("\n");
 }

@@ -14,6 +14,7 @@
  */
 
 import { optOutOnStop } from "../lib/guest-consent";
+import { welcomeCreatorOnWhatsapp } from "../lib/collab-desk";
 import { Router, type IRouter } from "express";
 import { createHmac } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -214,6 +215,11 @@ async function dispatchNewMessages(
       }
       if (staffRole(msg.phone)) {
         waLog.debug({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "staff" }, "WhatsApp message from staff not sent to the AI");
+        continue;
+      }
+      // An accepted Instagram creator's first message from their booking desk link: the desk answers it.
+      if (await welcomeCreatorOnWhatsapp(msg.phone, msg.text ?? null)) {
+        waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "collab_desk" }, "Creator moved from Instagram to the WhatsApp booking desk");
         continue;
       }
       const conversation = await getOrCreateConversation(msg.phone);

@@ -45,8 +45,9 @@ import { type IgEvent } from "./ig-rules";
 import { extractCreatorHandle, type IgMediaAnalysis } from "./ig-multimodal-rules";
 import { creatorAnalysis, summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
 import { notifyOwner } from "./owner-alerts";
-import { HOST_PHONE } from "./review-rules";
 import { collabBookingSteps } from "./collab-booking-rules";
+import { deskHandover, deskInvite, deskLink } from "./collab-handoff-rules";
+import { handoffTokenFor } from "./collab-handoff";
 
 
 
@@ -178,6 +179,11 @@ export async function runCollabNegotiationStep(
   // The step runs first, so dates, guest numbers or an acceptance sent with the call request still count.
   let out = await negotiationStep(igsid, channel, events, mediaAnalysis, accountHandle);
   if (callAsk) out = await answerCallAsk(igsid, channel, events, out, latestIn);
+  else if (channel === "instagram" && out.submitted && out.reply && acceptanceRecorded(await negotiationOutcomes(igsid).catch(() => []))) {
+    // Accepted just now: the creator can carry on with the booking desk on WhatsApp (the code still waits for Approve).
+    const link = await deskLinkFor(igsid, true).catch(() => null);
+    if (link) out = { ...out, reply: `${out.reply}\n\n${deskInvite(link)}` };
+  }
   if (out.reply && alreadySent(events, out.reply)) {
     // Several messages close together, or a repeat question: the same line never goes out twice in one chat.
     await recordCollabTrace({ channel, senderRef: igsid, handle: accountHandle, event: "engine", detail: "same reply already sent in this chat, not repeated" });
@@ -203,18 +209,21 @@ async function answerCallAsk(
   const settled = acceptanceRecorded(await negotiationOutcomes(igsid).catch(() => []));
   if (!settled || !entry) {
     await recordCollabTrace({ channel, senderRef: igsid, handle: entry?.creatorHandle ?? null, event: "engine", detail: "asked for a call before the terms were agreed: no number, negotiation goes on" });
-    return { ...out, reply: collabCallAnswer(out.reply, false, HOST_PHONE) };
+    return { ...out, reply: collabCallAnswer(out.reply, false, "") };
   }
   const deliverables = buildProposalInput(entry, collabCeilings())?.deliverablesNote ?? null;
+  const link = channel === "instagram" ? await deskLinkFor(igsid, false).catch(() => null) : null;
+  // Sourja's own number stays private: the creator moves to the booking desk, where Sourja sees their number.
+  const handover = link ? deskHandover(link) : "Our host, Sourja, will take it from here and will be in touch in this chat.";
   const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls?.length ? "[picture]" : "")).filter(Boolean);
   await notifyOwner({
     event: "guest_wants_host",
     title: `${entry.creatorHandle ?? "A creator"} accepted and wants a call`,
-    body: `${collabDealSummary(entry, deliverables)}\n\nThey were given ${HOST_PHONE}. Their last messages:\n${sent.join("\n")}\n\nThe stay and the code still wait for your Approve.`,
+    body: `${collabDealSummary(entry, deliverables)}\n\nThey were given the WhatsApp booking desk link; you get their number when they write there. Their last messages:\n${sent.join("\n")}\n\nThe stay and the code still wait for your Approve.`,
     dedupeKey: `collab-call:${igsid}:${latestIn?.timestampMs ?? ""}`,
     href: channel === "instagram" ? "/admin/instagram" : "/admin/whatsapp",
   }).catch(() => undefined);
-  await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "engine", detail: "accepted and asked for a call: handed to the host with the number, owner alerted" });
+  await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "engine", detail: "accepted and asked for a call: given the WhatsApp booking desk link, owner alerted" });
   const ceilings = collabCeilings();
   const steps = collabBookingSteps({
     channel,
@@ -225,7 +234,7 @@ async function answerCallAsk(
     maxGuests: entry.proposedParty ?? ceilings.maxGuests,
     weekdaysOnly: ceilings.weekdaysOnly,
   });
-  return { ...out, reply: collabCallAnswer(out.reply, true, HOST_PHONE, steps) };
+  return { ...out, reply: collabCallAnswer(out.reply, true, handover, steps) };
 }
 
 async function negotiationStep(
@@ -374,6 +383,12 @@ async function tellOwnerAnalysis(igsid: string, channel: "instagram" | "whatsapp
     await notifyOwner({ event: "guest_wants_host", title: `Collab analysis: ${handle}`, body: text, dedupeKey: `collab-analysis:${igsid}:${entry.state}`, href: "/admin/book-pay" }).catch(() => undefined);
   }
   await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "analysis", detail: `${tg.ok ? "sent on Telegram" : "Telegram failed, console alert sent"}\n${analysis}` });
+}
+
+/** The booking desk link for this chat's deal, with the creator's handle typed in. */
+async function deskLinkFor(igsid: string, fresh: boolean): Promise<string> {
+  const entry = await getCollabEntryState(igsid).catch(() => null);
+  return deskLink(await handoffTokenFor(igsid, fresh), entry?.creatorHandle ?? null);
 }
 
 /** The outcomes logged for this chat (accepted, countered, ...). */
