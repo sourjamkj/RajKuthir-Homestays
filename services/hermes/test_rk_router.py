@@ -732,3 +732,11 @@ class StayDetails(Base):
         for text in ("what is the wifi password", "is the caretaker there", "Sushrita?"):
             self.assertEqual(r.classify(text), "stay_details", text)
         self.assertIn("stay_details", r.HARD_CLAUDE)
+
+
+class CheapAgent(Base):
+    def test_no_switch_inside_hermes_so_the_router_picks_the_next_model(self):
+        for model, tries in ((r.NEMOTRON_MODEL, 1), (r.GEMINI_MODEL, 3)):
+            agent = type("Agent", (), {"_fallback_chain": [{"provider": "anthropic"}], "_api_max_retries": 3})()
+            r.cheap_agent(agent, model)
+            self.assertEqual((agent._fallback_chain, agent._api_max_retries), ([], tries), model)

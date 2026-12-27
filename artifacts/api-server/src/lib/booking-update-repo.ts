@@ -4,6 +4,7 @@ import { parseBookingComPdfText } from "./mail-parsers/bookingcom-pdf";
 import { askClaudeAbout } from "./id-reader";
 import { updateBooking } from "./ledger-repo";
 import { logger } from "./logger";
+import { withoutTestStays } from "./test-stay-filter";
 import {
   BOOKING_READ_SCHEMA,
   describeChanges,
@@ -136,10 +137,11 @@ export async function applyBookingUpdate(id: string, save: boolean): Promise<App
   if (patch.checkIn !== undefined || patch.checkOut !== undefined) {
     const checkIn = String(patch.checkIn ?? stay.checkIn);
     const checkOut = String(patch.checkOut ?? stay.checkOut);
-    const { rows: clash } = await pool.query<{ reference: string | null }>(
-      `SELECT reference FROM bookings WHERE status = 'confirmed' AND id <> $1 AND check_in < $3::date AND check_out > $2::date LIMIT 3`,
+    const { rows } = await pool.query<{ id: string; reference: string | null }>(
+      `SELECT id, reference FROM bookings WHERE status = 'confirmed' AND id <> $1 AND check_in < $3::date AND check_out > $2::date`,
       [stay.id, checkIn, checkOut],
     );
+    const clash = (await withoutTestStays(rows)).slice(0, 3);
     if (clash.length) {
       await finish("dates clash");
       return { ok: false, error: `Those dates clash with ${clash.map((c) => c.reference ?? "another stay").join(", ")}. Nothing was changed.` };

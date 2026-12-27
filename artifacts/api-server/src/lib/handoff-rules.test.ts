@@ -92,3 +92,15 @@ test("Telegram shows a green tick when the reply went and a red one when it didn
   assert.match(failed.body, /\+918335003295.*Message undeliverable/);
   assert.equal(failed.dedupeKey, "owner-reply-failed:wamid.1");
 });
+
+test("'Can we collaborate' reads as a collab request", () => {
+  assert.equal(looksLikeCollab(["Hi.", "Can we collaborate", "!?"]), true);
+  assert.equal(looksLikeCollab(["We'd love to collaborating with you"]), true);
+});
+
+test("creator wording in English, Hinglish and Bengali reads as a collab; guest promotion questions don't", () => {
+  for (const t of ["collab?", "Interested in a collaboration", "Barter collab possible?", "Do you do paid promotion?", "collab karna hai", "collab korbo?", "আপনাদের সাথে কোলাব করতে চাই", "कोलैब करना है"]) {
+    assert.equal(looksLikeCollab([t]), true, t);
+  }
+  for (const t of ["Any promotion on weekdays?", "Hi.", "Do you have a discount?"]) assert.equal(looksLikeCollab([t]), false, t);
+});

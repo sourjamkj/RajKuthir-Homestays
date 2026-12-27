@@ -50,6 +50,12 @@ export const messageKindEnum = pgEnum("message_kind", [
   "enquiry_quote",
   /** Utility: the stay's unpaid balance, with a fresh confirmation PDF whose UPI QR is for that amount. */
   "balance_due",
+  /** Utility, collab-code stays only: check-in day, the dinner on the house and the agreed posts. */
+  "collab_welcome",
+  /** Utility, collab-code stays only: reminders for the agreed posts after check-out. */
+  "collab_deliverables",
+  /** Utility, to Cafe Soi: a collab guest checks in today and one dinner is on the house. */
+  "collab_cafe_dinner",
 ]);
 
 export const messageStatusEnum = pgEnum("message_status", [

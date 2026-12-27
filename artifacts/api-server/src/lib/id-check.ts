@@ -1,11 +1,13 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bookings, db, guestDocuments } from "@workspace/db";
 
-import { getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
+import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
 import { slotReasons, type ExpectedFile } from "./id-check-rules.ts";
 import { rearmIdReminder } from "./notifications-repo";
+import { guestGotLine, lastRejectionNotice } from "./id-rejection";
+import { rejectionSendAt, type IdUploadVia } from "./id-rejection-rules.ts";
 import { runNotifications, scheduleForBooking } from "./notifications";
 import { autoSendKinds } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
@@ -24,8 +26,8 @@ export type IdCheckResult =
  * Claude checks the IDs just uploaded for these guests (owner's rule, 13 Dec 2026:
  * Claude alone verifies, under the West Bengal homestay rules).
  *
- * - a flagged guest's ID is rejected at once with the reason, and the ID request
- *   with a fresh link goes out again; that guest alone uploads again;
+ * - a flagged guest's ID is rejected at once, and the reason and upload link go to
+ *   the guest on WhatsApp (id-rejection.ts); that guest alone uploads again;
  * - a clean ID is marked verified by Claude, and once every ID on the stay is
  *   verified the stay is too, so the confirmation and arrival messages follow;
  * - if Claude can't run, nothing changes and the owner is told, so the console's
@@ -33,7 +35,7 @@ export type IdCheckResult =
  *
  * No image, name read off an ID, or ID number is logged or sent to Telegram.
  */
-export async function checkUploadedIds(bookingId: string, slots: number[]): Promise<IdCheckResult> {
+export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page"): Promise<IdCheckResult> {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
   if (!booking) return { ran: false };
   const rows = (await slotsForBooking(bookingId)).filter((r) => r.status === "submitted" && slots.includes(r.slot));
@@ -85,22 +87,34 @@ export async function checkUploadedIds(bookingId: string, slots: number[]): Prom
   if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId));
   // The stay waits on the guest again, so the reminder goes out with the link they already have.
   if (missingGuests) await markStayAwaitingGuests(bookingId);
+  const since = new Date();
   if (rejected.length || missingGuests) {
     const auto = autoSendKinds().includes("verification_reminder");
-    if (!(await rearmIdReminder(bookingId, auto))) await scheduleForBooking(booking);
+    let sendAfter = since;
+    if (rejected.length) {
+      await allowReupload(booking, since);
+      sendAfter = rejectionSendAt((await lastRejectionNotice(bookingId))?.at ?? null, via, since);
+    }
+    if (!(await rearmIdReminder(bookingId, auto, sendAfter))) await scheduleForBooking(booking);
   }
-  if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
 
   logger.info({ bookingId, files: rows.length, rejectedGuests: rejected.length, verifiedFiles: cleanIds.length, stayVerified, missingGuests }, "Claude checked guest IDs");
-  await notifyOwner({
-    event: "documents_uploaded",
-    title: rejected.length ? `Claude turned down ${rejected.length} guest ID${rejected.length === 1 ? "" : "s"}` : "Claude verified the IDs",
-    body: rejected.length
-      ? `${stay}: ${rejected.map((r) => `Guest ${r.slot}: ${r.reason}`).join(" ")} The upload link went back to the guest.`
-      : `${stay}: ${cleanIds.length} ID file${cleanIds.length === 1 ? "" : "s"} verified${stayVerified ? "; every guest is verified" : missingGuests ? `; ${booking.guests ?? "the"} guests are booked, so the upload link went back for the rest of the group` : ""}.`,
-    href: `/admin/guests#stay-${bookingId}`,
-    dedupeKey: `id-check:${bookingId}:${Date.now()}`,
-  }).catch(() => undefined);
+  // Not awaited: the guest's page is waiting for the result. The owner hears after the send, so the alert states what really went.
+  void (async () => {
+    if (isWhatsappConfigured()) await runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
+    const got = rejected.length || missingGuests
+      ? await guestGotLine(bookingId, since, via, rejected.length > 0).catch(() => "Could not confirm what the guest got on WhatsApp; check the chat.")
+      : "";
+    await notifyOwner({
+      event: "documents_uploaded",
+      title: rejected.length ? `Claude turned down ${rejected.length} guest ID${rejected.length === 1 ? "" : "s"}` : "Claude verified the IDs",
+      body: rejected.length
+        ? `${stay}: ${rejected.map((r) => `Guest ${r.slot}: ${r.reason}`).join(" ")} ${got}`
+        : `${stay}: ${cleanIds.length} ID file${cleanIds.length === 1 ? "" : "s"} verified${stayVerified ? "; every guest is verified" : missingGuests ? `; ${booking.guests ?? "the"} guests are booked, so IDs are still missing. ${got}` : ""}${missingGuests ? "" : "."}`,
+      href: `/admin/guests#stay-${bookingId}`,
+      dedupeKey: `id-check:${bookingId}:${since.getTime()}`,
+    });
+  })().catch((err) => logger.warn({ err: err instanceof Error ? err.message : "unknown", bookingId }, "Owner alert after the ID check failed"));
 
   return { ran: true, rejected, verified: cleanIds.length };
 }

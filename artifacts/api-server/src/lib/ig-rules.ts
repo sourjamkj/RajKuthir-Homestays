@@ -73,6 +73,8 @@ export type IgEvent = {
   /** Media URLs - only set by callers that have them (DB rows, multimodal analysis).
    *  parseMessaging deliberately does NOT populate this (security: URLs never logged). */
   mediaUrls?: string[];
+  /** Who wrote an echo ('hermes', 'owner', or null for the Instagram app); only set from DB rows. */
+  sentBy?: string | null;
 };
 
 /** A single media attachment extracted from the DB (URLs included - DB only, never logged). */
@@ -284,6 +286,30 @@ function prefixWithin(s: string, max: number): string {
     out += ch;
   }
   return out;
+}
+
+/**
+ * Splits a message for Instagram (1000 bytes a message) at paragraph breaks where it can, so a
+ * list like "How to book" stays in one piece; a paragraph too long by itself falls back to splitByBytes.
+ */
+export function splitMessage(text: string, max = 1000): string[] {
+  const pieces: string[] = [];
+  let cur = "";
+  for (const para of text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+    const joined = cur ? `${cur}\n\n${para}` : para;
+    if (bytes(joined) <= max) {
+      cur = joined;
+      continue;
+    }
+    if (cur) pieces.push(cur);
+    if (bytes(para) <= max) cur = para;
+    else {
+      pieces.push(...splitByBytes(para, max));
+      cur = "";
+    }
+  }
+  if (cur) pieces.push(cur);
+  return pieces;
 }
 
 /**

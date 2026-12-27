@@ -1,0 +1,112 @@
+/* The guest's own pages (Arrive, Deposit, StayApp), one look: the villa fills the screen, glass panels
+   float over it, and one big thing leads each screen (Sourja picked it, 27 Dec 2026).
+   Day and night follow html[data-daylight] like the rest of the site: the photos cross-fade in
+   HeroPhotos (.9s) and everything here changes with them.
+   Four sizes only: --t1 the big thing, --t2 names, --t3 body, --t4 labels. Spacing in steps of 8. */
+.gp {
+  --t1: 64px; --t2: 28px; --t3: 16px; --t4: 13px;
+  --ink: #14202c; --soft: #33424f; --glass: rgba(255,255,255,.74); --edge: rgba(255,255,255,.85); --line: rgba(20,32,44,.14);
+  --field: rgba(255,255,255,.72); --act: #9d1420; --on-act: #fff; --sheet: #fdfaf4; --shade: 0 16px 40px rgba(40,20,16,.22);
+  position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100dvh; width: 100%; overflow: hidden;
+  background: #dfe7ec; color: var(--ink); font: 400 var(--t3)/1.5 "Anek Bangla", system-ui, sans-serif;
+  transition: color .9s ease, background-color .9s ease;
+}
+html[data-daylight="night"] .gp {
+  --ink: #fbf1df; --soft: #d9ccb8; --glass: rgba(20,16,30,.66); --edge: rgba(255,205,140,.3); --line: rgba(255,226,186,.18);
+  --field: rgba(255,236,206,.1); --act: #f3b765; --on-act: #251506; --sheet: #17131f; --shade: 0 16px 48px rgba(0,0,0,.45);
+  background: #070a16;
+}
+.gp *, .gp { box-sizing: border-box; min-width: 0; }
+.gp :focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+.gp .hero-lights { z-index: -1; }
+.gp-in { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 0 16px 16px; }
+.gp-in::-webkit-scrollbar { display: none; }
+.gp-col { width: 100%; max-width: 560px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; }
+.gp-col > * { flex-shrink: 0; }
+.gp-gap { flex: 1 0 8px; }
+.gp-glass {
+  background: var(--glass); border: 1px solid var(--edge); border-radius: 24px; box-shadow: var(--shade);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5);
+  transition: background-color .9s ease, border-color .9s ease;
+}
+.gp-head { width: 100%; max-width: 560px; margin: 0 auto; padding: 16px 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.gp .gp-lights { min-height: 44px; padding: 0 12px; border-radius: 22px; border-color: var(--edge); color: var(--ink); font-size: var(--t4); }
+.gp-big { margin: 16px 0 0; font: 700 var(--t1)/1.25 "Noto Serif Bengali", serif; white-space: nowrap; }
+.gp-num { font: 600 var(--t1)/1.25 "Anek Bangla", sans-serif; letter-spacing: -.02em; }
+.gp-name { font-size: var(--t2); line-height: 32px; font-weight: 500; overflow-wrap: anywhere; }
+.gp-sub { margin-top: 8px; font-weight: 500; }
+.gp-panel { padding: 24px; }
+.gp-tight { padding: 8px 16px; }
+.gp-glass + .gp-tight, .gp-tight + .gp-glass, .gp-panel + .gp-glass { margin-top: 8px; }
+.gp-top { margin-top: 16px; }
+.gp-small { font-size: var(--t4); line-height: 1.45; color: var(--soft); }
+.gp-strong { font-weight: 600; }
+.gp-pair { display: grid; grid-template-columns: minmax(0,1.75fr) minmax(0,1fr); gap: 8px; margin: 16px 0 8px; font-size: var(--t4); font-weight: 500; color: var(--soft); }
+.gp-pair input { display: block; width: 100%; height: 56px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--field); color: var(--ink); font-size: var(--t3); font-weight: 500; }
+.gp-pair input::placeholder { color: var(--soft); opacity: .8; font-weight: 400; }
+.gp-pair .gp-last4 { letter-spacing: .28em; }
+.gp-go { width: 100%; min-height: 56px; padding: 8px 16px; border-radius: 16px; background: var(--act); color: var(--on-act); font-weight: 600; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px; transition: background-color .9s ease, color .9s ease, transform .15s; }
+.gp-go:active { transform: scale(.98); }
+.gp-go:disabled { opacity: .6; }
+.gp-or { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; margin-top: 8px; font-weight: 600; color: var(--act); }
+.gp-mark { font-weight: 600; color: var(--act); white-space: nowrap; }
+.gp-icon { color: var(--act); }
+.gp-net { display: grid; grid-template-columns: minmax(0,1fr) 96px; gap: 16px; align-items: center; margin-bottom: 16px; }
+.gp-net strong { display: block; font-size: var(--t2); line-height: 32px; font-weight: 600; overflow-wrap: break-word; }
+.gp-pass { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.gp-qr { width: 96px; height: 96px; padding: 4px; border-radius: 16px; background: #fff; }
+.gp-qr svg { display: block; width: 100%; height: 100%; }
+.gp-pay-qr { width: 192px; height: 192px; margin: 0 auto 8px; }
+.gp-three { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 8px 0; }
+.gp-three > * { min-height: 72px; padding: 8px 4px; display: grid; justify-items: center; align-content: center; gap: 4px; font-size: var(--t4); line-height: 1.3; font-weight: 500; text-align: center; }
+.gp-three > * + * { border-left: 1px solid var(--line); }
+.gp-three svg { width: 24px; height: 24px; }
+.gp-li { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 0; width: 100%; text-align: left; }
+.gp-li + .gp-li, .gp-li + details, details + details { border-top: 1px solid var(--line); }
+.gp-li > span:first-child { flex: 1; }
+.gp-li b { display: block; font-weight: 600; }
+.gp-li .gp-small { display: block; }
+.gp-round { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); }
+.gp-round--on { background: var(--act); color: var(--on-act); border: 0; }
+.gp summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; list-style: none; font-weight: 600; }
+.gp summary::-webkit-details-marker { display: none; }
+.gp details[open] summary svg { transform: rotate(180deg); }
+.gp details p { margin-bottom: 8px; font-size: var(--t4); line-height: 1.45; color: var(--soft); }
+.gp details p b { color: var(--ink); font-weight: 600; }
+.gp ol { margin: 8px 0; padding-left: 24px; list-style: decimal; }
+.gp ol li { padding: 4px 0; }
+.gp-dock { width: 100%; max-width: 560px; margin: 0 auto; display: flex; gap: 8px; padding: 0 16px max(16px, env(safe-area-inset-bottom)); }
+.gp-dock nav { flex: 1; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); padding: 4px; border-radius: 32px; }
+.gp-dock nav button { height: 56px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: var(--t4); line-height: 1.1; font-weight: 500; color: var(--soft); }
+.gp-dock nav svg { width: 22px; height: 22px; }
+.gp-dock nav [aria-current] { color: var(--act); font-weight: 600; }
+.gp-sos { flex: none; width: 64px; height: 66px; border-radius: 32px; background: #c0241a; color: #fff; font-weight: 600; box-shadow: var(--shade); }
+.gp-sheet { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; background: rgba(0,0,0,.5); }
+.gp-sheet > div { width: 100%; max-width: 560px; max-height: 100%; overflow-y: auto; margin: 0 auto; padding: 16px 24px max(24px, env(safe-area-inset-bottom)); border-radius: 32px 32px 0 0; background: var(--sheet); }
+.gp-sheet h2 { font-size: var(--t2); line-height: 44px; font-weight: 600; }
+.gp-red { background: #c0241a; color: #fff; justify-content: space-between; padding: 0 24px; margin: 16px 0 8px; }
+.gp-red b { font-size: var(--t2); font-weight: 600; }
+
+/* On a computer: the same phone page, in the middle of the window. */
+@media (min-width: 820px) {
+  .gp { width: 430px; height: min(100dvh, 900px); margin: max(0px, (100dvh - 900px) / 2) auto; border-radius: 32px; }
+}
+/* Short phones: the picture gives way first, then the big line. */
+@media (max-height: 760px) {
+  .gp { --t1: 48px; }
+  .gp-head { padding-top: 8px; }
+  .gp-big { margin-top: 8px; }
+  .gp-panel { padding: 16px; }
+  .gp-three > * { min-height: 64px; }
+  .gp-three { padding: 0; }
+  .gp-top { margin-top: 8px; }
+  .gp-sub { margin-top: 0; }
+  .gp-li { min-height: 48px; padding: 0; }
+  .gp summary { min-height: 44px; }
+  .gp ol li { padding: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gp-fresh .gp-glass { animation: gp-up .7s cubic-bezier(.2,.7,.2,1) backwards; }
+  .gp-fresh .gp-glass + .gp-glass { animation-delay: .1s; }
+  @keyframes gp-up { from { transform: translateY(24px); } }
+}

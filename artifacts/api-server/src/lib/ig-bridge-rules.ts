@@ -5,7 +5,7 @@
  * booking/payment action URLs returned by those tools.
  */
 
-import { splitByBytes, stripUrls } from "./ig-rules.ts";
+import { splitMessage, stripUrls } from "./ig-rules.ts";
 import { looksLikeCollab } from "./handoff-rules.ts";
 import { HERMES_ERROR_HANDOFF_TEXT } from "./ai-retry-rules.ts";
 import type { IgMediaAttachment } from "./ig-rules.ts";
@@ -83,6 +83,17 @@ export const IG_SHARED_PROMPT = [
   "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
 ].join("\n");
 
+/** Creator chats go to the collab engine (profile check, then the hosting offer). On the shared engine only while
+ * "Let Hermes make the hosting offer" is on; otherwise Hermes's own rule (pass the details to the host) answers. */
+export const igCollabEngineRuns = (isCollab: boolean, shared: boolean, offerMode: boolean): boolean => isCollab && (!shared || offerMode);
+
+/** Why a creator chat went where it did, in the owner's switch names, for the collab trace. */
+export function igCollabRouteNote(o: { engine: boolean; shared: boolean; collab: boolean; offer: boolean; state: string | null }): string {
+  const on = (b: boolean) => (b ? "on" : "off");
+  const path = o.engine ? "offer engine" : "Hermes (passes to host, no offer)";
+  return `${path} · WhatsApp engine for Instagram ${on(o.shared)} · collab deals ${on(o.collab)} · hosting offer ${on(o.offer)} · engine state ${o.state ?? "new"}`;
+}
+
 export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOffer: boolean }): string {
   return [
     IG_SHARED_PROMPT,
@@ -91,7 +102,7 @@ export function igSharedPrompt(options: { igsid: string; canHold: boolean; canOf
   ].join("\n\n");
 }
 
-export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date };
+export type IgChatRow = { direction: string; msgType: string; bodyText: string | null; media: IgMediaAttachment[] | null; createdAt: Date; sentBy?: string | null };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 function chatContentOf(row: IgChatRow): string | null {
@@ -169,7 +180,7 @@ const IG_ERROR_TEXT = /check gateway logs|traceback \(most recent|\bexception\b|
 const IG_MODEL_NAME = /\b(claude|anthropic|nemotron|nvidia|openai|chatgpt|gpt-?\d|gemini|llama)\b/i;
 const IG_NO_MODEL_REPLY = "Our Marketing Team uses an assistant to reply quickly, and our host reviews everything. I can't go into the technology behind it, but I'd love to help with staying with us or your dates!";
 
-const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates\?[A-Za-z0-9_=&%+-]+#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
+const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates(?:\?[A-Za-z0-9_=&%+-]+)?#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
 
 /** Extracts the primary verified booking/payment link from a reply, for native IG CTA buttons. */
 export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: string } | null {
@@ -208,7 +219,7 @@ export function composeReply(modelText: string, withIntro: boolean, introText: s
   if (!safe.ok) return [];
   const body = preserveSafeActionUrls(safe.text);
   if (!body) return [];
-  return splitByBytes(withIntro ? `${introText}\n\n${body}` : body).slice(0, MAX_PIECES);
+  return splitMessage(withIntro ? `${introText}\n\n${body}` : body).slice(0, MAX_PIECES);
 }
 
 const IG_HANDOFF_GUEST_RE =
@@ -220,4 +231,13 @@ export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | nul
   if (botReply === null) return true;
   if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;
   return IG_HANDOFF_BOT_RE.test(botReply);
+}
+
+/** How long a guest's pause must be before Hermes answers, so a burst of messages gets one reply. */
+export const SETTLE_MS = 8_000;
+
+/** Milliseconds to wait before answering: none once the newest inbound message is SETTLE_MS old. */
+export function settleWaitMs(lastInboundAt: Date | null, nowMs: number, settleMs = SETTLE_MS): number {
+  if (!lastInboundAt) return 0;
+  return Math.max(0, Math.min(settleMs, lastInboundAt.getTime() + settleMs - nowMs));
 }

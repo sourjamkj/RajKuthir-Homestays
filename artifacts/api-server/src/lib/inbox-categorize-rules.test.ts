@@ -76,3 +76,9 @@ test("hasCollabSubmission and lastMessageIsUnansweredInbound guard repeat sends"
   assert.equal(lastMessageIsUnansweredInbound([{ direction: "in" }, { direction: "echo" }]), false);
   assert.equal(lastMessageIsUnansweredInbound([]), false);
 });
+
+test("collabFirstReply: on Instagram with the account known, only Insights are asked for", () => {
+  assert.doesNotMatch(collabFirstReply("instagram", [], "potherpanchali_"), /Instagram handle/);
+  assert.match(collabFirstReply("instagram", []), /Instagram handle/);
+  assert.match(collabFirstReply("whatsapp", [], "x"), /Instagram handle/);
+});

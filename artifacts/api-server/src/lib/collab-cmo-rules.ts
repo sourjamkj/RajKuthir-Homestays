@@ -17,6 +17,8 @@
 
 import type { CollabCeilings } from "./owner-settings-rules.ts";
 import type { PeakRange } from "./collab-rules.ts";
+import type { CreatorInsights } from "./ig-multimodal-rules.ts";
+import { BOOKING_REEL_DELIVERABLE, collabBookingSteps } from "./collab-booking-rules.ts";
 
 export type CreatorTier = "strong" | "standard" | "small" | "too_small";
 
@@ -113,6 +115,7 @@ export const DEFAULT_DELIVERABLES = [
   "A Story highlight of the stay kept up for at least 30 days",
   "Everything posted within 7 days of check-out, with the Paid Partnership label",
   "Raw photos and clips we can use on our page and ads, with credit to you",
+  BOOKING_REEL_DELIVERABLE,
 ] as const;
 
 /** What an extra night costs the creator when we stretch the offer. */
@@ -127,6 +130,7 @@ export function deliverablesNote(extraNight = false): string {
     "30-day Story highlight",
     "posted within 7 days of check-out with the Paid Partnership label",
     "raw photos/clips for our page and ads, credited",
+    "Reel shows the website booking with the code",
   ].join("; ");
 }
 
@@ -142,6 +146,11 @@ const nightsText = (n: number) => `${n} night${n === 1 ? "" : "s"}`;
 const nightAdj = (n: number) => `${n}-night`;
 
 /** The offer message: our needs, the stay, and the soft weeknight / off-peak steer. */
+/** The booking steps for an offer, before the code is issued. */
+function offerBookingSteps(offer: HostingOffer): string {
+  return collabBookingSteps({ channel: "instagram", code: null, free: true, minNights: offer.nights, maxNights: null, maxGuests: offer.guests, weekdaysOnly: true });
+}
+
 export function formatHostingOffer(handle: string, offer: HostingOffer): string {
   return [
     `Thanks${handle ? `, ${handle}` : ""}! We've gone through your Insights and we'd love to host you.`,
@@ -151,9 +160,11 @@ export function formatHostingOffer(handle: string, offer: HostingOffer): string 
     "In return:",
     ...DEFAULT_DELIVERABLES.map((d) => `• ${d}`),
     "",
-    `Meals are at Cafe Soi on campus (10 am to 9 pm). A refundable ₹2,500 security deposit applies at check-in, as for every guest.`,
+    `Meals are at Cafe Soi on campus (10 am to 9 pm).`,
     "",
-    "Reply yes and our host will confirm your dates, or tell us what you'd change.",
+    offerBookingSteps(offer),
+    "",
+    "Reply yes and our host will send your code, or tell us what you'd change.",
   ].join("\n");
 }
 
@@ -274,7 +285,8 @@ export function cmoDecide(state: CmoState, reply: CreatorReply, ceilings: Collab
       reply:
         `Wonderful, ${state.handle || "thank you"}! We're so glad to have you. ` +
         `Our host Sourja will confirm your ${nightAdj(state.offer.nights)} weeknight stay and send your booking code shortly. ` +
-        `If you have weeknight dates in mind, share them here and we'll check them.`,
+        `If you have weeknight dates in mind, share them here and we'll check them.\n\n` +
+        offerBookingSteps(state.offer),
       outcome: "accepted",
       note: `Creator accepted ${nightsText(state.offer.nights)} for the listed deliverables.`,
     };
@@ -479,4 +491,77 @@ export function summarizeNegotiations(rows: readonly NegotiationLogRow[]): Negot
     counters,
     suggestions,
   };
+}
+
+const HOME_MARKET = /kolkata|calcutta|howrah|bengal|santiniketan|bolpur|durgapur|asansol|siliguri/i;
+const STAY_NICHE = /travel|stay|homestay|villa|hotel|trip|getaway|wander|explore|tourism|vlog/i;
+const FOOD_NICHE = /food|cafe|café|restaurant|\beat|cook|recipe/i;
+
+export type CreatorAnalysisInput = CreatorStats & {
+  handle: string;
+  /** 30-day views from Insights (stored as avgViews elsewhere). */
+  creator?: CreatorInsights | null;
+};
+
+/**
+ * The owner's read of a creator, sent with every offer and proposal (owner's ask, 22 Dec 2026): audience fit,
+ * reach, engagement, content, following, a verdict and what to ask for. Only what the screenshots and the
+ * public profile showed; a missing number says so instead of guessing.
+ */
+export function creatorAnalysis(input: CreatorAnalysisInput): string {
+  const n = (v: number) => Math.round(v).toLocaleString("en-IN");
+  const c = input.creator ?? null;
+  const a = assessCreator(input);
+  const followers = input.publicFollowers ?? input.followers;
+  const views = input.avgViews;
+  const niche = c?.niche ?? null;
+  const stayNiche = Boolean(niche && STAY_NICHE.test(niche)) || input.mentionsStay;
+  const foodNiche = Boolean(niche && FOOD_NICHE.test(niche));
+  const home = c?.topCity ? HOME_MARKET.test(c.topCity) : null;
+
+  const audience = c?.topCity
+    ? `top city ${c.topCity}, ${home ? "our main weekend market" : "outside our main Kolkata market"}.`
+    : "top city not shown in what they sent.";
+  const reach = [
+    followers !== null && followers !== undefined ? `${n(followers)} followers` : "followers not shown",
+    views !== null && views !== undefined ? `${n(views)} views${c?.viewers30d ? ` and ${n(c.viewers30d)} viewers` : ""} in 30 days` : null,
+    c?.nonFollowerPct !== null && c?.nonFollowerPct !== undefined ? `${Math.round(c.nonFollowerPct)}% of views from non-followers` : null,
+  ].filter(Boolean).join("; ");
+  const rate = c?.interactions30d && views ? (c.interactions30d / views) * 100 : null;
+  const engagement =
+    rate !== null
+      ? `${n(c!.interactions30d!)} interactions on ${n(views!)} views (${rate.toFixed(1)}%), ${rate < 1 ? "weak" : rate < 3 ? "fair" : "good"}.`
+      : input.publicAvgEngagement !== null && input.publicAvgEngagement !== undefined
+        ? `about ${n(input.publicAvgEngagement)} likes and comments per recent post.`
+        : "not shown, so check a few of their recent Reels' likes before approving.";
+  const content = niche
+    ? `${niche}; ${stayNiche ? "already features stays or trips." : "no stays or trips seen."}`
+    : stayNiche ? "already features stays." : "not clear from what they sent.";
+  const ratio = c?.following && followers ? c.following / followers : null;
+  const following =
+    ratio !== null
+      ? `follows ${n(c!.following!)} against ${n(followers!)} followers${ratio >= 0.6 ? ", which can mean follow-for-follow growth." : "."}`
+      : null;
+  const benefit = stayNiche
+    ? "a good fit for bookings as well as reach"
+    : foodNiche || niche
+      ? "expect views more than bookings, since their audience comes for other content"
+      : "benefit unclear until you see their content";
+  const verdict = `${a.tier.replace("_", " ")} creator (score ${a.score}${a.statsMismatch ? "; Insights and public profile disagree" : ""}); ${benefit}${home ? ", mainly reach in our Kolkata market" : ""}.`;
+  const ask = foodNiche
+    ? "a Reel that pairs Cafe Soi meals with the villa as a weekend getaway, with our location tagged."
+    : stayNiche
+      ? "a stay Reel that shows the drive from Kolkata, the villa and the garden, with our location tagged."
+      : "a Reel that shows the villa as a weekend getaway from Kolkata, with our location tagged.";
+
+  return [
+    `Profile analysis: ${input.handle || "creator"}`,
+    `• Audience: ${audience}`,
+    `• Reach: ${reach}.`,
+    `• Engagement: ${engagement}`,
+    `• Content: ${content}`,
+    following ? `• Following: ${following}` : null,
+    `• Verdict: ${verdict}`,
+    `• Ask for: ${ask}`,
+  ].filter(Boolean).join("\n");
 }

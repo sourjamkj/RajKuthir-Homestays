@@ -25,6 +25,7 @@ import { depositTokenFor } from "./deposit-repo";
 import { SITE_ORIGIN } from "./seo";
 import { rupees } from "./whatsapp-templates";
 import { sendInteractive, toWhatsappNumber } from "./whatsapp-client";
+import { getOrCreateConversation, storeOutbound } from "./wa-webhook";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
 
 const flowResponseSchema = z
@@ -452,9 +453,12 @@ export function buildGuestMcpServer(): McpServer {
       const body = deposit.paid
         ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
         : "Here is your stay page. Please pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid.";
-      // shortcut: the button message isn't mirrored into the admin inbox; Hermes's own reply after it is.
       const sent = await sendInteractive({ to, message: { type: "cta_url", body, buttonText: "Open stay page", url: `${SITE_ORIGIN}/deposit/${deposit.token}` } });
       if (!sent.ok) return { content: [{ type: "text" as const, text: `Could not send the stay page: ${sent.error}. Hand off.` }], isError: true };
+      // Recorded so the inbox shows it and the automation doesn't send the same again (owner's rule, 22 Dec 2026).
+      await getOrCreateConversation(to)
+        .then(() => storeOutbound({ waId: sent.providerMessageId, phone: to, type: "interactive", text: body, payload: { source: "hermes", kind: "stay_page", bookingId: stays[0]!.id, depositPaid: deposit.paid } }))
+        .catch((error) => logger.warn({ err: error }, "Could not record the stay page send"));
       return json({ sent: true, depositPaid: deposit.paid });
     },
   );

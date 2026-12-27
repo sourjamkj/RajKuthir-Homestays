@@ -2,6 +2,7 @@ import app from "./app";
 import { backfillChannelCommission } from "./lib/channel-commission";
 import { logger } from "./lib/logger";
 import { startCalendarCron } from "./lib/calendar-cron";
+import { seedWifiFromPosterOnce } from "./lib/guest-info-repo";
 import { startAiRetryCron, startInboxConvertCron, startNotificationsCron } from "./lib/notifications-cron";
 import { ensureAiRetryQueueTable } from "./lib/ai-retry-queue";
 import { startMailCron } from "./lib/mail-cron";
@@ -154,6 +155,10 @@ app.listen(port, (err) => {
   // WhatsApp inbound: creates wa_inbound_messages and wa_conversations
   // tables if missing. Additive, idempotent — like caretaker_alerts.
   void ensureWaInboundTables();
+  // An empty Wi-Fi password in the Arrival pack is filled from the poster's QR, once ever.
+  void seedWifiFromPosterOnce()
+    .then((outcome) => logger.info({ outcome }, "Arrival pack Wi-Fi seed"))
+    .catch((error) => logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Could not fill the Arrival pack's Wi-Fi"));
   // IDs guests sent in the chat before chat ID filing existed: filed and checked once, a minute after start.
   setTimeout(() => void backfillChatIdsOnce(), 60_000);
   // Stays marked verified with a guest's ID still missing wait on the guest again; once, and it sends nothing.

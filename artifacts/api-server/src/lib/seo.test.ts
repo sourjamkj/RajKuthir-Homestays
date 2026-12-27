@@ -1318,7 +1318,8 @@ test("images · only the LCP image is fetched at high priority", () => {
     assert.ok(high <= 1, `${route}: ${high} images marked fetchPriority="high"`);
   }
   // The homepage hero is its largest contentful paint, so it keeps priority.
-  const hero = imgTags(HERO_TSX).find((t) => t.includes("src={DAY}"));
+  const hero = imgTags(HERO_TSX).find((t) => t.includes("src={day}"));
+  assert.match(HERO_TSX, /day = DAY/, "the homepage no longer defaults to its own hero");
   assert.ok(hero, "the homepage hero image is missing");
   assert.ok(/fetchPriority="high"/.test(hero!), "the hero lost fetchPriority");
   assert.ok(/loading="eager"/.test(hero!), "the hero is no longer eager");

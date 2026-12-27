@@ -25,12 +25,14 @@ import {
   createOrReusePendingCollabOffer,
   getCollabOffer,
   markCollabCouponAndDelivery,
+  recordCollabTrace,
   type StoredCollabOffer,
 } from "./collab-repo";
+import { creatorAnalysis } from "./collab-cmo-rules";
 import { createCoupon, ensureCouponTables } from "./coupons-repo";
-import { igConnected, sendIgButtonCard, sendIgText } from "./ig-client";
+import { igConnected, sendIgButtonCard, sendIgText, type IgSendResult } from "./ig-client";
 import { getIgBotContext, recordOutboundIg, setIgConversationCategory } from "./ig-repo";
-import { withinReplyWindow } from "./ig-rules";
+import { splitMessage, withinReplyWindow } from "./ig-rules";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { collabCeilings, hermesCollabOn } from "./owner-settings-state";
@@ -90,12 +92,40 @@ async function upcomingEmptyWindows(today: string, minNights: number): Promise<s
   }
 }
 
-export async function proposeCollabDeal(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string }): Promise<{
+export async function proposeCollabDeal(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
   submitted: boolean;
   offerId?: string;
   duplicate?: boolean;
   instruction: string;
   internalReason?: string;
+}> {
+  const traceOf = (detail: string) => recordCollabTrace({ channel: input.channel, senderRef: input.senderRef, handle: input.handle, event: "proposal", detail });
+  let result: Awaited<ReturnType<typeof proposeCollabDealUntraced>>;
+  try {
+    result = await proposeCollabDealUntraced(input);
+  } catch (error) {
+    await traceOf(`failed: ${error instanceof Error ? error.message : "unknown"}`);
+    throw error;
+  }
+  const asked = input.proposedKind === "free" ? `free stay up to ${input.maxNights ?? input.minNights ?? "?"} nights` : `${input.proposedKind} ${input.proposedValue ?? ""}`.trim();
+  await traceOf(
+    result.submitted
+      ? [result.duplicate ? "already pending" : "new proposal", asked, result.trace].filter(Boolean).join(" · ")
+      : `not submitted: ${result.internalReason ?? "unknown"}`,
+  );
+  if (result.analysis) await recordCollabTrace({ channel: input.channel, senderRef: input.senderRef, handle: input.handle, event: "analysis", detail: `on the Approve card\n${result.analysis}` });
+  const { trace: _trace, analysis: _analysis, ...rest } = result;
+  return rest;
+}
+
+async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
+  submitted: boolean;
+  offerId?: string;
+  duplicate?: boolean;
+  instruction: string;
+  internalReason?: string;
+  trace?: string;
+  analysis?: string;
 }> {
   if (!hermesCollabOn()) {
     return {
@@ -132,9 +162,16 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
   }
 
   const { offer, created } = await createOrReusePendingCollabOffer(validated.value);
+  let cardTrace: string | undefined;
+  let cardAnalysis: string | undefined;
   if (created) {
     const openWindows = await upcomingEmptyWindows(today, validated.value.minNights);
-    const cardText = formatCollabTelegramCard(validated.value, openWindows);
+    // Every card carries the profile analysis (owner's ask, 22 Dec 2026); Hermes's own proposals get one from its numbers.
+    const analysis =
+      input.ownerAnalysis ??
+      creatorAnalysis({ handle: validated.value.handle, followers: validated.value.followers, avgViews: validated.value.avgViews, contentTheme: null, mentionsStay: false });
+    cardAnalysis = analysis;
+    const cardText = `${formatCollabTelegramCard(validated.value, openWindows)}\n\n${analysis}`;
     const buttons: Array<Array<[string, string]>> = [
       [
         ["Approve & create code", `cl:a:${offer.id}`],
@@ -142,6 +179,7 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
       ],
     ];
     const tg = await sendOwnerTelegramMessage(cardText, buttons).catch(() => ({ ok: false as const }));
+    cardTrace = tg.ok ? "Telegram Approve card sent" : "Telegram card failed, console alert sent instead";
     if (!tg.ok) {
       await notifyOwner({
         event: "guest_wants_host",
@@ -157,6 +195,8 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
     submitted: true,
     offerId: offer.id,
     duplicate: !created,
+    trace: cardTrace,
+    analysis: cardAnalysis,
     instruction: `Tell the creator warmly: "${GUEST_SAFE_COLLAB_ACK}" Never mention coupons, percentages, free nights, barter, or ceilings.`,
   };
 }
@@ -240,9 +280,14 @@ export async function reviewCollabOffer(
   if (claimed.channel === "instagram") {
     const ctx = igConnected() ? await getIgBotContext(claimed.senderId).catch(() => null) : null;
     if (ctx && withinReplyWindow(ctx.lastInboundAt)) {
-      const sent = await sendIgText(claimed.senderId, offerText);
+      // Instagram takes 1000 bytes a message: the offer and its "How to book" steps go as whole paragraphs.
+      let sent: IgSendResult = { ok: false, error: "empty offer" };
+      for (const piece of splitMessage(offerText)) {
+        sent = await sendIgText(claimed.senderId, piece);
+        if (!sent.ok) break;
+        await recordOutboundIg(claimed.senderId, sent.mid, piece).catch(() => undefined);
+      }
       if (sent.ok) {
-        await recordOutboundIg(claimed.senderId, sent.mid, offerText).catch(() => undefined);
         await sendIgButtonCard(claimed.senderId, {
           title: `Raj Kuthir Creator Invite (${coupon.code})`,
           subtitle: "₹2,500 refundable security deposit applies at check-in",

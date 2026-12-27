@@ -7,6 +7,16 @@ import {
   collabHandOff,
   collabNegotiateStep,
   initialCollabEntry,
+  adoptHostOffer,
+  buildProposalInput,
+  latestHostOffer,
+  alreadySent,
+  asksForCall,
+  collabCallAnswer,
+  acceptanceRecorded,
+  COLLAB_CALL_LATER,
+  instagramHandle,
+  type CollabEntry,
 } from "./collab-negotiation-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
@@ -152,5 +162,156 @@ describe("collab-negotiation-rules", () => {
   it("owner hand-over lines read cleanly without a handle", () => {
     assert.ok(collabAwaitingOwner("").startsWith("Thanks. "));
     assert.ok(collabHandOff("").startsWith("Thanks. "));
+  });
+});
+
+describe("host's own offer typed in the chat", () => {
+  const ev = (direction: "in" | "echo", text: string, atMs: number, sentBy: string | null = null): IgEvent => ({
+    mid: `m${atMs}`, igsid: "1", direction, msgType: "text", text, timestampMs: atMs, sentBy,
+  });
+  const offerText = "Our offer: a complimentary 2-night weeknight stay at our villa, for up to 4 guests.";
+
+  it("reads nights and guests from the host's echo, never from Hermes's own", () => {
+    assert.deepEqual(latestHostOffer([ev("in", "collab?", 1), ev("echo", offerText, 2)]), { nights: 2, guests: 4, atMs: 2 });
+    assert.equal(latestHostOffer([ev("echo", offerText, 2, "hermes")]), null);
+    assert.equal(latestHostOffer([ev("echo", "Our collaboration includes 1 Night Hosted Stay for 2", 2)]), null);
+    assert.equal(latestHostOffer([ev("echo", "we can host you for 1 complimentary weeknight", 3)])?.nights, 1);
+  });
+
+  it("reopens a parked chat only for an offer typed after it was parked", () => {
+    const parked: CollabEntry = { ...initialCollabEntry("1", "instagram"), state: "awaiting_owner_approval", updatedAt: new Date(1000).toISOString() };
+    assert.equal(adoptHostOffer(parked, { nights: 2, guests: 4, atMs: 500 }, null, 4), null);
+    const next = adoptHostOffer(parked, { nights: 2, guests: null, atMs: 2000 }, "@ani", 3);
+    assert.equal(next?.state, "offered");
+    assert.equal(next?.proposedNights, 2);
+    assert.equal(next?.proposedParty, 3);
+    assert.equal(next?.creatorHandle, "@ani");
+    assert.ok(next?.insightsSummary);
+  });
+
+  it("leaves a live offer or a deal alone, and picks up a fresh chat whatever the time", () => {
+    for (const state of ["offered", "proposed", "approved"] as const) {
+      assert.equal(adoptHostOffer({ ...initialCollabEntry("1", "instagram"), state }, { nights: 2, guests: 4, atMs: Date.now() + 1e6 }, null, 4), null);
+    }
+    assert.equal(adoptHostOffer(initialCollabEntry("1", "instagram"), { nights: 2, guests: 4, atMs: 0 }, null, 4)?.state, "offered");
+  });
+
+  it("an accept after the host's offer goes to the Approve card", () => {
+    const entry = adoptHostOffer(initialCollabEntry("1", "instagram"), { nights: 2, guests: 4, atMs: 0 }, "@ani", 4)!;
+    const step = collabNegotiateStep(entry, [ev("in", "Yes, works for me", 5)], null, {
+      offerMode: true,
+      ceilings: { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never,
+      peaks: [],
+      todayIso: "2026-12-23",
+    });
+    assert.equal(step.submitProposal, true);
+    assert.ok(buildProposalInput(step.next, { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 }));
+  });
+});
+
+describe("a first-message collab request (@potherpanchali_, 25 Dec 2026)", () => {
+  it("without the account (WhatsApp) gets the handle question, with no booking greeting or dates line", () => {
+    const events = ["Hi.", "Can we collaborate", "!?"].map((t, i) => ({ ...baseEvent(t), mid: `m${i}`, timestampMs: i }));
+    const step = collabNegotiateStep(initialCollabEntry("1", "instagram"), events, null, {
+      offerMode: true,
+      ceilings: { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never,
+      peaks: [],
+      todayIso: "2026-12-25",
+      publicStats: null,
+    } as never);
+    assert.equal(step.next.state, "asking_handle");
+    assert.ok(step.reply);
+    assert.match(step.reply!, /handle/i);
+    assert.doesNotMatch(step.reply!, /dates|number of guests|quote|availability/i);
+  });
+});
+
+describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the handle", () => {
+  const offerOff = { offerMode: false, ceilings: {} as never, peaks: [], todayIso: "2026-12-27", publicStats: null } as never;
+  const handle = instagramHandle("potherpanchali_");
+  const at = (text: string | null, i: number, direction: "in" | "echo" = "in"): IgEvent => ({ ...baseEvent(text ?? ""), text, direction, mid: `m${i}`, timestampMs: i });
+
+  it("reads the account as the handle", () => {
+    assert.equal(instagramHandle("PotherPanchali_"), "@potherpanchali_");
+    assert.equal(instagramHandle("@x.y"), "@x.y");
+    assert.equal(instagramHandle(null), null);
+  });
+
+  it("first reply asks only for Insights, never the handle", () => {
+    const entry = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle };
+    const step = collabNegotiateStep(entry, ["Hi.", "Can we collaborate", "!?"].map((t, i) => at(t, i)), null, offerOff);
+    assert.equal(step.next.state, "asking_insights");
+    assert.match(step.reply!, /Insights/);
+    assert.doesNotMatch(step.reply!, /handle|dates|quote|availability/i);
+  });
+
+  it("the Insights screenshots complete the submission with no handle question", () => {
+    const entry = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle, state: "asking_insights" as const };
+    const insights: IgMediaAnalysis = {
+      handle: null, followers: null, avgViews: 2_805_812, contentTheme: "insights", mentionsStay: false, summary: "30-day views 2,805,812", raw: null,
+    } as IgMediaAnalysis;
+    const step = collabNegotiateStep(entry, [at("image", 10)], insights, offerOff);
+    assert.equal(step.submitProposal, true);
+    assert.equal(step.next.creatorHandle, "@potherpanchali_");
+    assert.equal(step.reply, null);
+  });
+
+  it("spots their ask for a number or a call", () => {
+    assert.equal(asksForCall("You can share your number so that we can talk over a phone call.\nThanks."), true);
+    assert.equal(asksForCall("Can we talk on a call?"), true);
+    assert.equal(asksForCall("Shared my Instagram insights"), false);
+    assert.equal(asksForCall("And i would like in January...and number of head will be 4 to 5 max."), false);
+  });
+
+  it("before the terms are agreed, a call ask gets no number and the negotiation goes on", () => {
+    const next = "Thanks, @potherpanchali_. Could you also share a screenshot of your Instagram Insights for the last 30 days? Our host will review and get back to you.";
+    const text = collabCallAnswer(next, false, "+91 62903 99165");
+    assert.ok(text.startsWith(COLLAB_CALL_LATER));
+    assert.ok(text.includes(next));
+    assert.doesNotMatch(text, /\d{5}/);
+    assert.doesNotMatch(collabCallAnswer(null, false, "+91 62903 99165"), /\d{5}/);
+  });
+
+  it("continued to an accepted offer, the call ask gets the handover with the number", () => {
+    const ceilings = { maxPercent: 15, maxFreeNights: 2, minNightlyInr: 0, minNights: 2, maxGuests: 4, weekdaysOnly: true, allowPeak: false, expiresDays: 30 } as never;
+    const offerOn = { offerMode: true, ceilings, peaks: [], todayIso: "2026-12-27", publicStats: null } as never;
+    const strong: IgMediaAnalysis = {
+      handle: null, followers: 120_000, avgViews: 90_000, contentTheme: "travel", mentionsStay: false, summary: "30-day views 2,805,812", raw: null,
+    } as IgMediaAnalysis;
+    const asking = { ...initialCollabEntry("1156603586993669", "instagram"), creatorHandle: handle, state: "asking_insights" as const };
+    const offered = collabNegotiateStep(asking, [at("image", 10)], strong, offerOn);
+    assert.equal(offered.next.state, "offered");
+    assert.ok(offered.reply);
+
+    const askText = "Sounds good, we'd love to come in January. You can share your number so that we can talk over a phone call.";
+    assert.equal(asksForCall(askText), true);
+    const accepted = collabNegotiateStep(offered.next, [at(offered.reply, 11, "echo"), at(askText, 12)], null, offerOn);
+    assert.equal(accepted.submitProposal, true, "the acceptance in the same message as the call ask still counts");
+    assert.ok(accepted.reply!.includes("How to book:"), "the acceptance carries the booking steps");
+    const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165", "How to book:\n• steps");
+    assert.equal(handover.split("How to book:").length, 2, "the steps appear once");
+    assert.match(handover, /Our host, Sourja, will take it from here\. You can call or WhatsApp on \+91 62903 99165/);
+    assert.equal(acceptanceRecorded(["accepted"]), true, "the acceptance this turn is logged before the call answer");
+  });
+
+  it("the handle line Hermes sent four times would now be held back after the first", () => {
+    const line = "Thanks for sharing your Insights! Could you also share your Instagram @handle so our host can review?";
+    const events = [at("image", 1), at(line, 2, "echo"), at("image", 3)];
+    assert.equal(alreadySent(events, line), true);
+    assert.equal(alreadySent(events.slice(0, 1), line), false);
+  });
+});
+
+describe("a call ask is settled only on a recorded acceptance", () => {
+  it("an Insights-only chat at the host's card (offer switch off) gets no number", () => {
+    // Handle and Insights reached awaiting_owner_approval with no offer made: nothing was accepted, nothing logged.
+    assert.equal(acceptanceRecorded([]), false);
+    assert.doesNotMatch(collabCallAnswer(null, acceptanceRecorded([]), "+91 62903 99165"), /62903/);
+  });
+  it("a legacy row from the old rate negotiation gets no number", () => {
+    assert.equal(acceptanceRecorded(["countered", "to_host"]), false);
+  });
+  it("a creator who said yes to an offer is settled", () => {
+    assert.equal(acceptanceRecorded(["countered", "accepted"]), true);
   });
 });

@@ -12,6 +12,7 @@ import {
   uploadMedia,
   type SendResult,
 } from "./whatsapp-client";
+import { MANUAL_WINDOW_HOURS, manualSendCovers } from "./manual-sends-rules";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
@@ -20,6 +21,7 @@ import {
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
+  manualSendsSince,
   failedForMissingDetail,
   failUnknownOutcomes,
   retryMessage,
@@ -44,7 +46,10 @@ import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
+import { cafePhone, collabMessagesOn, collabWelcomeAt, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
+import { collabStayOf } from "./coupons-repo";
 import { ensureReviewTables } from "./reviews-migrate";
+import { ID_REJECTED, sendRejection, untoldRejection, type Rejection } from "./id-rejection";
 
 /**
  * When each message goes out, and the rules about whether it goes out at all.
@@ -133,6 +138,14 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
     case "owner_new_booking":
       return null; // routed to the owner-only Telegram alert outbox
 
+    case "collab_welcome":
+    case "collab_cafe_dinner":
+      // Collab-code stays only (scheduleForBooking checks the code).
+      return collabMessagesOn(process.env) ? collabWelcomeAt(booking.checkIn) : null;
+
+    case "collab_deliverables":
+      return collabMessagesOn(process.env) ? firstDeliverablesReminder(booking.checkOut) : null;
+
     case "review_request":
       // Queued by review-requests.ts instead: it has its own timing (14:00
       // IST on check-out day, 3-day cut-off) and eligibility rules.
@@ -151,7 +164,12 @@ const ALL_KINDS: MessageKind[] = [
   "checkout_today",
   "verification_reminder",
   "balance_due",
+  "collab_welcome",
+  "collab_cafe_dinner",
+  "collab_deliverables",
 ];
+
+const isCollabKind = (kind: string): boolean => kind.startsWith("collab_");
 
 /**
  * Works out which messages a booking still needs and queues them. Safe to
@@ -177,8 +195,12 @@ export async function scheduleForBooking(
   // the obligation exists from booking, so the console and the deposit page see it long before check-in.
   if (booking.status !== "cancelled") await depositTokenFor(booking.id).catch((error) => logger.warn({ err: error, bookingId: booking.id }, "Could not create the booking's deposit"));
 
+  // Stays booked with a collab code get three more messages; every other stay gets none of them.
+  const collab = collabMessagesOn(process.env) && booking.status === "confirmed" ? await collabStayOf(booking.reference) : null;
+
   for (const kind of ALL_KINDS) {
     if (kind === "verification_reminder" && verified) continue;
+    if (isCollabKind(kind) && (!collab || (kind === "collab_deliverables" && collab.deliverablesDone))) continue;
     let refundRef: string | null = null;
     if (kind === "deposit_refunded") {
       refundRef = await depositRefundReference(booking.id);
@@ -191,14 +213,16 @@ export async function scheduleForBooking(
     // after arrival is worse than no reminder.
     if (at.getTime() < now.getTime() - 24 * 60 * 60 * 1000) continue;
 
-    const spec = buildTemplate(kind, booking);
+    const spec = buildTemplate(kind, booking, collab?.deliverablesNote ?? undefined);
     // The approved rk_deposit_refunded takes a second variable: the refund reference.
     if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
 
     // FIX: Queue booking_received for DIRECT bookings too (not just OTA)
     // Also skip if no phone (OTA masking) — but still queue verification_reminder for when phone becomes available
     const needsPhone = kind !== "verification_reminder";
-    if (needsPhone && !to) {
+    // The dinner note goes to Cafe Soi, not the guest.
+    const toPhone = kind === "collab_cafe_dinner" ? toWhatsappNumber(cafePhone(process.env)) : to;
+    if (needsPhone && !toPhone) {
       // Common for OTA bookings, where the channel masks the guest's number.
       // We still queue verification_reminder (doesn't need phone yet) so it fires when onboarding is created.
       continue;
@@ -211,7 +235,7 @@ export async function scheduleForBooking(
     const created = await queueMessage({
       bookingId: booking.id,
       kind,
-      toPhone: to ?? "", // empty for verification_reminder when no phone yet
+      toPhone: toPhone ?? "", // empty for verification_reminder when no phone yet
       templateName: spec.name,
       templateParams: spec.params,
       preview: spec.preview,
@@ -284,7 +308,7 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'pending'
        AND ((m.kind = 'checkin_reminder' AND $1::timestamptz > (b.check_in + time '12:00') AT TIME ZONE 'Asia/Kolkata')
-         OR (m.kind IN ('booking_confirmed', 'checkin_welcome', 'balance_due') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
+         OR (m.kind::text IN ('booking_confirmed', 'checkin_welcome', 'balance_due', 'collab_welcome', 'collab_cafe_dinner') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
   // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
@@ -340,6 +364,10 @@ async function queueOwnerAlert(booking: Booking, now: Date): Promise<boolean> {
  *  - Review request: REVIEW_REMINDERS reminders, 6 pm two days after each send.
  */
 async function nextSendOf(message: { kind: string; bookingId: string | null; attempts: number }, now: Date): Promise<Date | null> {
+  if (message.kind === "collab_deliverables" && message.bookingId) {
+    const { rows } = await pool.query<{ check_out: string }>("SELECT check_out::text FROM bookings WHERE id = $1", [message.bookingId]);
+    return rows[0] ? nextDeliverablesStep(rows[0].check_out, now) : null;
+  }
   if (message.kind === "balance_due" && message.bookingId) {
     const { rows } = await pool.query<{ check_in: string; check_out: string }>("SELECT check_in::text, check_out::text FROM bookings WHERE id = $1", [message.bookingId]);
     return rows[0] ? nextBalanceReminder(rows[0].check_in, rows[0].check_out, now) : null;
@@ -448,11 +476,30 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       continue;
     }
 
+    // Owner's rule, 22 Dec 2026: a message already sent by hand (console, Hermes, Ryan) is never repeated by the automation.
+    // A repeating ask counts the manual send as this round and waits for its next slot.
+    // An ID Claude just turned down is never held back: its reason is news the guest hasn't had.
+    const rejectionPending = message.kind === "verification_reminder" && message.bookingId ? Boolean(await untoldRejection(message.bookingId)) : false;
+    if (message.bookingId && message.kind !== "booking_confirmed" && !rejectionPending) {
+      const hours = MANUAL_WINDOW_HOURS[message.kind];
+      const since = hours ? new Date(now.getTime() - hours * 3_600_000) : null;
+      const manual = await manualSendsSince(message.bookingId, message.toPhone, since);
+      if (manual.some((p) => manualSendCovers(message.kind, p as Parameters<typeof manualSendCovers>[1]))) {
+        const next = hours ? await nextSendOf(message, now) : null;
+        if (next) await requeueMessage(message.id, next);
+        else await cancelWithReason(message.id, "Not sent: already sent by hand", message.claimToken);
+        continue;
+      }
+    }
+
     // Sent only while the ID is still unverified, with a freshly issued link.
     let idLinkToken: string | undefined;
+    let rejection: Rejection | null = null;
     if (message.kind === "verification_reminder") {
+      // An ID Claude just turned down goes back at once with the reason; only plain reminders keep to the slots.
+      rejection = message.bookingId ? await untoldRejection(message.bookingId) : null;
       // A repeat queued under the old every-18-hours schedule waits for the next slot in the 48-hour window.
-      if (message.sentAt && message.bookingId) {
+      if (message.sentAt && message.bookingId && !rejection) {
         const slot = await idReminderSlotFor(message.bookingId, now);
         if (!slot) {
           await cancelWithReason(message.id, "Not sent: no ID reminder slot left before check-in", message.claimToken);
@@ -499,6 +546,38 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       }
     }
 
+    // Collab-code messages: only while the switch is on; post reminders stop once the owner marks the posts received,
+    // and the step after the last reminder is a Telegram alert to the owner, not a fourth message to the guest.
+    if (isCollabKind(message.kind)) {
+      if (!collabMessagesOn(process.env)) {
+        await cancelWithReason(message.id, "Not sent: collab messages are off (COLLAB_MESSAGES)", message.claimToken);
+        continue;
+      }
+      if (message.kind === "collab_deliverables" && message.bookingId) {
+        const { rows } = await pool.query<{ reference: string | null; guest_name: string | null; check_out: string }>(
+          "SELECT reference, guest_name, check_out::text FROM bookings WHERE id = $1",
+          [message.bookingId],
+        );
+        const stay = rows[0];
+        const collab = stay ? await collabStayOf(stay.reference) : null;
+        if (!stay || !collab || collab.deliverablesDone) {
+          await cancelWithReason(message.id, "Not sent: posts marked received", message.claimToken);
+          continue;
+        }
+        if (isOwnerAlertStep(stay.check_out, now)) {
+          await notifyOwner({
+            event: "collab_posts_overdue",
+            title: `Collab posts not received: ${stay.guest_name ?? "guest"}`,
+            body: `Code ${collab.code}, ref ${stay.reference ?? "-"}: the posts were due 7 days after the ${stay.check_out} check-out and aren't marked received. They had 3 reminders.`,
+            href: "/admin/guests#collab-codes",
+            dedupeKey: `collab-posts-overdue:${message.bookingId}`,
+          }, now);
+          await cancelWithReason(message.id, "Reminders done: owner alerted on day 8", message.claimToken);
+          continue;
+        }
+      }
+    }
+
     // The day-before message is the caretaker and check-in reminder only; the deposit is asked at check-in (owner's step 6).
     const checkinTemplate = message.templateName;
 
@@ -516,8 +595,12 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     if (!(await markAttempt(message.id, message.claimToken))) continue;
     result.attempted += 1;
 
-    const outcome =
-      message.kind === "checkin_welcome"
+    const told = rejection && idLinkToken
+      ? await sendRejection(send, { to: message.toPhone, params: message.templateParams, token: idLinkToken, rejection })
+      : null;
+    const outcome = told
+      ? told.outcome
+      : message.kind === "checkin_welcome"
         ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
@@ -549,19 +632,27 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         await storeOutbound({
           waId: outcome.providerMessageId,
           phone: message.toPhone,
-          type: "template",
+          type: told?.copy.type ?? "template",
           // The row's preview was written when it was queued: a welcome sent as Stay details shows what the guest got.
-          text:
-            message.kind === "checkin_welcome"
+          text: told
+            ? told.copy.text
+            : message.kind === "checkin_welcome"
               ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(message.templateParams)) ?? message.preview
               : message.preview,
-          payload: { source: "notifications", kind: message.kind, bookingId: message.bookingId ?? null },
+          payload: {
+            source: "notifications",
+            kind: told ? ID_REJECTED : message.kind,
+            bookingId: message.bookingId ?? null,
+            ...(told && rejection ? { documentIds: rejection.documentIds, reasonSent: told.copy.reasonSent } : {}),
+          },
         });
-        if (message.bookingId) await setAssignedBooking(message.toPhone, message.bookingId);
+        // The café's chat is not the guest's: never tie it to the stay.
+        if (message.bookingId && message.kind !== "collab_cafe_dinner") await setAssignedBooking(message.toPhone, message.bookingId);
       } catch (error) {
         logger.warn({ err: error, messageId: message.id }, "Could not mirror outbound WhatsApp message into inbox");
       }
-      const next = await nextSendOf(message, now);
+      // A plain reminder never follows a rejection message within the hour.
+      const next = await nextSendOf(message, told ? new Date(now.getTime() + 60 * 60_000) : now);
       // Review reminders keep the stay's own variant (pet, 1-night or general); never to a guest who said STOP.
       if (next && !(message.kind === "review_request" && (await hasSaidStop(message.toPhone)))) {
         await requeueMessage(message.id, next);

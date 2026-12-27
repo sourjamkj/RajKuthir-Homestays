@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { Router, type IRouter, type Response } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
+import { completeGbpConnect, gbpClient, gbpConsentUrl } from "../lib/gbp-connect";
 import { logger } from "../lib/logger";
+import { getReviewSource } from "../lib/review-source";
 import { testStayIds } from "../lib/test-stay-filter";
 import {
   cancelReviewRequest,
@@ -52,10 +55,10 @@ function notFound(res: Response, what = "That item no longer exists.") {
 
 router.get("/admin/reviews", requireAdmin, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const [reviews, requests, allStays, testIds] = await Promise.all([listReviews(), listReviewRequests(), recentStays(), testStayIds()]);
+  const [settings, reviews, requests, allStays, testIds] = await Promise.all([reviewSettings(), listReviews(), listReviewRequests(), recentStays(), testStayIds()]);
   const stays = allStays.filter((stay) => !testIds.has(stay.bookingId)); // the owner's test stays are never "missed" guests
   res.json({
-    ...reviewSettings(),
+    ...settings,
     whatsappSending: guestApiSendingOn(),
     newTemplatesLive: reviewTemplatesLive(),
     listingUrl: LISTING_URL,
@@ -150,6 +153,46 @@ router.post("/admin/bookings/:id/review-request", requireAdmin, async (req, res)
 });
 
 /* -------------------------- Part B: review replies -------------------------- */
+
+const STATE_COOKIE = "rk_gbp_state";
+const stateCookie = { httpOnly: true, sameSite: "lax", secure: process.env["NODE_ENV"] === "production", path: "/api/admin/google" } as const;
+
+/** The owner opens this once, signed in to the console: Google asks, then comes back to /callback. */
+router.get("/admin/google/connect", requireAdmin, (_req, res) => {
+  const client = gbpClient();
+  if (!client) {
+    res.status(503).type("text").send("Add GBP_CLIENT_ID and GBP_CLIENT_SECRET in Railway first, then open this link again.");
+    return;
+  }
+  const state = randomBytes(24).toString("base64url");
+  res.cookie(STATE_COOKIE, state, { ...stateCookie, maxAge: 10 * 60_000 });
+  res.redirect(gbpConsentUrl(client, state));
+});
+
+router.get("/admin/google/callback", requireAdmin, async (req, res) => {
+  const expected: unknown = req.cookies?.[STATE_COOKIE];
+  res.clearCookie(STATE_COOKIE, stateCookie);
+  res.setHeader("Cache-Control", "no-store");
+  const client = gbpClient();
+  const { state, code } = req.query;
+  // The state ties Google's answer to the press that started it, so nobody can connect their own account here.
+  if (!client || typeof code !== "string" || typeof expected !== "string" || state !== expected) {
+    res.status(400).type("text").send("Google was not connected. Open the connect link again and press Allow.");
+    return;
+  }
+  try {
+    await completeGbpConnect(client, code);
+    // One real read, so a problem shows here and not six hours later in the log.
+    await (await getReviewSource()).fetchNewReviews();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    logger.error({ err: message }, "Connecting Google reviews failed");
+    res.status(502).type("text").send(`Google was not connected fully. ${message}`);
+    return;
+  }
+  void pollReviews().catch((error) => logger.error({ err: error }, "First Google review poll failed"));
+  res.redirect("/admin/reviews");
+});
 
 router.post("/admin/reviews/poll", requireAdmin, async (_req, res) => {
   res.json(await pollReviews());

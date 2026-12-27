@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   assessCreator,
+  creatorAnalysis,
   classifyCreatorReply,
   cmoDecide,
   deliverablesNote,
@@ -69,7 +70,14 @@ describe("formatHostingOffer", () => {
     assert.ok(msg.includes("₹2,500 security deposit"));
     assert.ok(/weeknight/i.test(msg));
     assert.ok(msg.includes("Cafe Soi"));
-    assert.ok(!/https?:\/\//.test(msg));
+    // The only link is the booking page, which the Instagram link filter keeps.
+    assert.deepEqual(msg.match(/https?:\/\/\S+/g), ["https://rajkuthirhomestays.casa/rates#rates-book-online"]);
+  });
+  it("carries the booking steps and asks the Reel to show the booking", () => {
+    for (const s of ["How to book:", "Enter the code our host sends you at checkout", "security deposit online before check-in", "uploads their ID", "from 12 noon", "by 11 AM", "The code works once"]) {
+      assert.ok(msg.includes(s), s);
+    }
+    assert.ok(msg.includes("Show in your Reel how you booked on our website with the code"));
   });
   it("never offers cash or promises meals", () => {
     assert.ok(!/\b(fee|payment|paid stay|meals included|free food)\b/i.test(msg));
@@ -239,5 +247,34 @@ describe("summarizeNegotiations", () => {
       ...Array.from({ length: 5 }, () => ({ tier: "strong" as const, event: "accept" as const, outcome: "accepted" as const, offeredNights: 3, rounds: 0 })),
     ];
     assert.ok(summarizeNegotiations(rows).suggestions.some((x) => x.includes("ask them for a little more")));
+  });
+});
+
+describe("creatorAnalysis", () => {
+  it("reads a Kolkata food creator as reach more than bookings, with every line the owner asked for", () => {
+    const text = creatorAnalysis({
+      handle: "@mechfoodie",
+      followers: 10_400,
+      avgViews: 462_601,
+      contentTheme: "insights_screenshot",
+      mentionsStay: false,
+      creator: { viewers30d: 281_184, interactions30d: 3_000, nonFollowerPct: 80, topCity: "Kolkata", following: 7_500, niche: "Kolkata food reviews" },
+    });
+    assert.match(text, /^Profile analysis: @mechfoodie/);
+    assert.match(text, /Audience: top city Kolkata, our main weekend market/);
+    assert.match(text, /Reach: 10,400 followers; 4,62,601 views and 2,81,184 viewers in 30 days; 80% of views from non-followers/);
+    assert.match(text, /Engagement: 3,000 interactions on 4,62,601 views \(0\.6%\), weak/);
+    assert.match(text, /Content: Kolkata food reviews; no stays or trips seen/);
+    assert.match(text, /Following: follows 7,500 against 10,400 followers, which can mean follow-for-follow growth/);
+    assert.match(text, /Verdict: .*expect views more than bookings.*Kolkata market/);
+    assert.match(text, /Ask for: a Reel that pairs Cafe Soi meals/);
+  });
+
+  it("says what was not shown instead of guessing", () => {
+    const text = creatorAnalysis({ handle: "@x", followers: null, avgViews: null, contentTheme: null, mentionsStay: false });
+    assert.match(text, /top city not shown/);
+    assert.match(text, /followers not shown/);
+    assert.match(text, /Engagement: not shown/);
+    assert.doesNotMatch(text, /Following:/);
   });
 });
