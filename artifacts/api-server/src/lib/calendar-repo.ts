@@ -20,6 +20,7 @@ import { bookingsGoneFromFeed, feedEmptiedSuddenly } from "./feed-cancel-rules.t
 import { auditCalendarRows, type AuditIssue } from "./calendar-audit-rules.ts";
 import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
+import { withoutTestStays } from "./test-stay-filter";
 
 export type CalendarSource = CalendarEvent["source"];
 
@@ -40,8 +41,9 @@ export async function auditCalendar(): Promise<{ events: MergedEvent[]; issues: 
   const today = todayInIndia();
   const [events, stays] = await Promise.all([
     listAllEvents(),
-    db.select({ checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings)
-      .where(and(eq(bookings.status, "confirmed"), gt(bookings.checkOut, today))),
+    // A test stay explains no blocked night, so it can't hide a booking the site never recorded.
+    db.select({ id: bookings.id, checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings)
+      .where(and(eq(bookings.status, "confirmed"), gt(bookings.checkOut, today))).then(withoutTestStays),
   ]);
   return { events, issues: auditCalendarRows(events, stays, today) };
 }
