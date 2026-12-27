@@ -116,7 +116,7 @@ export type StayPack = {
 export function stayPack(info: GuestInfo, phones: { host: string; caretaker: string }): StayPack {
   const digits = phones.host.replace(/\D/g, "");
   return {
-    wifiSsid: info.wifiSsid || POSTER_WIFI_SSID,
+    wifiSsid: info.wifiSsid,
     wifiPassword: info.wifiPassword,
     contacts: info.contacts.length
       ? info.contacts
