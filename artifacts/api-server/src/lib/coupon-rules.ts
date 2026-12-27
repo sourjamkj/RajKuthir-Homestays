@@ -110,6 +110,7 @@ const wholeRupees = (paise: number) => Math.round(paise / 100) * 100;
 /** The quote's money after the code. Percent takes off the whole bill; a rate caps each room night; the advance share is unchanged. */
 export function applyCoupon(quote: Quote, coupon: Coupon) {
   let total = quote.totalPaise;
+  // Guests above five included (owner, 27 Dec 2026: "Free for creators").
   if (coupon.kind === "free") total = 0;
   else if (coupon.kind === "percent") total = wholeRupees((quote.totalPaise * (100 - coupon.value)) / 100);
   else {

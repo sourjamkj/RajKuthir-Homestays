@@ -438,6 +438,7 @@ Sourja (21 Dec): "Hermes can do it on my approval the whole modification"; "Any 
 - One price in one place: `EXTRA_GUEST_PAISE` in `lib/party.ts`, children included (replaces ₹550 adult / ₹500 child). Site, Hermes, console, display board, house rules and PDF read it. 1 to 5 guests and pets are unchanged. `MAX_HEADS_INPUT` (500) is a typing guard, not a house limit.
 - Hermes: quotes and books any size. `request_stay_change` with only more guests makes the payment link at once, with no Approve; more nights, pets or a heater still ask Sourja. Added guests up to the fifth stay ₹500 a night (Sourja, 21 Dec), above it ₹750. A second request closes the first unpaid link. Instagram: guests only, Pay button goes to the guest's WhatsApp.
 - Codes no longer limit the party, so codes issued "for up to 4 guests" work for any group.
+- Creators with a free code pay nothing for guests above five (Sourja, 27 Dec: "Free for creators"), at booking (`applyCoupon`) or when they add guests later: that change applies at once and Sourja gets an alert. The ₹2,500 deposit stays. Added nights still ask Sourja.
 - Owner alerts (hold, UTR, online payment) now state the guests. A free-code booking on the website sent Sourja no alert at all; it does now.
 - IDs: any number of guest cards; one upload takes about 30 guests' photos (28 MB / 100 files). Claude reads them 18 files at a time.
 - "₹1,000/person/night" in the house rules is only for guests nobody declared; the wording says so and Hermes is told never to quote it.

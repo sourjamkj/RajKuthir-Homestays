@@ -88,6 +88,9 @@ test("each added guest pays ₹500 for every night of the stay; nothing else cha
   assert.ok(group.ok);
   assert.equal(group.totalPaise, 3 * (50_000 + 2 * 75_000), "the fifth guest ₹500, the sixth and seventh ₹750");
   assert.equal(group.extraGuestNightPaise, null, "two rates, so no single one to show");
+  const creator = priceExtension({ ...kamal, guests: 5 }, { ...kamal, guests: 8 }, pricing, 0);
+  assert.ok(creator.ok);
+  assert.equal(creator.totalPaise, 0, "a free-code stay adds guests at no charge");
   const edited = priceExtension(kamal, { ...kamal, guests: 5 }, pricing, 60_000);
   assert.ok(edited.ok);
   assert.equal(edited.totalPaise, 2 * 60_000 * 3, "the owner's own rate");

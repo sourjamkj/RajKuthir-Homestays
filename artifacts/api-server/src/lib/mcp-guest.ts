@@ -548,7 +548,7 @@ export function buildGuestMcpServer(): McpServer {
         const { requestStayChange } = await import("./stay-change-service");
         const result = await requestStayChange({ phone, channel: "instagram", guests: input.guests, reference: input.reference });
         if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
-        return json({ sentToHost: !result.paymentLinkSent, approvalNeeded: !result.paymentLinkSent, pricePaise: result.quotedPaise, instruction: result.text });
+        return json({ sentToHost: !result.paymentLinkSent && !result.applied, approvalNeeded: !result.paymentLinkSent && !result.applied, pricePaise: result.quotedPaise, instruction: result.text });
       }
       const { rows } = await pool.query<{ phone: string }>(
         `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
@@ -562,7 +562,7 @@ export function buildGuestMcpServer(): McpServer {
       const { requestStayChange } = await import("./stay-change-service");
       const result = await requestStayChange({ phone, ...input });
       if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
-      return json({ sentToHost: !result.paymentLinkSent, approvalNeeded: !result.paymentLinkSent, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
+      return json({ sentToHost: !result.paymentLinkSent && !result.applied, approvalNeeded: !result.paymentLinkSent && !result.applied, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
     },
   );
 

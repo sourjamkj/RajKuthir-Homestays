@@ -5,6 +5,7 @@ import { confirmExtension, quoteExtension } from "./booking-extension-repo";
 import { fileStayChangePayment } from "./guest-payments-repo";
 import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
+import { stayText } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
 import { payLinkProblem, payLinkRequest } from "./pay-link-command-rules";
 import { cancelRazorpayPaymentLink, createRazorpayPaymentLink, createRazorpayRefund, getRazorpayPayment, getRazorpayPaymentLink, getRazorpayPaymentRefunds, razorpayConfig, RazorpayError } from "./razorpay";
@@ -88,7 +89,7 @@ async function messageGuest(phone: string, text: string, link?: { url: string; l
   return { ok: true };
 }
 
-type StayChangeAnswer = { ok: true; text: string; quotedPaise: number; duplicate: boolean; paymentLinkSent?: boolean } | { ok: false; text: string };
+type StayChangeAnswer = { ok: true; text: string; quotedPaise: number; duplicate: boolean; paymentLinkSent?: boolean; applied?: boolean } | { ok: false; text: string };
 
 /** Makes the change's payment link and marks the request link_sent; nothing is sent here. */
 async function makeLink(row: StayChangeRow, booking: Booking): Promise<{ ok: true; url: string } | { ok: false; status: number; text: string }> {
@@ -139,6 +140,20 @@ async function closeOtherLinks(booking: Booking, next: { guests: number }): Prom
   return null;
 }
 
+/** A creator's free-code stay: more guests cost nothing, so the stay changes now and the owner is told. */
+async function addFreeGuests(stay: Booking, next: { checkIn: string; checkOut: string; guests: number; pets: number }): Promise<StayChangeAnswer> {
+  const result = await confirmExtension({ bookingId: stay.id, expected: { checkIn: stay.checkIn, checkOut: stay.checkOut }, next, amountPaise: 0, what: "free code, asked through Hermes" });
+  if ("error" in result) return { ok: false, text: `${result.error} Hand off to the host.` };
+  await notifyOwner({
+    event: "booking_hold",
+    title: `More guests on a free-code stay: ${stay.guestName ?? "A guest"}`,
+    body: `${stayText(stay.checkIn, stay.checkOut)} · ${stay.guests ?? 1} → ${next.guests} guests · ${stay.reference}. Nothing to pay for the extra guests.`,
+    href: "/admin/guests",
+    dedupeKey: `free-guests:${stay.id}:${stay.guests}:${next.guests}`,
+  });
+  return { ok: true, quotedPaise: 0, duplicate: false, applied: true, text: `Done: the stay is now for ${next.guests} guests and the extra guests are free. Tell the guest so, and that everyone new adds an ID with the same upload link. The ₹2,500 refundable deposit stays the same.` };
+}
+
 /** Hermes's tool: prices the change; guests alone get their link at once, anything else goes to the owner as an Approve/Reject card. */
 export async function requestStayChange(input: {
   phone: string;
@@ -172,6 +187,7 @@ export async function requestStayChange(input: {
   if (quoted && "error" in quoted) return { ok: false, text: `${quoted.error} Tell the guest kindly; offer other dates only from quote_stay.` };
   if (quoted && !quoted.quote.ok) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
   const totalPaise = (quoted?.quote.ok ? quoted.quote.totalPaise : 0) + heaterPaise;
+  if (quoted?.quote.ok && quoted.quote.addedGuests > 0 && totalPaise === 0) return addFreeGuests(stay, next);
   if (totalPaise < 100) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
   const quote = { ...(quoted?.quote ?? {}), oldGuests: stay.guests, oldPets: stay.pets, heaterDays, heaterPaise, totalPaise };
   const guestsAlone = onlyAddsGuests({ old: stay, next, parts: { heaterDays } });

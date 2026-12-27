@@ -17,6 +17,7 @@ import {
   type Stay,
 } from "./booking-extension-rules";
 import type { MergedEvent } from "./calendar-bookings";
+import { collabStayOf } from "./coupons-repo";
 import { todayInIndia } from "./guest-lookup";
 import { scheduleMessagesNow } from "./ledger-repo";
 import { logger } from "./logger";
@@ -193,7 +194,9 @@ async function check(
     const clash = clashesWith(range, others);
     if (clash) return { error: `Those nights are no longer free (${clash.startDate} to ${clash.endDate} is taken).`, status: 409 };
   }
-  const quote = await priceFor(booking, next, options.extraGuestNightPaise);
+  // Added guests are free on a creator's free-code stay (owner, 27 Dec 2026: "Free for creators"); the owner's own rate still wins.
+  const guestRate = options.extraGuestNightPaise ?? ((await collabStayOf(booking.reference))?.free ? 0 : undefined);
+  const quote = await priceFor(booking, next, guestRate);
   if (!quote.ok) return { error: quote.reason, status: 400 };
   return { booking, quote };
 }

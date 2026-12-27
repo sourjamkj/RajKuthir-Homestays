@@ -150,13 +150,13 @@ export async function redemptionFor(
   return row ? { code: row.code, label: row.label, listTotalPaise: row.list_total_paise } : null;
 }
 
-export type CollabStay = { couponId: string; code: string; deliverablesNote: string | null; deliverablesDone: boolean };
+export type CollabStay = { couponId: string; code: string; free: boolean; deliverablesNote: string | null; deliverablesDone: boolean };
 
 /** The collab code a confirmed booking was paid with (by its RK- reference), or null for every other stay. */
 export async function collabStayOf(reference: string | null): Promise<CollabStay | null> {
   if (!reference || !(await ensureCouponTables())) return null;
-  const { rows } = await pool.query<{ coupon_id: string; code: string; done: boolean }>(
-    `SELECT c.id AS coupon_id, c.code, r.deliverables_done_at IS NOT NULL AS done
+  const { rows } = await pool.query<{ coupon_id: string; code: string; free: boolean; done: boolean }>(
+    `SELECT c.id AS coupon_id, c.code, c.kind = 'free' AS free, r.deliverables_done_at IS NOT NULL AS done
      FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id JOIN coupons c ON c.id = r.coupon_id
      WHERE p.reference = $1 AND p.status = 'confirmed' LIMIT 1`,
     [reference],
@@ -167,7 +167,7 @@ export async function collabStayOf(reference: string | null): Promise<CollabStay
   const note = await pool
     .query<{ deliverables_note: string | null }>("SELECT deliverables_note FROM collab_offers WHERE coupon_id = $1 AND deliverables_note IS NOT NULL LIMIT 1", [row.coupon_id])
     .then((r) => r.rows[0]?.deliverables_note ?? null, () => null);
-  return { couponId: row.coupon_id, code: row.code, deliverablesNote: note, deliverablesDone: row.done };
+  return { couponId: row.coupon_id, code: row.code, free: row.free, deliverablesNote: note, deliverablesDone: row.done };
 }
 
 /** The owner has the creator's posts: stops the reminders for every stay on this code. */
