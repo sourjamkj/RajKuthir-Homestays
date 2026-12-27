@@ -29,7 +29,7 @@ import {
   asksForCall,
   collabCallAnswer,
   collabDealSummary,
-  collabSettled,
+  acceptanceRecorded,
   latestHostOffer,
   type CollabEntry,
 } from "./collab-negotiation-rules";
@@ -173,12 +173,11 @@ export async function runCollabNegotiationStep(
   /** The Instagram account the creator writes from ("@name"): that is their handle, so it is never asked for. */
   accountHandle: string | null = null,
 ): Promise<StepOutcome> {
-  const before = await getCollabEntryState(igsid).catch(() => null);
   const latestIn = [...events].reverse().find((e) => e.direction === "in");
   const callAsk = asksForCall(latestIn?.text);
   // The step runs first, so dates, guest numbers or an acceptance sent with the call request still count.
   let out = await negotiationStep(igsid, channel, events, mediaAnalysis, accountHandle);
-  if (callAsk) out = await answerCallAsk(igsid, channel, events, out, before, latestIn);
+  if (callAsk) out = await answerCallAsk(igsid, channel, events, out, latestIn);
   if (out.reply && alreadySent(events, out.reply)) {
     // Several messages close together, or a repeat question: the same line never goes out twice in one chat.
     await recordCollabTrace({ channel, senderRef: igsid, handle: accountHandle, event: "engine", detail: "same reply already sent in this chat, not repeated" });
@@ -197,13 +196,11 @@ async function answerCallAsk(
   channel: "instagram" | "whatsapp",
   events: IgEvent[],
   out: StepOutcome,
-  before: CollabEntry | null,
   latestIn: IgEvent | undefined,
 ): Promise<StepOutcome> {
   const entry = await getCollabEntryState(igsid).catch(() => null);
-  // Settled = the creator accepted an offer (Hermes's or the host's own in the chat), not just a complete submission.
-  const acceptedNow = out.submitted && (before?.state === "offered" || latestHostOffer(events) !== null);
-  const settled = acceptedNow || (before !== null && collabSettled(before.state));
+  // Settled = a recorded acceptance of an offer (this turn's is logged before we get here), never just the state.
+  const settled = acceptanceRecorded(await negotiationOutcomes(igsid).catch(() => []));
   if (!settled || !entry) {
     await recordCollabTrace({ channel, senderRef: igsid, handle: entry?.creatorHandle ?? null, event: "engine", detail: "asked for a call before the terms were agreed: no number, negotiation goes on" });
     return { ...out, reply: collabCallAnswer(out.reply, false, HOST_PHONE) };
@@ -379,12 +376,21 @@ async function tellOwnerAnalysis(igsid: string, channel: "instagram" | "whatsapp
   await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "analysis", detail: `${tg.ok ? "sent on Telegram" : "Telegram failed, console alert sent"}\n${analysis}` });
 }
 
+/** The outcomes logged for this chat (accepted, countered, ...). */
+async function negotiationOutcomes(igsid: string): Promise<string[]> {
+  await ensureTables();
+  const { rows } = await pool.query<{ outcome: string }>(`SELECT outcome FROM collab_negotiation_log WHERE igsid_hash = $1`, [igsidHash(igsid)]);
+  return rows.map((r) => r.outcome);
+}
+
+const igsidHash = (igsid: string) => createHash("sha256").update(igsid).digest("hex").slice(0, 16);
+
 /** One outcome row for learning. No message text and no raw sender id. */
 async function logNegotiation(igsid: string, row: NegotiationLogRow): Promise<void> {
   await ensureTables();
   await pool.query(
     `INSERT INTO collab_negotiation_log (igsid_hash, tier, event, outcome, offered_nights, rounds) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [createHash("sha256").update(igsid).digest("hex").slice(0, 16), row.tier, row.event, row.outcome, row.offeredNights, row.rounds],
+    [igsidHash(igsid), row.tier, row.event, row.outcome, row.offeredNights, row.rounds],
   );
 }
 

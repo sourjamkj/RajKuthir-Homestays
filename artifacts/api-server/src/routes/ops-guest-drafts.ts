@@ -5,7 +5,13 @@ import { createDraft, draftByCode, latestOpenDraft, igChatByHandle, igLastInboun
 import { LATEST_DRAFT_MINUTES, draftCard, normaliseHandle, windowClosedLine, windowClosesAt, type DraftAction } from "../lib/guest-drafts-rules";
 import { ticketTarget } from "../lib/handoff-repo";
 import { relayAnswer } from "../lib/handoff-rules";
-import { IG_REPLY_MAX_BYTES, withinReplyWindow } from "../lib/ig-rules";
+import { splitMessage, withinReplyWindow } from "../lib/ig-rules";
+import { MAX_PIECES } from "../lib/ig-bridge-rules";
+import { collabBookingSteps, collabCodeIn, draftNeedsBookingSteps } from "../lib/collab-booking-rules";
+import { getCollabEntryState } from "../lib/collab-negotiate";
+import { collabCeilings } from "../lib/owner-settings-state";
+import { findCoupon } from "../lib/coupons-repo";
+import { db } from "@workspace/db";
 import { logger } from "../lib/logger";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { notifyOwner } from "../lib/owner-alerts";
@@ -50,16 +56,17 @@ router.post("/ops/guest-drafts", async (req, res) => {
       return;
     }
     const channelName = target.channel === "instagram" ? "Instagram" : "WhatsApp";
-    if (target.channel === "instagram" && Buffer.byteLength(text, "utf8") > IG_REPLY_MAX_BYTES) {
-      res.status(413).json({ message: relayAnswer(false, `Not drafted: Instagram takes at most ${IG_REPLY_MAX_BYTES} bytes and this is ${Buffer.byteLength(text, "utf8")}. Shorten it.`) });
+    const body = await withBookingSteps(text, target.channel, target.target);
+    if (target.channel === "instagram" && splitMessage(body).length > MAX_PIECES) {
+      res.status(413).json({ message: relayAnswer(false, `Not drafted: on Instagram this would take more than ${MAX_PIECES} messages. Shorten it.`) });
       return;
     }
     if (!withinReplyWindow(target.lastInboundAt)) {
       res.status(409).json({ message: relayAnswer(false, windowClosedLine(target.who, channelName, target.lastInboundAt)) });
       return;
     }
-    const code = await createDraft({ channel: target.channel, target: target.target, who: target.who, body: text });
-    const card = draftCard({ code, who: target.who, channelName, text, closesAt: windowClosesAt(target.lastInboundAt)! });
+    const code = await createDraft({ channel: target.channel, target: target.target, who: target.who, body });
+    const card = draftCard({ code, who: target.who, channelName, text: body, closesAt: windowClosesAt(target.lastInboundAt)! });
     await notifyOwner({ event: "message_draft", title: card.title, body: card.body, href: target.channel === "instagram" ? "/admin/instagram" : "/admin/whatsapp", dedupeKey: `guest-draft:${code}`, buttons: card.buttons });
     res.json({ code, message: `Draft #${code} for ${target.who} is in Telegram with Send and Hermes buttons. Nothing has been sent yet.` });
   } catch (error) {
@@ -67,6 +74,30 @@ router.post("/ops/guest-drafts", async (req, res) => {
     res.status(500).json({ message: relayAnswer(false, "Not drafted: the site hit an error. Nothing was sent.") });
   }
 });
+
+/**
+ * A collab draft that makes an offer or gives a code gets the shared booking steps (owner, 27 Dec), built from
+ * the code's own terms when it names one. The owner sees the full text on the card before Send.
+ */
+async function withBookingSteps(text: string, channel: "instagram" | "whatsapp", target: string): Promise<string> {
+  const collabChat = channel === "instagram" && (await getCollabEntryState(target).catch(() => null)) !== null;
+  if (!draftNeedsBookingSteps(text, collabChat)) return text;
+  const named = collabCodeIn(text);
+  const coupon = named ? await findCoupon(db, named).catch(() => null) : null;
+  const c = collabCeilings();
+  const steps = collabBookingSteps({
+    channel,
+    code: coupon?.code ?? null,
+    free: (coupon?.kind ?? "free") === "free",
+    minNights: coupon?.minNights ?? c.minNights,
+    maxNights: coupon?.maxNights ?? null,
+    maxGuests: coupon?.maxGuests ?? c.maxGuests,
+    weekdaysOnly: coupon?.weekdaysOnly ?? c.weekdaysOnly,
+    stayFrom: coupon?.stayFrom ?? null,
+    stayTo: coupon?.stayTo ?? null,
+  });
+  return `${text}\n\n${steps}`;
+}
 
 const ACTIONS: Record<string, DraftAction> = { s: "send", h: "hermes", c: "cancel" };
 

@@ -56,3 +56,17 @@ export function collabBookingSteps(input: CollabBookingInput): string {
     "• The code works once, and dates are confirmed only when you book, so please book early",
   ].join("\n");
 }
+
+const COLLAB_CODE_RE = /\bRK-[A-Z0-9]{4}-[A-Z0-9]{4}\b/;
+const OFFER_RE = /\b(complimentary|free (stay|nights?)|hosting offer|creator stay)\b/i;
+
+/** The collab code a message names, if any. */
+export function collabCodeIn(text: string): string | null {
+  return text.match(COLLAB_CODE_RE)?.[0] ?? null;
+}
+
+/** A draft to a creator that makes an offer or gives a code, and doesn't already carry the steps. */
+export function draftNeedsBookingSteps(text: string, collabChat: boolean): boolean {
+  if (text.includes("How to book:")) return false;
+  return collabCodeIn(text) !== null || (collabChat && OFFER_RE.test(text));
+}

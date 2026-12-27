@@ -147,9 +147,13 @@ export function asksForCall(text: string | null | undefined): boolean {
   return Boolean(text && CALL_ASK_RE.test(text));
 }
 
-/** States where the creator has accepted and the deal is with the host: the negotiation is settled. */
-export function collabSettled(state: CollabState): boolean {
-  return state === "awaiting_owner_approval" || state === "proposed" || state === "approved";
+/**
+ * The negotiation is settled only on a recorded acceptance: the creator said yes to Hermes's offer or to
+ * the host's own offer in the chat. A chat that reached the host's card with just a handle and Insights
+ * (offer switch off, or an older row) is not settled, whatever its state.
+ */
+export function acceptanceRecorded(outcomes: readonly string[]): boolean {
+  return outcomes.includes("accepted");
 }
 
 /** Said before the terms are agreed when a creator asks for a call: no number yet, the negotiation carries on in the same message. */

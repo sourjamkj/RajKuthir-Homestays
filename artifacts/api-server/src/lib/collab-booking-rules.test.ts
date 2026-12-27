@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collabBookingSteps, houseTime, COLLAB_BOOK_URL } from "./collab-booking-rules.ts";
+import { collabBookingSteps, collabCodeIn, draftNeedsBookingSteps, houseTime, COLLAB_BOOK_URL } from "./collab-booking-rules.ts";
+import { COLLAB_INTRO, MAX_PIECES } from "./ig-bridge-rules.ts";
+import { formatHostingOffer } from "./collab-cmo-rules.ts";
+import { collabCallAnswer, collabCallLater } from "./collab-negotiation-rules.ts";
+import { creatorDatesReply } from "./collab-dates-rules.ts";
 import { formatApprovedCollabOffer } from "./collab-rules.ts";
 import { splitMessage } from "./ig-rules.ts";
 import { composeReply } from "./ig-bridge-rules.ts";
@@ -49,5 +53,43 @@ describe("collab booking steps", () => {
   it("Instagram's link filter keeps the booking link", () => {
     const pieces = composeReply(collabBookingSteps({ ...base, channel: "instagram" }), false);
     assert.ok(pieces.join("\n").includes(COLLAB_BOOK_URL));
+  });
+});
+
+describe("the longest collab messages fit Instagram's pieces without losing their end", () => {
+  const steps = collabBookingSteps({ ...base, code: null, channel: "instagram", stayFrom: null, stayTo: null });
+  const phone = "+91 62903 99165";
+  const offer = formatHostingOffer("@potherpanchali_", { nights: 2, guests: 4 });
+  const acceptance =
+    "Wonderful, @potherpanchali_! We're so glad to have you. Our host Sourja will confirm your 2-night weeknight stay and send your booking code shortly. " +
+    "If you have weeknight dates in mind, share them here and we'll check them.\n\n" + steps;
+  const cal = { taken: [{ startDate: "2026-12-26", endDate: "2026-12-31" }], peaks: [{ startDate: "2026-12-31", endDate: "2027-01-02", label: "New Year" }], held: [] };
+  const dates = creatorDatesReply({ nights: 2, asked: { from: "2026-12-28", to: "2026-12-30" }, todayIso: "2026-12-27", cal }).reply + "\n\n" + steps;
+  const longest = {
+    "call ask with the offer": collabCallLater(offer),
+    "acceptance, steps and handover": collabCallAnswer(acceptance, true, phone),
+    "dates, steps and handover": collabCallAnswer(dates, true, phone, steps),
+  };
+  for (const [name, text] of Object.entries(longest)) {
+    it(name, () => {
+      const pieces = composeReply(text, true, COLLAB_INTRO);
+      assert.ok(pieces.length <= MAX_PIECES, `${name}: ${pieces.length} pieces`);
+      const sent = pieces.join("\n\n");
+      const lastLine = text.trim().split("\n").pop()!;
+      assert.ok(sent.includes(lastLine), `${name} keeps its last line`);
+    });
+  }
+});
+
+describe("Ryan's collab drafts get the booking steps", () => {
+  it("adds them to a draft that names a code or makes an offer in a creator chat", () => {
+    assert.equal(collabCodeIn("Your code: RK-GDCR-98VS"), "RK-GDCR-98VS");
+    assert.equal(draftNeedsBookingSteps("Hi Ani, your code is RK-GDCR-98VS", false), true);
+    assert.equal(draftNeedsBookingSteps("We'd love to host you for a complimentary 2-night stay", true), true);
+  });
+  it("leaves alone a draft that has them, a plain guest reply, or a guest asking about free parking", () => {
+    assert.equal(draftNeedsBookingSteps("RK-GDCR-98VS\n\nHow to book:\n• ...", false), false);
+    assert.equal(draftNeedsBookingSteps("Check-in is from 12 noon.", true), false);
+    assert.equal(draftNeedsBookingSteps("Parking is free and inside the gate.", false), false);
   });
 });

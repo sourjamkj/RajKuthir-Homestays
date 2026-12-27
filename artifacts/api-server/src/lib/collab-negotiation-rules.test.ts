@@ -13,7 +13,7 @@ import {
   alreadySent,
   asksForCall,
   collabCallAnswer,
-  collabSettled,
+  acceptanceRecorded,
   COLLAB_CALL_LATER,
   instagramHandle,
   type CollabEntry,
@@ -291,8 +291,7 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
     const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165", "How to book:\n• steps");
     assert.equal(handover.split("How to book:").length, 2, "the steps appear once");
     assert.match(handover, /Our host, Sourja, will take it from here\. You can call or WhatsApp on \+91 62903 99165/);
-    assert.equal(collabSettled("awaiting_owner_approval"), true);
-    assert.equal(collabSettled("offered"), false);
+    assert.equal(acceptanceRecorded(["accepted"]), true, "the acceptance this turn is logged before the call answer");
   });
 
   it("the handle line Hermes sent four times would now be held back after the first", () => {
@@ -300,5 +299,19 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
     const events = [at("image", 1), at(line, 2, "echo"), at("image", 3)];
     assert.equal(alreadySent(events, line), true);
     assert.equal(alreadySent(events.slice(0, 1), line), false);
+  });
+});
+
+describe("a call ask is settled only on a recorded acceptance", () => {
+  it("an Insights-only chat at the host's card (offer switch off) gets no number", () => {
+    // Handle and Insights reached awaiting_owner_approval with no offer made: nothing was accepted, nothing logged.
+    assert.equal(acceptanceRecorded([]), false);
+    assert.doesNotMatch(collabCallAnswer(null, acceptanceRecorded([]), "+91 62903 99165"), /62903/);
+  });
+  it("a legacy row from the old rate negotiation gets no number", () => {
+    assert.equal(acceptanceRecorded(["countered", "to_host"]), false);
+  });
+  it("a creator who said yes to an offer is settled", () => {
+    assert.equal(acceptanceRecorded(["countered", "accepted"]), true);
   });
 });
