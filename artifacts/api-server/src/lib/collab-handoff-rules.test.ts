@@ -42,7 +42,7 @@ describe("moving an accepted creator to the WhatsApp booking desk", () => {
     const waiting = deskWelcome({ handle: "@potherpanchali_", nights: 2, guests: 4, codeFollows: false });
     assert.equal(
       waiting,
-      "Hi @potherpanchali_, welcome to the Raj Kuthir booking desk! We have your creator stay from Instagram: 2 nights, up to 4 guests. Sourja is reviewing it now, and your booking code will come here in this chat. Sourja now has your number too and can call you to talk it through.",
+      "Hi @potherpanchali_, welcome to the Raj Kuthir booking desk! We have your creator stay from Instagram: 2 nights, any number of guests. Sourja is reviewing it now, and your booking code will come here in this chat. Sourja now has your number too and can call you to talk it through.",
     );
     assert.doesNotMatch(waiting, /https?:|\.casa/);
     assert.match(deskWelcome({ handle: null, nights: null, guests: null, codeFollows: true }), /Your booking code and the booking steps are in the next message/);

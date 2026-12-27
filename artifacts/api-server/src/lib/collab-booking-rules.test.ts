@@ -18,7 +18,7 @@ describe("collab booking steps", () => {
     for (const part of [
       `Open ${COLLAB_BOOK_URL}`,
       "Pick 2 nights from Sunday to Thursday, outside peak dates, checking in from 3 January and out by 26 February",
-      "Enter your code RK-GDCR-98VS at checkout and the stay becomes complimentary, for up to 4 guests",
+      "Enter your code RK-GDCR-98VS at checkout and the stay becomes complimentary, for any number of guests",
       "refundable ₹2,500 security deposit online before check-in",
       "Each guest uploads their ID",
       "Check-in is from 12 noon and check-out is by 11 AM",
