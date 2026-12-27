@@ -43,7 +43,7 @@ const SAME_ANSWER = "If these details match a stay checking in, your link is on 
 router.post("/arrive", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!arriveLimiter(req.ip ?? "unknown")) {
-    res.status(429).json({ error: "Too many tries. Please ask the caretaker for help." });
+    res.status(429).json({ error: "Too many tries just now. Message us on WhatsApp and we'll send your link." });
     return;
   }
   const reference = cleanReference(req.body?.reference);

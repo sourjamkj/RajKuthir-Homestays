@@ -313,9 +313,9 @@ test("arrival pack · the /welcome flow is not touched by any of this", () => {
   const guestRoutes = readFileSync(path.join(here, "../routes/guest.ts"), "utf8");
   const guestLookup = readFileSync(path.join(here, "guest-lookup.ts"), "utf8");
 
-  // The three endpoints the Arrival Pack depends on still exist.
+  // What the Arrival Pack depends on still exists; the poster PDF, whose QR goes stale, is no longer served.
   assert.match(guestRoutes, /router\.post\("\/guest\/lookup"/);
-  assert.match(guestRoutes, /router\.post\("\/guest\/pack\.pdf"/);
+  assert.doesNotMatch(guestRoutes, /pack\.pdf/);
   assert.match(guestLookup, /export async function lookupBooking/);
 
   // It authenticates on booking reference + phone, as before.

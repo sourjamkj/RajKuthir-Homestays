@@ -42,7 +42,7 @@ The admin button uses a `wa.me` deep link and pre-fills a transactional guest me
 
 ## Existing Arrival Pack
 
-`/welcome`, `/api/guest/lookup`, `/api/guest/pack.pdf`, and the property-wide Guest Info pack remain unchanged. The new onboarding flow is separate from the Arrival Pack.
+`/welcome`, `/api/guest/lookup`, and the property-wide Guest Info pack remain unchanged. The new onboarding flow is separate from the Arrival Pack.
 
 
 ## Communication split

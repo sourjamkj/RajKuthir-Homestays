@@ -1,16 +1,12 @@
-import { createReadStream, statSync } from "node:fs";
 import { Router, type IRouter } from "express";
 import { requireAdmin } from "../lib/admin-auth";
-import { logger } from "../lib/logger";
-import {
-  getGuestInfo,
-  hasGuestInfo,
-  setGuestInfo,
-} from "../lib/guest-info-repo";
+import { getGuestInfo, setGuestInfo } from "../lib/guest-info-repo";
 import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
 import { guestTier } from "../lib/booking-flow-rules";
 import { depositPaidAtFor } from "../lib/deposit-repo";
-import { PACK_CANDIDATES, findPackPdf } from "../lib/arrival-pack";
+import { notifyOwner } from "../lib/owner-alerts";
+import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
+import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
 
 const router: IRouter = Router();
 
@@ -114,75 +110,12 @@ router.post("/guest/lookup", async (req, res) => {
 
   const info = await getGuestInfo();
 
-  if (!hasGuestInfo(info)) {
-    // Better an honest message than a page of empty fields.
-    res.status(503).json({
-      error:
-        "Your booking is confirmed, but the arrival details have not been published yet. Please message the host.",
-    });
-    return;
+  if (!info.wifiPassword) {
+    void notifyOwner({ event: "guest_wants_host", ...wifiMissingAlert({ bookingId: result.bookingId, guestName: result.booking.guestName, reference: result.booking.reference }, todayInIndia()), href: "/admin/guest-info", urgent: true });
   }
-
-  res.json({ booking: result.booking, info });
-});
-
-/**
- * The same reference check as /guest/lookup, then the PDF itself.
- *
- * A POST rather than a GET with a token in the query string: a URL carrying a
- * booking reference would end up in browser history, in any link a guest
- * forwards, and in our own access logs. The body keeps it out of all three.
- */
-router.post("/guest/pack.pdf", async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-
-  const key = req.ip ?? "unknown";
-
-  if (tooMany(key)) {
-    res.status(429).json({ error: "Too many attempts. Please wait a few minutes." });
-    return;
-  }
-
-  const raw = req.body?.reference;
-  const reference = typeof raw === "string" ? raw : "";
-  const rawPhone = req.body?.phone;
-  const phone = typeof rawPhone === "string" ? rawPhone : "";
-
-  if (!reference.trim()) {
-    res.status(400).json({ error: "Enter your booking reference." });
-    return;
-  }
-
-  const result = await lookupBooking(reference, phone);
-
-  if (!result.ok) {
-    recordMiss(key);
-    res.status(404).json({ error: MESSAGES[result.reason], reason: result.reason });
-    return;
-  }
-
-  if (await packClosed(result)) {
-    res.status(403).json({ error: MESSAGES.not_open, reason: "not_open" });
-    return;
-  }
-
-  const file = findPackPdf();
-
-  if (!file) {
-    logger.warn({ tried: PACK_CANDIDATES }, "Arrival pack PDF not found on disk");
-    res.status(503).json({
-      error: "The arrival pack is not available right now. Please message the host.",
-    });
-    return;
-  }
-
-  res.type("application/pdf");
-  res.setHeader(
-    "Content-Disposition",
-    'inline; filename="raj-kuthir-arrival-pack.pdf"',
-  );
-  res.setHeader("Content-Length", String(statSync(file).size));
-  createReadStream(file).pipe(res);
+  // The same contacts as the stay page: the owner's saved list, or the villa's standing one.
+  const { contacts } = stayPack(info, { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() });
+  res.json({ booking: result.booking, info: { ...info, contacts } });
 });
 
 /**
@@ -195,7 +128,7 @@ router.post("/guest/order-lookup", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const key = req.ip ?? "unknown";
   if (tooMany(key)) {
-    res.status(429).json({ error: "Too many attempts. Please wait a few minutes, or call the caretaker." });
+    res.status(429).json({ error: "Too many attempts. Please wait a few minutes, or message us on WhatsApp." });
     return;
   }
   const raw = req.body?.reference;
@@ -212,7 +145,7 @@ router.post("/guest/order-lookup", async (req, res) => {
       ? "That stay has already ended. Hope to see you again!"
       : result.ok
         ? "Ordering opens on your check-in day."
-        : "We could not find a current stay with that booking ID. Check it against your confirmation, or call the caretaker.";
+        : "We could not find a current stay with that booking ID. Check it against your confirmation, or message us on WhatsApp.";
     res.status(404).json({ error });
     return;
   }

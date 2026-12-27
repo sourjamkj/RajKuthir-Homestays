@@ -9,7 +9,7 @@ if (!url) {
 } else {
   process.env["DATABASE_URL"] = url;
   const { pool } = await import("@workspace/db");
-  const { getGuestInfo, hasGuestInfo, seedWifiFromPosterOnce, setGuestInfo } = await import("./guest-info-repo");
+  const { getGuestInfo, seedWifiFromPosterOnce, setGuestInfo } = await import("./guest-info-repo");
   const { stayPack, wifiQrText } = await import("./stay-pack-rules");
   await pool.query("CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value text, updated_at timestamptz NOT NULL DEFAULT now())");
   beforeEach(() => pool.query("DELETE FROM app_settings WHERE key LIKE 'guest_info%'"));
@@ -35,12 +35,10 @@ if (!url) {
     assert.equal((await getGuestInfo()).wifiPassword, "mine");
   });
 
-  test("a blank network name reads back as the poster's, and a name alone is not a published pack", async () => {
+  test("a blank network name reads back as the poster's", async () => {
     assert.equal((await getGuestInfo()).wifiSsid, "MKJ-NETWORK", "never saved");
-    assert.equal(hasGuestInfo(await getGuestInfo()), false);
     const saved = await setGuestInfo({ wifiSsid: " ", wifiPassword: "mine", arrival: "", contacts: [] });
     assert.equal(saved.wifiSsid, "MKJ-NETWORK");
-    assert.equal(hasGuestInfo(await getGuestInfo()), true);
     // The row saved on 27 Dec 2026 holds an empty name.
     await pool.query("UPDATE app_settings SET value = $1 WHERE key = 'guest_info'", [JSON.stringify({ wifiSsid: "", wifiPassword: "mine" })]);
     assert.equal((await getGuestInfo()).wifiSsid, "MKJ-NETWORK");
