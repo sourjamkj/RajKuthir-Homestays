@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { claimOutcome, deskInvite, deskLink, deskWelcome, handoffTokenIn, newHandoffToken, DESK_WA_DIGITS, HANDOFF_TTL_DAYS } from "./collab-handoff-rules.ts";
+import { claimOutcome, reusableReference, deskInvite, deskLink, deskWelcome, handoffTokenIn, newHandoffToken, DESK_WA_DIGITS, HANDOFF_TTL_DAYS } from "./collab-handoff-rules.ts";
 import { composeReply, COLLAB_INTRO } from "./ig-bridge-rules.ts";
 
 describe("moving an accepted creator to the WhatsApp booking desk", () => {
@@ -46,5 +46,21 @@ describe("moving an accepted creator to the WhatsApp booking desk", () => {
     );
     assert.doesNotMatch(waiting, /https?:|\.casa/);
     assert.match(deskWelcome({ handle: null, nights: null, guests: null, codeFollows: true }), /Your booking code and the booking steps are in the next message/);
+  });
+
+  it("gives each accepted deal its own reference, so a returning creator never gets a dead link", () => {
+    const now = new Date("2027-03-01T10:00:00Z");
+    const recent = { token: "AAAAAAAAAAAAAAAA", createdAt: new Date("2027-02-20T10:00:00Z") };
+    const old = { token: "BBBBBBBBBBBBBBBB", createdAt: new Date(now.getTime() - (HANDOFF_TTL_DAYS + 1) * 86_400_000) };
+    // A new acceptance (a second deal later) always gets a fresh reference, even if the old one is still fresh.
+    assert.equal(reusableReference(recent, true, now), null);
+    // The link given again for the same deal (a call request after accepting) reuses it while it is fresh...
+    assert.equal(reusableReference(recent, false, now), recent.token);
+    // ...but not once it has lapsed, so the link handed out after 30 days still works.
+    assert.equal(reusableReference(old, false, now), null);
+    assert.equal(reusableReference(null, false, now), null);
+    // A fresh reference is claimable; the lapsed one would have been ignored.
+    assert.equal(claimOutcome({ phone: null, createdAt: now }, "919800000000", now), "claimed");
+    assert.equal(claimOutcome({ phone: null, createdAt: old.createdAt }, "919800000000", now), "expired");
   });
 });

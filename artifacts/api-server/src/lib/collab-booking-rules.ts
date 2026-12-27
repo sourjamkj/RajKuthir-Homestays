@@ -33,6 +33,19 @@ export type CollabBookingInput = {
   stayTo?: string | null;
 };
 
+/** The WhatsApp steps' first line: every sender of it also sends the booking page button (sendCollabBookButton). */
+export const WA_BOOK_LINE = 'Tap the "Book online" button under this message to open our booking page';
+export const BOOK_BUTTON_TEXT = "Book online";
+
+export function bookButtonBody(code: string | null): string {
+  return code ? `Book your stay on our website and enter ${code} at checkout.` : "Book your stay on our website.";
+}
+
+/** True when a WhatsApp message promises the booking page button. */
+export function needsBookButton(text: string): boolean {
+  return text.includes(WA_BOOK_LINE);
+}
+
 export function collabBookingSteps(input: CollabBookingInput): string {
   const nights = input.maxNights && input.maxNights > input.minNights ? `${input.minNights} to ${input.maxNights}` : `${input.minNights}`;
   const when = [
@@ -40,8 +53,8 @@ export function collabBookingSteps(input: CollabBookingInput): string {
     input.stayFrom && input.stayTo ? `between ${input.stayFrom} and ${input.stayTo}` : null,
   ].filter(Boolean).join(", ");
   const deposit = `₹${(SECURITY_DEPOSIT_PAISE / 100).toLocaleString("en-IN")}`;
-  // WhatsApp copy carries no links or bare domains (Meta rule), so it names the page instead.
-  const open = input.channel === "whatsapp" ? "Open our website and go to Rates, then Book online" : `Open ${COLLAB_BOOK_URL}`;
+  // WhatsApp: the site's rule is buttons, not raw links, so the booking page comes as a button after this message.
+  const open = input.channel === "whatsapp" ? WA_BOOK_LINE : `Open ${COLLAB_BOOK_URL}`;
   const code = input.code
     ? `Enter your code ${input.code} at checkout`
     : "Enter the code our host sends you at checkout";

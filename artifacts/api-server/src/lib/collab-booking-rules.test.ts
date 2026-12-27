@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collabBookingSteps, collabCodeIn, draftNeedsBookingSteps, houseTime, COLLAB_BOOK_URL } from "./collab-booking-rules.ts";
+import { bookButtonBody, collabBookingSteps, collabCodeIn, draftNeedsBookingSteps, houseTime, needsBookButton, COLLAB_BOOK_URL, WA_BOOK_LINE } from "./collab-booking-rules.ts";
 import { COLLAB_INTRO, MAX_PIECES } from "./ig-bridge-rules.ts";
 import { formatHostingOffer } from "./collab-cmo-rules.ts";
 import { collabCallAnswer, collabCallLater } from "./collab-negotiation-rules.ts";
@@ -26,10 +26,16 @@ describe("collab booking steps", () => {
     ]) assert.ok(s.includes(part), part);
   });
 
-  it("keeps WhatsApp free of links", () => {
-    const s = collabBookingSteps({ ...base, channel: "whatsapp" });
+  it("on WhatsApp points to the booking page button that every sender adds", () => {
+    const s = collabBookingSteps({ ...base, channel: "whatsapp", code: "RK-AB12-CD34" });
+    // The site's rule: guests get buttons, not raw links in the text.
     assert.doesNotMatch(s, /https?:|rajkuthirhomestays\.casa/);
-    assert.match(s, /Rates, then Book online/);
+    assert.ok(s.includes(WA_BOOK_LINE));
+    assert.ok(needsBookButton(s));
+    assert.ok(!needsBookButton(collabBookingSteps({ ...base, channel: "instagram" })));
+    assert.equal(bookButtonBody("RK-AB12-CD34"), "Book your stay on our website and enter RK-AB12-CD34 at checkout.");
+    assert.ok(bookButtonBody("RK-AB12-CD34").length <= 1024);
+    assert.match(COLLAB_BOOK_URL, /^https:\/\/rajkuthirhomestays\.casa\/rates#rates-book-online$/);
   });
 
   it("reads the house hours", () => {

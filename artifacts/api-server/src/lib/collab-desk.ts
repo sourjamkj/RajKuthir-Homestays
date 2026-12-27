@@ -13,7 +13,7 @@ import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { setWaConversationCategory } from "./wa-webhook";
 
-/** The approved-code message as WhatsApp gets it (no links). */
+/** The approved-code message as WhatsApp gets it; the booking page follows as a button. */
 export function whatsappOfferText(offer: StoredCollabOffer, code: string): string {
   return formatApprovedCollabOffer({
     channel: "whatsapp",
@@ -60,13 +60,18 @@ export async function welcomeCreatorOnWhatsapp(phone: string, text: string | nul
     const code = offer?.couponCode && offer.status !== "sent" ? offer.couponCode : null;
     const welcome = deskWelcome({ handle, nights: entry?.proposedNights ?? offer?.maxNights ?? null, guests: entry?.proposedParty ?? offer?.maxGuests ?? null, codeFollows: Boolean(code) });
     const greeted = await sendDeskText(phone, welcome);
-    let codeLine = offer?.couponCode ? `Code ${offer.couponCode}: ${offer.status === "sent" ? "already sent on Instagram" : "not yet delivered"}.` : "No code yet: it waits for your Approve.";
-    if (greeted.ok && code && offer) {
+    let codeLine = offer?.couponCode
+      ? offer.status === "sent" ? `Code ${offer.couponCode} already reached them on Instagram.` : `Code ${offer.couponCode} has NOT reached them yet.`
+      : "No code yet: it waits for your Approve.";
+    if (code && offer) {
+      // Sent even when the welcome failed: an approved code must reach them, or Sourja hears plainly that it didn't.
       const offerText = whatsappOfferText(offer, code);
-      const sent = await sendDeskText(phone, offerText);
+      const sent = await sendDeskText(phone, offerText, code);
       if (sent.ok) {
         await markCollabCouponAndDelivery(offer.id, { status: "sent", couponId: offer.couponId!, couponCode: code, offerText });
-        codeLine = `Code ${code} sent to them here on WhatsApp just now.`;
+        codeLine = `Code ${code} sent to them here on WhatsApp just now.${sent.buttonError ? ` The Book online button didn't go (${sent.buttonError}), so they have no link to the booking page.` : ""}`;
+      } else {
+        codeLine = `Code ${code} has NOT reached them: the WhatsApp send failed (${sent.error}). Send it from the console.`;
       }
     }
     await setWaConversationCategory(phone, "collab", null).catch(() => undefined);

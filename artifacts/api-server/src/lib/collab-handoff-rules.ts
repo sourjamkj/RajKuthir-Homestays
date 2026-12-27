@@ -48,6 +48,12 @@ export function deskHandover(link: string): string {
 export type HandoffRow = { phone: string | null; createdAt: Date };
 export type ClaimResult = "claimed" | "already_yours" | "taken" | "expired";
 
+/** The deal's latest reference to give again, or null to make a new one (a new acceptance, or it has lapsed). */
+export function reusableReference(latest: { token: string; createdAt: Date } | null, fresh: boolean, now: Date): string | null {
+  if (fresh || !latest) return null;
+  return now.getTime() - latest.createdAt.getTime() > HANDOFF_TTL_DAYS * 86_400_000 ? null : latest.token;
+}
+
 /** Whether this phone may tie itself to the deal behind the reference. */
 export function claimOutcome(row: HandoffRow, phone: string, now: Date): ClaimResult {
   if (now.getTime() - row.createdAt.getTime() > HANDOFF_TTL_DAYS * 86_400_000) return "expired";
@@ -55,7 +61,7 @@ export function claimOutcome(row: HandoffRow, phone: string, now: Date): ClaimRe
   return row.phone === phone ? "already_yours" : "taken";
 }
 
-/** The desk's first message on WhatsApp. No links (Meta rule). */
+/** The desk's first message on WhatsApp. */
 export function deskWelcome(input: { handle: string | null; nights: number | null; guests: number | null; codeFollows: boolean }): string {
   const stay = input.nights ? `${input.nights} nights${input.guests ? `, up to ${input.guests} guests` : ""}` : "your creator stay";
   const next = input.codeFollows

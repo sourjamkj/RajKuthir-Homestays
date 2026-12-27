@@ -181,7 +181,7 @@ export async function runCollabNegotiationStep(
   if (callAsk) out = await answerCallAsk(igsid, channel, events, out, latestIn);
   else if (channel === "instagram" && out.submitted && out.reply && acceptanceRecorded(await negotiationOutcomes(igsid).catch(() => []))) {
     // Accepted just now: the creator can carry on with the booking desk on WhatsApp (the code still waits for Approve).
-    const link = await deskLinkFor(igsid).catch(() => null);
+    const link = await deskLinkFor(igsid, true).catch(() => null);
     if (link) out = { ...out, reply: `${out.reply}\n\n${deskInvite(link)}` };
   }
   if (out.reply && alreadySent(events, out.reply)) {
@@ -212,7 +212,7 @@ async function answerCallAsk(
     return { ...out, reply: collabCallAnswer(out.reply, false, "") };
   }
   const deliverables = buildProposalInput(entry, collabCeilings())?.deliverablesNote ?? null;
-  const link = channel === "instagram" ? await deskLinkFor(igsid).catch(() => null) : null;
+  const link = channel === "instagram" ? await deskLinkFor(igsid, false).catch(() => null) : null;
   // Sourja's own number stays private: the creator moves to the booking desk, where Sourja sees their number.
   const handover = link ? deskHandover(link) : "Our host, Sourja, will take it from here and will be in touch in this chat.";
   const sent = events.filter((e) => e.direction === "in").slice(-8).map((e) => e.text || (e.mediaUrls?.length ? "[picture]" : "")).filter(Boolean);
@@ -386,9 +386,9 @@ async function tellOwnerAnalysis(igsid: string, channel: "instagram" | "whatsapp
 }
 
 /** The booking desk link for this chat's deal, with the creator's handle typed in. */
-async function deskLinkFor(igsid: string): Promise<string> {
+async function deskLinkFor(igsid: string, fresh: boolean): Promise<string> {
   const entry = await getCollabEntryState(igsid).catch(() => null);
-  return deskLink(await handoffTokenFor(igsid), entry?.creatorHandle ?? null);
+  return deskLink(await handoffTokenFor(igsid, fresh), entry?.creatorHandle ?? null);
 }
 
 /** The outcomes logged for this chat (accepted, countered, ...). */
