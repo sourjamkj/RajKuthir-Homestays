@@ -27,6 +27,7 @@ import { rupees } from "./whatsapp-templates";
 import { sendInteractive, toWhatsappNumber } from "./whatsapp-client";
 import { getOrCreateConversation, storeOutbound } from "./wa-webhook";
 import type { QuoteParty } from "./guest-quotes-rules.ts";
+import { extraGuestNote, MAX_HEADS_INPUT } from "./party.ts";
 
 const flowResponseSchema = z
   .object({
@@ -47,7 +48,8 @@ const flowResponseSchema = z
  * capabilities: live availability/pricing and a temporary Book & Pay hold
  * for the guest's own accepted dates. It never exposes the owner's tools,
  * guest lists, existing bookings or cancellations. A change to the guest's
- * own stay is only ever a request the owner approves (request_stay_change).
+ * own stay waits for the owner's Approve, except added guests, which wait only
+ * for the guest's payment (request_stay_change).
  */
 
 const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
@@ -58,8 +60,8 @@ const json = (value: unknown) => ({
 const acceptedQuoteSchema = z.object({
   checkIn: ISO,
   checkOut: ISO,
-  adults: z.number().int().min(1).max(5),
-  children: z.number().int().min(0).max(5),
+  adults: z.number().int().min(1).max(MAX_HEADS_INPUT),
+  children: z.number().int().min(0).max(MAX_HEADS_INPUT),
   pets: z.number().int().min(0).max(4),
   totalPaise: z.number().int().positive().safe(),
   advancePaise: z.number().int().nonnegative().safe(),
@@ -166,7 +168,8 @@ export function buildGuestMcpServer(): McpServer {
       title: "Price and availability for a stay",
       description:
         "Is Raj Kuthir Homestays – Sobuj Potro (the whole 2-bedroom villa) free for these dates, and what does the stay cost? " +
-        "Same answer as the website's booking page. checkOut is the day the guest leaves. Up to 5 guests. " +
+        "Same answer as the website's booking page. checkOut is the day the guest leaves. Any number of guests is welcome and priced here; never refuse or hand off because of the number. " +
+        `${extraGuestNote()} (already inside totalPaise; extraGuestPaise is that part for the whole stay). ` +
         "Money is in paise (₹1 = 100 paise). When not available, nextFree lists the nearest free dates and reason says why " +
         "(taken, or a peak period's minimum stay). When available, bookUrl opens the website's Book & Pay with this stay filled in (list price only). " +
         "offerStep (0, 1 or 2) asks for the owner's direct-booking offer: agentOffer gives the price at that step and canOffer says whether a higher step " +
@@ -179,8 +182,8 @@ export function buildGuestMcpServer(): McpServer {
         igsid: z.string().regex(/^\d{1,32}$/).optional(),
         checkIn: ISO,
         checkOut: ISO,
-        adults: z.number().int().min(1).max(5),
-        children: z.number().int().min(0).max(5).optional(),
+        adults: z.number().int().min(1).max(MAX_HEADS_INPUT),
+        children: z.number().int().min(0).max(MAX_HEADS_INPUT).optional(),
         pets: z.number().int().min(0).max(4).optional(),
         offerStep: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
         coupon: z.string().trim().min(4).max(40).optional(),
@@ -247,8 +250,8 @@ export function buildGuestMcpServer(): McpServer {
         requests: z.string().trim().max(1000).optional(),
         checkIn: ISO,
         checkOut: ISO,
-        adults: z.number().int().min(1).max(5),
-        children: z.number().int().min(0).max(5),
+        adults: z.number().int().min(1).max(MAX_HEADS_INPUT),
+        children: z.number().int().min(0).max(MAX_HEADS_INPUT),
         pets: z.number().int().min(0).max(4),
         acceptedQuote: acceptedQuoteSchema,
       },
@@ -306,8 +309,8 @@ export function buildGuestMcpServer(): McpServer {
         requests: z.string().trim().max(1000).optional(),
         checkIn: ISO,
         checkOut: ISO,
-        adults: z.number().int().min(1).max(5),
-        children: z.number().int().min(0).max(5),
+        adults: z.number().int().min(1).max(MAX_HEADS_INPUT),
+        children: z.number().int().min(0).max(MAX_HEADS_INPUT),
         pets: z.number().int().min(0).max(4),
         acceptedQuote: acceptedQuoteSchema,
       },
@@ -515,24 +518,41 @@ export function buildGuestMcpServer(): McpServer {
   server.registerTool(
     "request_stay_change",
     {
-      title: "Ask the host to extend a confirmed stay or add guests, pets or a room heater",
+      title: "Add guests to a confirmed stay, or ask the host for more nights, pets or a room heater",
       description:
-        "Use when a guest with a confirmed booking asks for more nights (free nights right before or after their stay), more guests or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking, prices the change and sends it to the host for approval. It never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. Tell the guest the price and that the host will confirm; never say it is approved or confirmed. A room heater is ₹400 a day: when a guest with a booking wants one and agrees to pay, pass heaterDays (the days they asked for, or the nights of their stay), alone or with other changes; the same host approval and payment link follow, and the charge is recorded on the booking. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
+        "Use when a guest with a confirmed booking asks for more guests, more nights (free nights right before or after their stay) or more pets, from any channel (website, Booking.com, Airbnb, MakeMyTrip). MORE GUESTS ALONE need no approval, whatever the number: the server prices them and gives the guest a payment link at once, and the stay changes by itself once it is paid; say what the result tells you and never hand off or say the host will confirm. On Instagram pass igsid instead of messageId; there it only adds guests. Everything else goes to the host as below. Pass messageId (the id on the first line of the guest's latest WhatsApp message; the server takes the guest's number from it, never supply one), only what changes: the NEW check-in and/or check-out, and the NEW total of guests and/or pets (not the difference); anything left out stays as booked. Pass reference only if the server asks which booking. The server finds their booking and prices the change. For nights, pets or a heater it sends it to the host for approval and never changes the booking: after the host approves, the guest gets a payment link on WhatsApp, and the booking changes only once that is paid. For those, tell the guest the price and that the host will confirm; never say it is approved or confirmed. A room heater is ₹400 a day: when a guest with a booking wants one and agrees to pay, pass heaterDays (the days they asked for, or the nights of their stay), alone or with other changes; the same host approval and payment link follow, and the charge is recorded on the booking. Fewer nights, guests or pets, early check-in or late check-out are not for this tool: hand those off as usual. If it returns an error, follow its text.",
       inputSchema: {
-        messageId: z.string().min(5).max(128),
+        messageId: z.string().min(5).max(128).optional(),
+        igsid: z.string().regex(/^\d{1,32}$/).optional(),
         reference: z.string().trim().min(5).max(40).optional(),
         checkIn: ISO.optional(),
         checkOut: ISO.optional(),
-        guests: z.number().int().min(1).max(20).optional(),
+        guests: z.number().int().min(1).max(MAX_HEADS_INPUT).optional(),
         pets: z.number().int().min(0).max(6).optional(),
         heaterDays: z.number().int().min(1).max(30).optional().describe("Days of room heater (₹400 a day), only once the guest has agreed to pay for it"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ messageId, ...input }) => {
+    async ({ messageId, igsid, ...input }) => {
+      if (igsid) {
+        // The mobile this Instagram account gave for its own hold (linkIgToPhone), never one from the agent.
+        const key = await guestKeyForIg(igsid);
+        const phone = key.startsWith("p:") ? key.slice(2) : null;
+        const guestsAlone = input.guests !== undefined && !input.checkIn && !input.checkOut && input.pets === undefined && !input.heaterDays;
+        if (!phone || !guestsAlone) {
+          return {
+            content: [{ type: "text" as const, text: "This can't be done from Instagram. Ask the guest to send the same request on WhatsApp to +91 84201 13934 from the number on their booking; it is handled there." }],
+            isError: true,
+          };
+        }
+        const { requestStayChange } = await import("./stay-change-service");
+        const result = await requestStayChange({ phone, channel: "instagram", guests: input.guests, reference: input.reference });
+        if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
+        return json({ sentToHost: !result.paymentLinkSent, approvalNeeded: !result.paymentLinkSent, pricePaise: result.quotedPaise, instruction: result.text });
+      }
       const { rows } = await pool.query<{ phone: string }>(
         `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '24 hours' LIMIT 1`,
-        [messageId],
+        [messageId ?? ""],
       );
       const phone = rows[0]?.phone;
       if (!phone || !shouldAutoReply(phone)) {
@@ -542,7 +562,7 @@ export function buildGuestMcpServer(): McpServer {
       const { requestStayChange } = await import("./stay-change-service");
       const result = await requestStayChange({ phone, ...input });
       if (!result.ok) return { content: [{ type: "text" as const, text: result.text }], isError: true };
-      return json({ sentToHost: true, approved: false, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
+      return json({ sentToHost: !result.paymentLinkSent, approvalNeeded: !result.paymentLinkSent, pricePaise: result.quotedPaise, duplicate: result.duplicate, instruction: result.text });
     },
   );
 

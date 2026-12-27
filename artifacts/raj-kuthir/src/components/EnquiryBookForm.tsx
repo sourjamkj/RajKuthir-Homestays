@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { CalendarPlus, Loader2, X } from 'lucide-react';
 
 import { adminFetch } from '@/lib/admin-api';
+import { MAX_HEADS_INPUT } from '@/lib/book-link';
 
 /**
  * "Book with my details" on an enquiry: the owner fills in what the enquiry
@@ -99,8 +100,8 @@ export function EnquiryBookForm({ row, onBooked }: { row: Row; onBooked: () => v
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <label className={LABEL}>Check-in<input id={`bk-in-${row.id}`} type="date" required value={form.checkIn} onChange={set('checkIn')} className={`${INPUT} mt-1`} /></label>
         <label className={LABEL}>Check-out<input id={`bk-out-${row.id}`} type="date" required value={form.checkOut} onChange={set('checkOut')} className={`${INPUT} mt-1`} /></label>
-        <label className={LABEL}>Adults<input id={`bk-adults-${row.id}`} type="number" min={1} max={20} required value={form.adults} onChange={set('adults')} className={`${INPUT} mt-1`} /></label>
-        <label className={LABEL}>Children<input id={`bk-children-${row.id}`} type="number" min={0} max={20} value={form.children} onChange={set('children')} className={`${INPUT} mt-1`} /></label>
+        <label className={LABEL}>Adults<input id={`bk-adults-${row.id}`} type="number" min={1} max={MAX_HEADS_INPUT} required value={form.adults} onChange={set('adults')} className={`${INPUT} mt-1`} /></label>
+        <label className={LABEL}>Children<input id={`bk-children-${row.id}`} type="number" min={0} max={MAX_HEADS_INPUT} value={form.children} onChange={set('children')} className={`${INPUT} mt-1`} /></label>
         <label className={LABEL}>Pets<input id={`bk-pets-${row.id}`} type="number" min={0} max={10} value={form.pets} onChange={set('pets')} className={`${INPUT} mt-1`} /></label>
         <label className={LABEL}>Total for the stay (₹)<input id={`bk-total-${row.id}`} type="number" min={1} required value={form.total} onChange={set('total')} className={`${INPUT} mt-1`} /></label>
         <label className={LABEL}>Advance received (₹)<input id={`bk-adv-${row.id}`} type="number" min={0} value={form.advance} onChange={set('advance')} className={`${INPUT} mt-1`} /></label>

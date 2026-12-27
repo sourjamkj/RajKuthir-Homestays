@@ -32,7 +32,7 @@ test("WhatsApp Flow rejects malformed, incomplete, past and inconsistent answers
     { ...valid, check_in: "2026-11-23" },
     { ...valid, check_out: "2027-01-09" },
     { ...valid, adults: "0" },
-    { ...valid, children: "4" },
+    { ...valid, children: "999" },
     { ...valid, pet_count: "0" },
     { ...valid, pet_count: "5" },
     { ...valid, bringing_pets: "false" },

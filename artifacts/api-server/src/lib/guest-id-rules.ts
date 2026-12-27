@@ -11,9 +11,8 @@
  * Every guest uploads an ID, children included (the owner's rule). Children
  * may use a school ID or a birth certificate as well as Aadhaar or passport.
  *
- * A guest party can grow: the guest may add cards beyond the booked count.
- * That is allowed (up to MAX_EXTRA_GUESTS more, within MAX_PARTY) and the
- * owner is told, with the extra charge the rates imply.
+ * A guest party can grow: the guest may add any number of cards beyond the
+ * booked count, and the page shows the extra charge the rates imply.
  *
  * Pure: no imports with side effects, so the page, the console and the tests
  * can all lean on it.
@@ -41,12 +40,10 @@ export const PASSPORT_EXTRA_PAGE = "Address page";
  * into two photos is what made the page refuse real IDs.
  */
 export const PDF_BOTH_SIDES = "Front and back (PDF)";
-export const MAX_PARTY = 8;
-/** Top of the rate ladder (pricing.ts LADDER_MAX_GUESTS); above it the extra-adult rate applies. */
+/** Top of the rate ladder (pricing.ts LADDER_MAX_GUESTS); above it the extra-guest rate applies. */
 export const RATE_LADDER_MAX = 5;
-export const MAX_EXTRA_GUESTS = 3;
-/** Front + back per guest, plus a visa, for the largest party. */
-export const MAX_FILES_PER_SUBMIT = MAX_PARTY * 3;
+// shortcut: 100 files in one go (50 guests, front and back) so one upload can't exhaust the server; send in batches if a bigger group ever comes.
+export const MAX_FILES_PER_SUBMIT = 100;
 
 export function isIdType(value: unknown): value is IdTypeKey {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(ID_TYPES, value);
@@ -56,11 +53,6 @@ export function requiredSides(idType: IdTypeKey, foreign: boolean): string[] {
   const sides = [...ID_TYPES[idType].sides];
   if (foreign && idType === "passport") sides.push(VISA_SIDE);
   return sides;
-}
-
-/** Most cards a guest may fill: the booked count plus a few, never above MAX_PARTY. */
-export function maxCards(booked: number): number {
-  return Math.min(MAX_PARTY, Math.max(1, booked) + MAX_EXTRA_GUESTS);
 }
 
 export type SlotFile = { side: string };
@@ -80,12 +72,13 @@ export type GuestSlotInput = {
  */
 export function partyProblem(input: { booked: number; keptSlots: number[]; slots: GuestSlotInput[] }): string | null {
   const booked = Math.max(1, input.booked || 1);
-  const limit = maxCards(booked);
+  // Any number of extra guests, but no slot number far past the cards sent.
+  const last = booked + input.keptSlots.length + input.slots.length;
   const seen = new Set<number>(input.keptSlots);
 
   for (const slot of input.slots) {
     const label = `Guest ${slot.slot}`;
-    if (!Number.isInteger(slot.slot) || slot.slot < 1 || slot.slot > limit) return `${label} is not a guest on this booking.`;
+    if (!Number.isInteger(slot.slot) || slot.slot < 1 || slot.slot > last) return `${label} is not a guest on this booking.`;
     if (seen.has(slot.slot)) return `${label} appears twice. Each guest needs one card.`;
     seen.add(slot.slot);
     if (!slot.name.trim()) return `Enter the full name for ${label}.`;

@@ -13,11 +13,8 @@
  * same person is billing them twice, and it is the mistake this module exists
  * to prevent.
  *
- * Past five, each additional head is priced by who they are: a child under
- * eight is the cheaper rate. Children fill the overflow before adults do, so
- * four adults and two children pay one child surcharge rather than one adult
- * surcharge — the guest gets the better of the two readings, which is also
- * the reading nobody argues with at check-in.
+ * Past five, every additional head is one price a night, children included,
+ * and any number of guests can book (owner, 27 Dec 2026).
  *
  * Pets are charged by the length of the stay (owner's policy, Nov 2026). Up
  * to two nights is one flat charge per pet for the whole stay, because what
@@ -29,7 +26,7 @@
 /** Occupancies the rate card itself covers. Beyond this, surcharges apply. */
 export const RATE_CARD_MAX_GUESTS = 5;
 
-/** A "child" for pricing. Eight and over is a full guest at the normal rate. */
+/** Who counts as a child on the booking form. Children count as guests and pay the same. */
 export const CHILD_UNDER_AGE = 8;
 
 /**
@@ -44,9 +41,11 @@ export function securityDepositNote(): string {
   return `Refundable security deposit: ₹${(SECURITY_DEPOSIT_PAISE / 100).toLocaleString("en-IN")}, paid online before check-in and refunded after check-out`;
 }
 
-/** Per extra head per night, in paise. */
-export const EXTRA_ADULT_PAISE = 55_000; // ₹550
-export const EXTRA_CHILD_PAISE = 50_000; // ₹500
+/** Each guest above the rate card's five, per night, children included (owner, 27 Dec 2026). The one place this price lives. */
+export const EXTRA_GUEST_PAISE = 75_000; // ₹750
+
+/** Not a house limit: a typing guard ("80000" for 8), and it keeps a 30-night total inside the integer money columns. */
+export const MAX_HEADS_INPUT = 500;
 
 /** One pet, one night — once for the stay, in paise. */
 export const PET_SHORT_STAY_PAISE = 100_000; // ₹1,000
@@ -69,8 +68,7 @@ export type PartyBreakdown = {
   /** The occupancy the standing rate card is read at: heads, capped at five. */
   ratedGuests: number;
   /** Heads past five, priced separately. */
-  extraChildren: number;
-  extraAdults: number;
+  extraGuests: number;
   pets: number;
 };
 
@@ -85,28 +83,18 @@ export function breakdownOf(party: Party): PartyBreakdown {
   const pets = whole(party.pets);
 
   const heads = adults + children;
-  const overflow = Math.max(0, heads - RATE_CARD_MAX_GUESTS);
-
-  // Children absorb the overflow first — the cheaper surcharge — and adults
-  // only once the children run out.
-  const extraChildren = Math.min(children, overflow);
-  const extraAdults = overflow - extraChildren;
 
   return {
     heads,
     ratedGuests: Math.min(heads, RATE_CARD_MAX_GUESTS),
-    extraChildren,
-    extraAdults,
+    extraGuests: Math.max(0, heads - RATE_CARD_MAX_GUESTS),
     pets,
   };
 }
 
 /** What the extra heads add to every night of the stay, in paise. */
 export function surchargePerNight(breakdown: PartyBreakdown): number {
-  return (
-    breakdown.extraChildren * EXTRA_CHILD_PAISE +
-    breakdown.extraAdults * EXTRA_ADULT_PAISE
-  );
+  return breakdown.extraGuests * EXTRA_GUEST_PAISE;
 }
 
 /**
@@ -149,16 +137,21 @@ export function stayTotalPaise(input: {
  * The charges in words, for the booking page and the house rules.
  *
  * Kept here beside the numbers so the page and the bill cannot drift apart —
- * a site that advertises ₹500 while the server charges ₹550 is worse than a
+ * a site that advertises one price while the server charges another is worse than a
  * site that says nothing.
  */
 export function chargesNote(): string[] {
   return [
     `Children under ${CHILD_UNDER_AGE} count as guests — a family of four with two little ones is a party of four, at the four-guest rate.`,
-    `Above ${RATE_CARD_MAX_GUESTS} guests, each extra person is ₹${EXTRA_ADULT_PAISE / 100} a night, or ₹${EXTRA_CHILD_PAISE / 100} for a child under ${CHILD_UNDER_AGE}.`,
+    `${extraGuestNote()}.`,
     petChargeNote(),
     `${securityDepositNote()}.`,
   ];
+}
+
+/** The extra-guest price in words — the same sentence wherever the server states it. */
+export function extraGuestNote(): string {
+  return `Above ${RATE_CARD_MAX_GUESTS} guests, each extra guest is ₹${EXTRA_GUEST_PAISE / 100} a night, children included`;
 }
 
 /** The pet charge in words — the same sentence on every page that states it. */

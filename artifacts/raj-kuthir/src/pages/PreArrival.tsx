@@ -33,7 +33,6 @@ type Lookup = {
   digilockerHelp?: boolean;
   party?: {
     booked: number;
-    maxCards: number;
     accepted: PartyGuest[];
     rejected: Array<PartyGuest & { reason: string | null }>;
     extraRates: ExtraGuestRates | null;
@@ -160,7 +159,6 @@ export default function PreArrival() {
 
   const accepted = lookup?.party?.accepted ?? [];
   const booked = Math.max(1, lookup?.party?.booked ?? lookup?.booking.guests ?? 1);
-  const maxCards = lookup?.party?.maxCards ?? booked;
   const listed = accepted.length + cards.length;
   const status = useMemo(() => cards.map((c) => cardProblems(c, cards)), [cards]);
   const doneCount = status.filter((s) => s.complete).length;
@@ -289,7 +287,7 @@ export default function PreArrival() {
           </fieldset>;
         })}
 
-        {listed < maxCards && <button type="button" onClick={addGuest} className="rounded-full border border-border px-4 py-2.5 text-sm font-semibold text-primary hover:border-primary" data-testid="button-add-guest">+ Someone extra is coming</button>}
+        <button type="button" onClick={addGuest} className="rounded-full border border-border px-4 py-2.5 text-sm font-semibold text-primary hover:border-primary" data-testid="button-add-guest">+ Someone extra is coming</button>
         {listed > booked && <p className="rounded-xl border border-terracotta/40 bg-terracotta/10 p-4 text-sm leading-6 text-primary" data-testid="text-extra-guests"><strong>{listed - booked} more guest{listed - booked === 1 ? '' : 's'} than booked.</strong> {extraPerNight > 0 ? `The extra charge is about ₹${(extraPerNight / 100).toLocaleString('en-IN')} a night (₹${((extraPerNight * nights) / 100).toLocaleString('en-IN')} for ${nights} night${nights === 1 ? '' : 's'}), payable at check-in.` : 'Any extra charge is payable at check-in.'} We'll confirm on WhatsApp.</p>}
         {tooBig && <p className="text-sm text-terracotta" role="alert">These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</p>}
         {error && <p className="text-sm text-terracotta" role="alert">{error}</p>}

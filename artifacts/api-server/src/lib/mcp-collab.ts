@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { proposeCollabDeal } from "./collab-service";
 import { GUEST_SAFE_COLLAB_ACK } from "./collab-rules";
+import { MAX_HEADS_INPUT } from "./party.ts";
 
 const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 const json = (value: unknown) => ({
@@ -46,7 +47,7 @@ export function registerCollabTools(server: McpServer): void {
         preferredCheckOut: ISO.optional(),
         minNights: z.number().int().min(1).max(14).optional(),
         maxNights: z.number().int().min(1).max(14).optional(),
-        maxGuests: z.number().int().min(1).max(5).optional(),
+        maxGuests: z.number().int().min(1).max(MAX_HEADS_INPUT).optional(),
         allowPets: z.boolean().optional(),
         deliverablesNote: z.string().trim().max(300).optional(),
         rationale: z.string().trim().min(3).max(500),

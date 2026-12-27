@@ -11,6 +11,7 @@ import { getEnquiry, markQuoteSent, setAdvancePaid, setBookingDetails } from "./
 import { currentDeal, receivedAmount } from "./enquiry-conversion";
 import { sendConfirmation } from "./invoices";
 import { logger } from "./logger";
+import { MAX_HEADS_INPUT } from "./party";
 import { sendTemplate, toWhatsappNumber } from "./whatsapp-client";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { buildEnquiryQuoteTemplate, upiDetails } from "./whatsapp-templates";
@@ -216,8 +217,8 @@ export async function bookEnquiryWithDetails(id: string, b: Record<string, unkno
   };
   const checkIn = String(b.checkIn ?? "");
   const checkOut = String(b.checkOut ?? "");
-  const adults = whole(b.adults, 1, 20);
-  const children = whole(b.children, 0, 20);
+  const adults = whole(b.adults, 1, MAX_HEADS_INPUT);
+  const children = whole(b.children, 0, MAX_HEADS_INPUT);
   const pets = whole(b.pets, 0, 10);
   const total = whole(b.totalRupees, 1, 10_000_000);
   const advance = whole(b.advanceRupees, 0, 10_000_000);

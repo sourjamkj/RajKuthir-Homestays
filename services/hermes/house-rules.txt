@@ -16,9 +16,12 @@ Check-in 12:00 PM · Check-out 11:00 AM. Valid photo
 ID mandatory. Early/late timing needs prior approval
 from Owner.
 
-Occupancy must match your booking. Extra guests
-need prior approval.
-Extra: ₹1,000/person/night
+Occupancy must match your booking. Bringing more
+people? Tell us before they arrive and we add them.
+The price for more guests comes from the booking
+tools, never from this page.
+Guests not declared: ₹1,000/person/night (a charge
+for people nobody told us about, never a quote)
 
 Without approval: ₹500/hr penalty
 

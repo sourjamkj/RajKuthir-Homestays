@@ -37,9 +37,9 @@
             "input-type": "number",
             "required": true,
             "min-chars": 1,
-            "max-chars": 1,
-            "pattern": "^[1-5]$",
-            "helper-text": "1–5 adults"
+            "max-chars": 3,
+            "pattern": "^[1-9][0-9]{0,2}$",
+            "helper-text": "Any number of adults"
           },
           {
             "type": "TextInput",
@@ -48,9 +48,9 @@
             "input-type": "number",
             "required": true,
             "min-chars": 1,
-            "max-chars": 1,
-            "pattern": "^[0-5]$",
-            "helper-text": "0–5 children; 5 guests total maximum"
+            "max-chars": 3,
+            "pattern": "^(0|[1-9][0-9]{0,2})$",
+            "helper-text": "0 if none; children count as guests"
           },
           {
             "type": "RadioButtonsGroup",

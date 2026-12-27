@@ -35,7 +35,7 @@ const sections = [
     title: 'Who is staying',
     lines: [
       'The number of guests should match what you booked, so the caretaker can prepare the house properly.',
-      'Bringing someone extra is usually fine. Please clear it with us first rather than at the door.',
+      'Bringing more people is fine, whatever the number. Please tell us first rather than at the door, and we add them to your booking.',
     ],
   },
   {
@@ -81,7 +81,7 @@ const sections = [
  * repair or replacement, published so nobody is surprised by a deduction.
  */
 const charges = [
-  { item: 'Extra guest without prior approval', amount: '₹1,000 per person, per night' },
+  { item: 'Extra guest not declared before arrival', amount: '₹1,000 per person, per night' },
   { item: 'Late check-out without prior approval', amount: '₹500 per hour' },
   { item: 'Cigarette burns: floor, furniture, railings, grass mat', amount: '₹500 – ₹2,000' },
   { item: 'Damage during a celebration', amount: 'Repair cost, minimum ₹1,000' },

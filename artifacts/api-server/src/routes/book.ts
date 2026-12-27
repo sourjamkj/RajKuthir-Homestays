@@ -11,7 +11,7 @@ import { isWeekendNight, peakFor } from "../lib/pricing";
 import { applyOffer, offerPercent, type OfferStep } from "../lib/agent-offer-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 import { getEnquiry, setEnquiryStatus } from "../lib/enquiries-repo";
-import { SECURITY_DEPOSIT_PAISE } from "../lib/party";
+import { MAX_HEADS_INPUT, SECURITY_DEPOSIT_PAISE } from "../lib/party";
 import { breakdownLines } from "../lib/enquiry-followup";
 import { looksLikeOfferToken, maskPhone, offerProblem } from "../lib/enquiry-offer-rules";
 import { enquiryIdForOffer } from "../lib/enquiry-offers";
@@ -71,7 +71,7 @@ import { cardFeeFor, onlinePaymentMode, refundOnline, settleOrder, startCheckout
 import { onlineRecentlyFailed, showManualUpi } from "../lib/owner-settings-rules";
 import { manualUpiEnabled } from "../lib/owner-settings-state";
 import { notifyOwner } from "../lib/owner-alerts";
-import { holdAlert, utrAlert } from "../lib/owner-alert-rules";
+import { freeStayAlert, holdAlert, partyText, utrAlert } from "../lib/owner-alert-rules";
 
 /**
  * Self-serve Book & Pay by UPI, on top of the existing enquiry pipeline:
@@ -89,7 +89,6 @@ import { holdAlert, utrAlert } from "../lib/owner-alert-rules";
 const router: IRouter = Router();
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_GUESTS = 5;
 const HOUR = 60 * 60 * 1000;
 
 // Generous: the home-page form re-prices as the guest changes dates.
@@ -142,17 +141,11 @@ export function readParty(body: unknown): { ok: true; party: Party } | { ok: fal
     return { ok: false, error: "For stays longer than 30 nights, please send an enquiry." };
   }
 
-  const adults = whole(b.adults, 1, MAX_GUESTS);
-  const children = whole(b.children, 0, MAX_GUESTS);
+  const adults = whole(b.adults, 1, MAX_HEADS_INPUT);
+  const children = whole(b.children, 0, MAX_HEADS_INPUT);
   const pets = whole(b.pets, 0, 4);
-  if (adults === null || children === null || pets === null) {
+  if (adults === null || children === null || pets === null || adults + children > MAX_HEADS_INPUT) {
     return { ok: false, error: "Check the number of guests and pets." };
-  }
-  if (adults + children > MAX_GUESTS) {
-    return {
-      ok: false,
-      error: `Online booking is for up to ${MAX_GUESTS} guests. For a larger party, please send an enquiry.`,
-    };
   }
 
   return { ok: true, party: { checkIn, checkOut, adults, children, pets } };
@@ -531,6 +524,7 @@ router.post("/book/start", async (req, res) => {
     const now = new Date();
     let quote = priceParty(plan, read.party, settings);
     let use: { id: string; listTotalPaise: number } | undefined;
+    let codeLabel = "";
     if (req.body?.coupon && quote.ok) {
       const coupon = await quoteWithCoupon({ raw: req.body.coupon, quote, peaks: plan.peaks, today: todayInIndia(now), channel: "web" });
       if (!coupon.ok) {
@@ -539,6 +533,7 @@ router.post("/book/start", async (req, res) => {
       }
       quote = coupon.quote;
       use = coupon.use;
+      codeLabel = coupon.coupon.label;
       input.requests = [input.requests, `Collaborator code ${coupon.coupon.code} (${coupon.coupon.label})`].filter(Boolean).join(" · ");
     }
     const result = await startHold(pgStartStore, input, quote, settings, now, todayInIndia(now), use);
@@ -566,6 +561,7 @@ router.post("/book/start", async (req, res) => {
         res.status(done ? done.status : 500).json({ error: done && "error" in done.body ? String(done.body.error) : "Could not confirm the stay just now. Please try again." });
         return;
       }
+      void alertFreeStay(result.paymentRequestId, codeLabel);
       res.status(201).json({ payUrl: `/pay#${result.token}`, token: result.token, reference: result.reference, confirmed: true });
       return;
     }
@@ -756,12 +752,40 @@ router.post("/book/offer/start", async (req, res) => {
 });
 
 /** Summary PDF to the guest (if they gave an email) and a new-booking note to the owner. Never throws. */
+/** The owner's alert for a stay a free code confirmed (Sourja, 27 Dec 2026: "I should be getting notified about the booking and the number of guests"). Never throws. */
+async function alertFreeStay(paymentRequestId: string, codeLabel: string): Promise<void> {
+  try {
+    const found = await findById(paymentRequestId);
+    if (!found) return;
+    const { enquiry, request } = found;
+    const alert = freeStayAlert({
+      guestName: enquiry.name,
+      reference: request.reference,
+      checkIn: enquiry.checkIn,
+      checkOut: enquiry.checkOut,
+      party: partyText(enquiry.adults, enquiry.children),
+      codeLabel,
+    });
+    await notifyOwner({
+      event: "booking_hold",
+      ...alert,
+      href: `/admin/guests#payment-${paymentRequestId}`,
+      dedupeKey: `free-stay:${paymentRequestId}`,
+      email: { subject: alert.title, text: alert.body },
+    });
+  } catch (error) {
+    logger.warn({ err: error, paymentRequestId }, "Could not alert the owner about a free-code booking");
+  }
+}
+
 async function sendSummaryEmails(paymentRequestId: string): Promise<void> {
   try {
     const found = await findById(paymentRequestId);
     if (!found) return;
     const built = await buildBookingSummary(found);
+    const party = partyText(found.enquiry.adults, found.enquiry.children);
     const message = bookingSummaryMessages({
+      party,
       guestName: found.enquiry.name,
       guestPhone: found.enquiry.phone,
       reference: found.request.reference,
@@ -780,6 +804,7 @@ async function sendSummaryEmails(paymentRequestId: string): Promise<void> {
     await notifyOwner({
       event: "booking_hold",
       ...holdAlert({
+        party,
         guestName: found.enquiry.name,
         checkIn: found.enquiry.checkIn,
         checkOut: found.enquiry.checkOut,
@@ -956,6 +981,7 @@ router.post("/book/pay/coupon", async (req, res) => {
         res.status(done ? done.status : 500).json({ error: "We could not confirm the complimentary stay just now. Your dates are still held. Please try again or WhatsApp us." });
         return;
       }
+      void alertFreeStay(request.id, coupon.coupon.label);
       res.json({ ok: true, label: coupon.coupon.label, discountPaise: coupon.discountPaise, confirmed: true });
       return;
     }
@@ -1070,6 +1096,7 @@ router.post("/book/pay/utr", async (req, res) => {
 
     // Tell the owner now. Neither channel failing changes the guest's answer.
     const alert = ownerUtrAlert({
+      party: partyText(found.enquiry.adults, found.enquiry.children),
       guestName: found.enquiry.name,
       guestPhone: found.enquiry.phone,
       reference: result.request.reference,
@@ -1085,6 +1112,7 @@ router.post("/book/pay/utr", async (req, res) => {
       await notifyOwner({
         event: "payment_submitted",
         ...utrAlert({
+          party: partyText(found.enquiry.adults, found.enquiry.children),
           guestName: found.enquiry.name,
           checkIn: found.enquiry.checkIn,
           checkOut: found.enquiry.checkOut,

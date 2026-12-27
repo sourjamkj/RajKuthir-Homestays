@@ -115,7 +115,12 @@ export async function buildIdPack(bookingId: string, b: PackBooking): Promise<{ 
   const facts = [`Guest: ${guest}`, ...(b.guestPhone ? [`Mobile: ${b.guestPhone}`] : []), `Check-in: ${checkIn}, 12 noon`, `Check-out: ${checkOut}, 11 am`];
   facts.forEach((text, i) => cover.drawText(safe(text), { x: 40, y: 720 - i * 20, size: 12, font, color: ink }));
   cover.drawText("Documents in this file:", { x: 40, y: 600, size: 12, font: bold, color: ink });
+  // 30 on the cover, then 40 to a page for a bigger group.
   lines.slice(0, 30).forEach((text, i) => cover.drawText(`• ${safe(text)}`, { x: 50, y: 578 - i * 17, size: 10, font, color: ink }));
+  for (let from = 30, at = 1; from < lines.length; from += 40, at += 1) {
+    const page = pack.insertPage(at, [595, 842]);
+    lines.slice(from, from + 40).forEach((text, i) => page.drawText(`• ${safe(text)}`, { x: 50, y: 790 - i * 17, size: 10, font, color: ink }));
+  }
   return { pdf: await pack.save(), included };
 }
 

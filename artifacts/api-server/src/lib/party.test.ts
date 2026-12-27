@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  EXTRA_ADULT_PAISE,
-  EXTRA_CHILD_PAISE,
+  EXTRA_GUEST_PAISE,
   PET_NIGHTLY_PAISE,
   PET_SHORT_STAY_MULTI_PAISE,
   PET_SHORT_STAY_PAISE,
@@ -34,13 +33,12 @@ const nightlyRate = (_iso: string, guests: number) => CARD[guests] ?? 0;
 
 test("party · a child is a guest, not a surcharge, inside the rate card", () => {
   // Two adults, two children. Four heads, four-guest rate, nothing added.
-  // Charging ₹500 here as well would bill those children twice.
+  // Charging the extra-guest rate here as well would bill those children twice.
   const breakdown = breakdownOf({ adults: 2, children: 2, pets: 0 });
 
   assert.equal(breakdown.heads, 4);
   assert.equal(breakdown.ratedGuests, 4);
-  assert.equal(breakdown.extraChildren, 0);
-  assert.equal(breakdown.extraAdults, 0);
+  assert.equal(breakdown.extraGuests, 0);
   assert.equal(surchargePerNight(breakdown), 0);
 
   assert.equal(
@@ -64,30 +62,23 @@ test("party · the sixth head is where a surcharge starts, not the first child",
   const six = breakdownOf({ adults: 6, children: 0, pets: 0 });
 
   assert.equal(surchargePerNight(five), 0);
-  assert.equal(surchargePerNight(six), EXTRA_ADULT_PAISE);
+  assert.equal(surchargePerNight(six), EXTRA_GUEST_PAISE);
 });
 
-test("party · children absorb the overflow before adults do", () => {
-  // Four adults, two children, six heads, one over. That head is a child at
-  // ₹500 — the cheaper reading, and the one nobody argues with at check-in.
-  const breakdown = breakdownOf({ adults: 4, children: 2, pets: 0 });
-
-  assert.equal(breakdown.heads, 6);
-  assert.equal(breakdown.extraChildren, 1);
-  assert.equal(breakdown.extraAdults, 0);
-  assert.equal(surchargePerNight(breakdown), EXTRA_CHILD_PAISE);
+test("party · a child above five pays the same as an adult", () => {
+  const family = breakdownOf({ adults: 4, children: 2, pets: 0 });
+  const adults = breakdownOf({ adults: 6, children: 0, pets: 0 });
+  assert.equal(family.extraGuests, 1);
+  assert.equal(surchargePerNight(family), surchargePerNight(adults));
+  assert.equal(EXTRA_GUEST_PAISE, 75_000, "₹750 (owner, 27 Dec 2026)");
 });
 
-test("party · once the children run out, the rest are adult surcharges", () => {
-  // Six adults, one child, seven heads, two over: the child plus one adult.
-  const breakdown = breakdownOf({ adults: 6, children: 1, pets: 0 });
-
-  assert.equal(breakdown.extraChildren, 1);
-  assert.equal(breakdown.extraAdults, 1);
-  assert.equal(
-    surchargePerNight(breakdown),
-    EXTRA_CHILD_PAISE + EXTRA_ADULT_PAISE,
-  );
+test("party · Roshni's 8 adults for 2 nights are priced straight away, with no upper limit", () => {
+  // The live weekday rate card for five guests, 27 Dec 2026: ₹3,500.
+  const total = (adults: number) =>
+    stayTotalPaise({ nights: ["2027-01-18", "2027-01-19"], breakdown: breakdownOf({ adults, children: 0, pets: 0 }), nightlyRate: () => 350_000 });
+  assert.equal(total(8), 1_150_000, "(₹3,500 + 3 × ₹750) × 2 nights = ₹11,500");
+  assert.equal(total(40), 2 * (350_000 + 35 * 75_000));
 });
 
 test("party · the surcharge lands on every night, not once", () => {
@@ -96,7 +87,7 @@ test("party · the surcharge lands on every night, not once", () => {
   assert.equal(breakdown.ratedGuests, 5);
   assert.equal(
     stayTotalPaise({ nights: NIGHTS, breakdown, nightlyRate }),
-    3 * (435_000 + 2 * EXTRA_ADULT_PAISE),
+    3 * (435_000 + 2 * EXTRA_GUEST_PAISE),
   );
 });
 
@@ -162,7 +153,7 @@ test("party · a festival night keeps its override, with the surcharge on top", 
 
   assert.equal(
     stayTotalPaise({ nights: NIGHTS, breakdown, nightlyRate: festival }),
-    435_000 + 600_000 + 435_000 + 3 * EXTRA_ADULT_PAISE,
+    435_000 + 600_000 + 435_000 + 3 * EXTRA_GUEST_PAISE,
   );
 });
 

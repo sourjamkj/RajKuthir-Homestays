@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { changeSummary, guestAppliedText, guestLinkText, HEATER_PAISE_PER_DAY, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, stayChangeRefundPaise, type StayChangeView } from "./stay-change-rules.ts";
+import { changeSummary, guestAppliedText, guestLinkText, onlyAddsGuests, HEATER_PAISE_PER_DAY, ownerCardText, paidInFull, stayChangeExpired, stayChangeHoldRanges, stayChangeRefundPaise, type StayChangeView } from "./stay-change-rules.ts";
 
 const kamal: StayChangeView = {
   guestName: "Kamal J",
@@ -25,6 +25,14 @@ test("the owner's card says the price, its parts and what each button does", () 
   assert.match(card, /valid 30 minutes/);
   assert.match(card, /changes only once it is paid/);
   assert.match(card, /Reject sends the guest nothing/);
+});
+
+test("guests alone need no approval; nights, pets or a heater still do", () => {
+  const more = { ...kamal, next: { ...kamal.next, guests: 8 } };
+  assert.equal(onlyAddsGuests(more), true);
+  assert.equal(onlyAddsGuests({ ...more, next: { ...more.next, checkOut: "2026-12-30" } }), false);
+  assert.equal(onlyAddsGuests({ ...more, next: { ...more.next, pets: 1 } }), false);
+  assert.equal(onlyAddsGuests({ ...more, parts: { ...more.parts!, heaterDays: 1 } }), false);
 });
 
 test("guest messages carry no link and sign off as the team", () => {

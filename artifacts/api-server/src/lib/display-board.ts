@@ -3,9 +3,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { BUSINESS, money } from "./invoice-rules.ts";
 import { pdfSafe } from "./invoice-pdf.ts";
 import {
-  CHILD_UNDER_AGE,
-  EXTRA_ADULT_PAISE,
-  EXTRA_CHILD_PAISE,
+  extraGuestNote,
   RATE_CARD_MAX_GUESTS,
   SECURITY_DEPOSIT_PAISE,
   petChargeNote,
@@ -75,7 +73,7 @@ export function boardSections(input: BoardInput): Array<{ title: string; lines: 
     tariff.push(`${guests} guest${guests === 1 ? "" : "s"}:  Sun-Thu ${money(weekday)}  ·  Fri-Sat ${money(weekend)}  per night, whole villa`);
   }
   tariff.push(
-    `Above ${RATE_CARD_MAX_GUESTS} guests: ${money(EXTRA_ADULT_PAISE)} per extra adult, ${money(EXTRA_CHILD_PAISE)} per child under ${CHILD_UNDER_AGE}, per night (extra bedding included).`,
+    `${extraGuestNote()} (extra bedding included).`,
     petChargeNote(),
     `Refundable security deposit: ${money(SECURITY_DEPOSIT_PAISE)}, paid online before check-in, refunded after check-out.`,
     "Not registered under GST: no GST is charged on direct bookings.",

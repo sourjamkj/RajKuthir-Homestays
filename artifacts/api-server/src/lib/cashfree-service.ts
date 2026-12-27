@@ -4,6 +4,7 @@ import { findById, getBookPaySettings, logPaymentEvent, type RequestWithEnquiry 
 import { confirmPaymentRequest } from "./book-pay-confirm";
 import { ownerOnlinePaymentAlert } from "./book-pay-messages";
 import { notifyOwner } from "./owner-alerts";
+import { partyText, stayText } from "./owner-alert-rules";
 import { holdBlocks } from "./book-pay-rules";
 import { normaliseMobile } from "./phone";
 import {
@@ -354,7 +355,9 @@ async function alertOwner(
     const found = await findById(paymentRequestId);
     if (!found) return;
     const paidOrder = await paidOrderFor(paymentRequestId).catch(() => null);
+    const party = partyText(found.enquiry.adults, found.enquiry.children);
     const alert = ownerOnlinePaymentAlert({
+      party,
       guestName: found.enquiry.name,
       guestPhone: found.enquiry.phone,
       reference: found.request.reference,
@@ -375,7 +378,7 @@ async function alertOwner(
       title: confirmed
         ? `Paid online and booked: ${found.enquiry.name}`
         : `Paid online, needs your check: ${found.enquiry.name}`,
-      body: `₹${(amountPaise / 100).toLocaleString("en-IN")} · ${methodLabel(paymentGroup)} · ${found.request.reference}${problem ? ` · ${problem}` : ""}`,
+      body: `₹${(amountPaise / 100).toLocaleString("en-IN")} · ${methodLabel(paymentGroup)} · ${stayText(found.enquiry.checkIn, found.enquiry.checkOut)} · ${party} · ${found.request.reference}${problem ? ` · ${problem}` : ""}`,
       href: `/admin/guests#payment-${paymentRequestId}`,
       dedupeKey: `online-paid:${paymentRequestId}:${cfPaymentId ?? "?"}`,
       email: { subject: alert.subject, text: alert.text },

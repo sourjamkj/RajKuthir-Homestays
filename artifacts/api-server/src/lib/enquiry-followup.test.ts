@@ -23,7 +23,7 @@ const quote: QuoteResult = {
   checkOut: "2026-11-11",
   nights: 5,
   guests: 3,
-  breakdown: { heads: 3, ratedGuests: 3, extraChildren: 0, extraAdults: 0, pets: 2 },
+  breakdown: { heads: 3, ratedGuests: 3, extraGuests: 0, pets: 2 },
   roomPaise: 1_915_000,
   extraGuestPaise: 0,
   petPaise: 375_000,

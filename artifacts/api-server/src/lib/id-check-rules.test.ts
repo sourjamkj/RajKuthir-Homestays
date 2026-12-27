@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkPrompt, expectedLine, fileProblem, idCheckOn, parseCheck, slotReasons, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
+import { CHECK_BATCH, checkBatches, checkPrompt, expectedLine, fileProblem, idCheckOn, parseCheck, slotReasons, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => readFileSync(path.join(here, file), "utf8");
@@ -19,6 +19,12 @@ test("the Claude ID check stays off unless the owner switches it on", () => {
   assert.equal(idCheckOn({}), false);
   assert.equal(idCheckOn({ ID_CLAUDE_CHECK: "true" }), false);
   assert.equal(idCheckOn({ ID_CLAUDE_CHECK: " On " }), true);
+});
+
+test("a big group's photos are read in small batches, none lost", () => {
+  const files = Array.from({ length: 50 }, (_, i) => i);
+  assert.deepEqual(checkBatches(files).flat(), files);
+  assert.ok(checkBatches(files).every((b) => b.length <= CHECK_BATCH));
 });
 
 test("a photo of a bed is turned down as not an ID", () => {

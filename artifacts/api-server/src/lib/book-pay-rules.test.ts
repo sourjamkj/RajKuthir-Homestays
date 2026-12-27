@@ -366,6 +366,7 @@ test("the guest gets a summary while payment is pending, the confirmation once c
 test("the booking summary messages never call the booking confirmed", async () => {
   const { bookingSummaryMessages } = await import("./book-pay-messages.ts");
   const m = bookingSummaryMessages({
+    party: "8 guests",
     guestName: "Rana Datta",
     guestPhone: "+91 98300 40042",
     reference: "RK-18NOV-AB12C",
@@ -383,6 +384,7 @@ test("the booking summary messages never call the booking confirmed", async () =
   assert.doesNotMatch(m.guest.text, /is confirmed|booking confirmed/i);
   assert.match(m.owner.subject, /payment pending/);
   assert.match(m.owner.text, /Not paid yet/);
+  assert.match(m.owner.text, /· 8 guests/);
 });
 
 test("the confirmed message for a complimentary stay shows no advance or balance", async () => {

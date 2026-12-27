@@ -37,14 +37,14 @@ export type RateOverride = {
 
 /**
  * What extra heads and pets cost, sent with the plan rather than hard-coded
- * here. One source for these numbers means the page cannot advertise ₹500
- * while the server charges ₹550 — which is worse than saying nothing at all.
+ * here. One source for these numbers means the page cannot advertise one price
+ * while the server charges another price, which is worse than saying nothing at all.
  */
 export type RateExtras = {
-  /** Under this age a guest is charged the child rate for an extra head. */
+  /** Under this age a guest is a child; children count as guests and pay the same. */
   childUnderAge: number;
-  extraAdultPaise: number;
-  extraChildPaise: number;
+  /** Each guest above maxGuests, per night, children included. */
+  extraGuestPaise: number;
   /** One pet, one night, once for the stay. */
   petPaise: number;
   /** Per pet for the stay with two or more pets or a two-night stay. */
@@ -97,8 +97,7 @@ export type Party = { adults: number; children: number; pets: number };
 export type PartyBreakdown = {
   heads: number;
   ratedGuests: number;
-  extraChildren: number;
-  extraAdults: number;
+  extraGuests: number;
   pets: number;
 };
 
@@ -113,16 +112,11 @@ export function breakdownOf(plan: RatePlan | undefined, party: Party): PartyBrea
   const adults = Math.max(0, Math.floor(party.adults));
   const children = Math.max(0, Math.floor(party.children));
   const heads = adults + children;
-  const overflow = Math.max(0, heads - cap);
-
-  // Children take the cheaper surcharge first.
-  const extraChildren = Math.min(children, overflow);
 
   return {
     heads,
     ratedGuests: Math.min(heads, cap),
-    extraChildren,
-    extraAdults: overflow - extraChildren,
+    extraGuests: Math.max(0, heads - cap),
     pets: Math.max(0, Math.floor(party.pets)),
   };
 }
@@ -131,13 +125,7 @@ export function surchargePerNight(
   plan: RatePlan | undefined,
   breakdown: PartyBreakdown,
 ): number {
-  const extras = plan?.extras;
-  if (!extras) return 0;
-
-  return (
-    breakdown.extraChildren * extras.extraChildPaise +
-    breakdown.extraAdults * extras.extraAdultPaise
-  );
+  return breakdown.extraGuests * (plan?.extras?.extraGuestPaise ?? 0);
 }
 
 /** Pets: a flat charge each up to two nights (₹1,000 for one pet one night, else less each); per night from three. Mirrors party.ts. */

@@ -45,7 +45,7 @@ test("a change adds guests or pets, never fewer; an extra charge alone needs cha
   assert.match(extensionProblem(old, { ...old, guests: 2 }, "2026-12-21")!, /fewer/);
   assert.match(extensionProblem(old, old, "2026-12-21")!, /extra charge/);
   assert.equal(extensionProblem(old, old, "2026-12-21", true), null);
-  assert.match(extensionProblem(old, { ...old, guests: 0 }, "2026-12-21")!, /between 1 and 20/);
+  assert.match(extensionProblem(old, { ...old, guests: 0 }, "2026-12-21")!, /number of guests/);
 });
 
 // Flat ₹3,000 a night; 10% off every night once the stay reaches 7 nights.
@@ -84,6 +84,10 @@ test("each added guest pays ₹500 for every night of the stay; nothing else cha
   assert.equal(quote.addedNights, 0);
   assert.equal(quote.addedGuests, 1);
   assert.equal(quote.totalPaise, 150_000, "the ₹1,500 agreed with Kamal");
+  const group = priceExtension({ ...kamal, guests: 4 }, { ...kamal, guests: 7 }, pricing);
+  assert.ok(group.ok);
+  assert.equal(group.totalPaise, 3 * (50_000 + 2 * 75_000), "the fifth guest ₹500, the sixth and seventh ₹750");
+  assert.equal(group.extraGuestNightPaise, null, "two rates, so no single one to show");
   const edited = priceExtension(kamal, { ...kamal, guests: 5 }, pricing, 60_000);
   assert.ok(edited.ok);
   assert.equal(edited.totalPaise, 2 * 60_000 * 3, "the owner's own rate");
@@ -92,14 +96,14 @@ test("each added guest pays ₹500 for every night of the stay; nothing else cha
   assert.equal(charge.totalPaise, 0, "an extra charge alone is priced by the owner");
 });
 
-test("a sixth adult's surcharge rides on the added night's card price, pets pay only the difference", () => {
+test("a sixth guest's surcharge rides on the added night's card price, pets pay only the difference", () => {
   const old = { checkIn: "2026-12-10", checkOut: "2026-12-12", ...party(6, 1) };
   const quote = priceExtension(old, { checkIn: "2026-12-10", checkOut: "2026-12-13" }, pricing);
   assert.ok(quote.ok);
-  assert.equal(quote.roomPaise, 300_000 + 55_000); // one adult past five, one night
+  assert.equal(quote.roomPaise, 300_000 + 75_000); // one guest past five, one night
   assert.equal(quote.extraGuestPaise, 0);
   assert.equal(quote.petPaise, 37_500 * 3 - 75_000); // 3 nights at ₹375 less the 2-night ₹750
-  assert.equal(quote.totalPaise, 300_000 + 55_000 + 37_500);
+  assert.equal(quote.totalPaise, 300_000 + 75_000 + 37_500);
 });
 
 test("a peak minimum stay is judged on the new stay; no party size, no price", () => {

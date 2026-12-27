@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   documentLabel,
   extraGuestPerNightPaise,
-  maxCards,
   partyProblem,
   requiredSides,
   type GuestSlotInput,
@@ -54,18 +53,18 @@ test("names and ID types are required", () => {
   assert.match(partyProblem({ booked: 1, keptSlots: [], slots: [card(1, { idType: "ration" })] })!, /Choose an ID type/);
 });
 
-test("extra guests are allowed up to a cap", () => {
-  assert.equal(maxCards(4), 7);
-  assert.equal(maxCards(6), 8);
+test("any number of guests can upload, but one cannot be skipped", () => {
+  const group = Array.from({ length: 30 }, (_, i) => card(i + 1));
+  assert.equal(partyProblem({ booked: 8, keptSlots: [], slots: group }), null);
   assert.equal(partyProblem({ booked: 2, keptSlots: [], slots: [card(1), card(2), card(3)] }), null);
   assert.match(partyProblem({ booked: 2, keptSlots: [], slots: [card(1), card(2), card(6)] })!, /not a guest/);
 });
 
-test("extra-guest charge follows the ladder, then the extra-adult rate", () => {
-  const rates = { includedGuests: 2, ladderPaise: 20_000, ladderMax: 5, abovePaise: 55_000 };
+test("extra-guest charge follows the ladder, then the extra-guest rate", () => {
+  const rates = { includedGuests: 2, ladderPaise: 20_000, ladderMax: 5, abovePaise: 75_000 };
   assert.equal(extraGuestPerNightPaise(4, 4, rates), 0);
   assert.equal(extraGuestPerNightPaise(4, 5, rates), 20_000);
-  assert.equal(extraGuestPerNightPaise(4, 6, rates), 75_000);
+  assert.equal(extraGuestPerNightPaise(4, 6, rates), 95_000);
   assert.equal(extraGuestPerNightPaise(1, 3, rates), 20_000);
 });
 

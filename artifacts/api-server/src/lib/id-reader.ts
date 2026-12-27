@@ -2,7 +2,7 @@ import { logger } from "./logger";
 import { geminiUsage, llmLogFields } from "./llm-cost-rules.ts";
 import { idModelOrder, isGeminiModel, compareChecks, compareReads } from "./id-model-rules.ts";
 import { parseRead, readPrompt, READ_SCHEMA, type FileRead } from "./id-read-rules.ts";
-import { CHECK_SCHEMA, checkPrompt, expectedLine, parseCheck, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
+import { CHECK_BATCH, CHECK_SCHEMA, checkBatches, checkPrompt, expectedLine, parseCheck, type ExpectedFile, type FileCheck } from "./id-check-rules.ts";
 
 /**
  * Reads ID files with Claude, or Gemini when ID_READER_MODEL names one (Claude then backs it up): for an emailed stack, who each file belongs to,
@@ -212,6 +212,11 @@ export async function readIdFiles(files: IdFile[], now = new Date()): Promise<Fi
 
 /** Claude's check of each uploaded ID against what the guest said it is (id-check-rules.ts). Null when it could not run. */
 export async function checkIdFiles(files: Array<IdFile & { expected: ExpectedFile }>, now = new Date()): Promise<FileCheck[] | null> {
+  if (files.length > CHECK_BATCH) {
+    const parts = await Promise.all(checkBatches(files).map((batch) => checkIdFiles(batch, now)));
+    if (parts.some((part) => part === null)) return null;
+    return parts.flatMap((part, b) => part!.map((check) => ({ ...check, index: check.index + b * CHECK_BATCH })));
+  }
   const labels = files.map((f, i) => expectedLine(i + 1, f.expected));
   const prompt = checkPrompt(files.length, today(now));
   const raw = await askAboutFiles(files, labels, prompt, CHECK_SCHEMA, "Checking guest IDs");

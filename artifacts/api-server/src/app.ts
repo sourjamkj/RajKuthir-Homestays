@@ -110,6 +110,8 @@ app.use((_req, res, next) => {
 });
 
 app.use(cookieParser());
+// A whole group's ID photos arrive in one request: about 30 guests, front and back (id-photo-check.ts MAX_TOTAL_BYTES).
+app.use("/api/guest/onboarding/submit", express.json({ limit: "40mb" }));
 app.use(
   express.json({
     limit: "12mb",

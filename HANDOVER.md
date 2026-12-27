@@ -432,3 +432,13 @@ Sourja (21 Dec): "Hermes can do it on my approval the whole modification"; "Any 
 - `/deduct <RK ref> <₹ to keep> <reason>` shows a card (guest, refund, kept, reason); Confirm refunds the rest through `POST /api/ops/deposits/refund/partial`, or records it as already paid back. Stored in the existing `deduction_paise` / `deduction_note`.
 - Refunds from Ryan and the console now refuse when Razorpay already shows a different refund on the payment (before, a dashboard part refund not yet recorded could have been followed by a second one).
 - A part refund sends no `deposit_refunded` WhatsApp: the approved template says ₹2,500. A template that states the amount needs Meta's approval first; not made.
+
+## 27 Dec 2026: Any number of guests, ₹750 a night above five (Claude; branch claude/any-party-size, draft)
+- Why: Sourja, 27 Dec: "Let's allow every number of guests and start adding ₹750 as we had planned. Don't forward anything to me, okay?", "It's for guests count more than 5", and for collaborators "you can allow them, and I should be getting notified about the booking and the number of guests as we always do."
+- One price in one place: `EXTRA_GUEST_PAISE` in `lib/party.ts`, children included (replaces ₹550 adult / ₹500 child). Site, Hermes, console, display board, house rules and PDF read it. 1 to 5 guests and pets are unchanged. `MAX_HEADS_INPUT` (500) is a typing guard, not a house limit.
+- Hermes: quotes and books any size. `request_stay_change` with only more guests makes the payment link at once, with no Approve; more nights, pets or a heater still ask Sourja. Added guests up to the fifth stay ₹500 a night (Sourja, 21 Dec), above it ₹750. A second request closes the first unpaid link. Instagram: guests only, Pay button goes to the guest's WhatsApp.
+- Codes no longer limit the party, so codes issued "for up to 4 guests" work for any group.
+- Owner alerts (hold, UTR, online payment) now state the guests. A free-code booking on the website sent Sourja no alert at all; it does now.
+- IDs: any number of guest cards; one upload takes about 30 guests' photos (28 MB / 100 files). Claude reads them 18 files at a time.
+- "₹1,000/person/night" in the house rules is only for guests nobody declared; the wording says so and Hermes is told never to quote it.
+- After merge: restart hermes (it reads SOUL.md and the tool list at start). The WhatsApp booking form in Meta keeps its old limits until `assets/wa-flow-01-booking-enquiry.json` is published there.

@@ -1,6 +1,6 @@
 import { rangesOverlap, type DateRange } from "./availability.ts";
 import { nightsOf } from "./enquiry-quote.ts";
-import { breakdownOf, petCharge, surchargePerNight } from "./party.ts";
+import { breakdownOf, EXTRA_GUEST_PAISE, MAX_HEADS_INPUT, petCharge, surchargePerNight } from "./party.ts";
 
 /**
  * Extending a confirmed stay into free nights before or after it.
@@ -58,7 +58,7 @@ export function addedRanges(old: Stay, next: Stay): DateRange[] {
 
 export type Party = { guests: number | null; pets: number | null };
 
-/** Sourja's suggested rate (21 Dec 2026, from 49 past stays): each added guest, per night of the stay. */
+/** Sourja's suggested rate (21 Dec 2026, from 49 past stays): each guest added within the rate card's five, per night. Above five it is EXTRA_GUEST_PAISE. */
 // shortcut: the default lives in code and is editable per change in the console; move it to Settings if it changes often.
 export const EXTRA_GUEST_NIGHT_PAISE = 50_000;
 
@@ -80,7 +80,7 @@ export function extensionProblem(
   }
   const guests = next.guests ?? old.guests ?? null;
   const pets = next.pets ?? old.pets ?? 0;
-  if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 20)) return "Choose between 1 and 20 guests.";
+  if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > MAX_HEADS_INPUT)) return "Check the number of guests.";
   if (!Number.isInteger(pets) || pets < 0 || pets > 6) return "Choose between 0 and 6 pets.";
   if ((old.guests != null && guests !== null && guests < old.guests) || pets < (old.pets ?? 0)) {
     return "A change can only add guests or pets. To take back a change you just made, press Undo on this stay; for fewer than booked, edit the booking.";
@@ -110,7 +110,8 @@ export type ExtensionQuote =
       /** The stay's own price per night (its total over its nights), the floor for added nights. */
       ownNightPaise: number;
       addedGuests: number;
-      extraGuestNightPaise: number;
+      /** One rate for every added guest, or null when some fall within five and some above. */
+      extraGuestNightPaise: number | null;
       extraGuestPaise: number;
       petPaise: number;
       totalPaise: number;
@@ -120,7 +121,8 @@ export type ExtensionQuote =
 /**
  * The price of a change, by Sourja's rule (21 Dec 2026): each added night at
  * the stay's own price per night, never below today's rate card for the party;
- * each added guest at `extraGuestNightPaise` for every night of the new stay;
+ * each added guest for every night of the new stay, at EXTRA_GUEST_NIGHT_PAISE up to
+ * five guests and EXTRA_GUEST_PAISE above (or the one rate the owner typed);
  * pets pay the difference in the pet charge. Guests are all treated as adults
  * (the ledger does not split out children). The owner can change the total.
  */
@@ -128,7 +130,7 @@ export function priceExtension(
   old: Stay & Party & { grossPaise?: number | null },
   next: Stay & Partial<Party>,
   pricing: ExtensionPricing,
-  extraGuestNightPaise = EXTRA_GUEST_NIGHT_PAISE,
+  ownerRatePaise?: number,
 ): ExtensionQuote {
   const before = breakdownOf({ adults: old.guests, children: 0, pets: old.pets });
   if (before.heads < 1) return { ok: false, reason: "Add the number of guests to this booking first." };
@@ -157,7 +159,11 @@ export function priceExtension(
 
   const roomPaise = perNight.reduce((sum, n) => sum + n.paise, 0);
   const addedGuests = Math.max(0, after.heads - before.heads);
-  const extraGuestPaise = addedGuests * extraGuestNightPaise * nights.length;
+  const addedAbove = after.extraGuests - before.extraGuests;
+  const extraPerNight = ownerRatePaise === undefined
+    ? (addedGuests - addedAbove) * EXTRA_GUEST_NIGHT_PAISE + addedAbove * EXTRA_GUEST_PAISE
+    : addedGuests * ownerRatePaise;
+  const extraGuestPaise = extraPerNight * nights.length;
   const petPaise = Math.max(0, petCharge(after, nights.length) - petCharge(before, oldNights));
 
   return {
@@ -167,7 +173,7 @@ export function priceExtension(
     roomPaise,
     ownNightPaise,
     addedGuests,
-    extraGuestNightPaise,
+    extraGuestNightPaise: ownerRatePaise ?? (addedAbove === 0 ? EXTRA_GUEST_NIGHT_PAISE : addedAbove === addedGuests ? EXTRA_GUEST_PAISE : null),
     extraGuestPaise,
     petPaise,
     totalPaise: roomPaise + extraGuestPaise + petPaise,

@@ -2,8 +2,7 @@ import { Router, type IRouter } from "express";
 import { MAX_GUESTS } from "@workspace/db";
 import {
   CHILD_UNDER_AGE,
-  EXTRA_ADULT_PAISE,
-  EXTRA_CHILD_PAISE,
+  EXTRA_GUEST_PAISE,
   PET_NIGHTLY_FROM_NIGHTS,
   PET_NIGHTLY_PAISE,
   PET_SHORT_STAY_MULTI_PAISE,
@@ -97,8 +96,10 @@ router.get("/rates", async (_req, res) => {
     ...plan,
     extras: {
       childUnderAge: CHILD_UNDER_AGE,
-      extraAdultPaise: EXTRA_ADULT_PAISE,
-      extraChildPaise: EXTRA_CHILD_PAISE,
+      extraGuestPaise: EXTRA_GUEST_PAISE,
+      /** The same price under its old names, for pages still open from before 27 Dec 2026. */
+      extraAdultPaise: EXTRA_GUEST_PAISE,
+      extraChildPaise: EXTRA_GUEST_PAISE,
       /** One pet, one night (kept under its old name for cached pages). */
       petPaise: PET_SHORT_STAY_PAISE,
       /** Per pet for the stay: two or more pets, or a two-night stay. */

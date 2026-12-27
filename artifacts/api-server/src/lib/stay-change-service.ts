@@ -7,13 +7,14 @@ import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { payLinkProblem, payLinkRequest } from "./pay-link-command-rules";
-import { createRazorpayPaymentLink, createRazorpayRefund, getRazorpayPayment, getRazorpayPaymentLink, getRazorpayPaymentRefunds, razorpayConfig, RazorpayError } from "./razorpay";
+import { cancelRazorpayPaymentLink, createRazorpayPaymentLink, createRazorpayRefund, getRazorpayPayment, getRazorpayPaymentLink, getRazorpayPaymentRefunds, razorpayConfig, RazorpayError } from "./razorpay";
 import { claimStayChange, createOrReuseStayChange, getStayChange, openStayChanges, type StayChangeRow } from "./stay-change-repo";
 import {
   changeSummary,
   guestAppliedText,
   guestLinkText,
   HEATER_PAISE_PER_DAY,
+  onlyAddsGuests,
   ownerCardText,
   paidInFull,
   STAY_CHANGE_LINK_MINUTES,
@@ -30,8 +31,9 @@ import { isWhatsappEnabled, sendInteractive, sendText } from "./whatsapp-client"
  * Guest stay changes through Hermes (see stay-change-rules.ts): request -> the
  * owner's Telegram Approve/Reject -> a payment link to the guest -> the change
  * applied once paid (checked by the Book & Pay cron). Off unless
- * HERMES_STAY_CHANGES=on. Nothing reaches the guest before the owner's Approve,
- * and the booking changes only after payment, under the booking lock.
+ * HERMES_STAY_CHANGES=on. Added nights, pets and heaters wait for the owner's
+ * Approve; adding guests alone gets its payment link at once (owner, 27 Dec
+ * 2026). The booking changes only after payment, under the booking lock.
  */
 export const stayChangesOn = (): boolean => process.env["HERMES_STAY_CHANGES"]?.trim() === "on";
 
@@ -86,7 +88,58 @@ async function messageGuest(phone: string, text: string, link?: { url: string; l
   return { ok: true };
 }
 
-/** Hermes's tool: files the request and sends the owner the Approve/Reject card. */
+type StayChangeAnswer = { ok: true; text: string; quotedPaise: number; duplicate: boolean; paymentLinkSent?: boolean } | { ok: false; text: string };
+
+/** Makes the change's payment link and marks the request link_sent; nothing is sent here. */
+async function makeLink(row: StayChangeRow, booking: Booking): Promise<{ ok: true; url: string } | { ok: false; status: number; text: string }> {
+  const config = razorpayConfig();
+  const problem = payLinkProblem({ status: booking.status, checkOut: booking.checkOut, reference: booking.reference }, todayInIndia());
+  if (!config || process.env["RYAN_PAYLINKS"]?.trim() !== "on" || problem) {
+    return { ok: false, status: 409, text: `Can't make the payment link (${problem ?? "payment links are off"}). The request stays open; use Change in the console instead.` };
+  }
+  let link;
+  try {
+    link = await createRazorpayPaymentLink(
+      config,
+      payLinkRequest({ reference: booking.reference ?? "", amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), minutes: STAY_CHANGE_LINK_MINUTES, tag: `SC-${row.id}` }),
+    );
+  } catch (error) {
+    const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer";
+    return { ok: false, status: 502, text: `Razorpay refused the link (${message}). The request stays open; tap Approve again later or use the console.` };
+  }
+  if (!(await claimStayChange(row.id, "pending", "link_sent", { linkId: link.id, linkUrl: link.short_url }))) {
+    // Someone else got there first: this second link must not be payable.
+    await cancelRazorpayPaymentLink(config, link.id).catch(() => undefined);
+    return { ok: false, status: 200, text: `Already handled: ${booking.reference}.` };
+  }
+  return { ok: true, url: link.short_url };
+}
+
+/**
+ * A guest who changes the number again gets one payable link, not two: an
+ * unpaid link for another number of guests is closed first. Null when clear.
+ */
+async function closeOtherLinks(booking: Booking, next: { guests: number }): Promise<string | null> {
+  const config = razorpayConfig();
+  if (!config) return null;
+  const busy = "The guest's last payment for a change to this stay is still being processed. Tell them it is, and to message again in ten minutes if they want to add more.";
+  const others = (await openStayChanges()).filter((r) => r.bookingId === booking.id && r.status === "link_sent" && r.linkId);
+  for (const row of others) {
+    const link = await getRazorpayPaymentLink(config, row.linkId!).catch(() => null);
+    if (!link || link.status === "paid" || link.status === "partially_paid") return busy;
+    if (link.status === "created") {
+      const alone = onlyAddsGuests(viewOf(booking, row));
+      if (alone && row.newGuests === next.guests) continue;
+      if (!alone) return "A payment link for another change to this stay is open. Ask the guest to pay that one first; then call again for the extra guests.";
+      // Refused when the guest paid it this very moment: that change is about to be applied.
+      if (!(await cancelRazorpayPaymentLink(config, row.linkId!).then(() => true, () => false))) return busy;
+    }
+    await claimStayChange(row.id, "link_sent", "expired");
+  }
+  return null;
+}
+
+/** Hermes's tool: prices the change; guests alone get their link at once, anything else goes to the owner as an Approve/Reject card. */
 export async function requestStayChange(input: {
   phone: string;
   reference?: string;
@@ -96,7 +149,9 @@ export async function requestStayChange(input: {
   pets?: number;
   /** Days of room heater the guest agreed to pay for (₹400 a day). */
   heaterDays?: number;
-}): Promise<{ ok: true; text: string; quotedPaise: number; duplicate: boolean } | { ok: false; text: string }> {
+  /** Instagram replies can't carry a payment link, so the Pay button goes to the guest's WhatsApp. */
+  channel?: "whatsapp" | "instagram";
+}): Promise<StayChangeAnswer> {
   if (!stayChangesOn()) return { ok: false, text: "Stay changes through you are switched off. Hand off to the host." };
   const today = todayInIndia();
   const stay = await guestStay(input.phone, input.reference, today);
@@ -119,6 +174,11 @@ export async function requestStayChange(input: {
   const totalPaise = (quoted?.quote.ok ? quoted.quote.totalPaise : 0) + heaterPaise;
   if (totalPaise < 100) return { ok: false, text: "This change has no price to charge. Hand off to the host." };
   const quote = { ...(quoted?.quote ?? {}), oldGuests: stay.guests, oldPets: stay.pets, heaterDays, heaterPaise, totalPaise };
+  const guestsAlone = onlyAddsGuests({ old: stay, next, parts: { heaterDays } });
+  if (guestsAlone) {
+    const wait = await closeOtherLinks(stay, next);
+    if (wait) return { ok: false, text: wait };
+  }
   const { row, created } = await createOrReuseStayChange({
     bookingId: stay.id,
     phone: input.phone,
@@ -131,6 +191,28 @@ export async function requestStayChange(input: {
     quotedPaise: totalPaise,
     quote,
   });
+  const rupees = `₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")}`;
+  if (guestsAlone) {
+    const view = viewOf(stay, row);
+    const once = `The stay changes to ${row.newGuests} guests by itself once it is paid, and each new guest adds an ID with the same upload link. No approval is needed; don't hand this off.`;
+    const share = (url: string) => input.channel === "instagram"
+      ? `Tell the guest the price, ${rupees} for ${changeSummary(view)}, and that the payment link is waiting on WhatsApp: ask them to message +91 84201 13934 there from the number on their booking. ${once}`
+      : `Give the guest the price, ${rupees} for ${changeSummary(view)}, and this payment link, valid ${STAY_CHANGE_LINK_MINUTES} minutes: ${url} ${once}`;
+    if (row.status === "link_sent" && row.linkUrl) return { ok: true, quotedPaise: row.quotedPaise, duplicate: true, paymentLinkSent: true, text: share(row.linkUrl) };
+    const link = await makeLink(row, stay);
+    if (link.ok) {
+      logger.info({ bookingId: stay.id, changeId: row.id, quotedPaise: row.quotedPaise, guests: row.newGuests }, "Extra guests priced and payment link made without approval");
+      const sent = await messageGuest(row.phone, guestLinkText(view), { url: link.url, label: `Pay ${rupees}` });
+      return {
+        ok: true,
+        quotedPaise: row.quotedPaise,
+        duplicate: false,
+        paymentLinkSent: true,
+        text: sent.ok ? `The guest just got the price (${rupees} for ${changeSummary(view)}) with a Pay button, valid ${STAY_CHANGE_LINK_MINUTES} minutes. Say in one line that the button is ${input.channel === "instagram" ? "in their WhatsApp chat with us" : "just above"}. ${once}` : share(link.url),
+      };
+    }
+    logger.warn({ changeId: row.id, reason: link.text }, "Extra guests: no payment link, so the owner gets the card");
+  }
   if (created) {
     const card = ownerCardText(viewOf(stay, row));
     const tg = await sendOwnerTelegramMessage(card, [[["Approve & send link", `sc:a:${row.id}`], ["Reject", `sc:r:${row.id}`]]]).catch(() => ({ ok: false as const }));
@@ -139,7 +221,6 @@ export async function requestStayChange(input: {
     }
     logger.info({ bookingId: stay.id, changeId: row.id, quotedPaise: row.quotedPaise }, "Stay change requested through Hermes");
   }
-  const rupees = `₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")}`;
   return {
     ok: true,
     quotedPaise: row.quotedPaise,
@@ -175,31 +256,15 @@ export async function reviewStayChange(id: string, action: "approve" | "reject")
     await claimStayChange(id, "pending", "failed", { error: recheck.error });
     return { status: 200, text: `Can't approve ${view.reference}: ${recheck.error} Nothing was sent to the guest.` };
   }
-  const config = razorpayConfig();
-  const problem = payLinkProblem({ status: booking.status, checkOut: booking.checkOut, reference: booking.reference }, todayInIndia());
-  if (!config || process.env["RYAN_PAYLINKS"]?.trim() !== "on" || problem) {
-    return { status: 409, text: `Can't make the payment link (${problem ?? "payment links are off"}). The request stays open; use Change in the console instead.` };
-  }
-  let link;
-  try {
-    link = await createRazorpayPaymentLink(
-      config,
-      payLinkRequest({ reference: view.reference, amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), minutes: STAY_CHANGE_LINK_MINUTES, tag: `SC-${row.id}` }),
-    );
-  } catch (error) {
-    const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer";
-    return { status: 502, text: `Razorpay refused the link (${message}). The request stays open; tap Approve again later or use the console.` };
-  }
-  if (!(await claimStayChange(id, "pending", "link_sent", { linkId: link.id, linkUrl: link.short_url }))) {
-    return { status: 200, text: `Already handled: ${view.reference}.` };
-  }
+  const link = await makeLink(row, booking);
+  if (!link.ok) return { status: link.status, text: link.text };
   const amount = `₹${Math.round(row.quotedPaise / 100).toLocaleString("en-IN")}`;
-  const sent = await messageGuest(row.phone, guestLinkText(view), { url: link.short_url, label: `Pay ${amount}` });
+  const sent = await messageGuest(row.phone, guestLinkText(view), { url: link.url, label: `Pay ${amount}` });
   return {
     status: 200,
     text: sent.ok
       ? `Approved ${view.reference}: ${amount} payment link sent to the guest on WhatsApp, valid ${STAY_CHANGE_LINK_MINUTES} minutes, with any added nights held until then. The stay changes once it is paid; you'll hear here.`
-      : `Approved ${view.reference}, but the WhatsApp message didn't go (${sent.error}). Forward this link yourself within ${STAY_CHANGE_LINK_MINUTES} minutes: ${link.short_url}`,
+      : `Approved ${view.reference}, but the WhatsApp message didn't go (${sent.error}). Forward this link yourself within ${STAY_CHANGE_LINK_MINUTES} minutes: ${link.url}`,
   };
 }
 

@@ -21,6 +21,7 @@ export type Coupon = {
   value: number;
   minNights: number;
   maxNights: number | null;
+  /** Kept on older codes but no longer checked: a code never limits the party (owner, 27 Dec 2026). */
   maxGuests: number | null;
   allowPets: boolean;
   /** Only Sunday–Thursday nights (the weekday rate), never Friday or Saturday. */
@@ -75,7 +76,6 @@ export function couponProblem(coupon: Coupon, ctx: CouponContext): string | null
   const nights = nightsOf(ctx.checkIn, ctx.checkOut);
   if (nights.length < coupon.minNights) return `This code needs at least ${coupon.minNights} night${coupon.minNights === 1 ? "" : "s"}.`;
   if (coupon.maxNights !== null && nights.length > coupon.maxNights) return `This code covers at most ${coupon.maxNights} night${coupon.maxNights === 1 ? "" : "s"}.`;
-  if (coupon.maxGuests !== null && ctx.guests > coupon.maxGuests) return `This code is for up to ${coupon.maxGuests} guest${coupon.maxGuests === 1 ? "" : "s"}.`;
   if (!coupon.allowPets && ctx.pets > 0) return "This code is not valid for stays with pets.";
   if ((coupon.stayFrom && ctx.checkIn < coupon.stayFrom) || (coupon.stayTo && ctx.checkOut > coupon.stayTo)) {
     return "This code is not valid for those dates.";
