@@ -41,6 +41,16 @@ class SplitSystem(unittest.TestCase):
         self.assertIsNone(c.split_system(None, MARK))
 
 
+class StartsTurn(unittest.TestCase):
+    def test_only_a_new_guest_message_starts_a_turn(self):
+        tool = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}
+        self.assertTrue(c.starts_turn([{"role": "user", "content": "Hi"}]))
+        self.assertTrue(c.starts_turn([tool, {"role": "user", "content": [{"type": "text", "text": "Hi"}]}]))
+        self.assertFalse(c.starts_turn([tool]))
+        self.assertFalse(c.starts_turn([{"role": "assistant", "content": "Hi"}]))
+        self.assertFalse(c.starts_turn([]))
+
+
 class Cost(unittest.TestCase):
     def test_sonnet_with_cache(self):
         usd = c.cost_usd("claude-sonnet-5-5", c.counts(usage(1000, 8000, 2000, 500)))

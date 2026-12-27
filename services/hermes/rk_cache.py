@@ -46,6 +46,14 @@ def split_system(content, marker=None):
     ]
 
 
+def starts_turn(messages) -> bool:
+    """True when the request ends with a guest's new message, not with a tool result inside the current turn."""
+    last = messages[-1] if messages else {}
+    content = last.get("content")
+    return last.get("role") == "user" and not (isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in content))
+
+
 def debug_on(env=os.environ) -> bool:
     return (env.get("LLM_DEBUG_LOGS") or "").strip().lower() not in ("off", "false", "0", "no")
 

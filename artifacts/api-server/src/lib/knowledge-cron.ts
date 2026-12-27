@@ -55,6 +55,7 @@ async function run(): Promise<void> {
     const sent = await sendCard(e);
     if (!sent.ok) { logger.warn({ reason: "reason" in sent ? sent.reason : "unknown", topic: clip(e.topic, 40) }, "Knowledge nudge not sent"); break; }
     await markNudged(e.id);
+    logger.info({ id: e.id, reminder: !!e.nudgeCount }, "Question card sent to the owner");
   }
 }
 
