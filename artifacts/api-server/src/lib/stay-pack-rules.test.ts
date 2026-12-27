@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { POSTER_WIFI_SSID, parseWifiQr, stayPack, wifiMissingAlert, wifiQrText, withPosterWifi } from "./stay-pack-rules.ts";
 
 const phones = { host: "+91 62903 99165", caretaker: "+91 78726 85558" };
-const empty = { wifiSsid: "", wifiPassword: "", arrival: "", contacts: [] };
+const empty = { wifiSsid: POSTER_WIFI_SSID, wifiPassword: "", arrival: "", contacts: [] };
 
 test("an empty Arrival pack still gives the guest the poster's details", () => {
   const pack = stayPack(empty, phones);

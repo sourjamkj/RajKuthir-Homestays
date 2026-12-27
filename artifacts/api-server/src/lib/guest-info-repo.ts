@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db, appSettings, GUEST_INFO_KEY } from "@workspace/db";
 
 import { posterWifi } from "./poster-wifi";
-import { withPosterWifi } from "./stay-pack-rules";
+import { POSTER_WIFI_SSID, withPosterWifi } from "./stay-pack-rules";
 
 /**
  * The arrival pack a guest sees on /welcome.
@@ -29,7 +29,7 @@ export type GuestInfo = {
 };
 
 export const EMPTY_GUEST_INFO: GuestInfo = {
-  wifiSsid: "",
+  wifiSsid: POSTER_WIFI_SSID,
   wifiPassword: "",
   arrival: "",
   contacts: [],
@@ -71,7 +71,8 @@ export function parseGuestInfo(raw: unknown): GuestInfo {
   }
 
   return {
-    wifiSsid: str(source.wifiSsid, 120),
+    // Blank means the poster's network, so the console, /welcome and the stay page all show the same name.
+    wifiSsid: str(source.wifiSsid, 120) || POSTER_WIFI_SSID,
     wifiPassword: str(source.wifiPassword, 120),
     arrival: str(source.arrival, MAX_TEXT),
     contacts,
@@ -135,9 +136,9 @@ export async function seedWifiFromPosterOnce(read = posterWifi): Promise<"filled
   });
 }
 
-/** True when there is enough here to be worth showing a guest. */
+/** True when there is enough here to be worth showing a guest. The network name alone is always there, so it doesn't count. */
 export function hasGuestInfo(info: GuestInfo): boolean {
   return Boolean(
-    info.wifiSsid || info.wifiPassword || info.arrival || info.contacts.length,
+    info.wifiPassword || info.arrival || info.contacts.length,
   );
 }

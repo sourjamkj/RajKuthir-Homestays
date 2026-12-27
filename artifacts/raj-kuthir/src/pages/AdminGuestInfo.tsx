@@ -127,7 +127,6 @@ export default function AdminGuestInfo() {
               <input
                 value={form.wifiSsid}
                 onChange={(event) => update('wifiSsid', event.target.value)}
-                placeholder="MKJ-NETWORK"
                 className={inputClass}
                 data-testid="input-wifi-ssid"
               />
@@ -257,7 +256,7 @@ export default function AdminGuestInfo() {
           <div className="flex flex-wrap items-center gap-4 lg:col-span-2">
             <button
               type="submit"
-              disabled={save.isPending}
+              disabled={save.isPending || !info.data}
               className="flex items-center gap-2 rounded-full bg-primary px-6 py-4 text-xs font-bold uppercase tracking-[.12em] text-primary-foreground transition-transform hover:-translate-y-0.5 disabled:opacity-60"
               data-testid="button-save-guest-info"
             >
