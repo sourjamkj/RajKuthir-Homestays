@@ -6,6 +6,7 @@ import { waTakeoverHoldOn } from "./owner-settings-state";
 import { auditCalendar } from "./calendar-repo";
 
 import { logger } from "./logger";
+import { testStayIds } from "./test-stay-filter";
 import { notifyOwner } from "./owner-alerts";
 import {
   JOBS,
@@ -99,18 +100,25 @@ async function runChecks(now: Date): Promise<CheckResult[]> {
 /** A failed query must not read as "recovered": an open incident keeps its last result until the query works again. */
 const stillOpen = (id: string): CheckResult[] => (states[id]?.failing ? lastResults.filter((r) => r.id === id) : []);
 
+/** Pairs of real confirmed stays that share a night. Test stays are left out: they hold no real nights. */
+export async function overlappingStays(): Promise<Array<{ aIn: string; aOut: string; bIn: string; bOut: string }>> {
+  const { rows } = await pool.query<{ a_id: string; b_id: string; a_in: string; a_out: string; b_in: string; b_out: string }>(
+    `SELECT a.id AS a_id, b.id AS b_id, a.check_in::text AS a_in, a.check_out::text AS a_out, b.check_in::text AS b_in, b.check_out::text AS b_out
+     FROM bookings a JOIN bookings b ON a.id < b.id AND a.check_in < b.check_out AND b.check_in < a.check_out
+     WHERE a.status = 'confirmed' AND b.status = 'confirmed' AND a.check_in >= $1 AND b.check_in >= $1
+     ORDER BY a.check_in LIMIT 50`,
+    [INTEGRITY_FROM],
+  );
+  if (!rows.length) return [];
+  const tests = await testStayIds();
+  return rows.filter((r) => !tests.has(r.a_id) && !tests.has(r.b_id)).map((r) => ({ aIn: r.a_in, aOut: r.a_out, bIn: r.b_in, bOut: r.b_out }));
+}
+
 /** Read-only. */
 async function integrityChecks(): Promise<CheckResult[]> {
   const out: CheckResult[] = [];
   try {
-    const { rows } = await pool.query<{ a_in: string; a_out: string; b_in: string; b_out: string }>(
-      `SELECT a.check_in::text AS a_in, a.check_out::text AS a_out, b.check_in::text AS b_in, b.check_out::text AS b_out
-       FROM bookings a JOIN bookings b ON a.id < b.id AND a.check_in < b.check_out AND b.check_in < a.check_out
-       WHERE a.status = 'confirmed' AND b.status = 'confirmed' AND a.check_in >= $1 AND b.check_in >= $1
-       ORDER BY a.check_in LIMIT 50`,
-      [INTEGRITY_FROM],
-    );
-    out.push(doubleBookingCheck(rows.map((r) => ({ aIn: r.a_in, aOut: r.a_out, bIn: r.b_in, bOut: r.b_out }))));
+    out.push(doubleBookingCheck(await overlappingStays()));
   } catch (error) {
     logger.warn({ err: error, check: "integrity:double_booking" }, "Ops watch could not run an integrity check");
     out.push(...stillOpen("integrity:double_booking"));

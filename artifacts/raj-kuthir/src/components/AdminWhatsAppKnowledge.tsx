@@ -63,11 +63,11 @@ export function AdminWhatsAppKnowledge({ enabled }: { enabled: boolean }) {
     {query.isError && <p className="text-sm text-destructive">Could not load knowledge candidates.</p>}
     <div className="space-y-3">{filteredEntries.map(entry => <article key={entry.id} className="rounded-xl border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm text-primary">{entry.topic}</h4><span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-bold uppercase">{entry.kind === 'mined' ? `learned · ${entry.evidenceCount ?? 0} replies · ` : ''}{entry.status}{entry.scope === 'owner_strategy' ? ' · owner strategy' : ''}</span></div>
-      <p className="mt-2 whitespace-pre-wrap text-sm">{entry.fact}</p>
+      <p className="mt-2 whitespace-pre-wrap text-sm">{entry.fact || 'Hermes has no answer yet. Reply to its Telegram message with the answer.'}</p>
       <p className="mt-2 text-[11px] text-muted-foreground">Source: {entry.source}</p>
       {entry.status === 'approved' && entry.reviewBy && <p className="mt-2 text-[11px] text-muted-foreground">{Date.parse(entry.reviewBy) <= Date.now() ? 'Review overdue: Hermes no longer uses this fact.' : 'Review by ' + entry.reviewBy.slice(0, 10)} <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'reconfirm' })} className="ml-2 rounded-full border border-border px-2 py-0.5 font-bold">Still correct</button></p>}
       {entry.status === 'pending' && <div className="mt-3 flex gap-2">
-        <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'approve' })} className="rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground">Approve</button>
+        <button disabled={review.isPending || !entry.fact} onClick={() => review.mutate({ id: entry.id, decision: 'approve' })} className="rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-50">Approve</button>
         <button disabled={review.isPending} onClick={() => review.mutate({ id: entry.id, decision: 'reject' })} className="rounded-full border border-border px-3 py-1.5 text-xs font-bold">Reject</button>
       </div>}
     </article>)}</div>

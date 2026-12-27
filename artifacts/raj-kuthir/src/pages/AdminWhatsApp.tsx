@@ -29,6 +29,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_booking_received_v2', use: 'Complimentary stays only: booking received, deposit and ID to follow' },
   { name: 'rk_booking_confirmation_v2', use: 'Confirmation PDF with house rules: the first message for every booking' },
   { name: 'rk_id_reminder_v2', use: 'ID still pending: at payment, then 10 am, 3 pm and 8 pm in the 48 hours before check-in' },
+  { name: 'rk_id_rejected', use: "An ID was turned down and the guest's 24-hour window is closed: which guest, the reason and an Upload IDs button. Inside the window a chat message with an Upload again button goes instead. Until Meta approves it, rk_id_reminder_v2 carries the link" },
   { name: 'rk_checkin_reminder_v2', use: 'Day before check-in, 10 am, with a Get directions button' },
   { name: 'rk_deposit_due_v2', use: 'Check-in day, 12 noon, or at once from Guest arrived / the arrival QR: Pay deposit button, every 3 h until paid' },
   { name: 'rk_stay_details_v2', use: 'Check-in welcome once the deposit is paid: Stay details button to the guest portal, which stops at check-out' },

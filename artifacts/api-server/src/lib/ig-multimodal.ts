@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { logger } from "./logger";
 import { hermesInstagramOn, instagramOn } from "./owner-settings-state";
-import { toIgAnalysis, type MediaRead } from "./media-read-rules";
+import { mergeCreatorReads, toIgAnalysis, type MediaRead } from "./media-read-rules";
 import { mediaReaderOn, readImage } from "./media-read";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules";
 
@@ -36,8 +36,8 @@ export async function analyzeConversationMedia(igsid: string, mediaUrls: string[
     const read = bytes ? await readImage(bytes, `ig:${igsid}`).catch(() => null) : null;
     if (read) reads.push(read);
   }
-  // A private document wins, then the first Insights read, then whatever was read last.
-  const pick = reads.find((r) => ["payment_proof", "id_document", "ota_booking"].includes(r.klass)) ?? reads.find((r) => r.klass === "ig_insights") ?? reads[reads.length - 1] ?? null;
+  // A private document wins, then the creator's Insights and profile reads together, then whatever was read last.
+  const pick = reads.find((r) => ["payment_proof", "id_document", "ota_booking"].includes(r.klass)) ?? mergeCreatorReads(reads) ?? reads[reads.length - 1] ?? null;
   logger.info({ who: tag(igsid), klass: pick?.klass ?? "unread" }, "Instagram image read");
   return toIgAnalysis(pick);
 }

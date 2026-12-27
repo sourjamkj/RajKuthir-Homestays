@@ -5,7 +5,9 @@ import { listStoredCrmGuests } from "./guest-crm-sync";
 import { readNeedsYou } from "./needs-you-repo";
 import { needsYouItems } from "./needs-you-rules";
 import { staffContacts } from "./staff-wa";
-import type { DeskChat, DeskInput, DeskStay } from "./desk-rules";
+import { ownerWhatsappNumber } from "./owner-settings-state";
+import { withoutTestStays } from "./test-stay-filter";
+import { phoneKey, type DeskChat, type DeskInput, type DeskReviewStay, type DeskStay } from "./desk-rules";
 
 // One source that can't be read (a table not there yet) leaves its part empty instead of failing the page.
 async function rows<T extends Record<string, unknown>>(sql: string, params: unknown[], what: string): Promise<T[]> {
@@ -22,7 +24,7 @@ const DEPOSIT_PAID = `EXISTS (SELECT 1 FROM booking_security_deposits d JOIN sec
 
 /** Everything the Front desk is built from. `today` is YYYY-MM-DD in India. */
 export async function readDesk(today: string): Promise<DeskInput> {
-  const [guests, stays, waChats, igChats, needs] = await Promise.all([
+  const [guests, stays, waChats, igChats, needs, reviewStays] = await Promise.all([
     listStoredCrmGuests().catch((error) => {
       logger.warn({ err: error }, "Front desk: could not read the guest list");
       return [];
@@ -65,6 +67,18 @@ export async function readDesk(today: string): Promise<DeskInput> {
       logger.warn({ err: error }, "Front desk: could not read Needs you");
       return [];
     }),
+    // Review pending: checked-out stays from the last 90 days with their Google review and review ask.
+    rows<DeskReviewStay & { askSentAt: Date | null }>(
+      `SELECT b.id, b.guest_name AS name, b.guest_phone AS phone, b.check_out::text AS "checkOut",
+              EXISTS (SELECT 1 FROM google_reviews r WHERE r.matched_booking_id = b.id) AS reviewed,
+              m.status::text AS "askStatus", m.sent_at AS "askSentAt", m.delivery_status AS "askDelivery"
+         FROM bookings b
+         LEFT JOIN whatsapp_messages m ON m.booking_id = b.id AND m.kind = 'review_request'
+        WHERE b.status = 'confirmed' AND b.guest_phone IS NOT NULL
+          AND b.check_out <= $1::date AND b.check_out >= $1::date - 90`,
+      [today],
+      "review asks",
+    ).then(withoutTestStays),
   ]);
 
   const chat = (channel: DeskChat["channel"]) => (r: { id: string; name: string | null; lastText: string | null; lastAt: Date; direction: string }): DeskChat => ({
@@ -95,5 +109,9 @@ export async function readDesk(today: string): Promise<DeskInput> {
     chats: [...waChats.map(chat("whatsapp")), ...igChats.map(chat("instagram"))],
     needsYou: needs,
     staffPhones: staffContacts().map((s) => s.phone),
+    // The owner's own number (test bookings) is never a guest to ask for a review.
+    reviewStays: reviewStays
+      .filter((s) => phoneKey(s.phone) !== phoneKey(ownerWhatsappNumber()))
+      .map((s) => ({ ...s, askSentAt: s.askSentAt ? new Date(s.askSentAt).toISOString() : null })),
   };
 }

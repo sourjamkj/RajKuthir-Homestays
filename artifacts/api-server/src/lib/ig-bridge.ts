@@ -14,6 +14,8 @@ import {
   composeReply,
   COLLAB_INTRO,
   extractIgActionLink,
+  igCollabEngineRuns,
+  igCollabRouteNote,
   igNeedsOwnerHandoff,
   igSharedPrompt,
   igSystemPromptWithFacts,
@@ -27,6 +29,7 @@ import {
   type IgAnsweredBy,
   type IgModelAlias,
 } from "./ig-bridge-rules";
+import { checkKnowledgeSoon } from "./knowledge-cron";
 import { igHandoffContext, ticketForChannel } from "./handoff-repo";
 import { handoffTelegramBody, looksLikeCollab, profilesIn } from "./handoff-rules";
 import { withinReplyWindow, type IgEvent } from "./ig-rules";
@@ -34,8 +37,12 @@ import { sendIgButtonCard, sendIgText, igConnected } from "./ig-client";
 import { getIgBotContext, listIgMessages, markIgBotSending, recordBotReplyIg, returnIdleIgChatsToBot, setIgConversationState } from "./ig-repo";
 import { analyzeConversationMedia } from "./ig-multimodal";
 import { runCollabNegotiationStep, getCollabEntryState } from "./collab-negotiate";
+import { latestHostOffer } from "./collab-negotiation-rules";
+import { recordCollabTrace } from "./collab-repo";
 import { notifyOwner } from "./owner-alerts";
 import {
+  hermesCollabOfferOn,
+  hermesCollabOn,
   hermesInstagramClaudeFailoverOn,
   hermesInstagramOn,
   hermesInstagramSharedOn,
@@ -105,6 +112,7 @@ async function notifyIgHandoff(igsid: string, reason: "handoff" | "error"): Prom
   const body = code
     ? handoffTelegramBody({ channel: "instagram", guestLabel: ctx.label, firstName: null, stay: null, questions: ctx.questions, code, collab })
     : "Open the console to answer it yourself.";
+  if (reason === "handoff" && !collab) checkKnowledgeSoon();
   const dedupeKey = `ig-handoff:${igsid}:${new Date().toISOString().slice(0, 13)}`;
   await notifyOwner({ event: "guest_wants_host", title, body, dedupeKey, href: "/admin/instagram", email: { subject: title, text: body } }).catch(
     () => undefined,
@@ -183,22 +191,36 @@ export async function maybeAutoReply(igsid: string, options: { handBack?: boolea
     // existing negotiation, drive the state machine. Hermes negotiates using
     // guest tools and only comes to the owner for final Approve/Reject on Telegram.
     const existingEntry = await getCollabEntryState(igsid).catch(() => null);
-    const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null;
+    // Convert IgChatRow[] to IgEvent[] for the negotiation step.
+    const events: IgEvent[] = rows.map((r) => ({
+      mid: `stored:${r.createdAt.getTime()}`,
+      igsid,
+      direction: r.direction as "in" | "echo",
+      msgType: r.msgType as IgEvent["msgType"],
+      text: r.bodyText,
+      timestampMs: r.createdAt.getTime(),
+      mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
+      sentBy: r.sentBy ?? null,
+    }));
+    // A chat where the host typed a hosting offer is a collab even when the creator's reply is just "yes".
+    const isCollab = looksLikeCollab(guestTexts) || existingEntry !== null || latestHostOffer(events) !== null;
     const shared = hermesInstagramSharedOn();
 
-    // One brain: on the shared engine Hermes negotiates Instagram collabs itself, with WhatsApp's collab rules and tool.
-    if (isCollab && !shared) {
-      // Convert IgChatRow[] to IgEvent[] for the negotiation step.
-      const events: IgEvent[] = rows.map((r) => ({
-        mid: `stored:${r.createdAt.getTime()}`,
-        igsid,
-        direction: r.direction as "in" | "echo",
-        msgType: r.msgType as IgEvent["msgType"],
-        text: r.bodyText,
-        timestampMs: r.createdAt.getTime(),
-        mediaUrls: r.media?.map((m) => m.url).filter((u): u is string => u !== null) ?? [],
-      }));
-      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis, null);
+    // On the shared engine Hermes's own rule only passes creators to the host, so the offer engine keeps creator chats while its switch is on.
+    const collabOn = hermesCollabOn();
+    const offerOn = hermesCollabOfferOn();
+    const engine = igCollabEngineRuns(isCollab, shared, collabOn && offerOn);
+    if (isCollab) {
+      await recordCollabTrace({
+        channel: "instagram",
+        senderRef: igsid,
+        handle: existingEntry?.creatorHandle ?? mediaAnalysis?.handle ?? null,
+        event: "route",
+        detail: igCollabRouteNote({ engine, shared, collab: collabOn, offer: offerOn, state: existingEntry?.state ?? null }),
+      });
+    }
+    if (engine) {
+      const { reply, submitted, handToHost } = await runCollabNegotiationStep(igsid, "instagram", events, mediaAnalysis);
       if (submitted) {
         logger.info({ who }, "Instagram collab proposal submitted to owner");
       }

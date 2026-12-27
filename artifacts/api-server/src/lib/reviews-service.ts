@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lte, ne } from "drizzle-orm";
 import {
   appSettings,
   bookings,
@@ -19,8 +19,10 @@ import {
   onlyNewReviews,
   ownerReviewAlert,
   placeSpellingUsed,
+  sameReview,
   type PlaceSpelling,
 } from "./review-rules";
+import { GBP_CONNECT_URL } from "./gbp-connect";
 import { getReviewSource, type FetchedReview } from "./review-source";
 import { ensureReviewTables } from "./reviews-migrate";
 import { SITE_ORIGIN } from "./seo";
@@ -176,27 +178,75 @@ async function insertReviews(
     .returning();
 }
 
+/** Before inserting: a review the owner pasted by hand takes Google's id, so it is not listed twice. */
+async function adoptPasted(fetched: FetchedReview[], now: Date): Promise<void> {
+  const pasted = await db.select().from(googleReviews).where(eq(googleReviews.source, "manual"));
+  if (!pasted.length) return;
+  const known = await db
+    .select({ reviewId: googleReviews.reviewId })
+    .from(googleReviews)
+    .where(inArray(googleReviews.reviewId, fetched.map((review) => review.reviewId)));
+  const fresh = onlyNewReviews(fetched, known.map((row) => row.reviewId));
+  for (const row of pasted) {
+    const index = fresh.findIndex((review) => sameReview(row, review));
+    if (index < 0) continue;
+    const [review] = fresh.splice(index, 1);
+    await db
+      .update(googleReviews)
+      .set({ reviewId: review!.reviewId, source: "gbp", text: review!.text, createdAt: review!.createdAt, updatedAt: now })
+      .where(eq(googleReviews.id, row.id));
+  }
+}
+
+/** Replies the owner wrote in the Google app: the console shows them as posted instead of offering a stale draft. */
+async function syncRepliesFromGoogle(fetched: FetchedReview[], now: Date): Promise<void> {
+  for (const review of fetched) {
+    if (!review.existingReply) continue;
+    await db
+      .update(googleReviews)
+      .set({ replyText: review.existingReply, replyStatus: "posted", replyNote: null, postedAt: now, updatedAt: now })
+      .where(and(eq(googleReviews.reviewId, review.reviewId), ne(googleReviews.replyStatus, "posted")));
+  }
+}
+
 export type PollResult = { source: "gbp" | "manual"; fetched: number; added: number; drafted: number; error?: string };
 
 /** Every six hours: new reviews in, owner alerted, replies drafted. */
 export async function pollReviews(now = new Date()): Promise<PollResult> {
-  const source = getReviewSource();
-  const result: PollResult = { source: source.kind, fetched: 0, added: 0, drafted: 0 };
+  const result: PollResult = { source: "manual", fetched: 0, added: 0, drafted: 0 };
   if (!(await ensureReviewTables())) return { ...result, error: "Review tables are not ready." };
 
   try {
+    const source = await getReviewSource();
+    result.source = source.kind;
     const fetched = await source.fetchNewReviews();
     result.fetched = fetched.length;
+    if (fetched.length) {
+      await adoptPasted(fetched, now);
+      await syncRepliesFromGoogle(fetched, now);
+    }
     const added = await insertReviews(fetched, source.kind, now);
     result.added = added.length;
 
     for (const review of added) {
+      // Already-answered reviews are never drafted, so the stay is matched here: the CRM reads it to see who has reviewed.
+      const match = await matchFor(review);
+      if (match) await db.update(googleReviews).set({ matchedBookingId: match.id }).where(eq(googleReviews.id, review.id));
       if (review.replyStatus === "posted") continue;
       if (now.getTime() - review.createdAt.getTime() < ALERT_IF_NEWER_THAN_MS) await alertOwner(review);
     }
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
     logger.error({ err: result.error }, "Fetching Google reviews failed");
+    if (result.error.includes("invalid_grant")) {
+      await notifyOwner({
+        event: "review_received",
+        title: "Google reviews stopped coming in",
+        body: `Google ended the website's sign-in. Connect it again: ${GBP_CONNECT_URL}`,
+        href: "/admin/reviews",
+        dedupeKey: `gbp-signin:${now.toISOString().slice(0, 10)}`,
+      });
+    }
   }
 
   // Draft anything still without a reply — including manual ones whose
@@ -282,7 +332,7 @@ export async function approveReply(id: string, text: string): Promise<ApproveOut
   if (review.replyStatus === "posted") return { ok: false, status: 409, error: "This reply is already posted." };
 
   const now = new Date();
-  const source = getReviewSource();
+  const source = await getReviewSource();
   const viaApi = source.kind === "gbp" && review.source === "gbp";
 
   if (viaApi) {
@@ -347,7 +397,7 @@ export async function listReviews(limit = 100): Promise<ReviewView[]> {
   }));
 }
 
-export function reviewSettings() {
-  const source = getReviewSource();
+export async function reviewSettings() {
+  const source = await getReviewSource();
   return { source: source.kind, drafter: isDrafterConfigured() };
 }

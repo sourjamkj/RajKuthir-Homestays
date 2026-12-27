@@ -63,6 +63,35 @@ export function wifiQrText(ssid: string, password: string): string {
   return `WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;`;
 }
 
+export type PosterWifi = Pick<GuestInfo, "wifiSsid" | "wifiPassword">;
+
+/** The reverse of wifiQrText: the network and password in a Wi-Fi QR's text, or null when it isn't one. */
+export function parseWifiQr(text: string): PosterWifi | null {
+  if (!text.startsWith("WIFI:")) return null;
+  const field = (key: string) => text.slice(5).match(new RegExp(`(?:^|;)${key}:((?:\\\\.|[^;\\\\])*)`))?.[1]?.replace(/\\(.)/g, "$1") ?? "";
+  const wifi = { wifiSsid: field("S"), wifiPassword: field("P") };
+  return wifi.wifiSsid && wifi.wifiPassword ? wifi : null;
+}
+
+/** The one-time seed: fills an empty password from the poster, unless the owner saved another network name (the poster is then out of date). */
+export function withPosterWifi(info: GuestInfo, poster: PosterWifi | null): GuestInfo {
+  if (info.wifiPassword || !poster || (info.wifiSsid && info.wifiSsid !== poster.wifiSsid)) return info;
+  return { ...info, ...poster };
+}
+
+/** The owner's alert when a staying guest opens the page and no Wi-Fi password is saved: once a day (IST) per stay, not per page load. */
+export function wifiMissingAlert(
+  stay: { bookingId: string; guestName: string | null; reference: string | null },
+  today: string,
+): { title: string; body: string; dedupeKey: string } {
+  const who = (stay.guestName ?? "").trim() || "A staying guest";
+  return {
+    title: "Your guest can't see the Wi-Fi password",
+    body: `${who}${stay.reference ? ` (${stay.reference})` : ""} opened the stay page, but no Wi-Fi password is saved. Save it in the console's Arrival pack and the page shows it at once.`,
+    dedupeKey: `wifi-missing:${stay.bookingId}:${today}`,
+  };
+}
+
 export type StayPack = {
   wifiSsid: string;
   /** Empty until the owner saves it in the console's Arrival pack. */
@@ -87,7 +116,7 @@ export type StayPack = {
 export function stayPack(info: GuestInfo, phones: { host: string; caretaker: string }): StayPack {
   const digits = phones.host.replace(/\D/g, "");
   return {
-    wifiSsid: info.wifiSsid || POSTER_WIFI_SSID,
+    wifiSsid: info.wifiSsid,
     wifiPassword: info.wifiPassword,
     contacts: info.contacts.length
       ? info.contacts

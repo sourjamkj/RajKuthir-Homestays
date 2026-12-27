@@ -306,6 +306,50 @@ function answerOfferReply(entry: CollabEntry, events: IgEvent[], options: Collab
   }
 }
 
+/** "a complimentary 2-night weeknight stay" (the engine's own wording, used in the host's drafts) or "2 complimentary weeknights". */
+const HOST_OFFER_RE = /complimentary\s+(\d)[- ]night|\b(\d)\s+(?:free|complimentary)\s+(?:week)?nights?\b/i;
+const HOST_OFFER_GUESTS_RE = /up to (\d{1,2}) guests/i;
+
+export type HostOffer = { nights: number; guests: number | null; atMs: number };
+
+/** The newest hosting offer the host typed himself (Instagram app or console), never one of Hermes's own. */
+export function latestHostOffer(events: IgEvent[]): HostOffer | null {
+  for (const e of [...events].reverse()) {
+    if (e.direction !== "echo" || e.sentBy === "hermes" || !e.text) continue;
+    const m = e.text.match(HOST_OFFER_RE);
+    const nights = m ? Number(m[1] ?? m[2]) : 0;
+    if (nights >= 1) return { nights, guests: Number(e.text.match(HOST_OFFER_GUESTS_RE)?.[1]) || null, atMs: e.timestampMs };
+  }
+  return null;
+}
+
+/**
+ * The host made the offer himself after the chat left the engine (handed off, stuck on an Approve card, or
+ * never reached it), so the creator's next message is read as the answer to that offer: accept goes to the
+ * Approve card, a counter to the CMO. Null when the engine already holds a live offer or a deal.
+ */
+export function adoptHostOffer(entry: CollabEntry, offer: HostOffer, handle: string | null, maxGuests: number): CollabEntry | null {
+  if (entry.state === "offered" || entry.state === "proposed" || entry.state === "approved") return null;
+  const asking = entry.state === "asking_handle" || entry.state === "asking_insights";
+  // A parked chat only reopens for an offer typed after it was parked.
+  if (!asking && offer.atMs <= Date.parse(entry.updatedAt)) return null;
+  return {
+    ...entry,
+    state: "offered",
+    creatorHandle: entry.creatorHandle ?? handle,
+    insightsSummary: entry.insightsSummary || "Host made the offer directly in the Instagram chat",
+    creatorTier: entry.creatorTier ?? "standard",
+    proposedKind: "free",
+    proposedValue: 0,
+    proposedNights: offer.nights,
+    proposedParty: offer.guests ?? maxGuests,
+    negotiationRounds: 0,
+    cashAsks: 0,
+    rationale: [entry.rationale, `Host offered ${offer.nights} complimentary nights in the chat`].filter(Boolean).join(". "),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /** Build a CollabProposalInput from a completed collab entry for owner Approve tap. */
 export function buildProposalInput(
   entry: CollabEntry,

@@ -128,3 +128,28 @@ test("filters match stages", () => {
   assert.equal(matchesDeskFilter(p, "enquiries"), false);
   assert.equal(matchesDeskFilter(p, "all"), true);
 });
+
+test("Review pending: checked-out guests with no Google review, with where the ask stands", () => {
+  const stay = (over: Partial<NonNullable<DeskInput["reviewStays"]>[number]>) => ({
+    id: "s1", name: "Rajarshi Ghosh", phone: "+16476679586", checkOut: "2026-12-19",
+    reviewed: false, askStatus: null, askSentAt: null, askDelivery: null, ...over,
+  });
+  const view = buildDesk({
+    ...base,
+    guests: [guest({ category: "past_guest" })],
+    staffPhones: ["917872685558"],
+    reviewStays: [
+      stay({}),
+      stay({ id: "s2", name: "Ritika Banerjee", phone: "9051000237", askStatus: "pending", askSentAt: "2026-12-20T12:30:00Z", askDelivery: "failed" }),
+      stay({ id: "s3", name: "Reviewed Guest", phone: "9000000003", reviewed: true }),
+      stay({ id: "s4", name: "Reviewed Guest", phone: "9000000003", checkOut: "2026-12-20" }),
+      stay({ id: "s5", name: "Caretaker", phone: "7872685558" }),
+    ],
+  });
+  const pending = view.people.filter((p) => matchesDeskFilter(p, "review_pending"));
+  assert.deepEqual(pending.map((p) => p.name).sort(), ["Rajarshi Ghosh", "Ritika Banerjee"], "a guest reviewed on any stay and staff are left out");
+  assert.equal(view.counts.review_pending, 2);
+  assert.match(pending.find((p) => p.name === "Ritika Banerjee")!.review!, /review asked .*20.*Dec, not delivered/);
+  assert.match(pending.find((p) => p.name === "Rajarshi Ghosh")!.review!, /Left .*19.*Dec · review not asked yet/);
+  assert.equal(pending.filter((p) => p.name === "Ritika Banerjee").length, 1, "joined to the guest already on the desk");
+});

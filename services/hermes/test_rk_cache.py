@@ -27,11 +27,28 @@ class SplitSystem(unittest.TestCase):
         b = c.split_system("Rules\n\nConversation started: Mon\n\n**User:** B", MARK)
         self.assertEqual(a[0], b[0])
 
+    def test_same_text_with_or_without_the_mark(self):
+        # Claude refuses its own thinking when the system prompt's blocks differ between two calls of one turn.
+        text = "Persona\n\nConversation started: Mon\n\n**User:** Asha"
+        plain, marked = c.split_system(text), c.split_system(text, MARK)
+        self.assertEqual([p["text"] for p in plain], [p["text"] for p in marked])
+        self.assertFalse(any("cache_control" in p for p in plain))
+
     def test_leaves_other_prompts_alone(self):
         self.assertIsNone(c.split_system("no session line", MARK))
         self.assertIsNone(c.split_system("\n\nConversation started: x", MARK))
         self.assertIsNone(c.split_system([{"type": "text", "text": "x"}], MARK))
         self.assertIsNone(c.split_system(None, MARK))
+
+
+class StartsTurn(unittest.TestCase):
+    def test_only_a_new_guest_message_starts_a_turn(self):
+        tool = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}
+        self.assertTrue(c.starts_turn([{"role": "user", "content": "Hi"}]))
+        self.assertTrue(c.starts_turn([tool, {"role": "user", "content": [{"type": "text", "text": "Hi"}]}]))
+        self.assertFalse(c.starts_turn([tool]))
+        self.assertFalse(c.starts_turn([{"role": "assistant", "content": "Hi"}]))
+        self.assertFalse(c.starts_turn([]))
 
 
 class Cost(unittest.TestCase):

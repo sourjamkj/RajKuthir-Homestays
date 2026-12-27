@@ -15,7 +15,8 @@ const DAY = asset("hero-day-v3.jpg");
 const NIGHT = asset("hero-night-v3.jpg");
 const ALT = "Raj Kuthir Homestays, Sobuj Potro, a private villa in Bolpur, Shantiniketan";
 
-export function HeroPhotos() {
+/** The guest pages pass their own portrait frames of the same view (GuestShell). */
+export function HeroPhotos({ day = DAY, night = NIGHT }: { day?: string; night?: string } = {}) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,8 +35,9 @@ export function HeroPhotos() {
     };
     const aim = (x: number, y: number) => {
       const r = stage.getBoundingClientRect();
-      tx = x - r.left;
-      ty = y - r.top;
+      const zoom = r.width / (stage.offsetWidth || r.width); // GuestShell enlarges a phone page laid out at desktop width
+      tx = (x - r.left) / zoom;
+      ty = (y - r.top) / zoom;
       if (!seeded) { sx = tx; sy = ty; seeded = true; }
       layer.classList.add("is-lit");
       if (!raf) raf = requestAnimationFrame(loop);
@@ -69,10 +71,10 @@ export function HeroPhotos() {
   const img = "absolute inset-0 h-full w-full object-cover object-[50%_46%] max-md:object-center";
   return (
     <div ref={ref} className="hero-lights absolute inset-0">
-      <img src={DAY} alt={ALT} width={1536} height={928} loading="eager" fetchPriority="high" decoding="async" className={`hero-photo hero-photo--day ${img}`} />
-      <img src={NIGHT} alt="" aria-hidden="true" width={1536} height={928} loading="eager" decoding="async" className={`hero-photo hero-photo--night ${img}`} />
-      <img src={NIGHT} alt="" aria-hidden="true" width={1536} height={928} decoding="async" className={`hero-lantern hero-lantern--night ${img}`} />
-      <img src={DAY} alt="" aria-hidden="true" width={1536} height={928} decoding="async" className={`hero-lantern hero-lantern--day ${img}`} />
+      <img src={day} alt={ALT} width={1536} height={928} loading="eager" fetchPriority="high" decoding="async" className={`hero-photo hero-photo--day ${img}`} />
+      <img src={night} alt="" aria-hidden="true" width={1536} height={928} loading="eager" decoding="async" className={`hero-photo hero-photo--night ${img}`} />
+      <img src={night} alt="" aria-hidden="true" width={1536} height={928} decoding="async" className={`hero-lantern hero-lantern--night ${img}`} />
+      <img src={day} alt="" aria-hidden="true" width={1536} height={928} decoding="async" className={`hero-lantern hero-lantern--day ${img}`} />
     </div>
   );
 }

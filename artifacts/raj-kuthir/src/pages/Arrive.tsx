@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { CheckCircleIcon, SpinnerIcon } from '@/components/icons';
-import { CONFIG, phoneHref } from '@/lib/site';
+import { useState, type FormEvent } from 'react';
+import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
+import { SunsetLine } from '@/components/HeroLights';
+import { SpinnerIcon, WhatsappIcon } from '@/components/icons';
 
 /**
  * The arrival QR at the villa opens this page (owner's flow, step 6). The guest types their
@@ -29,85 +30,68 @@ export default function Arrive() {
       if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.');
       setDone(data.message ?? 'Thank you.');
     } catch (e) {
-      setError((e as Error).message);
+      // fetch itself fails with a TypeError when the phone is offline.
+      setError(e instanceof TypeError ? "We couldn't reach the server. Check your connection and try again." : (e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  return (
-    <Shell>
-      <div className="max-w-[520px]">
-        <p className="eyebrow text-muted-foreground">Welcome to Sobuj Potro</p>
-        <h1 className="mt-3 font-journal text-4xl text-primary md:text-5xl">You've arrived.</h1>
-        {done ? (
-          <div className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7" data-testid="text-arrive-done">
-            <CheckCircleIcon size="md" className="text-olive-ink" />
-            <p className="mt-4 text-sm leading-6 text-primary">{done}</p>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              Your stay page has the deposit payment first; once it is paid, the same page shows the Wi-Fi, contacts and house rules until check-out. Scan this QR again any time to get the link.
-            </p>
-          </div>
-        ) : (
-          <form onSubmit={(e) => void submit(e)} className="mt-8 space-y-5">
-            <p className="text-sm leading-6 text-muted-foreground">
-              Enter your booking reference and the last four digits of the mobile number on your booking. We'll send your link to that WhatsApp number: the security deposit first, then your stay page with the Wi-Fi, contacts and house rules once it is paid.
-            </p>
-            <label className="block text-sm text-primary">
-              Booking reference
-              <input
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder="RK-20DEC-ABCDE"
-                autoCapitalize="characters"
-                required
-                className="mt-2 w-full rounded-xl border border-border bg-card px-4 py-3 font-mono text-sm"
-                data-testid="input-arrive-reference"
-              />
-            </label>
-            <label className="block text-sm text-primary">
-              Last four digits of your mobile
-              <input
-                value={phoneLast4}
-                onChange={(e) => setPhoneLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                inputMode="numeric"
-                pattern="\d{4}"
-                required
-                className="mt-2 w-full rounded-xl border border-border bg-card px-4 py-3 font-mono text-sm"
-                data-testid="input-arrive-phone"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-              data-testid="button-arrive"
-            >
-              {busy && <SpinnerIcon />} Send my link
-            </button>
-          </form>
-        )}
-        {error && (
-          <p className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-primary" role="alert">
-            {error} Need help? Call or WhatsApp{' '}
-            <a href={phoneHref(CONFIG.hostPhone)} className="font-semibold underline underline-offset-2">{CONFIG.hostPhone}</a>.
-          </p>
-        )}
-      </div>
-    </Shell>
-  );
-}
+  if (done) {
+    return (
+      <GuestShell pane="done">
+        <Lead bangla big="স্বাগতম" name="Check your WhatsApp." />
+        <section className="gp-glass gp-panel" data-testid="text-arrive-done">
+          <p role="status">{done}</p>
+          <p className="gp-small my-4">Nothing after a minute? Check the reference in your confirmation and try again.</p>
+          <button type="button" className="gp-go" onClick={() => setDone(null)}>Try again</button>
+          <MessageHost />
+        </section>
+      </GuestShell>
+    );
+  }
 
-function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-[100dvh] bg-background text-foreground">
-      <header className="border-b border-foreground/10">
-        <div className="mx-auto max-w-[1180px] px-5 py-5">
-          <a href="/" className="font-mono-ui text-xs tracking-[.18em] text-muted-foreground">RAJ KUTHIR HOMESTAYS</a>
-          <span className="ml-2 font-journal text-xl text-primary">Sobuj Potro</span>
+    <GuestShell pane="form">
+      <Lead bangla big="স্বাগতম" name="You've arrived." sub={<SunsetLine />} />
+      <form onSubmit={(e) => void submit(e)} className="gp-glass gp-panel">
+        <p className="gp-strong">Get the Wi-Fi and your stay page</p>
+        <div className="gp-pair">
+          <label>
+            Booking reference
+            <input
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              placeholder="RK-20DEC-ABCDE"
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              data-testid="input-arrive-reference"
+            />
+          </label>
+          <label>
+            Mobile, last 4
+            <input
+              value={phoneLast4}
+              onChange={(e) => setPhoneLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              inputMode="numeric"
+              pattern="\d{4}"
+              title="The last four digits of your mobile number"
+              autoComplete="off"
+              required
+              className="gp-last4"
+              data-testid="input-arrive-phone"
+            />
+          </label>
         </div>
-      </header>
-      <main className="mx-auto max-w-[1180px] px-5 py-12 md:py-20">{children}</main>
-    </div>
+        {error && <PanelError>{error}</PanelError>}
+        <button type="submit" disabled={busy} className="gp-go" data-testid="button-arrive">
+          {busy ? <SpinnerIcon className="animate-spin" /> : <WhatsappIcon size="md" weight="fill" />} Send my link
+        </button>
+        <p className="gp-small mt-4">We'll WhatsApp it to the number on your booking. Your refundable deposit comes first, then the Wi-Fi opens.</p>
+        {error && <MessageHost />}
+      </form>
+    </GuestShell>
   );
 }

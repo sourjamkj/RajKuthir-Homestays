@@ -161,13 +161,13 @@ test("auto-send: per message kind, falls back to the old Railway switch, sensiti
   assert.equal(parseStoredSettings(JSON.stringify({ whatsappAutoSend: ["marketing"] })).whatsappAutoSend, undefined);
 
   // A kind added after the owner last saved starts ticked; one he saw and left unticked stays off.
-  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: ["checkin_reminder"] }, {}).value, ["checkin_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "balance_due"]);
+  assert.deepEqual(resolveAutoSend({ whatsappAutoSend: ["checkin_reminder"] }, {}).value, ["checkin_reminder", "booking_received", "checkin_deposit", "deposit_refunded", "balance_due", "collab_welcome", "collab_cafe_dinner", "collab_deliverables"]);
   assert.deepEqual(resolveAutoSend({ whatsappAutoSend: ["checkin_reminder"], whatsappAutoSendKnown: [...AUTO_SEND_KINDS] }, {}).value, ["checkin_reminder"]);
   assert.deepEqual(on.ok && on.next.whatsappAutoSendKnown, [...AUTO_SEND_KINDS]);
 
   const view = settingsView({ whatsappAutoSend: ["checkin_reminder"] }, {});
   assert.equal(view.whatsapp.requireApproval, false);
-  assert.equal(view.whatsapp.autoSendOptions.length, 12);
+  assert.equal(view.whatsapp.autoSendOptions.length, 15);
   assert.ok(!resolveAutoSend({}, { WHATSAPP_REQUIRE_APPROVAL: "false" }).value.includes("checkin_welcome"), "the old Railway switch never covers newer kinds");
 });
 

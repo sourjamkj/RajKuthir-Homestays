@@ -1,5 +1,6 @@
 import { igConnected, sendIgText } from "./ig-client";
 import { getIgLastInboundAt, recordOutboundIg } from "./ig-repo";
+import { checkKnowledgeSoon } from "./knowledge-cron";
 import { replyProblem } from "./ig-rules";
 import { instagramOn } from "./owner-settings-state";
 
@@ -28,5 +29,6 @@ export async function sendOwnerIgReply(igsid: string, rawText: string): Promise<
   if (!sent.ok) return { ok: false, status: 502, error: sent.error };
   // Already sent: storage failure must not fail the response (a retry would double-send).
   const stored = await recordOutboundIg(igsid, sent.mid, text).then(() => true, () => false);
+  checkKnowledgeSoon();
   return { ok: true, mid: sent.mid, stored };
 }

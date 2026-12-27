@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
 import { db, appSettings, GUEST_INFO_KEY } from "@workspace/db";
 
+import { posterWifi } from "./poster-wifi";
+import { POSTER_WIFI_SSID, withPosterWifi } from "./stay-pack-rules";
+
 /**
  * The arrival pack a guest sees on /welcome.
  *
@@ -26,7 +29,7 @@ export type GuestInfo = {
 };
 
 export const EMPTY_GUEST_INFO: GuestInfo = {
-  wifiSsid: "",
+  wifiSsid: POSTER_WIFI_SSID,
   wifiPassword: "",
   arrival: "",
   contacts: [],
@@ -68,7 +71,8 @@ export function parseGuestInfo(raw: unknown): GuestInfo {
   }
 
   return {
-    wifiSsid: str(source.wifiSsid, 120),
+    // Blank means the poster's network, so the console, /welcome and the stay page all show the same name.
+    wifiSsid: str(source.wifiSsid, 120) || POSTER_WIFI_SSID,
     wifiPassword: str(source.wifiPassword, 120),
     arrival: str(source.arrival, MAX_TEXT),
     contacts,
@@ -109,9 +113,25 @@ export async function setGuestInfo(raw: unknown): Promise<GuestInfo> {
   return info;
 }
 
-/** True when there is enough here to be worth showing a guest. */
-export function hasGuestInfo(info: GuestInfo): boolean {
-  return Boolean(
-    info.wifiSsid || info.wifiPassword || info.arrival || info.contacts.length,
-  );
+const WIFI_SEEDED_KEY = "guest_info.wifi_seeded";
+
+/**
+ * Fills an empty Wi-Fi password from the arrival poster's QR, once ever (owner, 27 Dec 2026), so the Arrival pack
+ * is the one place the Wi-Fi comes from. The marker is what stops a password he later clears from coming back.
+ */
+export async function seedWifiFromPosterOnce(read = posterWifi): Promise<"filled" | "kept" | "done before" | "no poster"> {
+  const poster = await read();
+  if (!poster) return "no poster"; // not marked: a readable poster can still seed it on a later start
+  return db.transaction(async (tx) => {
+    const marked = await tx.insert(appSettings).values({ key: WIFI_SEEDED_KEY, value: "1" }).onConflictDoNothing().returning();
+    if (!marked.length) return "done before";
+    // Locked, so a save from the console at the same moment is never overwritten.
+    await tx.insert(appSettings).values({ key: GUEST_INFO_KEY, value: JSON.stringify(EMPTY_GUEST_INFO) }).onConflictDoNothing();
+    const [row] = await tx.select().from(appSettings).where(eq(appSettings.key, GUEST_INFO_KEY)).for("update");
+    const saved = parseGuestInfo(row?.value ? JSON.parse(row.value) : null);
+    const info = withPosterWifi(saved, poster);
+    if (info === saved) return "kept";
+    await tx.update(appSettings).set({ value: JSON.stringify(info), updatedAt: new Date() }).where(eq(appSettings.key, GUEST_INFO_KEY));
+    return "filled";
+  });
 }

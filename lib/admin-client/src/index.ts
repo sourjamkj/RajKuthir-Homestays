@@ -288,7 +288,7 @@ export const getNeedsYou = () => adminFetch<{ items: NeedsYouItem[] }>('/api/adm
 
 /** The Front desk: every guest once, whichever way they reached us, and who is coming and going this week. */
 export type DeskStage = 'enquiry' | 'quoted' | 'arriving' | 'staying' | 'past' | 'collab' | 'other';
-export type DeskFilter = 'needs_you' | 'enquiries' | 'quoted' | 'arriving' | 'staying' | 'past' | 'all';
+export type DeskFilter = 'needs_you' | 'enquiries' | 'quoted' | 'arriving' | 'staying' | 'past' | 'review_pending' | 'all';
 export type DeskTone = 'bad' | 'warn' | null;
 export type DeskPerson = {
   key: string;
@@ -305,6 +305,8 @@ export type DeskPerson = {
   waiting: boolean;
   needs: NeedsYouItem[];
   stayId: string | null;
+  /** Checked out with no Google review yet: where the ask stands. */
+  review: string | null;
 };
 export type DeskMovement = { day: string; kind: 'arriving' | 'leaving' | 'staying'; name: string; personKey: string; note: string; tone: DeskTone };
 export type DeskView = { movements: DeskMovement[]; people: DeskPerson[]; loose: NeedsYouItem[]; counts: Record<DeskFilter, number> };
@@ -383,6 +385,8 @@ export type CollabOffer = {
   createdAt: string;
 };
 
+export type CollabTraceLine = { at: string; channel: 'whatsapp' | 'instagram'; senderRef: string; handle: string | null; event: 'route' | 'engine' | 'proposal' | 'analysis'; detail: string };
+export const getCollabTrace = () => adminFetch<{ trace: CollabTraceLine[] }>('/api/admin/collab/trace');
 export const getCollabOffers = () => adminFetch<{ offers: CollabOffer[] }>('/api/admin/collab/offers');
 export const reviewCollabOfferApi = (id: string, action: 'approve' | 'reject') =>
   adminFetch<{ ok: boolean; status: string; text: string; offer?: CollabOffer }>(

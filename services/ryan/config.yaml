@@ -62,7 +62,7 @@ approvals:
     - "*git push*--delete*"
     - "*gh pr review*--approve*"
     - "*gh api*merge*"
-    # Refunds only through the owner's buttons (or typed /refunds + /refundok), never by the AI.
+    # Refunds only through the owner's buttons (or typed /refunds + /refundok, /deduct + Confirm), never by the AI.
     - "*deposits/refund*"
     - "*deposit.py*"
     # A guest's phone only through the owner's typed /phone (patch_phone.py), never by the AI.
@@ -80,6 +80,10 @@ approvals:
     # A booking update only through the owner's /booking and Save tap (patch_bookingupdate.py), never by the AI.
     - "*bookings/update*"
     - "*booking_update.py*"
+    # A guest reply goes only through the owner's Send tap or "send" (guest_send.py), never by the AI.
+    # The AI may make a draft (guest_draft.py): that sends nothing.
+    - "*guest_send.py*"
+    - "*guest-drafts/*"
     - "*gh api*-X DELETE*"
     - "*gh repo *"
     - "*gh secret*"

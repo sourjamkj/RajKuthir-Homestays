@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowMediaRead, annotateImageCaptions, createReadCache, ownerCardFor, parseMediaRead, sniffImage, summaryNote, toIgAnalysis } from "./media-read-rules.ts";
+import { allowMediaRead, annotateImageCaptions, createReadCache, mergeCreatorReads, ownerCardFor, parseMediaRead, sniffImage, summaryNote, toIgAnalysis } from "./media-read-rules.ts";
 
 const pay = { klass: "payment_proof", confidence: 0.9, instructionsSeen: false, summary: "UPI payment", amountInr: 2500, refLast4: "x-1234567890AB", handle: null, followers: null, views30d: null };
 
@@ -110,4 +110,18 @@ test("read cache keeps the newest entries", () => {
   assert.equal(c.get("b"), undefined);
   assert.equal(c.get("a"), 1);
   assert.equal(c.get("c"), 3);
+});
+
+test("mergeCreatorReads: Insights and profile screenshots read as one creator, first value wins", () => {
+  const insights = parseMediaRead({ ...pay, klass: "ig_insights", summary: "30-day Insights", views30d: 462601, viewers30d: 281184, interactions30d: 3000, topCity: null, following: null, niche: null, nonFollowerPct: 80 })!;
+  const profile = parseMediaRead({ ...pay, klass: "ig_insights", summary: "Food reels grid", handle: "@MechFoodie", followers: 10400, views30d: null, viewers30d: null, interactions30d: null, topCity: null, following: 7500, niche: "Kolkata food reviews", nonFollowerPct: 140 })!;
+  const merged = mergeCreatorReads([insights, profile, parseMediaRead(pay)!])!;
+  assert.equal(merged.handle, "@mechfoodie");
+  assert.equal(merged.followers, 10400);
+  assert.equal(merged.views30d, 462601);
+  assert.deepEqual(merged.creator, { viewers30d: 281184, interactions30d: 3000, nonFollowerPct: 80, topCity: null, following: 7500, niche: "Kolkata food reviews" });
+  assert.equal(merged.summary, "30-day Insights | Food reels grid");
+  assert.equal(profile.creator?.nonFollowerPct, 100);
+  assert.equal(mergeCreatorReads([parseMediaRead(pay)!]), null);
+  assert.equal(parseMediaRead(pay)!.creator, null);
 });

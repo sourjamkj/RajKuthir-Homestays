@@ -101,8 +101,17 @@ export function existingRefund<T extends { id: string; amount: number; status: s
   return refunds.find((r) => r.status !== "failed" && (r.receipt === receipt || r.amount === amountPaise)) ?? null;
 }
 
-/** What the guest's refund notice quotes for a processed refund row; null = send no notice. A manual refund tells the guest only after the owner allowed it, and has no Razorpay reference. */
-export function refundNoticeRef(row: { method: string; notifyGuest: boolean; providerRefundId: string | null }): string | null {
+/**
+ * What Razorpay already gave back on this payment that existingRefund() did not
+ * match, e.g. a part refund made in the dashboard. Not 0: refund nothing more.
+ */
+export function otherRefundsPaise(refunds: { amount: number; status: string }[]): number {
+  return refunds.filter((r) => r.status !== "failed").reduce((sum, r) => sum + r.amount, 0);
+}
+
+/** What the guest's refund notice quotes for a processed refund row; null = send no notice. A part refund sends none: the approved template says the full ₹2,500 went back. A manual refund tells the guest only after the owner allowed it, and has no Razorpay reference. */
+export function refundNoticeRef(row: { method: string; notifyGuest: boolean; providerRefundId: string | null; deductionPaise: number }): string | null {
+  if (row.deductionPaise > 0) return null;
   if (row.method === "manual") return row.notifyGuest ? "" : null;
   return row.providerRefundId ?? "";
 }

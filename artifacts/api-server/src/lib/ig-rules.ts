@@ -73,6 +73,8 @@ export type IgEvent = {
   /** Media URLs - only set by callers that have them (DB rows, multimodal analysis).
    *  parseMessaging deliberately does NOT populate this (security: URLs never logged). */
   mediaUrls?: string[];
+  /** Who wrote an echo ('hermes', 'owner', or null for the Instagram app); only set from DB rows. */
+  sentBy?: string | null;
 };
 
 /** A single media attachment extracted from the DB (URLs included - DB only, never logged). */
