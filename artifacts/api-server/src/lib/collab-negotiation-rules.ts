@@ -393,6 +393,15 @@ export function latestHostOffer(events: IgEvent[]): HostOffer | null {
 }
 
 /**
+ * A creator whose deal already has a code is settled: their chat moves to "approved" so a later reply ("Ok",
+ * thanks) is never read as accepting a new offer, and no second card, code or "code coming" line follows.
+ */
+export function settledByCode(entry: CollabEntry, hasCode: boolean): CollabEntry | null {
+  if (!hasCode || entry.state === "approved" || entry.state === "handed_off") return null;
+  return { ...entry, state: "approved" };
+}
+
+/**
  * The host made the offer himself after the chat left the engine (handed off, stuck on an Approve card, or
  * never reached it), so the creator's next message is read as the answer to that offer: accept goes to the
  * Approve card, a counter to the CMO. Null when the engine already holds a live offer or a deal.

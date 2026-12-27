@@ -89,12 +89,15 @@ const show = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("e
 const stay = (r: NightRange) => `${show(r.startDate)} to ${show(r.endDate)}`;
 
 /** The reply: the asked nights checked, then open weeknights, then that the host confirms. */
-export function creatorDatesReply(input: { nights: number; asked: { from: string; to: string | null } | null; todayIso: string; cal: Calendar }): { reply: string; askedFree: boolean | null } {
+export function creatorDatesReply(input: { nights: number; asked: { from: string; to: string | null } | null; todayIso: string; cal: Calendar; code?: string | null }): { reply: string; askedFree: boolean | null } {
   const { nights, asked, cal } = input;
   const earliest = addDays(input.todayIso, 2);
   const options = openWeeknights(earliest, nights, cal);
   const list = options.map((o) => `• ${stay(o)}`).join("\n");
-  const confirm = "Our host, Sourja, confirms the stay and sends your booking code.";
+  // A creator who already has a code books the dates themselves; nobody is sending them a code.
+  const confirm = input.code
+    ? `Book them on our website with your code ${input.code}. Dates are confirmed only when you book.`
+    : "Our host, Sourja, confirms the stay and sends your booking code.";
   if (asked) {
     const to = asked.to ?? addDays(asked.from, nights);
     const askedRange = { startDate: asked.from, endDate: to };
@@ -104,7 +107,7 @@ export function creatorDatesReply(input: { nights: number; asked: { from: string
     const problem = nightsOf(asked.from, to).map((n) => ({ n, why: nightProblem(n, cal) })).find((x) => x.why);
     const lengthOk = nightsOf(asked.from, to).length === nights;
     if (!problem && lengthOk) {
-      return { askedFree: true, reply: `Good news: ${stay(askedRange)} is open and fits your ${nights}-night stay. ${confirm} I've passed your dates on to him.` };
+      return { askedFree: true, reply: `Good news: ${stay(askedRange)} is open and fits your ${nights}-night stay. ${confirm}${input.code ? "" : " I've passed your dates on to Sourja."}` };
     }
     const why = problem ? `the night of ${show(problem.n)} ${problem.why}` : `the offer is for ${nights} nights`;
     return {

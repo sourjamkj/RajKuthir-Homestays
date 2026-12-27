@@ -62,11 +62,13 @@ export function claimOutcome(row: HandoffRow, phone: string, now: Date): ClaimRe
 }
 
 /** The desk's first message on WhatsApp. */
-export function deskWelcome(input: { handle: string | null; nights: number | null; guests: number | null; codeFollows: boolean }): string {
+export function deskWelcome(input: { handle: string | null; nights: number | null; guests: number | null; codeFollows: boolean; codeSent?: string | null }): string {
   const stay = input.nights ? `${input.nights} nights, any number of guests` : "your creator stay";
   const next = input.codeFollows
     ? "Your booking code and the booking steps are in the next message."
-    : "Sourja is reviewing it now, and your booking code will come here in this chat.";
-  const call = input.codeFollows ? "Our host, Sourja, now has your number and can call you to talk it through." : "Sourja now has your number too and can call you to talk it through.";
+    : input.codeSent
+      ? `Your booking code is ${input.codeSent}, as sent on Instagram. Ask us here if anything about booking is unclear.`
+      : "Sourja is reviewing it now, and your booking code will come here in this chat.";
+  const call = input.codeFollows || input.codeSent ? "Our host, Sourja, now has your number and can call you to talk it through." : "Sourja now has your number too and can call you to talk it through.";
   return `Hi ${input.handle ?? "there"}, welcome to the Raj Kuthir booking desk! We have your creator stay from Instagram: ${stay}. ${next} ${call}`;
 }

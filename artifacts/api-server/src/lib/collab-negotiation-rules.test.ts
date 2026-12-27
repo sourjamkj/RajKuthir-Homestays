@@ -16,9 +16,12 @@ import {
   acceptanceRecorded,
   COLLAB_CALL_LATER,
   instagramHandle,
+  settledByCode,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
-import { deskHandover, deskLink } from "./collab-handoff-rules.ts";
+import { deskHandover, deskLink, deskWelcome } from "./collab-handoff-rules.ts";
+import { creatorDatesReply } from "./collab-dates-rules.ts";
+import { formatApprovedCollabOffer } from "./collab-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
 
@@ -318,3 +321,48 @@ describe("a call ask is settled only on a recorded acceptance", () => {
     assert.equal(acceptanceRecorded(["countered", "accepted"]), true);
   });
 });
+
+describe("a creator who already has a code stays settled (@potherpanchali_, 27 Dec)", () => {
+  const ev = (direction: "in" | "echo", text: string, atMs: number, sentBy: string | null = null): IgEvent => ({
+    mid: `m${atMs}`, igsid: "1", direction, msgType: "text", text, timestampMs: atMs, sentBy,
+  });
+  // Parked on the Approve card at 8:01 PM; Sourja approved at 10:35 PM and the site sent the code.
+  const parked: CollabEntry = { ...initialCollabEntry("1", "instagram"), state: "awaiting_owner_approval", creatorHandle: "@potherpanchali_", proposedNights: 2, updatedAt: new Date(1000).toISOString() };
+  const codeMessage = formatApprovedCollabOffer({
+    channel: "instagram", handle: "@potherpanchali_", couponCode: "RK-ZBX5-ZRY1", proposedKind: "free", proposedValue: 0,
+    minNights: 2, maxNights: 2, maxGuests: 4, allowPets: true, weekdaysOnly: true, stayFrom: null, stayTo: null, expiresOn: "2027-01-26", deliverablesNote: null,
+  });
+  const events = [ev("echo", codeMessage, 2000, "owner"), ev("in", "Ok", 3000)];
+
+  it("the code message itself reads like a host offer, which is what reopened the chat before", () => {
+    const offer = latestHostOffer(events);
+    assert.ok(offer);
+    assert.equal(adoptHostOffer(parked, offer!, null, 4)?.state, "offered");
+  });
+
+  it('replying "Ok" after the code: no new card, no new code, no "code coming" message', () => {
+    const settled = settledByCode(parked, true);
+    assert.equal(settled?.state, "approved");
+    assert.equal(adoptHostOffer(settled!, latestHostOffer(events)!, null, 4), null);
+    const step = collabNegotiateStep(settled!, events, null, { offerMode: true, ceilings: { minNights: 2, maxNights: 3, maxGuests: 4, weekdaysOnly: true } as never, peaks: [], todayIso: "2026-12-27", publicStats: null });
+    assert.equal(step.submitProposal, false);
+    assert.equal(step.reply, null);
+    // No code yet, or already settled or with the host: nothing changes.
+    assert.equal(settledByCode(parked, false), null);
+    assert.equal(settledByCode({ ...parked, state: "approved" }, true), null);
+    assert.equal(settledByCode({ ...parked, state: "handed_off" }, true), null);
+  });
+
+  it("dates and the desk welcome name the code they have, never a code still to come", () => {
+    const cal = { taken: [], peaks: [], held: [] };
+    const dates = creatorDatesReply({ nights: 2, asked: null, todayIso: "2026-12-27", cal, code: "RK-ZBX5-ZRY1" }).reply;
+    assert.ok(dates.includes("with your code RK-ZBX5-ZRY1"));
+    assert.doesNotMatch(dates, /sends your booking code|code will come/);
+    const welcome = deskWelcome({ handle: "@potherpanchali_", nights: 2, guests: null, codeFollows: false, codeSent: "RK-ZBX5-ZRY1" });
+    assert.ok(welcome.includes("Your booking code is RK-ZBX5-ZRY1"));
+    assert.doesNotMatch(welcome, /code will come|reviewing/);
+    // Before any code, the old wording stands.
+    assert.match(creatorDatesReply({ nights: 2, asked: null, todayIso: "2026-12-27", cal }).reply, /sends your booking code/);
+  });
+});
+

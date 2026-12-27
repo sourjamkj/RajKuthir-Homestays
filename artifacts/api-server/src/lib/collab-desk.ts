@@ -7,7 +7,7 @@ import { claimHandoff, sendDeskText } from "./collab-handoff";
 import { deskWelcome, handoffTokenIn } from "./collab-handoff-rules";
 import { getCollabEntryState } from "./collab-negotiate";
 import { collabDealSummary } from "./collab-negotiation-rules";
-import { latestCollabOfferForSender, markCollabCouponAndDelivery, type StoredCollabOffer } from "./collab-repo";
+import { codedCollabOfferForSender, latestCollabOfferForSender, markCollabCouponAndDelivery, type StoredCollabOffer } from "./collab-repo";
 import { formatApprovedCollabOffer } from "./collab-rules";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
@@ -54,11 +54,11 @@ export async function welcomeCreatorOnWhatsapp(phone: string, text: string | nul
     // A repeat from the same number, or a lapsed reference: Hermes answers, with the deal in its case file.
     if (claim.result !== "claimed") return false;
 
-    const [entry, offer] = await Promise.all([getCollabEntryState(claim.igsid).catch(() => null), latestCollabOfferForSender(claim.igsid).catch(() => null)]);
+    const [entry, offer] = await Promise.all([getCollabEntryState(claim.igsid).catch(() => null), codedCollabOfferForSender(claim.igsid).then((c) => c ?? latestCollabOfferForSender(claim.igsid)).catch(() => null)]);
     const handle = entry?.creatorHandle ?? offer?.handle ?? null;
     // Approved, but the code never reached them (Instagram window closed or the send failed): it goes here now.
     const code = offer?.couponCode && offer.status !== "sent" ? offer.couponCode : null;
-    const welcome = deskWelcome({ handle, nights: entry?.proposedNights ?? offer?.maxNights ?? null, guests: entry?.proposedParty ?? offer?.maxGuests ?? null, codeFollows: Boolean(code) });
+    const welcome = deskWelcome({ handle, nights: entry?.proposedNights ?? offer?.maxNights ?? null, guests: entry?.proposedParty ?? offer?.maxGuests ?? null, codeFollows: Boolean(code), codeSent: offer?.couponCode && !code ? offer.couponCode : null });
     const greeted = await sendDeskText(phone, welcome);
     let codeLine = offer?.couponCode
       ? offer.status === "sent" ? `Code ${offer.couponCode} already reached them on Instagram.` : `Code ${offer.couponCode} has NOT reached them yet.`

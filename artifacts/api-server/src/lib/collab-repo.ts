@@ -246,6 +246,16 @@ export async function latestCollabOfferForSender(senderId: string): Promise<Stor
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
+/** The creator's approved offer that already carries a code (sent, or saved as a draft), newest first. */
+export async function codedCollabOfferForSender(senderId: string): Promise<StoredCollabOffer | null> {
+  await ensureCollabTables();
+  const { rows } = await pool.query<DbRow>(
+    `SELECT * FROM collab_offers WHERE sender_id = $1 AND coupon_code IS NOT NULL AND status IN ('approved', 'sent', 'send_failed') ORDER BY created_at DESC LIMIT 1`,
+    [senderId],
+  );
+  return rows[0] ? mapRow(rows[0]) : null;
+}
+
 /** Single-use state transition: claims a `pending` offer once, atomically. */
 export async function claimPendingCollabOffer(
   id: string,
