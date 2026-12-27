@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertIcon, BackIcon, CheckIcon, CopyIcon, DownloadIcon, LeafIcon, MapPinIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
+import { AlertIcon, BackIcon, CheckIcon, CopyIcon, LeafIcon, MapPinIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
 
 import { CONFIG, basePath, phoneHref } from '@/lib/site';
 import { LightsSwitch } from '@/components/LightsSwitch';
@@ -91,8 +91,6 @@ export default function Welcome() {
   const [data, setData] = useState<LookupResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [packLoading, setPackLoading] = useState(false);
-  const [packError, setPackError] = useState<string | null>(null);
 
   useEffect(() => {
     const previous = document.title;
@@ -137,48 +135,6 @@ export default function Welcome() {
       setError('Could not reach the server. Check your connection and try again.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  /**
-   * Fetches the poster and hands it to the browser as a file.
-   *
-   * Posted rather than linked, because the reference is the credential: a URL
-   * carrying it would live on in history and in anything the guest forwards.
-   * The blob is revoked straight after, so it does not linger in memory.
-   */
-  const downloadPack = async () => {
-    if (packLoading) return;
-
-    setPackLoading(true);
-    setPackError(null);
-
-    try {
-      const response = await fetch('/api/guest/pack.pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference, phone }),
-      });
-
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        setPackError(body?.error ?? 'Could not open the arrival pack.');
-        return;
-      }
-
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'raj-kuthir-arrival-pack.pdf';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    } catch {
-      setPackError('Could not reach the server. Check your connection and try again.');
-    } finally {
-      setPackLoading(false);
     }
   };
 
@@ -355,6 +311,11 @@ export default function Welcome() {
                           </div>
                         </div>
                       )}
+                      {!info.wifiPassword && (
+                        <a href={`${whatsappUrl}?text=${encodeURIComponent('Hi, please send me the Wi-Fi password for Sobuj Potro.')}`} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 rounded-full bg-primary-foreground px-5 py-3 text-sm font-semibold text-primary" data-testid="link-welcome-wifi-host">
+                          <WhatsappIcon /> Get the password on WhatsApp
+                        </a>
+                      )}
                       {info.wifiPassword && (
                         <div className="border-t border-primary-foreground/15 pt-4">
                           <p className="text-[13px] text-primary-foreground/60">Password</p>
@@ -381,28 +342,6 @@ export default function Welcome() {
                       </a>
                     ))}
                   </div>
-                </div>
-
-                <div className="rounded-[1.4rem] border border-border bg-background p-7 md:p-8">
-                  <p className="font-journal text-2xl text-primary">The printed sheet</p>
-                  <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                    The same poster that hangs in the house: Wi-Fi, contacts and emergency
-                    numbers on one page. Handy offline.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={downloadPack}
-                    disabled={packLoading}
-                    className="mt-5 inline-flex items-center gap-2 rounded-full bg-secondary px-5 py-3 text-sm font-semibold text-primary transition-transform hover:-translate-y-0.5 disabled:opacity-60"
-                    data-testid="button-download-pack"
-                  >
-                    <DownloadIcon /> {packLoading ? 'Preparing…' : 'Download the pack'}
-                  </button>
-                  {packError && (
-                    <p className="mt-3 text-xs leading-5 text-accent" role="alert">
-                      {packError}
-                    </p>
-                  )}
                 </div>
 
                 <div className="rounded-[1.4rem] border border-border bg-background p-7 md:p-8">

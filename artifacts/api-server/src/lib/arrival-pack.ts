@@ -3,14 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * The printed arrival poster, served to guests who have proved a live booking.
+ * The printed arrival poster: read once by the server for its Wi-Fi QR (poster-wifi.ts), never served.
+ * Guests see the saved Arrival pack instead, which changes when the password does.
  *
  * It lives OUTSIDE artifacts/raj-kuthir/public deliberately. Anything in that
  * folder is copied to the site root and served at a plain URL to anyone who
  * asks — and this PDF carries the Wi-Fi QR code (which encodes the network
  * credentials) plus the personal mobile numbers of the caretaker, electrician,
- * plumber, cafe and toto driver. It has to come through the same gate as the
- * rest of the pack, so it is streamed from here after a reference check.
+ * plumber, cafe and toto driver.
  *
  * Resolved against several candidate paths for the same reason app.ts does:
  * the process may be started from the repo root or from the service directory,

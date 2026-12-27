@@ -12,12 +12,14 @@
 import type { ComponentType } from 'react';
 import {
   ArrowSquareOut,
+  Basket,
   Bathtub,
   Bed,
   Camera,
   Car,
   CookingPot,
   Drop,
+  ForkKnife,
   Lightning,
   Oven,
   Snowflake,
@@ -110,3 +112,5 @@ export const KeyIcon = make(Key, 'KeyIcon');
 export const CompassIcon = make(Compass, 'CompassIcon');
 export const LifebuoyIcon = make(Lifebuoy, 'LifebuoyIcon');
 export const ScrollIcon = make(Scroll, 'ScrollIcon');
+export const FoodIcon = make(ForkKnife, 'FoodIcon');
+export const BasketIcon = make(Basket, 'BasketIcon');

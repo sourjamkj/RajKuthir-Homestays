@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { CheckCircleIcon, SpinnerIcon } from '@/components/icons';
+import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
+import { MapPinIcon, SpinnerIcon } from '@/components/icons';
 import { formatRupees } from '@/lib/rates';
-import { CONFIG, phoneHref } from '@/lib/site';
+import { CONFIG } from '@/lib/site';
+import { shortDay, stayDates, todayInIndia } from '@/lib/stay-view';
 import { StayApp, type Stay } from '@/components/StayApp';
 
 /**
@@ -67,31 +69,38 @@ function loadRazorpay(): Promise<NonNullable<Window['Razorpay']>> {
   });
 }
 
+/** The link itself is no longer valid (404), as opposed to a page that couldn't load just now. */
+class LinkClosed extends Error {}
+
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`/api/deposit/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.');
+  if (!res.ok) throw new (res.status === 404 ? LinkClosed : Error)(data.error ?? 'Something went wrong. Please try again.');
   return data;
 }
 
-const pretty = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const message = (e: unknown) => (e instanceof TypeError ? "We couldn't reach the server. Check your connection and try again." : (e as Error).message);
 
 export default function Deposit() {
   const [balanceMode] = useState(isBalance);
   const [token] = useState(readToken);
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) {
-      setError('This deposit link is incomplete. Please open it again from your WhatsApp message.');
+      setClosed(true);
       return;
     }
     try {
       setView(await post<View>(balanceMode ? 'balance-view' : 'view', { token }));
+      setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      // A stay that has ended takes its Wi-Fi and contacts with it, also on a page left open.
+      if (e instanceof LinkClosed) setClosed(true);
+      else setError(message(e));
     }
   }, [token, balanceMode]);
 
@@ -131,7 +140,7 @@ export default function Deposit() {
             await post('verify', { token, ...response });
             await load();
           } catch (e) {
-            setError((e as Error).message);
+            setError(message(e));
           } finally {
             setBusy(false);
           }
@@ -143,152 +152,140 @@ export default function Deposit() {
       });
       checkout.open();
     } catch (e) {
-      setError((e as Error).message);
+      setError(message(e));
       setBusy(false);
     }
   };
 
-  if (balanceMode) {
+  if (closed) {
     return (
-      <Shell>
-        <div className="max-w-[560px]">
-          <p className="eyebrow text-muted-foreground">Balance for your stay</p>
-          {!view && !error && <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><SpinnerIcon /> Opening…</p>}
-          {view && (
+      <GuestShell pane="closed">
+        <Lead bangla big="নমস্কার" name="This link has closed" />
+        <section className="gp-glass gp-panel" data-testid="text-link-closed">
+          <p className="mb-4">A stay link works until check-out at 11 am. Staying with us now? Get a fresh one.</p>
+          <a href="/arrive" className="gp-go">Get my link</a>
+          <MessageHost />
+        </section>
+      </GuestShell>
+    );
+  }
+
+  if (!view) {
+    return (
+      <GuestShell pane="opening">
+        <Lead bangla big="নমস্কার" name={error ? "The page didn't open" : 'Opening your page'} />
+        <section className="gp-glass gp-panel">
+          {error ? (
             <>
-              <h1 className="mt-3 font-journal text-4xl text-primary md:text-5xl">{view.paid ? `Thank you, ${view.firstName}.` : `Hello ${view.firstName},`}</h1>
-              <p className="mt-4 text-sm leading-6 text-muted-foreground">
-                Your stay: {pretty(view.checkIn)} to {pretty(view.checkOut)}{view.reference ? ` · ref ${view.reference}` : ''}.
-              </p>
-              {view.paid ? (
-                <p className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7 text-sm leading-6 text-primary" data-testid="text-balance-paid">
-                  Nothing is left to pay on this stay in our records. If you have just paid, please send the screenshot to us on WhatsApp.
-                </p>
-              ) : view.upiUrl || view.onlineUrl ? (
-                <div className="mt-8 space-y-5">
-                  <p className="text-sm leading-6 text-primary">
-                    The amount still to pay is <strong>{formatRupees(view.amountPaise)}</strong>. The refundable security deposit is separate.
-                  </p>
-                  {view.onlineUrl && (
-                    <a
-                      href={view.onlineUrl}
-                      className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground"
-                      data-testid="button-pay-balance-online"
-                    >
-                      Pay {formatRupees(view.amountPaise)} online (card, UPI or net banking)
-                    </a>
-                  )}
-                  <UpiPay view={view} />
-                </div>
-              ) : (
-                <p className="mt-8 text-sm leading-6 text-primary">UPI payment isn't available just now. Please message us on WhatsApp.</p>
-              )}
+              <PanelError>{error}</PanelError>
+              <button type="button" className="gp-go" onClick={() => void load()}>Try again</button>
+              <MessageHost />
             </>
+          ) : (
+            <p className="flex items-center gap-2" role="status"><SpinnerIcon className="animate-spin" /> One moment…</p>
           )}
-          {error && <HelpError error={error} />}
-        </div>
-      </Shell>
+        </section>
+      </GuestShell>
     );
   }
 
   // Staying now: the deposit link becomes the guest's stay app.
-  if (view?.paid && view.stay) return <StayApp view={{ ...view, stay: view.stay }} token={token} />;
+  if (!balanceMode && view.paid && view.stay) return <StayApp view={{ ...view, stay: view.stay }} token={token} />;
 
-  return (
-    <Shell>
-      <div className="max-w-[560px]">
-        <p className="eyebrow text-muted-foreground">Refundable security deposit</p>
-        {!view && !error && (
-          <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><SpinnerIcon /> Opening your deposit…</p>
-        )}
-        {view && (
+  const who = `${view.firstName}, ${stayDates(view.checkIn, view.checkOut)}`;
+  const amount = formatRupees(view.amountPaise);
+  const ref = view.reference ? <p className="gp-small mt-4">Booking {view.reference}</p> : null;
+
+  if (balanceMode) {
+    return (
+      <GuestShell pane="balance">
+        {view.paid ? (
           <>
-            <h1 className="mt-3 font-journal text-4xl text-primary md:text-5xl">
-              {view.paid ? `Thank you, ${view.firstName}.` : `Hello ${view.firstName},`}
-            </h1>
-            <p className="mt-4 text-sm leading-6 text-muted-foreground">
-              Your stay: {pretty(view.checkIn)} to {pretty(view.checkOut)}{view.reference ? ` · ref ${view.reference}` : ''}.
-            </p>
-            {view.paid ? (
-              <div className="mt-8 rounded-2xl border border-olive/40 bg-olive/10 p-7" data-testid="text-deposit-paid">
-                <CheckCircleIcon size="md" className="text-olive-ink" />
-                <h2 className="mt-4 font-journal text-3xl text-primary">Deposit received.</h2>
-                <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                  {formatRupees(view.amountPaise)} is held safely and refunded to the same account after check-out, once the caretaker has checked the villa with you.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-8 space-y-5">
-                <p className="text-sm leading-6 text-primary">
-                  A refundable security deposit of <strong>{formatRupees(view.amountPaise)}</strong> is paid before arrival. It is refunded to the same account after check-out, once the caretaker has checked the villa with you.
-                </p>
-                {view.online && (
-                  <button
-                    type="button"
-                    onClick={() => void pay()}
-                    disabled={busy}
-                    className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-                    data-testid="button-pay-deposit"
-                  >
-                    {busy && <SpinnerIcon />} Pay {formatRupees(view.amountPaise)} securely
-                  </button>
-                )}
-                {!view.online && view.upiUrl && <UpiPay view={view} />}
-                <p className="text-xs leading-5 text-muted-foreground">
-                  Payments are processed by Razorpay. We never see your card details or UPI PIN.
-                </p>
-              </div>
-            )}
+            <Lead bangla big="ধন্যবাদ" name="Nothing left to pay" sub={who} />
+            <Panel testId="text-balance-paid">
+              <p>Our records show this stay as fully paid. If you have just paid, please send us the screenshot on WhatsApp.</p>
+              {ref}
+              <MessageHost />
+            </Panel>
+          </>
+        ) : (
+          <>
+            <Lead big={amount} name="Left to pay for your stay" sub={who} />
+            <Panel>
+              <p className="mb-4">The refundable security deposit is separate.</p>
+              {view.onlineUrl && <a href={view.onlineUrl} className="gp-go" data-testid="button-pay-balance-online">Pay online by card, UPI or net banking</a>}
+              <UpiPay view={view} second={Boolean(view.onlineUrl)} />
+              {!view.onlineUrl && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
+              {ref}
+              <MessageHost />
+            </Panel>
           </>
         )}
-        {error && <HelpError error={error} />}
-      </div>
-    </Shell>
+      </GuestShell>
+    );
+  }
+
+  if (view.paid) {
+    const before = todayInIndia() < view.checkOut;
+    return (
+      <GuestShell pane="paid">
+        {before ? <Lead big={shortDay(view.checkIn)} name="Your deposit is in" sub={`${view.firstName}, see you from 12 noon`} /> : <Lead bangla big="ধন্যবাদ" name={`Thank you, ${view.firstName}`} sub="Your stay page closed at the 11 am check-out." />}
+        <Panel testId="text-deposit-paid">
+          <p className="mb-4">
+            {before
+              ? `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`
+              : `Your ${amount} goes back to the same account once the caretaker has checked the villa.`}
+          </p>
+          {before && <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="gp-go"><MapPinIcon size="md" /> Directions to the villa</a>}
+          {ref}
+          <MessageHost />
+        </Panel>
+      </GuestShell>
+    );
+  }
+
+  return (
+    <GuestShell pane="deposit">
+      <Lead big={amount} name="Refundable deposit" sub={who} />
+      <Panel>
+        <p className="mb-4">Pay it once and your stay page opens with the Wi-Fi on check-in day. It comes back after check-out, once the caretaker has checked the villa with you.</p>
+        {error && <PanelError>{error}</PanelError>}
+        {view.online && (
+          <button type="button" onClick={() => void pay()} disabled={busy} className="gp-go" data-testid="button-pay-deposit">
+            {busy && <SpinnerIcon className="animate-spin" />} Pay {amount} securely
+          </button>
+        )}
+        {!view.online && <UpiPay view={view} />}
+        {!view.online && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
+        {view.online && <p className="gp-small mt-4">Razorpay takes the payment. We never see your card details or UPI PIN.</p>}
+        {ref}
+        <MessageHost />
+      </Panel>
+    </GuestShell>
   );
+}
+
+function Panel({ children, testId }: { children: ReactNode; testId?: string }) {
+  return <section className="gp-glass gp-panel" data-testid={testId}>{children}</section>;
 }
 
 /** The manual UPI option: the app button on a phone, the QR on a larger screen, and the UPI ID to pay by hand. */
-function UpiPay({ view }: { view: View }) {
+function UpiPay({ view, second = false }: { view: View; second?: boolean }) {
   if (!view.upiUrl) return null;
   return (
-    <section className="space-y-4" aria-label="Pay by UPI">
-      <a href={view.upiUrl} className="flex w-full items-center justify-center rounded-full bg-primary px-5 py-4 text-sm font-semibold text-primary-foreground md:hidden">
-        Open my UPI app to pay {formatRupees(view.amountPaise)}
-      </a>
+    <section aria-label="Pay by UPI">
+      <a href={view.upiUrl} className={`${second ? 'gp-or' : 'gp-go'} md:!hidden`}>Pay with my UPI app</a>
       {view.qrSvg && (
-        <div className="hidden flex-col items-center rounded-2xl border border-border bg-white p-5 md:flex">
-          <div className="h-56 w-56" dangerouslySetInnerHTML={{ __html: view.qrSvg }} />
-          <p className="mt-3 text-center text-xs text-pine">Scan with any UPI app. The amount fills itself.</p>
+        <div className="hidden pt-4 text-center md:block">
+          <div className="gp-qr gp-pay-qr" role="img" aria-label="UPI payment QR code" dangerouslySetInnerHTML={{ __html: view.qrSvg }} />
+          <p className="gp-small">Scan with any UPI app. The amount fills itself.</p>
         </div>
       )}
       {view.payee && (
-        <p className="text-center text-xs text-muted-foreground">
-          Or pay {formatRupees(view.amountPaise)} to <span className="font-mono text-primary">{view.payee.upiId}</span> ({view.payee.name}), then send the screenshot to us on WhatsApp.
+        <p className="gp-small mt-4">
+          Or pay {formatRupees(view.amountPaise)} to <b className="gp-pass gp-strong">{view.payee.upiId}</b> ({view.payee.name}), then send us the screenshot on WhatsApp.
         </p>
       )}
     </section>
-  );
-}
-
-function HelpError({ error }: { error: string }) {
-  return (
-    <p className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-primary" role="alert">
-      {error} Need help? Call or WhatsApp{' '}
-      <a href={phoneHref(CONFIG.hostPhone)} className="font-semibold underline underline-offset-2">{CONFIG.hostPhone}</a>.
-    </p>
-  );
-}
-
-function Shell({ children }: { children: ReactNode }) {
-  return (
-    <div className="min-h-[100dvh] bg-background text-foreground">
-      <header className="border-b border-foreground/10">
-        <div className="mx-auto max-w-[1180px] px-5 py-5">
-          <a href="/" className="font-mono-ui text-xs tracking-[.18em] text-muted-foreground">RAJ KUTHIR HOMESTAYS</a>
-          <span className="ml-2 font-journal text-xl text-primary">Sobuj Potro</span>
-        </div>
-      </header>
-      <main className="mx-auto max-w-[1180px] px-5 py-12 md:py-20">{children}</main>
-    </div>
   );
 }
