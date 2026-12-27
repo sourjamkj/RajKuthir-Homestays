@@ -24,6 +24,8 @@ import {
 } from "../lib/rates-repo";
 import { ladderProblem, peakProblem, type PeakPeriod } from "../lib/pricing.ts";
 import { randomUUID } from "node:crypto";
+import { collabBookingSteps } from "../lib/collab-booking-rules.ts";
+import { collabCeilings } from "../lib/owner-settings-state";
 
 const router: IRouter = Router();
 
@@ -92,6 +94,7 @@ function parseAmounts(raw: unknown): Record<string, number> {
  */
 router.get("/rates", async (_req, res) => {
   const plan = await getRatePlan();
+  const collab = collabCeilings();
   res.setHeader("Cache-Control", "public, max-age=300");
   res.json({
     ...plan,
@@ -107,6 +110,8 @@ router.get("/rates", async (_req, res) => {
       petNightlyFromNights: PET_NIGHTLY_FROM_NIGHTS,
       securityDepositPaise: SECURITY_DEPOSIT_PAISE,
     },
+    /** The booking steps every collab offer or code message carries; Ryan and Hermes copy it from here. */
+    collabHowToBook: collabBookingSteps({ channel: "instagram", code: null, free: true, minNights: collab.minNights, maxNights: null, maxGuests: collab.maxGuests, weekdaysOnly: collab.weekdaysOnly }),
   });
 });
 

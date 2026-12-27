@@ -18,6 +18,7 @@
 import type { CollabCeilings } from "./owner-settings-rules.ts";
 import type { PeakRange } from "./collab-rules.ts";
 import type { CreatorInsights } from "./ig-multimodal-rules.ts";
+import { BOOKING_REEL_DELIVERABLE, collabBookingSteps } from "./collab-booking-rules.ts";
 
 export type CreatorTier = "strong" | "standard" | "small" | "too_small";
 
@@ -114,6 +115,7 @@ export const DEFAULT_DELIVERABLES = [
   "A Story highlight of the stay kept up for at least 30 days",
   "Everything posted within 7 days of check-out, with the Paid Partnership label",
   "Raw photos and clips we can use on our page and ads, with credit to you",
+  BOOKING_REEL_DELIVERABLE,
 ] as const;
 
 /** What an extra night costs the creator when we stretch the offer. */
@@ -128,6 +130,7 @@ export function deliverablesNote(extraNight = false): string {
     "30-day Story highlight",
     "posted within 7 days of check-out with the Paid Partnership label",
     "raw photos/clips for our page and ads, credited",
+    "Reel shows the website booking with the code",
   ].join("; ");
 }
 
@@ -143,6 +146,11 @@ const nightsText = (n: number) => `${n} night${n === 1 ? "" : "s"}`;
 const nightAdj = (n: number) => `${n}-night`;
 
 /** The offer message: our needs, the stay, and the soft weeknight / off-peak steer. */
+/** The booking steps for an offer, before the code is issued. */
+function offerBookingSteps(offer: HostingOffer): string {
+  return collabBookingSteps({ channel: "instagram", code: null, free: true, minNights: offer.nights, maxNights: null, maxGuests: offer.guests, weekdaysOnly: true });
+}
+
 export function formatHostingOffer(handle: string, offer: HostingOffer): string {
   return [
     `Thanks${handle ? `, ${handle}` : ""}! We've gone through your Insights and we'd love to host you.`,
@@ -152,9 +160,11 @@ export function formatHostingOffer(handle: string, offer: HostingOffer): string 
     "In return:",
     ...DEFAULT_DELIVERABLES.map((d) => `• ${d}`),
     "",
-    `Meals are at Cafe Soi on campus (10 am to 9 pm). A refundable ₹2,500 security deposit applies at check-in, as for every guest.`,
+    `Meals are at Cafe Soi on campus (10 am to 9 pm).`,
     "",
-    "Reply yes and our host will confirm your dates, or tell us what you'd change.",
+    offerBookingSteps(offer),
+    "",
+    "Reply yes and our host will send your code, or tell us what you'd change.",
   ].join("\n");
 }
 
@@ -275,7 +285,8 @@ export function cmoDecide(state: CmoState, reply: CreatorReply, ceilings: Collab
       reply:
         `Wonderful, ${state.handle || "thank you"}! We're so glad to have you. ` +
         `Our host Sourja will confirm your ${nightAdj(state.offer.nights)} weeknight stay and send your booking code shortly. ` +
-        `If you have weeknight dates in mind, share them here and we'll check them.`,
+        `If you have weeknight dates in mind, share them here and we'll check them.\n\n` +
+        offerBookingSteps(state.offer),
       outcome: "accepted",
       note: `Creator accepted ${nightsText(state.offer.nights)} for the listed deliverables.`,
     };

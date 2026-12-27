@@ -169,8 +169,11 @@ export function collabCallHandover(hostPhone: string): string {
 }
 
 /** What a creator who asked for a call gets: the negotiation's next step before the deal is settled, the handover after. */
-export function collabCallAnswer(reply: string | null, settled: boolean, hostPhone: string): string {
-  return settled ? [reply, collabCallHandover(hostPhone)].filter(Boolean).join("\n\n") : collabCallLater(reply);
+export function collabCallAnswer(reply: string | null, settled: boolean, hostPhone: string, bookingSteps: string | null = null): string {
+  if (!settled) return collabCallLater(reply);
+  // The handover keeps the booking steps when the reply it follows doesn't already carry them.
+  const steps = reply?.includes("How to book:") ? null : bookingSteps;
+  return [reply, steps, collabCallHandover(hostPhone)].filter(Boolean).join("\n\n");
 }
 
 /** The deal, as the host's alert shows it at handover. */

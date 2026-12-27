@@ -287,7 +287,9 @@ describe("@potherpanchali_ on Instagram, 25-27 Dec 2026: the account is the hand
     assert.equal(asksForCall(askText), true);
     const accepted = collabNegotiateStep(offered.next, [at(offered.reply, 11, "echo"), at(askText, 12)], null, offerOn);
     assert.equal(accepted.submitProposal, true, "the acceptance in the same message as the call ask still counts");
-    const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165");
+    assert.ok(accepted.reply!.includes("How to book:"), "the acceptance carries the booking steps");
+    const handover = collabCallAnswer(accepted.reply, true, "+91 62903 99165", "How to book:\n• steps");
+    assert.equal(handover.split("How to book:").length, 2, "the steps appear once");
     assert.match(handover, /Our host, Sourja, will take it from here\. You can call or WhatsApp on \+91 62903 99165/);
     assert.equal(collabSettled("awaiting_owner_approval"), true);
     assert.equal(collabSettled("offered"), false);

@@ -46,6 +46,7 @@ import { extractCreatorHandle, type IgMediaAnalysis } from "./ig-multimodal-rule
 import { creatorAnalysis, summarizeNegotiations, type NegotiationLogRow, type NegotiationSummary } from "./collab-cmo-rules";
 import { notifyOwner } from "./owner-alerts";
 import { HOST_PHONE } from "./review-rules";
+import { collabBookingSteps } from "./collab-booking-rules";
 
 
 
@@ -217,7 +218,17 @@ async function answerCallAsk(
     href: channel === "instagram" ? "/admin/instagram" : "/admin/whatsapp",
   }).catch(() => undefined);
   await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "engine", detail: "accepted and asked for a call: handed to the host with the number, owner alerted" });
-  return { ...out, reply: collabCallAnswer(out.reply, true, HOST_PHONE) };
+  const ceilings = collabCeilings();
+  const steps = collabBookingSteps({
+    channel,
+    code: null,
+    free: (entry.proposedKind ?? "free") === "free",
+    minNights: entry.proposedNights ?? ceilings.minNights,
+    maxNights: null,
+    maxGuests: entry.proposedParty ?? ceilings.maxGuests,
+    weekdaysOnly: ceilings.weekdaysOnly,
+  });
+  return { ...out, reply: collabCallAnswer(out.reply, true, HOST_PHONE, steps) };
 }
 
 async function negotiationStep(

@@ -30,9 +30,9 @@ import {
 } from "./collab-repo";
 import { creatorAnalysis } from "./collab-cmo-rules";
 import { createCoupon, ensureCouponTables } from "./coupons-repo";
-import { igConnected, sendIgButtonCard, sendIgText } from "./ig-client";
+import { igConnected, sendIgButtonCard, sendIgText, type IgSendResult } from "./ig-client";
 import { getIgBotContext, recordOutboundIg, setIgConversationCategory } from "./ig-repo";
-import { withinReplyWindow } from "./ig-rules";
+import { splitMessage, withinReplyWindow } from "./ig-rules";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { collabCeilings, hermesCollabOn } from "./owner-settings-state";
@@ -280,9 +280,14 @@ export async function reviewCollabOffer(
   if (claimed.channel === "instagram") {
     const ctx = igConnected() ? await getIgBotContext(claimed.senderId).catch(() => null) : null;
     if (ctx && withinReplyWindow(ctx.lastInboundAt)) {
-      const sent = await sendIgText(claimed.senderId, offerText);
+      // Instagram takes 1000 bytes a message: the offer and its "How to book" steps go as whole paragraphs.
+      let sent: IgSendResult = { ok: false, error: "empty offer" };
+      for (const piece of splitMessage(offerText)) {
+        sent = await sendIgText(claimed.senderId, piece);
+        if (!sent.ok) break;
+        await recordOutboundIg(claimed.senderId, sent.mid, piece).catch(() => undefined);
+      }
       if (sent.ok) {
-        await recordOutboundIg(claimed.senderId, sent.mid, offerText).catch(() => undefined);
         await sendIgButtonCard(claimed.senderId, {
           title: `Raj Kuthir Creator Invite (${coupon.code})`,
           subtitle: "₹2,500 refundable security deposit applies at check-in",

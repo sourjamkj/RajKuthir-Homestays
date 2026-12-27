@@ -1,0 +1,58 @@
+/**
+ * The "How to book" block every collab message carries once an offer is made or a code is issued
+ * (owner, 27 Dec 2026: "Why ... u miss the booking process everytime??"). One block, used by the offer,
+ * the acceptance line and the code message, so they can't drift apart. Pure.
+ */
+import { CANONICAL_HOST } from "./site-host.ts";
+import { CHECK_IN_LOCAL, CHECK_OUT_LOCAL } from "./guest-verification-rules.ts";
+import { SECURITY_DEPOSIT_PAISE } from "./party.ts";
+
+/** Where a creator books with their code. */
+export const COLLAB_BOOK_URL = `https://${CANONICAL_HOST}/rates#rates-book-online`;
+
+/** The deliverable that shows the booking: the owner wants every Reel to show it. */
+export const BOOKING_REEL_DELIVERABLE = "Show in your Reel how you booked on our website with the code (a quick screen recording works)";
+
+/** "12:00:00+05:30" → "12 noon", "11:00:00+05:30" → "11 AM". */
+export function houseTime(local: string): string {
+  const h = Number(local.slice(0, 2));
+  if (h === 12) return "12 noon";
+  return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export type CollabBookingInput = {
+  channel: "instagram" | "whatsapp";
+  /** The creator's code, or null before it is issued. */
+  code: string | null;
+  free: boolean;
+  minNights: number;
+  maxNights: number | null;
+  maxGuests: number;
+  weekdaysOnly: boolean;
+  stayFrom?: string | null;
+  stayTo?: string | null;
+};
+
+export function collabBookingSteps(input: CollabBookingInput): string {
+  const nights = input.maxNights && input.maxNights > input.minNights ? `${input.minNights} to ${input.maxNights}` : `${input.minNights}`;
+  const when = [
+    input.weekdaysOnly ? "from Sunday to Thursday" : "outside peak dates",
+    input.stayFrom && input.stayTo ? `between ${input.stayFrom} and ${input.stayTo}` : null,
+  ].filter(Boolean).join(", ");
+  const deposit = `₹${(SECURITY_DEPOSIT_PAISE / 100).toLocaleString("en-IN")}`;
+  // WhatsApp copy carries no links or bare domains (Meta rule), so it names the page instead.
+  const open = input.channel === "whatsapp" ? "Open our website and go to Rates, then Book online" : `Open ${COLLAB_BOOK_URL}`;
+  const code = input.code
+    ? `Enter your code ${input.code} at checkout`
+    : "Enter the code our host sends you at checkout";
+  return [
+    "How to book:",
+    `• ${open}`,
+    `• Pick ${nights} nights ${when}. The website shows which dates are open`,
+    `• ${code}${input.free ? " and the stay becomes complimentary" : " and your creator price is applied"}, for up to ${input.maxGuests} guests`,
+    `• Pay the refundable ${deposit} security deposit online before check-in`,
+    "• Each guest uploads their ID on the link we send after booking",
+    `• Check-in is from ${houseTime(CHECK_IN_LOCAL)} and check-out is by ${houseTime(CHECK_OUT_LOCAL)}`,
+    "• The code works once, and dates are confirmed only when you book, so please book early",
+  ].join("\n");
+}
