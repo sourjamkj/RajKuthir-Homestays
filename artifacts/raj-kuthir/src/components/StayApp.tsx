@@ -299,11 +299,17 @@ function Wifi({ stay }: { stay: Stay }) {
             </button>
           </>
         ) : (
-          <p className="text-sm opacity-80">Ask the caretaker for the password.</p>
+          // The host is alerted when this shows (routes/deposit.ts); this gets the guest an answer without hunting for anyone.
+          <a href={`${stay.hostWhatsappUrl}?text=${encodeURIComponent('Hi, please send me the Wi-Fi password for Sobuj Potro.')}`} target="_blank" rel="noreferrer" className="stay-btn mt-3 w-full bg-footer-ink text-forest" data-testid="link-wifi-host">
+            <WhatsappIcon /> Get the password on WhatsApp
+          </a>
         )}
       </div>
       {stay.wifiQrSvg && (
-        <div className="h-24 w-24 shrink-0 rounded-xl bg-white p-1.5" role="img" aria-label="Scan to join the Wi-Fi" dangerouslySetInnerHTML={{ __html: stay.wifiQrSvg }} />
+        <div className="w-[120px] shrink-0">
+          <div className="h-[120px] w-[120px] rounded-xl bg-white p-1.5" role="img" aria-label="Scan to join the Wi-Fi" dangerouslySetInnerHTML={{ __html: stay.wifiQrSvg }} />
+          <p className="mt-1.5 text-center text-xs opacity-80">Scan with another phone to join</p>
+        </div>
       )}
     </section>
   );
