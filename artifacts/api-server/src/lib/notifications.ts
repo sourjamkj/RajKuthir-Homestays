@@ -478,7 +478,9 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
 
     // Owner's rule, 22 Dec 2026: a message already sent by hand (console, Hermes, Ryan) is never repeated by the automation.
     // A repeating ask counts the manual send as this round and waits for its next slot.
-    if (message.bookingId && message.kind !== "booking_confirmed") {
+    // An ID Claude just turned down is never held back: its reason is news the guest hasn't had.
+    const rejectionPending = message.kind === "verification_reminder" && message.bookingId ? Boolean(await untoldRejection(message.bookingId)) : false;
+    if (message.bookingId && message.kind !== "booking_confirmed" && !rejectionPending) {
       const hours = MANUAL_WINDOW_HOURS[message.kind];
       const since = hours ? new Date(now.getTime() - hours * 3_600_000) : null;
       const manual = await manualSendsSince(message.bookingId, message.toPhone, since);
