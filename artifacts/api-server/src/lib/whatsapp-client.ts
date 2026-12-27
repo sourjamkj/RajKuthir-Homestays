@@ -328,6 +328,8 @@ type TemplateSend = {
   urlButtonParam?: string;
   /** The text the guest reads, for the inbox copy, when the template is not one of ours (campaigns). */
   preview?: string;
+  /** Sent by a person (console, Ryan), so the automation never repeats it (owner's rule, 22 Dec 2026). */
+  manual?: boolean;
 };
 
 export async function sendTemplate(given: TemplateSend): Promise<SendResult> {
@@ -342,7 +344,7 @@ export async function sendTemplate(given: TemplateSend): Promise<SendResult> {
       result.providerMessageId,
       "template",
       input.preview ?? renderTemplatePreview(input.templateName, input.params, input.headerDocument?.filename),
-      { source: "send_template", templateName: input.templateName, params: input.params },
+      { source: "send_template", templateName: input.templateName, params: input.params, ...(input.manual ? { manual: true } : {}) },
     );
   }
   return result;
