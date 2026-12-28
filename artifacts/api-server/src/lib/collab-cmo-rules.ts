@@ -38,17 +38,46 @@ export type CreatorStats = {
   avgViews: number | null;
   contentTheme: string | null;
   mentionsStay: boolean;
-  /** From the public profile lookup, when it worked. */
-  publicFollowers?: number | null;
-  publicAvgEngagement?: number | null;
+  /** From Meta's public profile lookup, when it worked. */
+  publicStats?: CreatorPublicStats | null;
 };
+
+/** What Meta's Business Discovery shows of a creator: medians over their recent posts, counts only (no captions kept). */
+export type CreatorPublicStats = {
+  followers: number | null;
+  following: number | null;
+  /** Recent posts read, up to PUBLIC_POSTS. */
+  posts: number;
+  /** Meta gives a view count for Reels only. */
+  reels: number;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  /** Median likes and comments per 100 views, over the Reels that show both. */
+  per100Views: number | null;
+  /** Posts whose owner hides the like count: left out of the medians, never read as 0. */
+  likesHidden: number;
+  /** Posts whose caption reads like an ad (Meta doesn't share the Paid Partnership label), against the rest. */
+  promoPosts: number;
+  promoViews: number | null;
+  regularViews: number | null;
+  /** Posts whose caption is about travel or a stay. */
+  stayPosts: number;
+};
+
+export const PUBLIC_POSTS = 25;
+
+/** The lookup's answer: the numbers, or a plain reason there are none (shown on the owner's card). */
+export type CreatorLookup = { stats: CreatorPublicStats; reason: null } | { stats: null; reason: string };
 
 const TRAVEL_THEME = /travel|stay|homestay|villa|hotel|food|lifestyle|vlog|explore|wander|tourism|pet|dog/i;
 
 /** Scores reach and engagement. Thresholds are the code's starting point for the owner to tune. */
 export function assessCreator(stats: CreatorStats): CreatorAssessment {
-  const followers = stats.publicFollowers ?? stats.followers;
-  const views = stats.avgViews;
+  const followers = stats.publicStats?.followers ?? stats.followers;
+  // A typical Reel's views when Meta gives them; the Insights figure is a 30-day total.
+  const typical = stats.publicStats?.views ?? null;
+  const views = typical ?? stats.avgViews;
   const reasons: string[] = [];
   let score = 0;
 
@@ -58,7 +87,7 @@ export function assessCreator(stats: CreatorStats): CreatorAssessment {
   }
   if (views !== null && views !== undefined) {
     score += views >= 50_000 ? 35 : views >= 20_000 ? 28 : views >= 8_000 ? 20 : views >= 3_000 ? 12 : views >= 1_000 ? 6 : 1;
-    reasons.push(`${views.toLocaleString("en-IN")} average views`);
+    reasons.push(`${views.toLocaleString("en-IN")} ${typical !== null ? "views on a typical Reel" : "views in their Insights"}`);
   }
   const viewRate = followers && views !== null && views !== undefined ? views / followers : null;
   if (viewRate !== null) {
@@ -79,9 +108,10 @@ export function assessCreator(stats: CreatorStats): CreatorAssessment {
     reasons.push("already features stays");
   }
 
+  const publicFollowers = stats.publicStats?.followers;
   const statsMismatch =
-    stats.publicFollowers != null && stats.followers != null && stats.publicFollowers > 0
-      ? stats.followers / stats.publicFollowers > 1.5 || stats.followers / stats.publicFollowers < 0.5
+    publicFollowers != null && stats.followers != null && publicFollowers > 0
+      ? stats.followers / publicFollowers > 1.5 || stats.followers / publicFollowers < 0.5
       : false;
   if (statsMismatch) {
     score -= 15;
@@ -392,20 +422,65 @@ export function cmoDecide(state: CmoState, reply: CreatorReply, ceilings: Collab
   return toHost("Reply needs a person to read it.");
 }
 
-/** Followers and average likes+comments of the last posts, from a Graph `business_discovery` reply. */
-export function parsePublicStats(payload: unknown): { followers: number | null; avgEngagement: number | null } | null {
-  const bd = (payload as { business_discovery?: unknown } | null)?.business_discovery as
-    | { followers_count?: unknown; media?: { data?: Array<{ like_count?: unknown; comments_count?: unknown }> } }
-    | undefined;
+const PROMO_CAPTION =
+  /#(ad|ads|sponsored|gifted|collab(oration)?|partner(ship)?|paid ?partnership|promo(tion)?)\b|paid partnership|sponsored by|in (paid )?(collaboration|partnership) with|\buse (my |the )?code\b|\b(flat |up ?to )?\d{1,2} ?% off\b|\b(to|for) (book|order|bookings?|reservations?)\b|\b(book|order|shop) now\b/i;
+
+const median = (v: readonly number[]): number | null => {
+  if (!v.length) return null;
+  const s = [...v].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+};
+
+/** A creator's public numbers from a Graph `business_discovery` reply; null when it holds none. */
+export function parsePublicStats(payload: unknown): CreatorPublicStats | null {
+  const bd = (payload as { business_discovery?: Record<string, unknown> } | null)?.business_discovery;
   if (!bd || typeof bd !== "object") return null;
-  const followers = typeof bd.followers_count === "number" && bd.followers_count >= 0 ? Math.round(bd.followers_count) : null;
-  const posts = Array.isArray(bd.media?.data) ? bd.media!.data! : [];
-  const totals = posts
-    .map((p) => (typeof p.like_count === "number" ? p.like_count : 0) + (typeof p.comments_count === "number" ? p.comments_count : 0))
-    .filter((n) => Number.isFinite(n));
-  const avgEngagement = totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) / totals.length) : null;
-  if (followers === null && avgEngagement === null) return null;
-  return { followers, avgEngagement };
+  const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const data = (bd["media"] as { data?: unknown } | undefined)?.data;
+  const posts = (Array.isArray(data) ? data : []).slice(0, PUBLIC_POSTS).map((p: Record<string, unknown>) => {
+    const caption = typeof p["caption"] === "string" ? p["caption"] : "";
+    return {
+      views: count(p["view_count"]),
+      likes: count(p["like_count"]), // Meta leaves it out when the owner hides likes
+      comments: count(p["comments_count"]),
+      promo: PROMO_CAPTION.test(caption),
+      stay: STAY_NICHE.test(caption),
+    };
+  });
+  const followers = count(bd["followers_count"]);
+  if (followers === null && !posts.length) return null;
+  const med = (of: typeof posts, key: "views" | "likes" | "comments") => median(of.map((p) => p[key]).filter((v) => v !== null));
+  return {
+    followers,
+    following: count(bd["follows_count"]),
+    posts: posts.length,
+    reels: posts.filter((p) => p.views !== null).length,
+    views: med(posts, "views"),
+    likes: med(posts, "likes"),
+    comments: med(posts, "comments"),
+    per100Views: median(posts.flatMap((p) => (p.views && p.likes !== null ? [((p.likes + (p.comments ?? 0)) / p.views) * 100] : []))),
+    likesHidden: posts.filter((p) => p.likes === null).length,
+    promoPosts: posts.filter((p) => p.promo).length,
+    promoViews: med(posts.filter((p) => p.promo), "views"),
+    regularViews: med(posts.filter((p) => !p.promo), "views"),
+    stayPosts: posts.filter((p) => p.stay).length,
+  };
+}
+
+/** Why Meta gave no numbers, in the owner's words. Built from the error's codes only, never its text. */
+export function publicStatsFailure(status: number, body: unknown): string {
+  const e = (body as { error?: { code?: unknown; error_subcode?: unknown } } | null)?.error;
+  const code = Number(e?.code);
+  if (Number(e?.error_subcode) === 2207013 || code === 110) {
+    return "Meta finds no business or creator account with this name. It may be a personal or age-restricted account, or misspelt";
+  }
+  if (code === 190) return "Meta no longer accepts the site's Instagram token. It needs a new one";
+  if (code === 10 || (code >= 200 && code <= 299)) {
+    return `Meta refused it (code ${code}): the site's Instagram token lacks a permission. This lookup needs instagram_basic, instagram_manage_insights and pages_read_engagement`;
+  }
+  if ([4, 17, 32, 613].includes(code)) return "Meta's limit on lookups is reached. It opens again within the hour";
+  return `Meta answered with an error (${code ? `code ${code}` : `HTTP ${status}`})`;
 }
 
 /** `@handle` to the bare username Graph expects, or null. */
@@ -514,21 +589,24 @@ export type CreatorAnalysisInput = CreatorStats & {
   handle: string;
   /** 30-day views from Insights (stored as avgViews elsewhere). */
   creator?: CreatorInsights | null;
+  /** Why Meta's lookup gave nothing, when it did. */
+  lookupReason?: string | null;
 };
 
 /**
  * The owner's read of a creator, sent with every offer and proposal (owner's ask, 22 Dec 2026): audience fit,
- * reach, engagement, content, following, a verdict and what to ask for. Only what the screenshots and the
- * public profile showed; a missing number says so instead of guessing.
+ * reach, engagement, promo posts, content, following, a verdict, the gain and what to ask for. Only what the
+ * screenshots and Meta's public profile lookup showed; a missing number says so instead of guessing.
  */
 export function creatorAnalysis(input: CreatorAnalysisInput): string {
   const n = (v: number) => Math.round(v).toLocaleString("en-IN");
   const c = input.creator ?? null;
   const a = assessCreator(input);
-  const followers = input.publicFollowers ?? input.followers;
+  const p = input.publicStats ?? null;
+  const followers = p?.followers ?? input.followers;
   const views = input.avgViews;
   const niche = c?.niche ?? null;
-  const stayNiche = Boolean(niche && STAY_NICHE.test(niche)) || input.mentionsStay;
+  const stayNiche = Boolean(niche && STAY_NICHE.test(niche)) || input.mentionsStay || Boolean(p && p.posts >= 3 && p.stayPosts * 3 >= p.posts);
   const foodNiche = Boolean(niche && FOOD_NICHE.test(niche));
   const home = c?.topCity ? HOME_MARKET.test(c.topCity) : null;
 
@@ -541,25 +619,46 @@ export function creatorAnalysis(input: CreatorAnalysisInput): string {
     c?.nonFollowerPct !== null && c?.nonFollowerPct !== undefined ? `${Math.round(c.nonFollowerPct)}% of views from non-followers` : null,
   ].filter(Boolean).join("; ");
   const rate = c?.interactions30d && views ? (c.interactions30d / views) * 100 : null;
-  const engagement =
-    rate !== null
-      ? `${n(c!.interactions30d!)} interactions on ${n(views!)} views (${rate.toFixed(1)}%), ${rate < 1 ? "weak" : rate < 3 ? "fair" : "good"}.`
-      : input.publicAvgEngagement !== null && input.publicAvgEngagement !== undefined
-        ? `about ${n(input.publicAvgEngagement)} likes and comments per recent post.`
-        : "not shown, so check a few of their recent Reels' likes before approving.";
+  const grade = (r: number) => (r < 1 ? "weak" : r < 3 ? "fair" : "good");
+  const insights = rate !== null ? `${n(c!.interactions30d!)} interactions on ${n(views!)} views (${rate.toFixed(1)}%), ${grade(rate)}` : null;
+  const recent = p
+    ? [
+        p.views !== null ? `${n(p.views)} views on a typical Reel (${p.reels} read)` : null,
+        p.likes !== null ? `${n(p.likes)} likes` : null,
+        p.comments !== null ? `${n(p.comments)} comments` : null,
+      ].filter(Boolean)
+    : [];
+  const engagement = [
+    recent.length ? `${recent.join(", ")}${p!.per100Views !== null ? `; ${p!.per100Views.toFixed(1)} likes and comments per 100 views, ${grade(p!.per100Views)}` : ""} (Meta, last ${p!.posts} posts)` : null,
+    p?.likesHidden ? `likes hidden by the creator on ${p.likesHidden} of ${p.posts} posts, which is a setting and not low engagement` : null,
+    insights ? `${recent.length ? "their Insights: " : ""}${insights}` : null,
+  ].filter(Boolean).join(". ") || "not shown, so check a few of their recent Reels' likes before approving";
+  const promo = !p?.posts
+    ? null
+    : !p.promoPosts
+      ? `none of the last ${p.posts} captions read like an ad, so there is nothing to compare.`
+      : `${p.promoPosts} of the last ${p.posts} captions read like an ad (a guess from the wording)${
+          p.promoViews !== null && p.regularViews !== null ? `; ${n(p.promoViews)} views on those Reels against ${n(p.regularViews)} on the rest.` : ", with no views to compare."
+        }`;
   const content = niche
     ? `${niche}; ${stayNiche ? "already features stays or trips." : "no stays or trips seen."}`
-    : stayNiche ? "already features stays." : "not clear from what they sent.";
-  const ratio = c?.following && followers ? c.following / followers : null;
+    : stayNiche ? "already features stays or trips." : p?.posts ? "few recent captions mention stays or trips." : "not clear from what they sent.";
+  const followingCount = p?.following ?? c?.following ?? null;
+  const ratio = followingCount && followers ? followingCount / followers : null;
   const following =
     ratio !== null
-      ? `follows ${n(c!.following!)} against ${n(followers!)} followers${ratio >= 0.6 ? ", which can mean follow-for-follow growth." : "."}`
+      ? `follows ${n(followingCount!)} against ${n(followers!)} followers${ratio >= 0.6 ? ", which can mean follow-for-follow growth." : "."}`
       : null;
   const benefit = stayNiche
     ? "a good fit for bookings as well as reach"
     : foodNiche || niche
       ? "expect views more than bookings, since their audience comes for other content"
       : "benefit unclear until you see their content";
+  // The low end is what their ad-like Reels get, since a stay Reel is closer to those.
+  const [low, high] = [p?.promoViews ?? p?.views, p?.regularViews ?? p?.views].map((v) => v ?? null).sort((x, y) => (x ?? 0) - (y ?? 0));
+  const gain = p?.views
+    ? `a collab Reel that may reach about ${low !== null && high !== null && low !== high ? `${n(low!)} to ${n(high!)}` : n(p.views)} views, going by their recent Reels. Bookings can't be predicted.`
+    : "a collab Reel, with no Reel views to estimate its reach from. Bookings can't be predicted.";
   const verdict = `${a.tier.replace("_", " ")} creator (score ${a.score}${a.statsMismatch ? "; Insights and public profile disagree" : ""}); ${benefit}${home ? ", mainly reach in our Kolkata market" : ""}.`;
   const ask = foodNiche
     ? "a Reel that pairs Cafe Soi meals with the villa as a weekend getaway, with our location tagged."
@@ -571,10 +670,13 @@ export function creatorAnalysis(input: CreatorAnalysisInput): string {
     `Profile analysis: ${input.handle || "creator"}`,
     `• Audience: ${audience}`,
     `• Reach: ${reach}.`,
-    `• Engagement: ${engagement}`,
+    `• Engagement: ${engagement}.`,
+    promo ? `• Promo posts: ${promo}` : null,
+    input.lookupReason ? `• Meta lookup: no figures. ${input.lookupReason}.` : null,
     `• Content: ${content}`,
     following ? `• Following: ${following}` : null,
     `• Verdict: ${verdict}`,
+    `• You gain: ${gain}`,
     `• Ask for: ${ask}`,
   ].filter(Boolean).join("\n");
 }

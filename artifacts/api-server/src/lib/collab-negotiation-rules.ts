@@ -24,6 +24,7 @@ import {
   EXTRA_NIGHT_DELIVERABLE,
   formatHostingOffer,
   openingOffer,
+  type CreatorPublicStats,
   type CreatorTier,
   type NegotiationLogRow,
 } from "./collab-cmo-rules.ts";
@@ -77,7 +78,7 @@ export type CollabStepOptions = {
   peaks: readonly PeakRange[];
   todayIso: string;
   /** Public profile numbers, when the lookup worked. */
-  publicStats?: { followers: number | null; avgEngagement: number | null } | null;
+  publicStats?: CreatorPublicStats | null;
 };
 
 export type CollabStepResult = {
@@ -296,8 +297,7 @@ function makeOpeningOffer(entry: CollabEntry, options: CollabStepOptions): Colla
     avgViews: entry.avgViews,
     contentTheme: entry.contentTheme,
     mentionsStay: entry.mentionsStay,
-    publicFollowers: options.publicStats?.followers ?? null,
-    publicAvgEngagement: options.publicStats?.avgEngagement ?? null,
+    publicStats: options.publicStats ?? null,
   });
   const offer = openingOffer(assessment.tier, options.ceilings);
   const note = `CMO: ${assessment.tier} creator (score ${assessment.score}; ${assessment.reasons.join(", ") || "no numbers"})`;

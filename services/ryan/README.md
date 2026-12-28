@@ -20,6 +20,7 @@ owner        Telegram: "status", "fix #N", "prs", "merge #N" (→ you tap Approv
              /phone <booking ID or RK ref> <mobile> → adds a guest's number to that one stay (no AI)
              /booking + a channel PDF, photo, screenshot or typed change → the before and after, then Save (no AI; api-server RYAN_BOOKING_UPDATES=on)
              /paylink <booking ID or RK ref> <₹> <what for> → a Razorpay payment link for an extra charge, for you to forward (no AI; api-server RYAN_PAYLINKS=on)
+             "check @handle" → a creator's followers, typical Reel views, likes, promo posts and the gain, from Meta's lookup (scripts/creator.py; read-only)
              /refunds → deposits due back, one Refund button each, then Confirm (no AI); /refundok = typed fallback; 12:13 IST daily list
              /deduct <RK ref> <₹ to keep> <reason> → part refund: a card with the refund, the amount kept and the reason, then Confirm (no AI)
 ```
