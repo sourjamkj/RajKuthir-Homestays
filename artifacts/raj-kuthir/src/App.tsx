@@ -239,7 +239,7 @@ function homeFaqs(plan: RatePlan | undefined): Faq[] {
     },
     {
       question: 'Can we cook at the homestay?',
-      answer: 'Basic cooking utensils and an induction setup are available, along with a microwave, refrigerator and water filter. A home-cooked meal option can also be arranged through the caretaker.',
+      answer: 'Basic cooking utensils and an induction setup are available, along with a microwave, refrigerator and water filter. Home-cooked meals from the caretaker depend on availability and need prior notice.',
     },
     {
       question: 'Is food available nearby?',
@@ -1394,7 +1394,7 @@ function Home() {
               {[
                 { title: 'Cafe Soi', text: 'Cafe Soi is inside the premises when you want a meal without leaving your little orbit.', href: `${basePath}/cafe-soi-shantiniketan` },
                 { title: 'Make it yours', text: 'Basic cooking utensils, induction setup, microwave, refrigerator and a water filter are available.' },
-                { title: 'Cooked with care', text: 'Ask the caretaker about the home-cooked meal option. Zomato is available too.' },
+                { title: 'Cooked with care', text: 'Home-cooked meals from the caretaker, if available and with prior notice. Zomato is available too.' },
               ].map(({ title, text, href }: { title: string; text: string; href?: string }, index) => {
                 const className = `lift block rounded-[1.4rem] p-7 ${index === 1 ? 'bg-primary text-primary-foreground' : 'border border-border bg-background'}`;
                 const body = (

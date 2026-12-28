@@ -172,7 +172,7 @@ const PET_FRIENDLY_FAQ = [
   },
   {
     q: 'Can we leave our dog in the villa while we go out?',
-    a: 'The whole villa is yours, so there is no lobby or corridor to worry about. The thing to think about is noise: the bungalows here sit close together and their owners live in them, so a dog that barks when left alone is a real problem. Talk to the caretaker about your plans for the day.',
+    a: 'No, pets cannot be left alone in the villa. The bungalows here sit close together and their owners live in them, so a dog that barks when left alone is a real problem.',
   },
   {
     q: 'How do we get there with a pet?',
@@ -180,7 +180,7 @@ const PET_FRIENDLY_FAQ = [
   },
   {
     q: 'Where do we eat if we would rather not leave the pet alone?',
-    a: 'Cafe Soi is on the premises. The villa also has a refrigerator, microwave, water filter and basic utensils for simple meals, home-cooked food can be arranged through the caretaker, and Zomato delivers to the area subject to the usual conditions.',
+    a: 'Cafe Soi is on the premises. The villa also has a refrigerator, microwave, water filter and basic utensils for simple meals, the caretaker can cook if available and told in advance, and Zomato delivers to the area subject to the usual conditions.',
   },
 ];
 
@@ -284,7 +284,7 @@ export const PAGES: Record<string, PageMeta> = {
       height: 1024,
       alt: "Raj Kuthir Homestays, Sobuj Potro, seen from the garden in daylight",
     },
-    lastmod: "2026-10-29",
+    lastmod: "2026-12-28",
     faq: PET_FRIENDLY_FAQ,
     breadcrumb: "Staying with a pet",
     intent: {
@@ -436,7 +436,7 @@ export const PAGES: Record<string, PageMeta> = {
     title: "House Rules | Raj Kuthir Homestays, Santiniketan",
     description:
       "Check-in and check-out times, our pet and smoking policy, and what we ask of guests — published in full before you book, so nothing is a surprise.",
-    lastmod: "2026-09-14",
+    lastmod: "2026-12-28",
     breadcrumb: "House rules",
     intent: { primary: "Raj Kuthir Homestays house rules" },
   },

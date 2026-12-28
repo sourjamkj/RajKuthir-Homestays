@@ -165,7 +165,7 @@ const GROUPS: Group[] = [
   {
     id: 'the-details',
     heading: 'The small\nthings.',
-    lede: 'A kitchen with an induction hob, microwave, refrigerator and water filter, and a table big enough to sit around. Home-cooked meals can be arranged through the caretaker, and Cafe Soi is on the premises.',
+    lede: 'A kitchen with an induction hob, microwave, refrigerator and water filter, and a table big enough to sit around. Cafe Soi is on the premises, and the caretaker can cook if available and told in advance.',
     photos: DETAILS,
   },
 ];

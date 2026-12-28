@@ -192,7 +192,7 @@ const CANNED_SNIPPETS: Array<{ label: string; text: string }> = [
   },
   {
     label: 'Cafe Soi',
-    text: 'Cafe Soi on campus serves snacks & drinks from 10 am to 9 pm, and home-cooked meals can be arranged with our caretaker (+91 78726 85558).',
+    text: 'Cafe Soi on campus serves snacks & drinks from 10 am to 9 pm, and home-cooked meals from our caretaker (+91 78726 85558) depend on availability and need prior notice.',
   },
   {
     label: 'Deposit ₹2,500',

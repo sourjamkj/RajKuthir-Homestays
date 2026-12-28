@@ -28,6 +28,7 @@ const sections = [
     lines: [
       'Check-in from 12:00 PM, check-out by 11:00 AM.',
       'A valid photo ID is required for every adult staying. This is a legal requirement for homestays, not a formality.',
+      'The main gate is open 24 hours, so you can come and go during your stay.',
       'Need to arrive early or leave late? Just ask beforehand and we will accommodate it where we can.',
     ],
   },
@@ -43,6 +44,7 @@ const sections = [
     lines: [
       'Pets are genuinely welcome here, not tolerated. Tell us who is coming so we can get the house ready.',
       'We only ask that they stay off the furniture and linen, and that you clean up after them, the same things you would do at home.',
+      'They are welcome on the roof and the front porch inside the gate too. Please do not leave them alone in the villa, and use a leash in outdoor public places.',
     ],
   },
   {

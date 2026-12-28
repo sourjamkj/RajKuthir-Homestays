@@ -51,7 +51,7 @@ export const PET_FAQ = [
   },
   {
     q: 'Can we leave our dog in the villa while we go out?',
-    a: 'The whole villa is yours, so there is no lobby or corridor to worry about. The thing to think about is noise: the bungalows here sit close together and their owners live in them, so a dog that barks when left alone is a real problem. Talk to the caretaker about your plans for the day.',
+    a: 'No, pets cannot be left alone in the villa. The bungalows here sit close together and their owners live in them, so a dog that barks when left alone is a real problem.',
   },
   {
     q: 'How do we get there with a pet?',
@@ -59,7 +59,7 @@ export const PET_FAQ = [
   },
   {
     q: 'Where do we eat if we would rather not leave the pet alone?',
-    a: 'Cafe Soi is on the premises. The villa also has a refrigerator, microwave, water filter and basic utensils for simple meals, home-cooked food can be arranged through the caretaker, and Zomato delivers to the area subject to the usual conditions.',
+    a: 'Cafe Soi is on the premises. The villa also has a refrigerator, microwave, water filter and basic utensils for simple meals, the caretaker can cook if available and told in advance, and Zomato delivers to the area subject to the usual conditions.',
   },
 ];
 
@@ -361,7 +361,7 @@ export default function PetFriendly() {
               <div className="mt-8 space-y-4 text-sm leading-6 text-muted-foreground">
                 <p><strong className="text-primary"><a href={`${basePath}/cafe-soi-shantiniketan`} className="underline decoration-accent decoration-2 underline-offset-4" data-testid="link-pet-cafe">Cafe Soi</a> is on the premises.</strong> You are not going anywhere to eat.</p>
                 <p><strong className="text-primary">The villa has a kitchen for simple meals</strong>: refrigerator, microwave, water filter and basic utensils.</p>
-                <p><strong className="text-primary">Home-cooked meals can be arranged</strong> with the designated caretaker. Talk to them about it when you arrive, or mention it when you book.</p>
+                <p><strong className="text-primary">Home-cooked meals</strong> from the caretaker depend on availability and need prior notice, so mention it when you book.</p>
                 <p><strong className="text-primary">Zomato delivers to the area</strong>, subject to the usual delivery conditions.</p>
               </div>
             </div>
