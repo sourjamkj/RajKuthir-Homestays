@@ -9,6 +9,7 @@ import {
   claimDepositRefunds,
   depositByToken,
   depositOrderForToken,
+  depositTokenFor,
   dueDeposits,
   finishDepositRefund,
   finishManualRefund,
@@ -25,7 +26,11 @@ import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
 import { wifiQrSvg } from "../lib/wifi-qr";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
-import { todayInIndia } from "../lib/guest-lookup";
+import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
+import { createLimiter } from "../lib/rate-limit";
+import { letPhoneIn, openingLink, phoneIsIn, useKey } from "../lib/stay-lock";
+import { stayDevice } from "../lib/stay-device";
+import { STAY_COOKIE, secretFrom } from "../lib/stay-lock-rules";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
 import { sosAlert } from "../lib/sos-rules";
@@ -67,13 +72,74 @@ async function openDeposit(token: unknown) {
   return deposit && depositPageOpen(deposit, todayInIndia()) ? deposit : null;
 }
 
+const inHouse = (d: { status: string; checkIn: string; checkOut: string; paidAt: Date | null }) =>
+  guestTier({ status: d.status, checkIn: d.checkIn, checkOut: d.checkOut, depositPaid: d.paidAt !== null }, new Date()) === "in_house";
+
+const unlockLimiter = createLimiter(20, 15 * 60 * 1000); // a whole group may share the villa's connection
+
+/** Lets this phone in: by the key in the button we sent on WhatsApp, or by the booking ID and mobile number. */
+router.post("/deposit/unlock", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (unlockLimiter(req.ip ?? "unknown")) {
+    res.status(429).json({ error: "Too many tries just now. Please wait 15 minutes, or message us on WhatsApp." });
+    return;
+  }
+  try {
+    const deposit = await openDeposit(req.body?.token);
+    if (!deposit || !inHouse(deposit)) {
+      res.status(404).json({ error: "This stay page isn't open just now. Please message us on WhatsApp." });
+      return;
+    }
+    if (req.body?.key !== undefined) {
+      const key = secretFrom(req.body.key);
+      if (!key || !(await useKey(deposit.bookingId, key))) {
+        res.status(403).json({ error: "That button has been used already. Tap below for a new one." });
+        return;
+      }
+      await letPhoneIn(deposit.bookingId, stayDevice(req, res, deposit.checkOut));
+      res.json({ ok: true });
+      return;
+    }
+    const { reference, phone } = req.body ?? {};
+    const found = await lookupBooking(typeof reference === "string" ? reference : "", typeof phone === "string" ? phone : "");
+    if (!found.ok || !found.phoneOnFile || found.bookingId !== deposit.bookingId) {
+      res.status(403).json({ error: "That booking ID and mobile number don't match this stay. Use the number you booked with." });
+      return;
+    }
+    await letPhoneIn(deposit.bookingId, stayDevice(req, res, deposit.checkOut));
+    res.json({ ok: true });
+  } catch (error) {
+    logger.error({ err: error }, "Stay page unlock failed");
+    res.status(500).json({ error: "Could not check that just now. Please try again." });
+  }
+});
+
+/** The console's "Let them in", for a guest whose number changed: a stay page link for the owner to send, which opens on one phone. */
+router.post("/admin/bookings/:bookingId/stay-link", requireAdmin, async (req, res) => {
+  const bookingId = typeof req.params.bookingId === "string" ? req.params.bookingId : "";
+  if (!/^[0-9a-f-]{36}$/i.test(bookingId)) {
+    res.status(400).json({ error: "Invalid booking." });
+    return;
+  }
+  try {
+    const deposit = await depositTokenFor(bookingId);
+    if (!deposit?.paid) {
+      res.status(409).json({ error: "The deposit isn't paid yet, so the stay page is still closed." });
+      return;
+    }
+    res.json({ url: await openingLink(bookingId, deposit.token) });
+  } catch (error) {
+    logger.error({ err: error }, "Stay page link failed");
+    res.status(500).json({ error: "Could not make a link just now. Please try again." });
+  }
+});
+
 /** The stay page's SOS button: alerts the owner at once, every time (urgent, through quiet hours). */
 router.post("/deposit/sos", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const deposit = await openDeposit(req.body?.token);
-    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
-    if (!deposit || !staying) {
+    if (!deposit || !inHouse(deposit)) {
       res.status(404).json({ error: "This link isn't active just now. Please call 112 in an emergency." });
       return;
     }
@@ -100,14 +166,17 @@ router.post("/deposit/view", async (req, res) => {
       : null;
     // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
     // notes, from check-in day until the 11 am check-out, then they are gone.
-    const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
-    const pack = staying ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
+    // …and only on a phone that has passed the lock.
+    const staying = inHouse(deposit);
+    const open = staying && (await phoneIsIn(deposit.bookingId, secretFrom(req.cookies?.[STAY_COOKIE])));
+    const pack = open ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
     const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).
     if (stay && !stay.wifiPassword) void notifyOwner({ event: "guest_wants_host", ...wifiMissingAlert(deposit, todayInIndia()), href: "/admin/guest-info", urgent: true });
     res.json({
       firstName: firstName(deposit.guestName),
-      reference: deposit.reference,
+      // The booking ID opens the lock with the mobile, so a forwarded link must not show it.
+      reference: open ? deposit.reference : null,
       checkIn: deposit.checkIn,
       checkOut: deposit.checkOut,
       amountPaise: deposit.amountPaise,
@@ -118,6 +187,7 @@ router.post("/deposit/view", async (req, res) => {
       qrSvg: !razorpayConfig() && upiUrl ? await QRCode.toString(upiUrl, { type: "svg", errorCorrectionLevel: "M", margin: 1 }) : null,
       payee: !razorpayConfig() && upi ? { upiId: upi.id, name: upi.name } : null,
       stay,
+      locked: staying && !open,
     });
   } catch (error) {
     logger.error({ err: error }, "Deposit page failed");
@@ -145,7 +215,7 @@ router.post("/deposit/balance-view", async (req, res) => {
     const online = owed > 0 ? await balanceOnlineLink(deposit.bookingId).catch(() => null) : null;
     res.json({
       firstName: firstName(deposit.guestName),
-      reference: deposit.reference,
+      reference: null, // it opens the stay page's lock
       checkIn: deposit.checkIn,
       checkOut: deposit.checkOut,
       amountPaise: owed,

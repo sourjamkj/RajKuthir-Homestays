@@ -22,6 +22,7 @@ import { recordGuestQuote } from "./guest-quotes";
 import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
 import { normalisePhone, todayInIndia } from "./guest-lookup";
 import { depositTokenFor } from "./deposit-repo";
+import { sendStayPage } from "./stay-lock";
 import { SITE_ORIGIN } from "./seo";
 import { rupees } from "./whatsapp-templates";
 import { sendInteractive, toWhatsappNumber } from "./whatsapp-client";
@@ -439,30 +440,8 @@ export function buildGuestMcpServer(): McpServer {
         `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
         [messageId],
       );
-      const last10 = normalisePhone(rows[0]?.phone);
-      const to = toWhatsappNumber(rows[0]?.phone);
-      if (!last10 || !to) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
-      const today = todayInIndia();
-      const { rows: stays } = await pool.query<{ id: string }>(
-        `SELECT id FROM bookings
-          WHERE status = 'confirmed' AND check_in <= $2::date AND check_out >= $2::date
-            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
-          ORDER BY check_in DESC LIMIT 1`,
-        [last10, today],
-      );
-      if (!stays[0]) return json({ sent: false, reason: "No stay checks in today or is under way on this number; the stay page opens on check-in day." });
-      const deposit = await depositTokenFor(stays[0].id);
-      if (!deposit) return { content: [{ type: "text" as const, text: "This stay has no stay page yet; hand off." }], isError: true };
-      const body = deposit.paid
-        ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
-        : "Here is your stay page. Please pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid.";
-      const sent = await sendInteractive({ to, message: { type: "cta_url", body, buttonText: "Open stay page", url: `${SITE_ORIGIN}/deposit/${deposit.token}` } });
-      if (!sent.ok) return { content: [{ type: "text" as const, text: `Could not send the stay page: ${sent.error}. Hand off.` }], isError: true };
-      // Recorded so the inbox shows it and the automation doesn't send the same again (owner's rule, 22 Dec 2026).
-      await getOrCreateConversation(to)
-        .then(() => storeOutbound({ waId: sent.providerMessageId, phone: to, type: "interactive", text: body, payload: { source: "hermes", kind: "stay_page", bookingId: stays[0]!.id, depositPaid: deposit.paid } }))
-        .catch((error) => logger.warn({ err: error }, "Could not record the stay page send"));
-      return json({ sent: true, depositPaid: deposit.paid });
+      const out = await sendStayPage(rows[0]?.phone, "hermes");
+      return "error" in out ? { content: [{ type: "text" as const, text: out.error }], isError: true } : json(out);
     },
   );
 

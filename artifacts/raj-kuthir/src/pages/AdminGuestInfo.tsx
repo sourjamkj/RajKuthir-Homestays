@@ -101,8 +101,8 @@ export default function AdminGuestInfo() {
 
       <main className="section-shell py-12 md:py-16">
         <p className="max-w-[640px] text-sm leading-6 text-muted-foreground">
-          This is what a guest sees at <span className="font-mono-ui text-primary">/welcome</span> after entering their
-          booking reference. It stops resolving the day after check-out, and it is never part of the public site.
+          This is what a guest sees on their stay page once the deposit is paid and their phone has passed the lock. It
+          closes at the 11 am check-out, and it is never part of the public site.
         </p>
 
         {info.isError && (

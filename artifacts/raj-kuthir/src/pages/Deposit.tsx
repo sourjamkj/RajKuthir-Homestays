@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
 import { MapPinIcon, SpinnerIcon } from '@/components/icons';
 import { formatRupees } from '@/lib/rates';
 import { CONFIG } from '@/lib/site';
 import { shortDay, stayDates, todayInIndia } from '@/lib/stay-view';
 import { StayApp, type Stay } from '@/components/StayApp';
+import { StayLock } from '@/components/StayLock';
 
 /**
  * The ₹2,500 refundable security deposit, paid before arrival. Reached from the
@@ -29,6 +30,8 @@ type View = {
   onlineUrl?: string | null;
   /** Sent only while the guest is staying (deposit paid, check-in day to the 11 am check-out). */
   stay?: Stay | null;
+  /** The guest is staying, but this phone hasn't been let in yet. */
+  locked?: boolean;
 };
 
 type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -46,6 +49,9 @@ const RAZORPAY_SDK = 'https://checkout.razorpay.com/v1/checkout.js';
 function isBalance(): boolean {
   return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('pay') === 'balance';
 }
+
+/** ?key=…: the button we sent to the booking's WhatsApp lets this phone in. Read before readToken clears the address. */
+const readKey = () => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('key'));
 
 function readToken(): string {
   if (typeof window === 'undefined') return '';
@@ -83,6 +89,7 @@ const message = (e: unknown) => (e instanceof TypeError ? "We couldn't reach the
 
 export default function Deposit() {
   const [balanceMode] = useState(isBalance);
+  const key = useRef(useState(readKey)[0]);
   const [token] = useState(readToken);
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +102,11 @@ export default function Deposit() {
       return;
     }
     try {
+      if (key.current) {
+        const k = key.current;
+        key.current = null; // it works once; a used one just leaves the lock showing
+        await post('unlock', { token, key: k }).catch(() => undefined);
+      }
       setView(await post<View>(balanceMode ? 'balance-view' : 'view', { token }));
       setError(null);
     } catch (e) {
@@ -109,7 +121,7 @@ export default function Deposit() {
   }, [load]);
 
   // Back on an open stay page (another app, a locked phone): fetch it again, so a changed Wi-Fi password or QR shows at once.
-  const staying = Boolean(view?.stay);
+  const staying = Boolean(view?.stay || view?.locked);
   useEffect(() => {
     if (!staying) return;
     const refresh = () => {
@@ -191,6 +203,8 @@ export default function Deposit() {
 
   // Staying now: the deposit link becomes the guest's stay app.
   if (!balanceMode && view.paid && view.stay) return <StayApp view={{ ...view, stay: view.stay }} token={token} />;
+
+  if (!balanceMode && view.locked) return <StayLock token={token} firstName={view.firstName} reload={load} />;
 
   const who = `${view.firstName}, ${stayDates(view.checkIn, view.checkOut)}`;
   const amount = formatRupees(view.amountPaise);

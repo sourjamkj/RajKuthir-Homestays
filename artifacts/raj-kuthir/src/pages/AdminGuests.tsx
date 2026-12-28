@@ -590,6 +590,13 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
     onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not send the deposit link.'),
   });
 
+  // For a guest whose number changed: a stay page link that opens on one phone, for the owner to send them.
+  const stayLink = useMutation({
+    mutationFn: async (bookingId: string) => adminFetch<{ url: string }>(`/api/admin/bookings/${bookingId}/stay-link`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: ({ url }) => window.prompt('Copy this link and send it to the guest. It opens their stay page on the first phone that uses it, within a day.', url),
+    onError: (error) => window.alert(error instanceof Error ? error.message : 'Could not make a link.'),
+  });
+
   // Refund from the 11 am check-out, after the caretaker's check; damages come off at the house-rules amounts.
   const refundDeposit = useMutation({
     mutationFn: async (input: { bookingId: string; deductRupees: number; deductReason: string; upiRef?: string }) =>
@@ -1833,6 +1840,18 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
                               title="Record a ₹2,500 deposit paid by UPI to you or by a Razorpay link or QR"
                             >
                               <CreditCard size={12} /> Deposit paid
+                            </button>
+                          )}
+                          {stay.depositStatus === 'paid' && stay.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => stayLink.mutate(stay.bookingId)}
+                              disabled={stayLink.isPending}
+                              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary hover:border-primary disabled:opacity-40"
+                              data-testid={`button-stay-link-${stay.bookingId}`}
+                              title="Their number changed: make a link that opens the stay page on their phone"
+                            >
+                              Let them in
                             </button>
                           )}
                           {(stay.depositStatus === 'pending' || stay.depositStatus === 'none' || !stay.depositStatus) && stay.status !== 'cancelled' && (
