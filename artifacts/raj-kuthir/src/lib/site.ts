@@ -53,7 +53,10 @@ export const CONFIG = {
  * guests — they book to Bolpur out of habit.
  *
  * Everything else is a local estimate and easy to correct: change the string,
- * nothing else depends on it.
+ * nothing else depends on it. The seven places added on 28 Dec 2026 are scaled
+ * from their map positions against the older entries, not measured.
+ *
+ * `placeId` is the place's own Google Maps listing, checked on 28 Dec 2026.
  */
 export const NEIGHBOURHOOD = [
   {
@@ -62,21 +65,25 @@ export const NEIGHBOURHOOD = [
     places: [
       {
         title: 'Prantik station',
+        placeId: 'ChIJDwg1R9Tc-TkRQyABQZ6iO2A',
         distance: '~5 km',
         note: 'The closer halt, about fifteen minutes by toto',
       },
       {
         title: 'Bolpur Shantiniketan station',
+        placeId: 'ChIJ3Yv8aVPD-TkRa2zS_rTzc3s',
         distance: '~9 km',
         note: 'Vande Bharat, Darjeeling Mail, Kanchanjunga Express',
       },
       {
         title: 'Andal airport (Kazi Nazrul Islam)',
+        placeId: 'ChIJl59IAcFs9zkRcn7yjM4wXYA',
         distance: '~70 km',
         note: 'The nearest airport, roughly two hours by road',
       },
       {
         title: 'Kolkata airport',
+        placeId: 'ChIJA2nfWaqf-DkRg4tkQ0BEsQ0',
         distance: '~160 km',
         note: 'Four to five hours by car, or the train to Bolpur',
       },
@@ -88,16 +95,19 @@ export const NEIGHBOURHOOD = [
     places: [
       {
         title: 'Visva-Bharati & Rabindra Bhavan',
+        placeId: 'ChIJQ3sjbtzd-TkRwlbdD_F9ZtQ',
         distance: '~6 km',
         note: "Tagore's university and the museum in his own houses",
       },
       {
         title: 'Upasana Griha & Chhatimtala',
+        placeId: 'ChIJ03sbqsXd-TkRjSl4MsAIU9s',
         distance: '~6 km',
         note: 'The glass prayer hall, and where the school began',
       },
       {
         title: 'Kala Bhavana',
+        placeId: 'ChIJHVrAB8Tc-TkRddwEEw8fH-s',
         distance: '~6 km',
         note: 'The art school: murals, sculpture, open studios',
       },
@@ -109,28 +119,81 @@ export const NEIGHBOURHOOD = [
     places: [
       {
         title: 'Sonajhuri Khoai Haat',
+        placeId: 'ChIJdY3Raybd-TkRk0NVo1GsY8k',
         distance: '~4 km',
         note: 'Forest market: Saturdays, often Sundays too, from about 2pm',
       },
       {
+        title: 'Khoai & Sonajhuri forest',
+        placeId: 'ChIJpyAZ1ubc-TkR0pEDerIzgD8',
+        distance: '~4 km',
+        note: 'Red-earth gullies under the sonajhuri trees',
+      },
+      {
         title: 'Kopai River',
+        placeId: 'ChIJSak8aBrd-TkRvcBNNTi7ek0',
         distance: '~4 km',
         note: "The 'Amader chhoto nodi' of the poem",
       },
       {
+        title: 'Prakriti Bhavan',
+        placeId: 'ChIJu2xiD_vc-TkRngJ-P9HETP0',
+        distance: '~5 km',
+        note: 'Sculptures in found wood and stone',
+      },
+      {
+        title: 'Lalbandh',
+        placeId: 'ChIJ9deb58Lc-TkR4Gq1WA4loxA',
+        distance: '~6 km',
+        note: 'A lake to sit by at sunset, with some migratory birds',
+      },
+      {
         title: 'Ballavpur Wildlife Sanctuary',
+        placeId: 'ChIJ8S_-VO_c-TkRaFbqTjISZmE',
         distance: '~6 km',
         note: 'Deer park and birds, best early morning',
       },
       {
         title: 'Srijani Shilpagram',
+        placeId: 'ChIJJRDniZLc-TkRi9MYZCll-nc',
         distance: '~7 km',
         note: 'Crafts and dwellings from across eastern India',
       },
       {
         title: 'Amar Kutir',
+        placeId: 'ChIJqzBy_0_c-TkRJf_mIoufM9c',
         distance: '~8 km',
         note: 'Leatherwork, batik and kantha at the Sriniketan co-operative',
+      },
+      {
+        title: 'Surul Rajbari',
+        placeId: 'ChIJ5WZ1WIXc-TkRrDIXBbcZzIo',
+        distance: '~8 km',
+        note: 'Zamindar house with terracotta temples, known for its Durga Puja',
+      },
+    ],
+  },
+  {
+    group: 'Where to eat',
+    note: 'When you are out for the day. Weekends fill up, so call ahead.',
+    places: [
+      {
+        title: 'Ram Shyam Restaurant',
+        placeId: 'ChIJoYblmDXd-TkRn0xtQ_jSCPI',
+        distance: '~4 km',
+        note: 'Bengali thalis and curries, beside the Sonajhuri haat',
+      },
+      {
+        title: 'Kasahara, the cafe',
+        placeId: 'ChIJI8FPgMHc-TkRH6mrDw1-Bzs',
+        distance: '~6 km',
+        note: 'Garden cafe near the Tagore campus, for rolls and coffee',
+      },
+      {
+        title: 'Banabithi Henshel Ghar',
+        placeId: 'ChIJb2O7iZLd-TkRGdL70gZBiXk',
+        distance: '~8 km',
+        note: 'Bengali thali on bell-metal plates, beside Ranga Bitan',
       },
     ],
   },
@@ -140,31 +203,37 @@ export const NEIGHBOURHOOD = [
     places: [
       {
         title: 'Kankalitala',
+        placeId: 'ChIJudAnXOnC-TkRMeYEGH4BiEE',
         distance: '~9 km',
         note: 'One of the 51 Shakta piths, on the bank of the Kopai',
       },
       {
         title: 'Joydev Kenduli',
+        placeId: 'ChIJ8R2MHABl9zkRBoImxy8JXFc',
         distance: '~40 km',
         note: "Baul country. The fair is in January, at Makar Sankranti",
       },
       {
         title: 'Bakreshwar',
+        placeId: 'ChIJk2-ZYdZE9zkR74FFB15bLxI',
         distance: '~55 km',
         note: 'Hot springs and a Shakta pith',
       },
       {
         title: 'Tarapith',
+        placeId: 'ChIJl9kMKJP1-TkR8J1eii3JDQ0',
         distance: '~75 km',
         note: 'The Tara temple and its cremation ground',
       },
       {
         title: 'Bishnupur',
+        placeId: 'ChIJUbkLBt6T9zkR2g299tdGSIU',
         distance: '~77 km',
         note: 'Terracotta temples and Baluchari weaving',
       },
       {
         title: 'Massanjore Dam',
+        placeId: 'ChIJL0MhYJhN9zkR1IQd19IsvmM',
         distance: '~70 km',
         note: 'Across the Jharkhand border, on the Mayurakshi',
       },
@@ -186,6 +255,10 @@ export const NEIGHBOURHOOD = [
  * Derived from the data rather than written out, so it cannot drift from it.
  */
 export type NeighbourhoodPlace = (typeof NEIGHBOURHOOD)[number]["places"][number];
+
+/** Opens that exact place in Google Maps: the app on a phone, the site elsewhere. */
+export const placeMapsUrl = (place: { title: string; placeId: string }) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.title)}&query_place_id=${place.placeId}`;
 
 /** One group of places — "Getting here", "The Tagore campus", and so on. */
 export type NeighbourhoodGroup = (typeof NEIGHBOURHOOD)[number];

@@ -326,7 +326,7 @@ export const PAGES: Record<string, PageMeta> = {
   "/places-to-visit-in-shantiniketan": {
     title: "Places to Visit in Santiniketan | Raj Kuthir Homestays",
     description:
-      "Eighteen places around Santiniketan with road distances from our doorstep in Bolpur \u2014 the Tagore campus, Sonajhuri haat, Kopai, Tarapith and Bishnupur.",
+      "Places around Santiniketan with road distances from our doorstep in Bolpur \u2014 the Tagore campus, Sonajhuri haat, Kopai, Tarapith and Bishnupur.",
     ogImage: {
       url: `${SITE_ORIGIN}/Rabiguru%20Statue.jpg`,
       width: 1254,

@@ -3,7 +3,7 @@ import { GuestShell, Lead, Sheet } from '@/components/GuestShell';
 import { BasketIcon, CaretDownIcon, CompassIcon, CopyIcon, FoodIcon, HouseIcon, KeyIcon, LifebuoyIcon, MapPinIcon, PhoneIcon, ScrollIcon, WhatsappIcon } from '@/components/icons';
 import { copyText } from '@/lib/copy-text';
 import { formatRupees } from '@/lib/rates';
-import { NEIGHBOURHOOD, phoneHref, type NeighbourhoodPlace } from '@/lib/site';
+import { NEIGHBOURHOOD, phoneHref, placeMapsUrl, type NeighbourhoodPlace } from '@/lib/site';
 import { MELA, clock, melaOn, nearest, shortDay, todayInIndia, weekDay } from '@/lib/stay-view';
 
 /**
@@ -52,9 +52,10 @@ const RULE_GROUPS: [string, string[]][] = [
   ['Keys and cleanliness', ['Cleanliness', 'Keys & access']],
 ];
 
-const PLACES = NEIGHBOURHOOD.filter((g) => g.group === 'The Tagore campus' || g.group === 'Close by')
-  .flatMap<NeighbourhoodPlace>((g) => g.places)
-  .slice(0, 7);
+/** Everything but the stations and airports, nearest outings first. */
+const EXPLORE = ['Close by', 'The Tagore campus', 'Where to eat', 'Worth the drive']
+  .flatMap((name) => NEIGHBOURHOOD.filter((g) => g.group === name))
+  .map((g) => ({ group: g.group, places: [...g.places] as NeighbourhoodPlace[] }));
 
 const waUrl = (phone: string) => {
   const d = phone.replace(/\D/g, '');
@@ -86,7 +87,7 @@ export function StayApp({ view, token }: { view: View; token: string }) {
   const heavy = rule(/heavy appliances/i);
   const heater = rule(/room heater/i);
   const mela = melaOn(view, todayInIndia());
-  const near = nearest(PLACES);
+  const near = nearest(EXPLORE[0].places);
 
   return (
     <GuestShell
@@ -150,9 +151,15 @@ export function StayApp({ view, token }: { view: View; token: string }) {
         <>
           {mela
             ? <Lead big="6 km" name="to Poush Mela" sub={`On till ${shortDay(MELA.to)}. Carry a cloth bag, and leave early.`} />
-            : <Lead big={near.distance.replace('~', '')} name={`to ${near.title}`} sub={near.note} />}
+            : <Lead big={near.distance.replace('~', '')} name={<a href={placeMapsUrl(near)} target="_blank" rel="noreferrer" className="underline underline-offset-4">to {near.title}</a>} sub={near.note} />}
           <section className="gp-glass gp-tight" aria-label="Places nearby, by road from our door">
-            {PLACES.filter((p) => mela || p !== near).map((p) => <Row key={p.title} title={p.title} note={p.note} end={<Mark>{p.distance.replace('~', '')}</Mark>} />)}
+            <p className="gp-small" style={{ paddingTop: 8 }}>Tap a place to open it in Google Maps.</p>
+            {EXPLORE.map(({ group, places }, i) => (
+              <details key={group} name="places" open={i === 0}>
+                <summary>{group}<CaretDownIcon className="gp-icon" /></summary>
+                {places.filter((p) => mela || p !== near).map((p) => <Row key={p.title} href={placeMapsUrl(p)} title={p.title} note={p.note} end={<Mark>{p.distance.replace('~', '')}</Mark>} />)}
+              </details>
+            ))}
           </section>
         </>
       )}
