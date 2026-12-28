@@ -393,6 +393,15 @@ export function latestHostOffer(events: IgEvent[]): HostOffer | null {
 }
 
 /**
+ * Whether a creator's code still holds them: switched on and not past its use-by date (as at checkout). Only
+ * then is a new Approve card held back (owner, 27 Dec 2026: "Only present a new approve or reject code once the
+ * previous one is already expired"; a switched-off code frees them too).
+ */
+export function codeHeld(code: { active: boolean; expiresOn: string | null }, todayIst: string): boolean {
+  return code.active && (code.expiresOn === null || todayIst <= code.expiresOn);
+}
+
+/**
  * A creator whose deal already has a code is settled: their chat moves to "approved" so a later reply ("Ok",
  * thanks) is never read as accepting a new offer, and no second card, code or "code coming" line follows.
  */

@@ -18,6 +18,7 @@ import {
   instagramHandle,
   settledByCode,
   reopenedAfterExpiry,
+  codeHeld,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
 import { deskHandover, deskLink, deskWelcome } from "./collab-handoff-rules.ts";
@@ -383,6 +384,20 @@ describe("a creator who already has a code stays settled (@potherpanchali_, 27 D
     assert.equal(adoptHostOffer(fresh!, { nights: 2, guests: null, atMs: Date.now() + 1000 }, null, 4)?.state, "offered");
     // A chat that isn't settled is left alone.
     assert.equal(reopenedAfterExpiry(parked, false), null);
+  });
+
+  it("only a switched-on code inside its use-by date holds back a new card", () => {
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2026-12-28"), true);
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2027-01-26"), true, "valid through its use-by day");
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2027-01-27"), false);
+    assert.equal(codeHeld({ active: true, expiresOn: null }, "2030-01-01"), true);
+    // Switched off by Sourja: the creator is free for a new card, like an expired code.
+    assert.equal(codeHeld({ active: false, expiresOn: "2027-01-26" }, "2026-12-28"), false);
+    assert.equal(codeHeld({ active: false, expiresOn: null }, "2026-12-28"), false);
+    // While a code is held the old card can't make a second one; once it's off, the chat reopens.
+    const settled = settledByCode(parked, codeHeld({ active: true, expiresOn: "2027-01-26" }, "2026-12-28"))!;
+    assert.equal(settled.state, "approved");
+    assert.equal(reopenedAfterExpiry(settled, codeHeld({ active: false, expiresOn: "2027-01-26" }, "2026-12-28"))?.state, "asking_handle");
   });
 });
 

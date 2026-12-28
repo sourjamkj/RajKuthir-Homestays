@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { codeHeld } from "./collab-negotiation-rules";
 import type { CouponKind } from "./coupon-rules";
 import type { CollabOfferStatus, NormalizedCollabProposal } from "./collab-rules";
 
@@ -246,20 +247,18 @@ export async function latestCollabOfferForSender(senderId: string): Promise<Stor
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-/**
- * The creator's approved offer whose code is still valid (sent, or saved as a draft), newest first. Validity is
- * the code's own use-by date in the coupons table, as at checkout; once it has passed, a new card is allowed
- * (owner, 27 Dec 2026: "Only present a new approve or reject code once the previous one is already expired").
- */
+/** The creator's approved offer whose code still holds them (sent, or saved as a draft), newest first. */
 export async function codedCollabOfferForSender(senderId: string, todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)): Promise<StoredCollabOffer | null> {
   await ensureCollabTables();
-  const { rows } = await pool.query<DbRow>(
-    `SELECT o.* FROM collab_offers o JOIN coupons c ON c.id = o.coupon_id
-      WHERE o.sender_id = $1 AND o.status IN ('approved', 'sent', 'send_failed') AND (c.expires_on IS NULL OR c.expires_on >= $2::date)
-      ORDER BY o.created_at DESC LIMIT 1`,
-    [senderId, todayIst],
+  const { rows } = await pool.query<DbRow & { code_active: boolean; code_expires_on: string | null }>(
+    `SELECT o.*, c.active AS code_active, to_char(c.expires_on, 'YYYY-MM-DD') AS code_expires_on
+       FROM collab_offers o JOIN coupons c ON c.id = o.coupon_id
+      WHERE o.sender_id = $1 AND o.status IN ('approved', 'sent', 'send_failed')
+      ORDER BY o.created_at DESC`,
+    [senderId],
   );
-  return rows[0] ? mapRow(rows[0]) : null;
+  const held = rows.find((r) => codeHeld({ active: r.code_active, expiresOn: r.code_expires_on }, todayIst));
+  return held ? mapRow(held) : null;
 }
 
 /** Single-use state transition: claims a `pending` offer once, atomically. */
