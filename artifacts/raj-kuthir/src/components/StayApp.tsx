@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { GuestShell, Lead, Sheet } from '@/components/GuestShell';
 import { BasketIcon, CaretDownIcon, CompassIcon, CopyIcon, FoodIcon, HouseIcon, KeyIcon, LifebuoyIcon, MapPinIcon, PhoneIcon, ScrollIcon, WhatsappIcon } from '@/components/icons';
+import { copyText } from '@/lib/copy-text';
 import { formatRupees } from '@/lib/rates';
 import { NEIGHBOURHOOD, phoneHref, type NeighbourhoodPlace } from '@/lib/site';
 import { MELA, clock, melaOn, nearest, shortDay, todayInIndia, weekDay } from '@/lib/stay-view';
@@ -197,32 +198,6 @@ function Person({ contact, role, wa }: { contact: Contact; role: string; wa: str
       <a href={phoneHref(contact.phone)} aria-label={`Call ${name}`} className="gp-round"><PhoneIcon size="md" /></a>
     </div>
   );
-}
-
-/** Copies text without showing it; the hidden field is for in-app browsers that block the clipboard API. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const active = document.activeElement;
-    const field = document.createElement('textarea');
-    field.value = text;
-    field.readOnly = true;
-    field.setAttribute('aria-hidden', 'true');
-    field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
-    document.body.append(field);
-    field.focus();
-    field.select();
-    try {
-      return document.execCommand('copy');
-    } catch {
-      return false;
-    } finally {
-      field.remove();
-      if (active instanceof HTMLElement) active.focus();
-    }
-  }
 }
 
 /**

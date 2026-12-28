@@ -21,7 +21,8 @@ import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
 import { getGuestInfo } from "../lib/guest-info-repo";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
-import { stayPack, wifiMissingAlert, wifiQrText, type StayPack } from "../lib/stay-pack-rules";
+import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
+import { wifiQrSvg } from "../lib/wifi-qr";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
@@ -55,11 +56,6 @@ import { isWhatsappConfigured } from "../lib/whatsapp-client";
  * or the UPI QR when Razorpay isn't configured. Paid only on Razorpay's own
  * word: signature check, then the order is fetched from Razorpay.
  */
-/** Scan-to-join for the stay page, once the owner has saved a password. Made from the saved value on every load, so a changed password changes the QR. */
-async function withWifiQr(pack: StayPack): Promise<StayPack> {
-  if (!pack.wifiPassword) return pack;
-  return { ...pack, wifiQrSvg: await QRCode.toString(wifiQrText(pack.wifiSsid, pack.wifiPassword), { type: "svg", errorCorrectionLevel: "M", margin: 1 }) };
-}
 
 const router: IRouter = Router();
 
@@ -105,7 +101,8 @@ router.post("/deposit/view", async (req, res) => {
     // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
     // notes, from check-in day until the 11 am check-out, then they are gone.
     const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
-    const stay = staying ? await withWifiQr(stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() })) : null;
+    const pack = staying ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
+    const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).
     if (stay && !stay.wifiPassword) void notifyOwner({ event: "guest_wants_host", ...wifiMissingAlert(deposit, todayInIndia()), href: "/admin/guest-info", urgent: true });
     res.json({
