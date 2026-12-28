@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { GuestShell, Lead } from '@/components/GuestShell';
+import { useState, type ReactNode } from 'react';
+import { GuestShell, Lead, Sheet } from '@/components/GuestShell';
 import { BasketIcon, CaretDownIcon, CompassIcon, CopyIcon, FoodIcon, HouseIcon, KeyIcon, LifebuoyIcon, MapPinIcon, PhoneIcon, ScrollIcon, WhatsappIcon } from '@/components/icons';
 import { formatRupees } from '@/lib/rates';
 import { NEIGHBOURHOOD, phoneHref, type NeighbourhoodPlace } from '@/lib/site';
@@ -199,16 +199,21 @@ function Person({ contact, role, wa }: { contact: Contact; role: string; wa: str
   );
 }
 
+/**
+ * Owner, 28 Dec 2026: no password on the page; "it should offer QR and offer connect to wifi". A web page
+ * can't join a phone to Wi-Fi, so Connect copies the password and shows the two steps left in the phone's settings.
+ */
 function Wifi({ stay }: { stay: Stay }) {
-  const [label, setLabel] = useState('Copy password');
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(''); // the password that was copied, so a changed one asks to be copied again
+  const [shown, setShown] = useState(false);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(stay.wifiPassword);
-      setLabel('Copied');
+      setCopied(stay.wifiPassword);
     } catch {
-      setLabel('Press and hold the password to copy'); // some in-app browsers block the clipboard
+      setShown(true); // some in-app browsers block the clipboard
     }
-    window.setTimeout(() => setLabel('Copy password'), 2500);
   };
   if (!stay.wifiPassword) {
     // The host is alerted when this shows (routes/deposit.ts); this gets the guest an answer without hunting for anyone.
@@ -222,18 +227,41 @@ function Wifi({ stay }: { stay: Stay }) {
       </section>
     );
   }
+  const qr = stay.wifiQrSvg;
   return (
-    <section aria-label="Wi-Fi" className="gp-glass gp-panel" data-testid="text-stay-wifi">
-      <div className="gp-net">
-        <div>
-          <p className="gp-small">Wi-Fi</p>
-          <strong>{stay.wifiSsid}</strong>
-          <p className="gp-pass">{stay.wifiPassword}</p>
+    <>
+      {open && (
+        <Sheet title="Connect to Wi-Fi" onClose={() => { setOpen(false); setShown(false); }}>
+          <p className="gp-strong mt-2">On this phone</p>
+          <ol>
+            <li>Copy the password.</li>
+            <li>Open Wi-Fi in your phone's settings and choose <b className="gp-strong">{stay.wifiSsid}</b>.</li>
+            <li>Paste the password and join.</li>
+          </ol>
+          <button type="button" onClick={() => void copy()} className="gp-go"><CopyIcon size="md" /> <span role="status">{copied === stay.wifiPassword ? 'Password copied' : 'Copy password'}</span></button>
+          {shown
+            ? <p className="gp-or gp-pass" data-testid="text-wifi-password">{stay.wifiPassword}</p>
+            : <button type="button" onClick={() => setShown(true)} className="gp-or">Show password</button>}
+          {qr && (
+            <>
+              <p className="gp-strong mt-2 mb-4">On another phone or tablet, scan this</p>
+              <div className="gp-qr gp-big-qr" role="img" aria-label="Wi-Fi QR code" dangerouslySetInnerHTML={{ __html: qr }} />
+            </>
+          )}
+        </Sheet>
+      )}
+      <section aria-label="Wi-Fi" className="gp-glass gp-panel" data-testid="text-stay-wifi">
+        <div className="gp-net">
+          <div>
+            <p className="gp-small">Wi-Fi</p>
+            <strong>{stay.wifiSsid}</strong>
+            {qr && <p className="gp-small">Scan from another phone to join</p>}
+          </div>
+          {qr && <div className="gp-qr" role="img" aria-label="Scan with another phone to join the Wi-Fi" dangerouslySetInnerHTML={{ __html: qr }} />}
         </div>
-        {stay.wifiQrSvg && <div className="gp-qr" role="img" aria-label="Scan with another phone to join the Wi-Fi" dangerouslySetInnerHTML={{ __html: stay.wifiQrSvg }} />}
-      </div>
-      <button type="button" onClick={() => void copy()} className="gp-go"><CopyIcon size="md" /> <span role="status">{label}</span></button>
-    </section>
+        <button type="button" onClick={() => { setOpen(true); void copy(); }} aria-haspopup="dialog" className="gp-go" data-testid="button-wifi-connect">Connect to Wi-Fi</button>
+      </section>
+    </>
   );
 }
 
@@ -272,17 +300,6 @@ function Rules({ stay, amount, heavy }: { stay: Stay; amount: string; heavy?: St
 function Sos({ token, people, caretaker, until }: { token: string; people: Contact[]; caretaker?: Contact; until: string }) {
   const [open, setOpen] = useState(false);
   const [alerted, setAlerted] = useState<'sending' | 'sent' | 'failed'>('sending');
-  const button = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    button.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [open]);
   const press = async () => {
     setOpen(true);
     setAlerted('sending');
@@ -295,23 +312,17 @@ function Sos({ token, people, caretaker, until }: { token: string; people: Conta
   };
   return (
     <>
-      <button ref={button} type="button" onClick={() => void press()} aria-haspopup="dialog" className="gp-sos" data-testid="button-sos">SOS</button>
+      <button type="button" onClick={() => void press()} aria-haspopup="dialog" className="gp-sos" data-testid="button-sos">SOS</button>
       {open && (
-        <div role="dialog" aria-modal="true" aria-labelledby="sos-title" className="gp-sheet" onClick={close}>
-          <div onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 id="sos-title">Emergency help</h2>
-              <button type="button" autoFocus onClick={close} className="gp-mark min-h-11 px-2">Close</button>
-            </div>
-            <p className="gp-small" role="status">
-              {alerted === 'sent' ? 'Your host has been alerted and will call you.' : alerted === 'failed' ? "We couldn't alert your host. Please call below." : 'Alerting your host…'}
-            </p>
-            <a href="tel:112" className="gp-go gp-red"><span>All emergencies</span><b>112</b></a>
-            {people.map((p) => (
-              <Row key={`${p.label}-${p.phone}`} href={phoneHref(p.phone)} title={p.name || plain(p.label)} note={p === caretaker ? `Caretaker, until ${until}` : p.name ? plain(p.label) : p.phone} end={<Mark>Call</Mark>} />
-            ))}
-          </div>
-        </div>
+        <Sheet title="Emergency help" onClose={() => setOpen(false)}>
+          <p className="gp-small" role="status">
+            {alerted === 'sent' ? 'Your host has been alerted and will call you.' : alerted === 'failed' ? "We couldn't alert your host. Please call below." : 'Alerting your host…'}
+          </p>
+          <a href="tel:112" className="gp-go gp-red"><span>All emergencies</span><b>112</b></a>
+          {people.map((p) => (
+            <Row key={`${p.label}-${p.phone}`} href={phoneHref(p.phone)} title={p.name || plain(p.label)} note={p === caretaker ? `Caretaker, until ${until}` : p.name ? plain(p.label) : p.phone} end={<Mark>Call</Mark>} />
+          ))}
+        </Sheet>
       )}
     </>
   );

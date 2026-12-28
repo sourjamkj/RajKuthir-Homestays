@@ -24,7 +24,7 @@ export function HeroPhotos({ day = DAY, night = NIGHT }: { day?: string; night?:
     const stage = layer?.parentElement;
     if (!layer || !stage) return;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let tx = 0, ty = 0, sx = 0, sy = 0, seeded = false, raf = 0, off = 0;
+    let tx = 0, ty = 0, sx = 0, sy = 0, seeded = false, raf = 0, off = 0, scrolling = false;
     const loop = () => {
       const k = reduce ? 1 : 0.12;
       sx += (tx - sx) * k;
@@ -45,8 +45,10 @@ export function HeroPhotos({ day = DAY, night = NIGHT }: { day?: string; night?:
     const hide = () => layer.classList.remove("is-lit");
     const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
     const move = (e: PointerEvent) => aim(e.clientX, e.clientY);
-    const touch = (e: TouchEvent) => { const t = e.touches[0]; if (t) { clearTimeout(off); aim(t.clientX, t.clientY); } };
-    const start = (e: TouchEvent) => { seeded = false; touch(e); };
+    const touch = (e: TouchEvent) => { const t = e.touches[0]; if (t && !scrolling) { clearTimeout(off); aim(t.clientX, t.clientY); } };
+    const start = (e: TouchEvent) => { seeded = false; scrolling = false; touch(e); };
+    // A scroll inside the stage (the guest pages) puts the lantern out: redrawing it behind frosted glass makes the scroll stutter.
+    const scroll = () => { scrolling = true; hide(); };
     const end = () => { off = window.setTimeout(hide, 700); };
     if (fine) {
       stage.addEventListener("pointermove", move);
@@ -56,6 +58,7 @@ export function HeroPhotos({ day = DAY, night = NIGHT }: { day?: string; night?:
       stage.addEventListener("touchstart", start, { passive: true });
       stage.addEventListener("touchmove", touch, { passive: true });
       stage.addEventListener("touchend", end, { passive: true });
+      stage.addEventListener("scroll", scroll, { passive: true, capture: true });
     }
     return () => {
       cancelAnimationFrame(raf);
@@ -65,6 +68,7 @@ export function HeroPhotos({ day = DAY, night = NIGHT }: { day?: string; night?:
       stage.removeEventListener("touchstart", start);
       stage.removeEventListener("touchmove", touch);
       stage.removeEventListener("touchend", end);
+      stage.removeEventListener("scroll", scroll, { capture: true });
     };
   }, []);
 
