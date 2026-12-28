@@ -300,24 +300,14 @@ async function negotiationStep(
   const offerMode = hermesCollabOn() && hermesCollabOfferOn();
   const peaks = offerMode ? await getPeaks().catch(() => []) : [];
   const todayIso = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-  // Public profile check, once, just before the opening offer (best effort; null when Meta refuses).
+  // Public profile check just before the opening offer; the Approve card runs its own (collab-service.ts).
   const handle = entry.creatorHandle ?? mediaAnalysis?.handle ?? null;
   const aboutToOffer = offerMode && entry.state !== "offered" && Boolean(handle);
-  const publicStats = aboutToOffer && handle ? await fetchCreatorPublicStats(handle).catch(() => null) : null;
+  const lookup = aboutToOffer && handle ? await fetchCreatorPublicStats(handle) : null;
+  const publicStats = lookup?.stats ?? null;
 
   const step = collabNegotiateStep(entry, events, mediaAnalysis, { offerMode, ceilings, peaks, todayIso, publicStats });
-  const analysisOf = (e: CollabEntry) =>
-    creatorAnalysis({
-      handle: e.creatorHandle ?? "",
-      followers: e.followers,
-      avgViews: e.avgViews,
-      contentTheme: e.contentTheme,
-      mentionsStay: e.mentionsStay,
-      publicFollowers: publicStats?.followers ?? null,
-      publicAvgEngagement: publicStats?.avgEngagement ?? null,
-      creator: mediaAnalysis?.creator ?? null,
-    });
-  const profileNote = !offerMode ? "hosting offer off" : aboutToOffer ? (publicStats ? "public profile checked" : "public profile not available") : null;
+  const profileNote = !offerMode ? "hosting offer off" : aboutToOffer ? (publicStats ? "public profile checked" : `public profile not available: ${lookup?.reason}`) : null;
   const { next, reply, submitProposal } = step;
   const cmoNote = step.cmoNote ?? null;
   if (step.learning) await logNegotiation(igsid, step.learning).catch(() => undefined);
@@ -347,7 +337,7 @@ async function negotiationStep(
       allowPets: proposalInput.allowPets,
       deliverablesNote: proposalInput.deliverablesNote,
       rationale: proposalInput.rationale,
-      ownerAnalysis: analysisOf(next),
+      creator: { contentTheme: next.contentTheme, mentionsStay: next.mentionsStay, creator: mediaAnalysis?.creator ?? null },
     });
 
     if (result.submitted && result.offerId) {
@@ -375,7 +365,17 @@ async function negotiationStep(
   await saveCollabEntry(next);
   // The owner gets the profile analysis with every offer Hermes makes (and when a creator falls below the offer bar).
   if (step.cmoNote && next.state !== entry.state && (next.state === "offered" || next.state === "handed_off")) {
-    await tellOwnerAnalysis(igsid, channel, next, analysisOf(next));
+    const analysis = creatorAnalysis({
+      handle: next.creatorHandle ?? "",
+      followers: next.followers,
+      avgViews: next.avgViews,
+      contentTheme: next.contentTheme,
+      mentionsStay: next.mentionsStay,
+      creator: mediaAnalysis?.creator ?? null,
+      publicStats,
+      lookupReason: lookup?.reason,
+    });
+    await tellOwnerAnalysis(igsid, channel, next, analysis);
   }
   await trace(entry, next, [profileNote, step.handToHost ? "handed to host" : null].filter(Boolean).join(" · ") || null);
   return { reply, submitted: false, handToHost: Boolean(step.handToHost), cmoNote };

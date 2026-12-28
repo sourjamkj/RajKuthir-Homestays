@@ -28,9 +28,9 @@ import { codedCollabOfferForSender,
   recordCollabTrace,
   type StoredCollabOffer,
 } from "./collab-repo";
-import { creatorAnalysis } from "./collab-cmo-rules";
+import { creatorAnalysis, type CreatorAnalysisInput } from "./collab-cmo-rules";
 import { createCoupon, ensureCouponTables } from "./coupons-repo";
-import { igConnected, sendIgButtonCard, sendIgText, type IgSendResult } from "./ig-client";
+import { fetchCreatorPublicStats, igConnected, sendIgButtonCard, sendIgText, type IgSendResult } from "./ig-client";
 import { getIgBotContext, recordOutboundIg, setIgConversationCategory } from "./ig-repo";
 import { splitMessage, withinReplyWindow } from "./ig-rules";
 import { handoffPhoneFor, sendCollabBookButton, sendDeskText } from "./collab-handoff";
@@ -94,7 +94,13 @@ async function upcomingEmptyWindows(today: string, minNights: number): Promise<s
   }
 }
 
-export async function proposeCollabDeal(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
+type ProposalInput = Omit<CollabProposalInput, "senderId"> & {
+  senderRef: string;
+  /** What the chat showed beyond the numbers; Hermes's own proposals have none. */
+  creator?: Pick<CreatorAnalysisInput, "contentTheme" | "mentionsStay" | "creator">;
+};
+
+export async function proposeCollabDeal(input: ProposalInput): Promise<{
   submitted: boolean;
   offerId?: string;
   duplicate?: boolean;
@@ -120,7 +126,7 @@ export async function proposeCollabDeal(input: Omit<CollabProposalInput, "sender
   return rest;
 }
 
-async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "senderId"> & { senderRef: string; ownerAnalysis?: string }): Promise<{
+async function proposeCollabDealUntraced(input: ProposalInput): Promise<{
   submitted: boolean;
   offerId?: string;
   duplicate?: boolean;
@@ -168,10 +174,21 @@ async function proposeCollabDealUntraced(input: Omit<CollabProposalInput, "sende
   let cardAnalysis: string | undefined;
   if (created) {
     const openWindows = await upcomingEmptyWindows(today, validated.value.minNights);
-    // Every card carries the profile analysis (owner's ask, 22 Dec 2026); Hermes's own proposals get one from its numbers.
-    const analysis =
-      input.ownerAnalysis ??
-      creatorAnalysis({ handle: validated.value.handle, followers: validated.value.followers, avgViews: validated.value.avgViews, contentTheme: null, mentionsStay: false });
+    // Every card carries the profile analysis (owner's ask, 22 Dec 2026), with Meta's own numbers looked up here so
+    // no path to the card misses them: Hermes's offer, the host's own offer or Hermes's WhatsApp proposal.
+    const { handle, followers, avgViews } = validated.value;
+    const lookup = await fetchCreatorPublicStats(handle);
+    if (lookup.reason) logger.info({ reason: lookup.reason }, "Creator lookup gave no numbers");
+    const analysis = creatorAnalysis({
+      contentTheme: null,
+      mentionsStay: false,
+      ...input.creator,
+      handle,
+      followers,
+      avgViews,
+      publicStats: lookup.stats,
+      lookupReason: lookup.reason,
+    });
     cardAnalysis = analysis;
     const cardText = `${formatCollabTelegramCard(validated.value, openWindows)}\n\n${analysis}`;
     const buttons: Array<Array<[string, string]>> = [

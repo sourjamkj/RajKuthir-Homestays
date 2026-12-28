@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { ensureCollabTables, listCollabOffers, listCollabTrace } from "../lib/collab-repo";
+import { creatorAnalysis, graphUsername } from "../lib/collab-cmo-rules";
+import { fetchCreatorPublicStats } from "../lib/ig-client";
 import { reviewCollabOffer } from "../lib/collab-service";
 import { negotiationLearning } from "../lib/collab-negotiate";
 import { logger } from "../lib/logger";
@@ -30,6 +32,26 @@ router.post("/ops/collab/review", async (req, res) => {
     return;
   }
   res.json({ text: result.text });
+});
+
+/** Agent Ryan's check of any creator (scripts/creator.py): the Approve card's analysis, from Meta's lookup alone. Read-only. */
+router.get("/ops/collab/creator", async (req, res) => {
+  if (!guestTokenMatches(req.headers.authorization, process.env["RYAN_TOKEN"]?.trim() ?? "")) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  const name = graphUsername(typeof req.query["handle"] === "string" ? req.query["handle"] : "");
+  if (!name) {
+    res.status(400).json({ text: "Give an Instagram name, like @creator." });
+    return;
+  }
+  const { stats, reason } = await fetchCreatorPublicStats(name);
+  res.json({
+    text: stats
+      ? creatorAnalysis({ handle: `@${name}`, followers: null, avgViews: null, contentTheme: null, mentionsStay: false, publicStats: stats })
+      : `No figures for @${name}. ${reason}.`,
+  });
 });
 
 /** What creator negotiations taught us, with proposed style changes. Owner console or Ryan (RYAN_TOKEN). */

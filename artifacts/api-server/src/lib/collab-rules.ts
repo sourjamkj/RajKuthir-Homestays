@@ -213,7 +213,7 @@ export function formatCollabTelegramCard(
 ): string {
   const stats = [
     offer.followers !== null ? `${offer.followers.toLocaleString("en-IN")} followers` : null,
-    offer.avgViews !== null ? `${offer.avgViews.toLocaleString("en-IN")} avg views` : null,
+    offer.avgViews !== null ? `${offer.avgViews.toLocaleString("en-IN")} views in their Insights` : null,
   ]
     .filter(Boolean)
     .join(" · ");
