@@ -199,29 +199,54 @@ function Person({ contact, role, wa }: { contact: Contact; role: string; wa: str
   );
 }
 
+/** Copies text without showing it; the hidden field is for in-app browsers that block the clipboard API. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const active = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.setAttribute('aria-hidden', 'true');
+    field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+    document.body.append(field);
+    field.focus();
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+      if (active instanceof HTMLElement) active.focus();
+    }
+  }
+}
+
 /**
- * Owner, 28 Dec 2026: no password on the page; "it should offer QR and offer connect to wifi". A web page
+ * Owner, 28 Dec 2026: "it should offer QR and offer connect to wifi", and "dont show the password....keep
+ * option of copying". So the password is never drawn, also when copying fails. A web page
  * can't join a phone to Wi-Fi, so Connect copies the password and shows the two steps left in the phone's settings.
  */
 function Wifi({ stay }: { stay: Stay }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(''); // the password that was copied, so a changed one asks to be copied again
-  const [shown, setShown] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(stay.wifiPassword);
-      setCopied(stay.wifiPassword);
-    } catch {
-      setShown(true); // some in-app browsers block the clipboard
-    }
+    const ok = await copyText(stay.wifiPassword);
+    setBlocked(!ok);
+    if (ok) setCopied(stay.wifiPassword);
   };
+  const askWifi = askHost(stay, 'Hi, please send me the Wi-Fi password for Sobuj Potro.');
   if (!stay.wifiPassword) {
     // The host is alerted when this shows (routes/deposit.ts); this gets the guest an answer without hunting for anyone.
     return (
       <section aria-label="Wi-Fi" className="gp-glass gp-panel" data-testid="text-stay-wifi">
         <p className="gp-small">Wi-Fi</p>
         <p className="gp-name mb-4">{stay.wifiSsid}</p>
-        <a href={askHost(stay, 'Hi, please send me the Wi-Fi password for Sobuj Potro.')} target="_blank" rel="noreferrer" className="gp-go" data-testid="link-wifi-host">
+        <a href={askWifi} target="_blank" rel="noreferrer" className="gp-go" data-testid="link-wifi-host">
           <WhatsappIcon size="md" weight="fill" /> Get the password on WhatsApp
         </a>
       </section>
@@ -231,7 +256,7 @@ function Wifi({ stay }: { stay: Stay }) {
   return (
     <>
       {open && (
-        <Sheet title="Connect to Wi-Fi" onClose={() => { setOpen(false); setShown(false); }}>
+        <Sheet title="Connect to Wi-Fi" onClose={() => setOpen(false)}>
           <p className="gp-strong mt-2">On this phone</p>
           <ol>
             <li>Copy the password.</li>
@@ -239,9 +264,12 @@ function Wifi({ stay }: { stay: Stay }) {
             <li>Paste the password and join.</li>
           </ol>
           <button type="button" onClick={() => void copy()} className="gp-go"><CopyIcon size="md" /> <span role="status">{copied === stay.wifiPassword ? 'Password copied' : 'Copy password'}</span></button>
-          {shown
-            ? <p className="gp-or gp-pass" data-testid="text-wifi-password">{stay.wifiPassword}</p>
-            : <button type="button" onClick={() => setShown(true)} className="gp-or">Show password</button>}
+          {blocked && (
+            <div role="alert" className="mt-2">
+              <p>This browser doesn't allow copying.</p>
+              <a href={askWifi} target="_blank" rel="noreferrer" className="gp-or">Get the password on WhatsApp</a>
+            </div>
+          )}
           {qr && (
             <>
               <p className="gp-strong mt-2 mb-4">On another phone or tablet, scan this</p>
