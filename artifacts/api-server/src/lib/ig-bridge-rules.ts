@@ -80,7 +80,7 @@ export const IG_SHARED_PROMPT = [
   "- A guest with a confirmed booking who wants to bring more people: call `request_stay_change` with `igsid` in place of the WhatsApp message id. More nights or pets are arranged on WhatsApp.",
   "- If the hold result has `whatsapp`, follow its `note`: only when `whatsapp.sent` is true tell the guest the details are also on their WhatsApp and we will continue the booking there.",
   "- Never show '[Instagram guest id: ...]' or '[Instagram permissions: ...]' to the guest.",
-  "- Plain text only, no markdown, under 900 characters. The only links you may write are the rajkuthirhomestays.casa links your tools return.",
+  "- Plain text only, no markdown, under 900 characters. The only links you may write are the rajkuthirhomestays.casa links your tools return and the ones written in your own rules.",
   "- Do not introduce yourself again once the chat has begun; the first greeting is added for you.",
   "- Read the whole conversation above before replying, and never repeat an answer or a question you have already given in it.",
 ].join("\n");
@@ -184,6 +184,9 @@ const IG_NO_MODEL_REPLY = "Our Marketing Team uses an assistant to reply quickly
 
 const SAFE_IG_ACTION_URL = /https:\/\/rajkuthirhomestays\.casa\/(?:rates(?:\?[A-Za-z0-9_=&%+-]+)?#rates-book-online|pay#[A-Za-z0-9_-]+)/gi;
 
+/** Our own info links that Hermes's rules (SOUL.md) tell it to send: kept in the text, never a CTA button. */
+const OWN_INFO_URL = /https:\/\/(?:rajkuthirhomestays\.casa\/(?:house-rules|cafe-soi-shantiniketan|gallery|rates)|maps\.app\.goo\.gl\/aEdaJaaeEy1DZ8Ps8)(?![\w\/?#%&=-])/gi;
+
 /** Extracts the primary verified booking/payment link from a reply, for native IG CTA buttons. */
 export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: string } | null {
   const matches = text.match(SAFE_IG_ACTION_URL);
@@ -196,7 +199,7 @@ export function extractIgActionLink(text: string): { kind: "pay" | "book"; url: 
 function preserveSafeActionUrls(text: string): string {
   const kept: string[] = [];
   // The booking desk's wa.me link (accepted creators, collab-handoff-rules) is kept too, never as a CTA button.
-  const keep = new RegExp(`${SAFE_IG_ACTION_URL.source}|${DESK_LINK_RE.source}`, "gi");
+  const keep = new RegExp(`${SAFE_IG_ACTION_URL.source}|${DESK_LINK_RE.source}|${OWN_INFO_URL.source}`, "gi");
   const masked = text.replace(keep, (m) => {
     const idx = kept.push(m) - 1;
     return `RKACTIONURLTOKEN${idx}X`;
@@ -228,12 +231,14 @@ export function composeReply(modelText: string, withIntro: boolean, introText: s
 
 const IG_HANDOFF_GUEST_RE =
   /\b(owner|host|sourja|human|call me|complain\w*|refund\w*|cancel\w*|custom deal|wedding|party|corporate|event\w*)\b/i;
+/** "Hi Sourja, ..." greets the host; it does not ask for him. */
+const GREETS_HOST_RE = /^\s*(?:hi|hello|hey|dear|namaste|namaskar|nomoskar)[\s,]+sourja\b/i;
 const IG_HANDOFF_BOT_RE = /\b(our host|sourja|help shortly|review and get back|get back to you|take over)\b/i;
 
 /** True when Hermes could not answer, handed off, or the DM asks for a collab, refund, complaint or the host. */
 export function igNeedsOwnerHandoff(guestTexts: string[], botReply: string | null): boolean {
   if (botReply === null) return true;
-  if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t))) return true;
+  if (looksLikeCollab(guestTexts) || guestTexts.some((t) => IG_HANDOFF_GUEST_RE.test(t.replace(GREETS_HOST_RE, "")))) return true;
   return IG_HANDOFF_BOT_RE.test(botReply);
 }
 

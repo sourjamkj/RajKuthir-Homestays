@@ -29,7 +29,7 @@ const VILLA =
  * one with a price included.
  */
 const DETAILS =
-  `• Food: Cafe Soi in the villa grounds serves breakfast, Bengali home cooking, tea and snacks (menu: ${SITE}/cafe-soi-shantiniketan). Home-cooked meals can also be arranged with the caretaker.\n` +
+  `• Food: Cafe Soi in the villa grounds serves breakfast, Bengali home cooking, tea and snacks (menu: ${SITE}/cafe-soi-shantiniketan). Home-cooked meals from the caretaker depend on availability and need prior notice.\n` +
   `• Photos: ${SITE}/gallery\n` +
   `• Rates: ${SITE}/rates\n` +
   `• Live availability: ${SITE}/#availability`;

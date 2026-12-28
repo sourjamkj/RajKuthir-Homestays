@@ -116,7 +116,7 @@ export default function HomestayNearVisvaBharati() {
               Not a room.<br />The whole villa.
             </h2>
             <p className="mt-7 max-w-[640px] text-[15px] leading-7 text-muted-foreground md:text-[17px]">
-              Two bedrooms, both air-conditioned, a private garden, and parking on the premises. There is a refrigerator, a microwave, a water filter and basic utensils with an induction setup; Cafe Soi is on the premises, home-cooked food can be arranged through the caretaker, and Zomato delivers to the area. For a family in town for a convocation, or two couples sharing, it means one house rather than adjacent hotel rooms.
+              Two bedrooms, both air-conditioned, a private garden, and parking on the premises. There is a refrigerator, a microwave, a water filter and basic utensils with an induction setup; Cafe Soi is on the premises, the caretaker can cook if available and told in advance, and Zomato delivers to the area. For a family in town for a convocation, or two couples sharing, it means one house rather than adjacent hotel rooms.
             </p>
             <p className="mt-7 max-w-[640px] text-[15px] leading-7 text-muted-foreground md:text-[17px]">
               Pets are welcome, with the terms published rather than negotiated at the door.

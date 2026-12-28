@@ -153,7 +153,7 @@ export default function WeekendFromKolkata() {
               Where you sleep<br />decides the weekend.
             </h2>
             <p className="mt-7 max-w-[640px] text-[15px] leading-7 text-muted-foreground md:text-[17px]">
-              Two nights is short enough that a bad base costs you most of it. Sobuj Potro is a private two-bedroom villa in Bolpur (the whole house, not a room in it) with two air-conditioned bedrooms, a private garden and parking on the premises. Cafe Soi is on the premises, there is a refrigerator, microwave, water filter and an induction setup with basic utensils, and home-cooked food can be arranged through the caretaker.
+              Two nights is short enough that a bad base costs you most of it. Sobuj Potro is a private two-bedroom villa in Bolpur (the whole house, not a room in it) with two air-conditioned bedrooms, a private garden and parking on the premises. Cafe Soi is on the premises, there is a refrigerator, microwave, water filter and an induction setup with basic utensils, and the caretaker can cook if available and told in advance.
             </p>
             <p className="mt-7 max-w-[640px] text-[15px] leading-7 text-muted-foreground md:text-[17px]">
               It suits two couples travelling together or a family with children, because everybody is in one house rather than in adjacent rooms. Pets are welcome, on published terms.
