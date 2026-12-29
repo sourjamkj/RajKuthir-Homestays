@@ -286,4 +286,17 @@ if (!url) {
     const kinds = (await repo.claimDueMessages(5, new Date(), false, false, false)).map((m) => m.kind);
     assert.deepEqual(kinds, ["booking_confirmed", "verification_reminder"]);
   });
+
+  test("the check-out message is due at 7 am India time, and a queued 10 am one moves there", async () => {
+    await reset();
+    const { scheduleFor } = await import("./notifications");
+    const at = scheduleFor("checkout_today", { checkOut: "2099-12-31" } as Parameters<typeof scheduleFor>[1], new Date())!;
+    assert.equal(at.toISOString(), "2099-12-31T01:30:00.000Z");
+    const bookingId = (await pool.query<{ id: string }>("SELECT gen_random_uuid() AS id")).rows[0]!.id;
+    const msg = { bookingId, kind: "checkout_today" as const, toPhone: "919999900031", templateName: "t", templateParams: [], preview: "p", status: "pending" as const };
+    await repo.queueMessage({ ...msg, sendAfter: new Date("2099-12-31T04:30:00Z") });
+    assert.equal(await repo.queueMessage({ ...msg, sendAfter: at }), false, "no second message");
+    const { rows } = await pool.query("SELECT send_after FROM whatsapp_messages WHERE booking_id = $1", [bookingId]);
+    assert.deepEqual(rows.map((r) => r.send_after.toISOString()), ["2099-12-31T01:30:00.000Z"]);
+  });
 }

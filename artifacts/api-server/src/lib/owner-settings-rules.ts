@@ -112,6 +112,9 @@ export type StoredOwnerSettings = {
   emailEvents?: Partial<Record<OwnerEvent, boolean>>;
 };
 
+/** Check-out day message, India time (Sourja, 29 Dec 2026). The console text below and scheduleFor both read it. */
+export const CHECKOUT_MESSAGE_HOUR = 7;
+
 /**
  * Fixed, template-only booking messages the owner may let go out without
  * approval. Review requests, marketing and anything AI-written always wait.
@@ -126,7 +129,7 @@ export const AUTO_SEND_INFO: Record<AutoSendKind, { label: string; description: 
   booking_confirmed: { label: "Confirmation PDF", description: "Once you verify the guests' ID: the booking confirmation PDF with the house rules. Website guests already got a payment confirmation with an Upload ID button the moment they paid." },
   checkin_reminder: { label: "Arrival reminder", description: "The day before check-in at 10 am: directions and the caretaker's number." },
   checkin_welcome: { label: "Check-in welcome", description: "Check-in day at 12 noon, with the Wi-Fi poster PDF (Wi-Fi QR code, contact numbers) and the house rules. Waits for ID verification." },
-  checkout_today: { label: "Checkout reminder", description: "On check-out day at 10 am: call the caretaker so the villa is checked and the security deposit refunded smoothly." },
+  checkout_today: { label: "Checkout reminder", description: `On check-out day at ${CHECKOUT_MESSAGE_HOUR} am: call the caretaker so the villa is checked and the security deposit refunded smoothly.` },
   booking_received: { label: "Booking received", description: "Retired: the booking confirmation PDF is the first message every new booking gets, so this one is no longer sent." },
   checkin_deposit: { label: "Check-in day: pay deposit", description: "Check-in day at 9 am (after ID is verified): welcome and a Pay deposit button for the refundable ₹2,500, repeated every 3 hours that day until it is paid. The Wi-Fi and contacts welcome waits until the deposit is paid. Needs WHATSAPP_DEPOSIT_TEMPLATES=on and the Meta template rk_checkin_deposit approved." },
   balance_due: { label: "Balance reminder", description: "Website and direct stays that still owe part of the total: 10 am the day before check-in, 2 pm on check-in day, 7 pm each evening of the stay and 8 am on check-out day, each with a fresh confirmation PDF whose UPI QR is for the amount still due. Stops once the payment is recorded. Needs BALANCE_REMINDERS=on and the Meta template rk_balance_due approved." },

@@ -23,7 +23,7 @@ export function owedBalancePaise(b: { source: string; status: string; grossPaise
 const FIRST_HOUR = 10; // the day before check-in, so guests can pay before they travel (owner, 21 Dec 2026)
 const CHECKIN_DAY_HOUR = 14; // check-in day, after the 9 am / noon deposit messages
 const EVENING_HOUR = 19;
-const CHECKOUT_HOUR = 8; // before the 10 am checkout reminder and the 11 am check-out
+const CHECKOUT_HOUR = 8; // after the checkout reminder, before the 11 am check-out
 const LAST_SEND_HOUR = 11;
 
 /** When the first reminder goes: 10 am the day before check-in, or now if that has passed and the guest hasn't left. */
