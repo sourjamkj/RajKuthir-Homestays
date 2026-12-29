@@ -78,7 +78,7 @@ if (!url) {
     assert.deepEqual(sent.map((s) => s.amount), [90_000]);
     assert.match(sent[0]!.notes.note, /Broken vase/);
     assert.deepEqual(await live(), [{ amount_paise: 90_000, deduction_paise: 160_000, deduction_note: "Broken vase", method: "razorpay", status: "processed" }]);
-    assert.equal(await repo.depositRefundReference(bookingId), null);
+    assert.equal(await repo.depositRefundNotice(bookingId), null);
   });
 
   test("a different refund already on Razorpay stops it; the matching deduction records that one", async () => {
@@ -106,5 +106,16 @@ if (!url) {
       assert.equal((await part(body)).status, 400, JSON.stringify(body));
     }
     assert.deepEqual(await live(), []);
+  });
+
+  test("the notice quotes the bank's transaction number and start time once Razorpay has them", async () => {
+    const [claim] = await repo.claimDepositRefunds(bookingId);
+    await repo.finishDepositRefund(claim!.id, "rfnd_full", "processed");
+    await repo.saveRefundDetails({ id: "rfnd_full", amount: 250_000, status: "processed", created_at: 1798092000, acquirer_data: { rrn: null } });
+    assert.equal((await repo.depositRefundNotice(bookingId))?.waiting, true);
+    assert.deepEqual(await repo.refundsWithoutRrn(), ["rfnd_full"]);
+    await repo.saveRefundDetails({ id: "rfnd_full", amount: 250_000, status: "processed", created_at: 1798092000, acquirer_data: { rrn: "123456789012" } });
+    assert.deepEqual(await repo.depositRefundNotice(bookingId), { params: ["2,500", "123456789012", "24 Dec 2026, 11:30 am"], waiting: false });
+    assert.deepEqual(await repo.refundsWithoutRrn(), []);
   });
 }

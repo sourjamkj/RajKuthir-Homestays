@@ -271,7 +271,8 @@ export function buildCrmTemplateOptions(ctx: {
   invoiceReady?: boolean;
   invoiceProblem?: string | null;
   depositPaid?: boolean;
-  refundRef?: string | null;
+  /** Amount, transaction ID and start time of the recorded refund. */
+  refundParams?: string[] | null;
   pets?: number | null;
   verificationTemplate: string;
   checkoutTemplate: string;
@@ -387,15 +388,15 @@ export function buildCrmTemplateOptions(ctx: {
     },
     {
       name: "rk_deposit_refunded",
-      label: "₹2,500 deposit refunded notice",
+      label: "Deposit refunded notice",
       category: "utility",
       attachmentKind: null,
       requiresUrlToken: null,
       requiresBooking: false,
       ready: true,
       notReadyReason: null,
-      paramLabels: ["Guest first name", "Refund / booking ref"],
-      defaultParams: [first, ctx.refundRef || ref || "-"],
+      paramLabels: ["Guest first name", "Amount (₹)", "Transaction ID", "Refund started"],
+      defaultParams: [first, ...(ctx.refundParams ?? ["2,500", "-", "-"])],
     },
   ];
 

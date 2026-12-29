@@ -33,7 +33,7 @@ import { bookings, db, pool } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { buildConfirmation, buildInvoice } from "../lib/invoices";
 import { confirmationProblem, invoiceProblem } from "../lib/invoice-rules";
-import { depositPaidAtFor, depositRefundReference, depositTokenFor } from "../lib/deposit-repo";
+import { depositPaidAtFor, depositRefundNotice, depositTokenFor } from "../lib/deposit-repo";
 import { depositTemplatesOn } from "../lib/deposit-rules";
 
 const router: IRouter = Router();
@@ -233,14 +233,14 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
   const ctx = rawPhone ? await getWaCrmContext(rawPhone) : null;
   let confirmationErr: string | null = null;
   let invoiceErr: string | null = null;
-  let refundRef: string | null = null;
+  let refundParams: string[] | null = null;
   if (ctx?.booking?.id) {
     const [bRow] = await db.select().from(bookings).where(eq(bookings.id, ctx.booking.id)).limit(1);
     if (bRow) {
       confirmationErr = confirmationProblem(bRow);
       invoiceErr = invoiceProblem(bRow);
     }
-    refundRef = await depositRefundReference(ctx.booking.id).catch(() => null);
+    refundParams = (await depositRefundNotice(ctx.booking.id).catch(() => null))?.params ?? null;
   }
   const templates = buildCrmTemplateOptions({
     guestName: ctx?.booking?.guestName ?? ctx?.contactName ?? ctx?.latestEnquiry?.name ?? null,
@@ -253,7 +253,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     invoiceReady: Boolean(ctx?.booking) && invoiceErr === null,
     invoiceProblem: invoiceErr,
     depositPaid: ctx?.booking?.depositStatus === "paid",
-    refundRef,
+    refundParams,
     pets: ctx?.booking?.pets ?? ctx?.latestEnquiry?.pets ?? null,
     verificationTemplate: verificationTemplateName(),
     checkoutTemplate: checkoutTemplateName(),

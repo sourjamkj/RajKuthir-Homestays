@@ -100,7 +100,7 @@ export async function getRazorpayOrderPayments(config: RazorpayConfig, id: strin
   return body.items ?? [];
 }
 
-export type RazorpayRefund = { id: string; amount: number; status: string; receipt?: string | null; payment_id?: string };
+export type RazorpayRefund = { id: string; amount: number; status: string; receipt?: string | null; payment_id?: string; created_at?: number; /** rrn: the bank's transaction number, which Razorpay gets a few minutes after the refund starts. */ acquirer_data?: { rrn?: string | null } | null };
 
 export function createRazorpayRefund(
   config: RazorpayConfig,

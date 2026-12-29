@@ -2,7 +2,7 @@ import { unpaidAlertSlot } from "./arrival-rules";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRefunds, unsettledDepositOrders } from "./deposit-repo";
+import { depositByToken, finishDepositRefund, markDepositPaid, pendingDepositRefunds, refundsWithoutRrn, saveRefundDetails, unsettledDepositOrders } from "./deposit-repo";
 import { runNotifications } from "./notifications";
 import { isWhatsappConfigured } from "./whatsapp-client";
 import { refundRowStatus, settlingPayment } from "./deposit-rules";
@@ -69,6 +69,14 @@ export async function reconcileDepositRefunds(): Promise<number> {
       settled++;
     } catch (error) {
       logger.warn({ err: error instanceof Error ? error.message : "unknown", refundRow: row.id }, "Deposit refund reconciliation failed for one row");
+    }
+  }
+  // The bank's transaction number arrives a few minutes after the refund; the guest's notice quotes it.
+  for (const refundId of await refundsWithoutRrn()) {
+    try {
+      await saveRefundDetails(await getRazorpayRefund(config, refundId));
+    } catch (error) {
+      logger.warn({ err: error instanceof Error ? error.message : "unknown", refundId }, "Could not read a refund's transaction number");
     }
   }
   return settled;

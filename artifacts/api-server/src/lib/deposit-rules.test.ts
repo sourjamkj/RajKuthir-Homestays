@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, outsidePaymentProblem, refundNoticeRef, existingRefund, otherRefundsPaise, settlingPayment } from "./deposit-rules.ts";
+import { DEPOSIT_PAISE, checkinTemplateFor, depositPageOpen, depositTemplatesOn, looksLikeDepositToken, newDepositToken, refundDue, refundRowStatus, refundSplit, isRazorpayPaymentId, outsidePaymentProblem, refundNotice, existingRefund, otherRefundsPaise, settlingPayment } from "./deposit-rules.ts";
 
 test("deposit: ₹2,500, unguessable tokens that the format check accepts", () => {
   assert.equal(DEPOSIT_PAISE, 250_000);
@@ -61,13 +61,18 @@ test("existingRefund: never refund a payment twice", () => {
   assert.equal(existingRefund([r("a", 5_000, "processed", "other")], 250_000, "row"), null, "an unrelated partial refund does not count");
 });
 
-test("refundNoticeRef: a manual refund tells the guest only once the owner allowed it", () => {
-  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1", deductionPaise: 0 }), "rfnd_1");
-  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: null, deductionPaise: 0 }), "");
-  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: false, providerRefundId: null, deductionPaise: 0 }), null);
-  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null, deductionPaise: 0 }), "");
-  assert.equal(refundNoticeRef({ method: "razorpay", notifyGuest: false, providerRefundId: "rfnd_1", deductionPaise: 160_000 }), null, "the template says ₹2,500, so a part refund sends none");
-  assert.equal(refundNoticeRef({ method: "manual", notifyGuest: true, providerRefundId: null, deductionPaise: 160_000 }), null);
+test("refundNotice: amount, transaction ID and India time from the refund; a manual one only once the owner allowed it", () => {
+  const started = new Date("2026-12-24T06:00:00Z");
+  const row = { method: "razorpay", notifyGuest: false, deductionPaise: 0, amountPaise: 250_000, rrn: "123456789012", providerRefundId: "rfnd_1", manualRef: null, startedAt: started, processedAt: started };
+  const soon = new Date("2026-12-24T06:05:00Z");
+  const later = new Date("2026-12-24T07:01:00Z");
+  assert.deepEqual(refundNotice(row, soon), { params: ["2,500", "123456789012", "24 Dec 2026, 11:30 am"], waiting: false });
+  assert.equal(refundNotice({ ...row, rrn: null }, soon)?.waiting, true, "the bank's number is still to come");
+  assert.deepEqual(refundNotice({ ...row, rrn: null }, later), { params: ["2,500", "rfnd_1", "24 Dec 2026, 11:30 am"], waiting: false }, "an hour on, Razorpay's own id");
+  const manual = { ...row, method: "manual", rrn: null, providerRefundId: null, manualRef: "UPI99" };
+  assert.equal(refundNotice(manual, soon), null);
+  assert.deepEqual(refundNotice({ ...manual, notifyGuest: true }, soon), { params: ["2,500", "UPI99", "24 Dec 2026, 11:30 am"], waiting: false });
+  assert.equal(refundNotice({ ...row, deductionPaise: 160_000 }, later), null, "a part refund sends none");
 });
 
 test("otherRefundsPaise: a part refund already on Razorpay stops a second one", () => {

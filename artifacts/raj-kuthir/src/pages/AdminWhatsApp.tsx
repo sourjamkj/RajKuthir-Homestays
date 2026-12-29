@@ -34,7 +34,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_deposit_due_v2', use: 'Check-in day, 12 noon, or at once from Guest arrived / the arrival QR: Pay deposit button, every 3 h until paid' },
   { name: 'rk_stay_details_v2', use: 'Check-in welcome once the deposit is paid: Stay details button to the guest portal, which stops at check-out' },
   { name: 'rk_checkout_v2', use: 'Check-out day, 10 am' },
-  { name: 'rk_deposit_refunded_v2', use: 'After you approve the deposit refund: tells the guest it is on its way back' },
+  { name: 'rk_deposit_refunded_v3', use: 'After you approve the deposit refund: the amount, transaction ID and start time, once the bank gives the number (or an hour later with the Razorpay refund ID)' },
   { name: 'rk_balance_due', use: 'Website/direct stays with a balance: 10 am the day before check-in, 2 pm check-in day, 7 pm each evening, 8 am check-out day, with the confirmation PDF and its UPI QR' },
   { name: 'rk_invoice', use: 'Invoice PDF after check-out' },
   { name: 'rk_review_general_btn / rk_review_pet_btn / rk_review_short_btn', use: 'Review ask 2 pm on check-out day, one reminder 6 pm next day' },

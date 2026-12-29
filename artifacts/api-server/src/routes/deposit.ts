@@ -11,6 +11,7 @@ import {
   depositOrderForToken,
   dueDeposits,
   finishDepositRefund,
+  saveRefundDetails,
   finishManualRefund,
   markDepositPaid,
   openDepositOrder,
@@ -403,6 +404,7 @@ async function refundBooking(
           note: `Security deposit refund ${deposit.reference ?? ""}${split.note ? ` (less ₹${split.deductionPaise / 100}: ${split.note})` : ""}`.trim(),
         }));
       await finishDepositRefund(claim.id, refund.id, refundRowStatus(refund.status));
+      await saveRefundDetails(refund);
       if (found) adopted += 1;
       else refunded += 1;
       logger.info({ bookingId, refundId: refund.id, status: refund.status, adopted: Boolean(found) }, "Deposit refund recorded");
@@ -621,6 +623,7 @@ router.post("/ops/deposits/refund/adopt", async (req, res) => {
     }
     // Record the refund as processed
     await finishDepositRefund(claim.id, refund.id, "processed");
+    await saveRefundDetails(refund);
     logger.info({ bookingId, razorpayRefundId }, "Manual deposit refund adopted from Razorpay dashboard");
     // Schedule the deposit_refunded WhatsApp message
     if (isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));

@@ -561,6 +561,43 @@ export async function failedForMissingDetail(): Promise<Array<{ id: string; stat
   return rows;
 }
 
+/**
+ * A refund notice whose send broke off with no answer from Meta must not sit unsent (29 Dec 2026). Ten minutes
+ * later the answer is known: Meta reports every message it takes within seconds, so a report for this number that
+ * no recorded message claims means it went, and no such report means it didn't, and it goes once more. A message
+ * about the refund that the owner sent by hand meanwhile settles it instead. A second unknown is left to the owner.
+ * shortcut: if Meta's status webhook is down for those ten minutes the guest can get it twice; ask Meta by id if it ever offers that.
+ */
+export async function settleUnknownRefundNotices(now = new Date()): Promise<{ sent: number; retried: number; byHand: number }> {
+  const done = { sent: 0, retried: 0, byHand: 0 };
+  const { rows } = await pool.query<{ id: string; phone: string; byHand: boolean; unclaimed: string[] }>(
+    `SELECT m.id, right(regexp_replace(m.to_phone, '\\D', '', 'g'), 10) AS phone,
+            EXISTS (SELECT 1 FROM wa_inbound_messages w
+                     WHERE w.direction = 'outbound' AND w.created_at > m.updated_at - interval '2 minutes'
+                       AND right(regexp_replace(w.phone, '\\D', '', 'g'), 10) = right(regexp_replace(m.to_phone, '\\D', '', 'g'), 10)
+                       AND w.payload->>'source' IN ('owner_inbox', 'owner_app', 'admin_template') AND w.body_text ILIKE '%refund%') AS "byHand",
+            ARRAY(SELECT e.wa_id FROM wa_message_status_events e
+                   WHERE e.status_at BETWEEN m.updated_at - interval '5 minutes' AND m.updated_at + interval '10 minutes'
+                     AND NOT EXISTS (SELECT 1 FROM wa_inbound_messages w WHERE w.wa_id = e.wa_id)) AS unclaimed
+       FROM whatsapp_messages m
+      WHERE m.kind = 'deposit_refunded' AND m.status = 'failed' AND m.attempts <= 1 AND m.error LIKE 'Outcome unknown:%'
+        AND m.updated_at BETWEEN $1::timestamptz - interval '24 hours' AND $1::timestamptz - interval '10 minutes'`,
+    [now],
+  );
+  for (const row of rows) {
+    // A wamid is base64 with the recipient's number inside.
+    const waId = row.unclaimed.find((id) => Buffer.from(id.replace(/^wamid\./, ""), "base64").includes(row.phone));
+    if (row.byHand) {
+      await cancelWithReason(row.id, "Not sent: already sent by hand");
+      done.byHand += 1;
+    } else if (waId) {
+      await markSent(row.id, waId);
+      done.sent += 1;
+    } else if (await retryMessage(row.id)) done.retried += 1;
+  }
+  return done;
+}
+
 /** Manual outbound messages to this stay's number since `since` (never before the booking existed). */
 export async function manualSendsSince(bookingId: string, phone: string, since: Date | null): Promise<Array<Record<string, unknown> | null>> {
   const { rows } = await pool.query<{ payload: Record<string, unknown> | null }>(

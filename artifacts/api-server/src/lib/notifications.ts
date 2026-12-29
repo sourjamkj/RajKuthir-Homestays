@@ -15,7 +15,7 @@ import {
 import { MANUAL_WINDOW_HOURS, manualSendCovers } from "./manual-sends-rules";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
-import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
+import { depositPaidAtFor, depositRefundNotice, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable } from "./review-requests";
 import {
   bookingsNeedingMessages,
@@ -24,6 +24,7 @@ import {
   manualSendsSince,
   failedForMissingDetail,
   failUnknownOutcomes,
+  settleUnknownRefundNotices,
   retryMessage,
   hasOptedOutOfMarketing,
   hasSaidStop,
@@ -206,11 +207,8 @@ export async function scheduleForBooking(
       await dropUnsentMessage(booking.id, kind); // queued before the dinner was switched off
       continue;
     }
-    let refundRef: string | null = null;
-    if (kind === "deposit_refunded") {
-      refundRef = await depositRefundReference(booking.id);
-      if (refundRef === null) continue;
-    }
+    const refund = kind === "deposit_refunded" ? await depositRefundNotice(booking.id, now) : null;
+    if (kind === "deposit_refunded" && (!refund || refund.waiting)) continue;
     const at = scheduleFor(kind, booking, now);
     if (!at) continue;
 
@@ -219,8 +217,10 @@ export async function scheduleForBooking(
     if (at.getTime() < now.getTime() - 24 * 60 * 60 * 1000) continue;
 
     const spec = buildTemplate(kind, booking, collab?.deliverablesNote ?? undefined, collab?.cafeDinner);
-    // The approved rk_deposit_refunded takes a second variable: the refund reference.
-    if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
+    if (refund) {
+      spec.params.push(...refund.params);
+      spec.preview = renderTemplatePreview(spec.name, spec.params);
+    }
 
     // FIX: Queue booking_received for DIRECT bookings too (not just OTA)
     // Also skip if no phone (OTA masking) — but still queue verification_reminder for when phone becomes available
@@ -610,6 +610,14 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
       ({ name: sendName, params: sendParams } = buttonTwin(checkinTemplate, message.templateParams, false));
     }
 
+    // Read again at send time: the bank's number may have come in since this was queued.
+    const refund = message.kind === "deposit_refunded" && message.bookingId ? await depositRefundNotice(message.bookingId, now) : null;
+    if (refund) {
+      sendParams = message.templateParams = [message.templateParams[0] ?? "there", ...refund.params];
+      message.preview = renderTemplatePreview(message.templateName, sendParams);
+      await pool.query("UPDATE whatsapp_messages SET template_params = $2, preview = $3 WHERE id = $1", [message.id, JSON.stringify(sendParams), message.preview]);
+    }
+
     // From here the outcome is unknown until recorded; if the lease was lost, someone else owns this row.
     if (!(await markAttempt(message.id, message.claimToken))) continue;
     result.attempted += 1;
@@ -768,6 +776,13 @@ async function runOnce(): Promise<DrainResult> {
   await promoteDrafts();
   await expireArrivalMessages();
   await retryFixedFailures();
+  if (autoRetryOn()) {
+    const settled = await settleUnknownRefundNotices().catch((error) => {
+      logger.warn({ err: error }, "Could not settle refund notices with an unknown outcome");
+      return null;
+    });
+    if (settled && settled.sent + settled.retried + settled.byHand) logger.info(settled, "Refund notices with an unknown outcome settled");
+  }
   return drainOutbox();
 }
 

@@ -286,4 +286,28 @@ if (!url) {
     const kinds = (await repo.claimDueMessages(5, new Date(), false, false, false)).map((m) => m.kind);
     assert.deepEqual(kinds, ["booking_confirmed", "verification_reminder"]);
   });
+
+  test("a refund notice that broke off is settled ten minutes later: went, sent by hand, or goes once more", async () => {
+    await reset();
+    // Earlier tests may have made a barer copy of the chat tables.
+    await pool.query("DROP TABLE IF EXISTS wa_conversations, wa_inbound_messages CASCADE");
+    await (await import("./wa-webhook")).ensureWaInboundTables();
+    await pool.query("DELETE FROM wa_message_status_events");
+    const broken = async (to: string, minutesAgo = 11, attempts = 1) => {
+      const id = await queue(to, "deposit_refunded");
+      await pool.query("UPDATE whatsapp_messages SET status = 'failed', attempts = $3, error = 'Outcome unknown: fetch failed. Check', updated_at = now() - $2 * interval '1 minute' WHERE id = $1", [id, minutesAgo, attempts]);
+      return id;
+    };
+    const wamid = (phone: string) => `wamid.${Buffer.from(`\x1d\x04\x0c${phone}\x15\x02`).toString("base64")}`;
+    const [went, byHand, lost, fresh, twice] = [await broken("919999900021"), await broken("919999900022"), await broken("919999900023"), await broken("919999900024", 5), await broken("919999900025", 11, 2)];
+    // Meta reported a message to the first number that no recorded message claims.
+    await pool.query("INSERT INTO wa_message_status_events (wa_id, status, status_at) VALUES ($1, 'sent', now() - interval '11 minutes')", [wamid("919999900021")]);
+    await pool.query("INSERT INTO wa_inbound_messages (wa_id, phone, msg_type, body_text, payload, direction) VALUES ($1, '919999900022', 'text', 'We have refunded your deposit', '{\"source\":\"owner_inbox\"}', 'outbound')", [`h${Date.now()}`]);
+    assert.deepEqual(await repo.settleUnknownRefundNotices(), { sent: 1, retried: 1, byHand: 1 });
+    assert.equal((await row(went)).status, "sent");
+    assert.equal((await row(byHand)).status, "cancelled");
+    assert.equal((await row(lost)).status, "pending");
+    assert.equal((await row(fresh)).status, "failed", "Meta's report may still come");
+    assert.equal((await row(twice)).status, "failed", "a second unknown is the owner's");
+  });
 }

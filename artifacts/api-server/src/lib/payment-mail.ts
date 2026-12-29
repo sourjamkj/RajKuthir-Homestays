@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 
 import { DEPOSIT_PAISE } from "./deposit-rules";
-import { depositStaysAround, recordDashboardDepositRefund, recordOutsideDepositPayment } from "./deposit-repo";
+import { depositStaysAround, recordDashboardDepositRefund, recordOutsideDepositPayment, saveRefundDetails } from "./deposit-repo";
 import { todayInIndia } from "./guest-lookup";
 import { ensureGuestPaymentsTable, fileWebhookPayment, isSiteOrder } from "./guest-payments-repo";
 import { logger } from "./logger";
@@ -120,7 +120,9 @@ async function fileRefund(config: RazorpayConfig, refundId: string, mailPaymentI
   if (refund.id !== refundId || typeof refund.payment_id !== "string") return "unknown refund";
   if (mailPaymentId && refund.payment_id !== mailPaymentId) return "payment mismatch";
   if (refund.status !== "processed") return `refund ${refund.status}`;
-  return (await recordDashboardDepositRefund(refund.payment_id, refund.id, refund.amount))
+  const recorded = await recordDashboardDepositRefund(refund.payment_id, refund.id, refund.amount);
+  await saveRefundDetails(refund); // the "RRN update" email comes once the bank's number is in
+  return recorded
     ? "deposit refund"
     : "not a deposit, or already recorded";
 }
