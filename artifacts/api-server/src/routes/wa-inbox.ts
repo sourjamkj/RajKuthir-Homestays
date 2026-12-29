@@ -20,7 +20,8 @@ import {
   storeOutbound,
   updateWaCrmMetadata,
 } from "../lib/wa-webhook";
-import { downloadWhatsappMedia, isWhatsappEnabled, markRead, sendTemplate, toWhatsappNumber, uploadMedia } from "../lib/whatsapp-client";
+import { chatMedia } from "../lib/wa-media";
+import { isWhatsappEnabled, markRead, sendTemplate, toWhatsappNumber, uploadMedia } from "../lib/whatsapp-client";
 import { checkoutTemplateName, confirmationTemplateName, invoiceTemplateName, prettyDate, renderTemplatePreview, verificationTemplateName } from "../lib/whatsapp-templates";
 import { buildCrmTemplateOptions } from "../lib/wa-crm-rules";
 import { subscribeWaInboxEvents } from "../lib/wa-events";
@@ -210,7 +211,7 @@ router.get("/admin/whatsapp/media/:waId", async (req, res) => {
     res.status(404).json({ error: "No media found for this message." });
     return;
   }
-  const downloaded = await downloadWhatsappMedia(media.mediaId);
+  const downloaded = await chatMedia(media.mediaId);
   if (!downloaded.ok) {
     res.status(downloaded.status).json({ error: downloaded.error });
     return;
