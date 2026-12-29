@@ -213,18 +213,26 @@ if (!url) {
     assert.equal(rows[0].n, 2, "the rejected files stay on record");
   });
 
-  test("a stay left with replaced rejections is cleared on start, even with a guest still missing", async () => {
-    await onFile(1, "Front", "rejected");
-    await onFile(1, "Front", "verified");
-    const { clearReplacedRejections } = await import("./guest-onboarding-repo");
-    await clearReplacedRejections();
-    assert.deepEqual(await live(), ["1 Front verified"]);
-    assert.notEqual(await stayStatus(), "verified", "guest 2 has no ID");
+  test("a stay left behind asks only for the guest with no ID, and this runs once", async () => {
+    const { clearReplacedRejectionsOnce, partyForPage } = await import("./guest-onboarding-repo");
+    await pool.query("CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz)");
+    await pool.query("UPDATE bookings SET guests = 4 WHERE id = $1", [bookingId]);
+    for (const slot of [1, 2, 3]) await onFile(slot, "Front", "verified");
+    await onFile(3, "Front", "rejected");
+    await onFile(3, "Back", "rejected");
+    await clearReplacedRejectionsOnce();
+    assert.deepEqual(await live(), ["1 Front verified", "2 Front verified", "3 Front verified"]);
+    const page = await partyForPage(bookingId);
+    assert.deepEqual([page.accepted.map((g) => g.slot), page.rejected], [[1, 2, 3], []], "guest 4 is the only one asked for");
+    assert.notEqual(await stayStatus(), "verified", "guest 4 has no ID");
     assert.equal(sent.length, 0);
-    await onFile(2, "Front", "verified");
-    await onFile(2, "Front", "rejected");
-    await clearReplacedRejections();
-    assert.equal(await stayStatus(), "verified", "every guest's ID is in");
+    readable = true;
+    await onFile(4, "Front", "submitted");
+    await checkUploadedIds(bookingId, [4], "chat");
+    assert.equal(await stayStatus(), "verified");
+    await onFile(4, "Back", "rejected");
+    await clearReplacedRejectionsOnce();
+    assert.ok((await live()).includes("4 Back rejected"), "only once");
   });
 
   test("the page takes the guest it asks for again, though one side came in the chat", async () => {
