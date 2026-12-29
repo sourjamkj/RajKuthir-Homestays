@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   bookingGuests,
   bookings,
@@ -33,7 +33,7 @@ import {
 } from "./document-security.ts";
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
-import { documentLabel, partyProblem, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
+import { documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
@@ -431,8 +431,8 @@ export async function submitGuestOnboarding(input: {
     if (!(await ensureGuestDocumentSlots())) return { ok: false as const, reason: "Uploads are unavailable for a moment. Please try again." as string };
     // Guests whose IDs were accepted stay as they are; a re-upload only fills
     // the guests that were rejected or missing.
-    const existing = await slotsForBooking(found.booking.id);
-    const keptSlots = [...new Set(existing.filter((row) => row.status !== "rejected").map((row) => row.slot))];
+    // Same list the page locks, so it never asks for a guest that is refused here.
+    const keptSlots = (await partyForPage(found.booking.id)).accepted.map((g) => g.slot);
     const problem = partyProblem({
       booked: found.booking.guests ?? 1,
       keptSlots,
@@ -463,7 +463,10 @@ export async function submitGuestOnboarding(input: {
   }
 
   // A file already on this stay, whether it came by email or an earlier upload, is not taken twice.
-  const onStay = await hashesOnStay(found.booking.id);
+  // The files of a guest being uploaded again are replaced below, so the same photo may come back for them.
+  const resent = new Set(meta.map((m) => m.slot));
+  const replacing = input.party ? (await slotsForBooking(found.booking.id)).filter((row) => resent.has(row.slot)).map((row) => row.documentId) : [];
+  const onStay = await hashesOnStay(found.booking.id, replacing);
   const repeat = checked.findIndex((_, index) => onStay.has(digests[index]!));
   if (repeat >= 0) {
     return { ok: false as const, reason: `${checked[repeat]!.doc.documentType} is already on this booking. Please add a different photo for it.` as string };
@@ -539,7 +542,9 @@ export async function submitGuestOnboarding(input: {
       .where(
         and(
           eq(guestDocuments.bookingId, found.booking.id),
-          eq(guestDocuments.status, "rejected"),
+          replacing.length
+            ? or(eq(guestDocuments.status, "rejected"), inArray(guestDocuments.id, replacing))
+            : eq(guestDocuments.status, "rejected"),
           isNull(guestDocuments.deletedAt),
         ),
       );
@@ -801,6 +806,38 @@ export async function partyCovered(bookingId: string): Promise<boolean> {
 }
 
 /**
+ * A rejected ID stops counting once a newer one for that guest is accepted, however it arrived (upload page,
+ * chat, email or console). Soft-deleted: the file and its reason stay on record.
+ */
+async function retireReplacedRejections(bookingId: string): Promise<number> {
+  const ids = replacedRejections(await slotsForBooking(bookingId));
+  if (!ids.length) return 0;
+  await db.update(guestDocuments).set({ deletedAt: new Date() })
+    .where(and(inArray(guestDocuments.id, ids), eq(guestDocuments.status, "rejected"), isNull(guestDocuments.deletedAt)));
+  return ids.length;
+}
+
+/** On start: current and coming stays where a replaced rejection was left behind (before this rule). Sends nothing itself. */
+export async function clearReplacedRejections(): Promise<void> {
+  try {
+    const { rows } = await pool.query<{ booking_id: string }>(
+      `SELECT DISTINCT d.booking_id FROM guest_documents d JOIN bookings b ON b.id = d.booking_id
+        WHERE d.status = 'rejected' AND d.deleted_at IS NULL AND b.status = 'confirmed'
+          AND b.check_out >= (now() AT TIME ZONE 'Asia/Kolkata')::date`,
+    );
+    for (const row of rows) {
+      const cleared = await retireReplacedRejections(row.booking_id);
+      if (!cleared) continue;
+      // The deposit request and check-in messages wait on the row, so a stay that is now complete says so there too.
+      await markStayVerifiedFromDocuments(row.booking_id, "claude");
+      logger.info({ bookingId: row.booking_id, cleared }, "Replaced ID rejections cleared");
+    }
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Clearing replaced ID rejections failed; it will try again on the next start");
+  }
+}
+
+/**
  * After an admin upload, record what the documents already prove.
  *
  * The owner uploading and marking the files verified *is* the verification, so
@@ -811,6 +848,7 @@ export async function partyCovered(bookingId: string): Promise<boolean> {
  * row, and a rejected document leaves it exactly as it was.
  */
 export async function markStayVerifiedFromDocuments(bookingId: string, admin: string): Promise<boolean> {
+  await retireReplacedRejections(bookingId);
   const rows = await db
     .select({ status: guestDocuments.status })
     .from(guestDocuments)

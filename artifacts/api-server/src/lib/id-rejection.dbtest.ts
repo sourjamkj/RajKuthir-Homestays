@@ -182,4 +182,65 @@ if (!url) {
     await runNotifications();
     assert.equal(sent.length, 0);
   });
+
+  /** A file on the stay as it was left by an earlier upload. */
+  const onFile = async (slot: number, side: string, status: string) => {
+    const id = (await pool.query(
+      `INSERT INTO guest_documents (booking_id, document_type, source, original_filename, mime_type, file_data, status, verified_by) VALUES ($1, 'Aadhaar', 'upload', 'id.jpg', 'image/jpeg', $2, $3, 'claude') RETURNING id`,
+      [bookingId, Buffer.from("photo"), status],
+    )).rows[0].id;
+    await pool.query("INSERT INTO guest_document_slots VALUES ($1, $2, $3, $4, 'adult', 'aadhaar', $5)", [id, bookingId, slot, `Guest ${slot} Name`, side]);
+  };
+  const live = async () => (await pool.query(
+    `SELECT s.slot, s.side, d.status::text FROM guest_documents d JOIN guest_document_slots s ON s.document_id = d.id
+      WHERE d.booking_id = $1 AND d.deleted_at IS NULL ORDER BY s.slot, s.side, d.status::text`, [bookingId])).rows.map((r) => `${r.slot} ${r.side} ${r.status}`);
+  const stayStatus = async () => (await pool.query("SELECT status::text FROM guest_onboarding WHERE booking_id = $1", [bookingId])).rows[0].status;
+
+  test("IDs resent in the chat replace the rejected ones, and the stay is verified once all are in", async () => {
+    readable = true;
+    await onFile(1, "Front", "verified");
+    await onFile(2, "Front", "rejected");
+    await onFile(2, "Back", "rejected");
+    await onFile(2, "Front", "submitted");
+    await checkUploadedIds(bookingId, [2], "chat");
+    assert.deepEqual(await live(), ["1 Front verified", "2 Back rejected", "2 Front verified"], "the back is still asked for");
+    assert.notEqual(await stayStatus(), "verified");
+    await onFile(2, "Back", "submitted");
+    await checkUploadedIds(bookingId, [2], "chat");
+    assert.deepEqual(await live(), ["1 Front verified", "2 Back verified", "2 Front verified"]);
+    assert.equal(await stayStatus(), "verified");
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM guest_documents WHERE booking_id = $1 AND status = 'rejected' AND file_data IS NOT NULL", [bookingId]);
+    assert.equal(rows[0].n, 2, "the rejected files stay on record");
+  });
+
+  test("a stay left with replaced rejections is cleared on start, even with a guest still missing", async () => {
+    await onFile(1, "Front", "rejected");
+    await onFile(1, "Front", "verified");
+    const { clearReplacedRejections } = await import("./guest-onboarding-repo");
+    await clearReplacedRejections();
+    assert.deepEqual(await live(), ["1 Front verified"]);
+    assert.notEqual(await stayStatus(), "verified", "guest 2 has no ID");
+    assert.equal(sent.length, 0);
+    await onFile(2, "Front", "verified");
+    await onFile(2, "Front", "rejected");
+    await clearReplacedRejections();
+    assert.equal(await stayStatus(), "verified", "every guest's ID is in");
+  });
+
+  test("the page takes the guest it asks for again, though one side came in the chat", async () => {
+    const { submitGuestOnboarding, partyForPage } = await import("./guest-onboarding-repo");
+    await onFile(1, "Front", "verified");
+    await onFile(2, "Front", "verified");
+    await onFile(2, "Back", "rejected");
+    assert.deepEqual((await partyForPage(bookingId)).rejected.map((g) => g.slot), [2]);
+    const result = await submitGuestOnboarding({
+      token, fullName: "Asha Roy", phone: PHONE, documents: [],
+      party: [{ slot: 2, name: "Guest 2 Name", age: "adult", idType: "aadhaar", foreign: false, files: [
+        { side: "Front", documentType: "", mimeType: "image/png", dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGQEAAAKAARnd4kvAAAAAElFTkSuQmCC" },
+        { side: "Back", documentType: "", mimeType: "image/png", dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYmICAAAQAAecKSGTAAAAAElFTkSuQmCC" },
+      ] }],
+    } as never);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(await live(), ["1 Front verified", "2 Back submitted", "2 Front submitted"]);
+  });
 }
