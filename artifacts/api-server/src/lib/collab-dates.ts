@@ -13,7 +13,7 @@ import { codeHolds, creatorDateAsk, creatorDatesReply, type NightRange } from ".
 import { collabBookingSteps } from "./collab-booking-rules";
 import { collabCeilings } from "./owner-settings-state";
 
-export async function answerCreatorDates(events: IgEvent[], nights: number, todayIso: string): Promise<{ reply: string; note: string } | null> {
+export async function answerCreatorDates(events: IgEvent[], nights: number, todayIso: string, code: string | null = null): Promise<{ reply: string; note: string } | null> {
   const ask = creatorDateAsk(events, todayIso);
   if (!ask) return null;
   try {
@@ -23,9 +23,9 @@ export async function answerCreatorDates(events: IgEvent[], nights: number, toda
       ...codeHolds(codes),
     ];
     const cal = { taken: blocks, peaks: peaks.map((p) => ({ startDate: p.startDate, endDate: p.endDate, label: p.label })), held };
-    const { reply: dates, askedFree } = creatorDatesReply({ nights, asked: ask.asked, todayIso, cal });
+    const { reply: dates, askedFree } = creatorDatesReply({ nights, asked: ask.asked, todayIso, cal, code });
     const ceilings = collabCeilings();
-    const steps = collabBookingSteps({ channel: "instagram", code: null, free: true, minNights: nights, maxNights: null, maxGuests: ceilings.maxGuests, weekdaysOnly: ceilings.weekdaysOnly });
+    const steps = collabBookingSteps({ channel: "instagram", code, free: true, minNights: nights, maxNights: null, maxGuests: ceilings.maxGuests, weekdaysOnly: ceilings.weekdaysOnly });
     const reply = `${dates}\n\n${steps}`;
     const asked = ask.asked ? `${ask.asked.from} to ${ask.asked.to ?? "?"}` : "no dates named";
     return { reply, note: `answered dates (${asked}, ${askedFree === null ? "options only" : askedFree ? "free" : "not free"})` };
