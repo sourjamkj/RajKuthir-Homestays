@@ -1325,7 +1325,7 @@ function Home() {
         )}
 
         {/* ------------------------------------------------- neighbourhood
-            A taste of it. All eighteen places, with their road distances from
+            A taste of it. All the places, with their road distances from
             the villa, live on /places-to-visit-in-shantiniketan — a page that
             answers a question people ask Google before they have chosen
             anywhere to stay. */}

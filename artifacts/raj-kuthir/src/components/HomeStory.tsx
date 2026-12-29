@@ -4,14 +4,14 @@ import { formatRupees, type RatePlan } from "@/lib/rates";
 /**
  * Release 4: the homepage sections from the "Stay till the lights come on"
  * preview, in the site's own type and colours. Facts only from the owner:
- * kitchen to use, caretaker on site, Cafe Soi in the complex, Sonajhuri Haat 3 km.
+ * kitchen to use, caretaker on site, Cafe Soi in the complex, Sonajhuri Haat 4 km.
  */
 
 const ROOMS = [
   { src: asset("living-room.jpg"), w: 1536, h: 864, pos: "30% 50%", label: "The living room", title: "Room for everyone.", body: "A living room and dining space for the whole group, all under one roof that is yours for the stay.", alt: "The living room at Sobuj Potro with framed art, a dining table and the staircase" },
   { src: asset("bedroom-crop.jpg"), w: 896, h: 520, pos: "50% 50%", label: "The bedrooms", title: "Two of them, both cool.", body: "Two air-conditioned bedrooms, so the grown-ups and the kids each get a door to close.", alt: "An air-conditioned bedroom at Sobuj Potro with a lattice window and bedside lamp" },
   { src: asset("dining-crop.jpg"), w: 1024, h: 776, pos: "50% 50%", label: "Kitchen and dining", title: "Cook if you like.", body: "A kitchen you are welcome to use, and a table to eat at together. Or walk over to Cafe Soi inside the complex.", alt: "The dining space at Sobuj Potro with a glass table and four chairs" },
-  { src: asset("stairwell.jpg"), w: 864, h: 1536, pos: "50% 35%", label: "Outside and around", title: "Garden, lawn, parking.", body: "All on the premises, with a caretaker on site. Visva-Bharati is close, and Sonajhuri Haat is 3 km away.", alt: "The stairwell at Sobuj Potro with framed art and fairy lights" },
+  { src: asset("stairwell.jpg"), w: 864, h: 1536, pos: "50% 35%", label: "Outside and around", title: "Garden, lawn, parking.", body: "All on the premises, with a caretaker on site. Visva-Bharati is close, and Sonajhuri Haat is 4 km away.", alt: "The stairwell at Sobuj Potro with framed art and fairy lights" },
 ];
 
 /** "The whole villa. Just your people." — room cards that stack as you scroll (desktop), then one line on privacy. */
@@ -102,7 +102,7 @@ export function FestivalsAndClose({ plan }: { plan?: RatePlan }) {
           <div className="mt-9 flex flex-wrap justify-center gap-4">
             <a href="#availability" className="rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground transition-all hover:-translate-y-1 hover:shadow-xl" data-testid="button-close-book">Check your dates</a>
           </div>
-          <p className="mt-8 font-mono-ui text-[11px] font-medium uppercase tracking-[.18em] text-muted-foreground">Close to Visva-Bharati · Sonajhuri Haat 3 km</p>
+          <p className="mt-8 font-mono-ui text-[11px] font-medium uppercase tracking-[.18em] text-muted-foreground">Close to Visva-Bharati · Sonajhuri Haat 4 km</p>
         </div>
       </div>
     </section>

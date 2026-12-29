@@ -190,8 +190,8 @@ export function buildCheckinWhatsAppMessage(stay: GuestStay, info: ArrivalInfo |
   const balancePaise = guestBalancePaise(stay);
 
   const wifi =
-    info && (info.wifiSsid || info.wifiPassword)
-      ? ['', `📶 Wi-Fi`, ...(info.wifiSsid ? [`- Network: ${info.wifiSsid}`] : []), ...(info.wifiPassword ? [`- Password: ${info.wifiPassword}`] : [])]
+    info && (info.wifiSsid || info.wifiPassword) // never the password itself (owner, 28 Dec 2026)
+      ? ['', `📶 Wi-Fi`, ...(info.wifiSsid ? [`- Network: ${info.wifiSsid}`] : []), "- Join: open https://rajkuthirhomestays.casa/arrive and we'll send your stay page with the Wi-Fi QR"]
       : [];
 
   const arrival = info?.arrival.trim() ? ['', `🧭 Arriving at the villa`, info.arrival.trim()] : [];

@@ -7,6 +7,7 @@ import { depositPaidAtFor } from "../lib/deposit-repo";
 import { notifyOwner } from "../lib/owner-alerts";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
 import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
+import { wifiQrSvg } from "../lib/wifi-qr";
 
 const router: IRouter = Router();
 
@@ -115,7 +116,7 @@ router.post("/guest/lookup", async (req, res) => {
   }
   // The same contacts as the stay page: the owner's saved list, or the villa's standing one.
   const { contacts } = stayPack(info, { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() });
-  res.json({ booking: result.booking, info: { ...info, contacts } });
+  res.json({ booking: result.booking, info: { ...info, contacts, wifiQrSvg: await wifiQrSvg(info) } });
 });
 
 /**

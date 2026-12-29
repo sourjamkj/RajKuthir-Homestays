@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertIcon, BackIcon, CheckIcon, CopyIcon, LeafIcon, MapPinIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
 
+import { copyText } from '@/lib/copy-text';
 import { CONFIG, basePath, phoneHref } from '@/lib/site';
 import { LightsSwitch } from '@/components/LightsSwitch';
 
@@ -21,6 +22,7 @@ type GuestContact = { label: string; name: string; phone: string };
 type GuestInfo = {
   wifiSsid: string;
   wifiPassword: string;
+  wifiQrSvg?: string | null;
   arrival: string;
   contacts: GuestContact[];
 };
@@ -46,6 +48,7 @@ const EMERGENCY = [
 ];
 
 const whatsappUrl = `https://wa.me/${CONFIG.hostPhone.replace(/\D/g, '')}`;
+const wifiHelpUrl = `${whatsappUrl}?text=${encodeURIComponent('Hi, please send me the Wi-Fi password for Sobuj Potro.')}`;
 
 const prettyDate = (iso: string) =>
   new Intl.DateTimeFormat('en-IN', {
@@ -59,28 +62,22 @@ const prettyDate = (iso: string) =>
 const firstName = (name: string | null) => (name ?? '').trim().split(/\s+/)[0] || '';
 
 function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<'Copied' | "Couldn't copy" | null>(null);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard access is blocked in some in-app browsers. The value is
-      // visible on screen either way, so a failed copy is not worth an error.
-    }
+    setResult((await copyText(value)) ? 'Copied' : "Couldn't copy");
+    window.setTimeout(() => setResult(null), 2500);
   };
 
   return (
     <button
       type="button"
-      onClick={copy}
+      onClick={() => void copy()}
       className="flex shrink-0 items-center gap-1.5 rounded-full border border-primary-foreground/25 px-3 py-2 text-sm font-semibold text-primary-foreground/90 transition-colors hover:bg-primary-foreground/10"
       aria-label={`Copy ${label}`}
       data-testid={`button-copy-${label.toLowerCase().replace(/\s/g, '-')}`}
     >
-      {copied ? <CheckIcon /> : <CopyIcon />} {copied ? 'Copied' : 'Copy'}
+      {result === 'Copied' ? <CheckIcon /> : <CopyIcon />} <span role="status">{result ?? 'Copy'}</span>
     </button>
   );
 }
@@ -312,17 +309,24 @@ export default function Welcome() {
                         </div>
                       )}
                       {!info.wifiPassword && (
-                        <a href={`${whatsappUrl}?text=${encodeURIComponent('Hi, please send me the Wi-Fi password for Sobuj Potro.')}`} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 rounded-full bg-primary-foreground px-5 py-3 text-sm font-semibold text-primary" data-testid="link-welcome-wifi-host">
+                        <a href={wifiHelpUrl} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 rounded-full bg-primary-foreground px-5 py-3 text-sm font-semibold text-primary" data-testid="link-welcome-wifi-host">
                           <WhatsappIcon /> Get the password on WhatsApp
                         </a>
                       )}
                       {info.wifiPassword && (
+                        // Owner, 28 Dec 2026: "Hide it everywhere", so the password is copied or scanned, never written out.
                         <div className="border-t border-primary-foreground/15 pt-4">
-                          <p className="text-[13px] text-primary-foreground/60">Password</p>
-                          <div className="mt-2 flex items-center justify-between gap-3">
-                            <p className="break-all font-mono-ui text-lg" data-testid="text-wifi-password">{info.wifiPassword}</p>
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-[13px] text-primary-foreground/60">Password, to paste in your phone's Wi-Fi settings</p>
                             <CopyButton value={info.wifiPassword} label="password" />
                           </div>
+                          {info.wifiQrSvg && (
+                            <>
+                              <p className="mt-6 text-[13px] text-primary-foreground/60">Or scan this from another phone to join</p>
+                              <div className="mt-3 h-44 w-44 rounded-2xl bg-white p-2 [&_svg]:h-full [&_svg]:w-full" role="img" aria-label="Wi-Fi QR code" dangerouslySetInnerHTML={{ __html: info.wifiQrSvg }} />
+                            </>
+                          )}
+                          <a href={wifiHelpUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block py-2 text-sm underline underline-offset-2">Can't connect? Ask us on WhatsApp</a>
                         </div>
                       )}
                     </div>
