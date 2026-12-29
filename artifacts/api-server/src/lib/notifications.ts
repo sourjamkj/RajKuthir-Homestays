@@ -45,6 +45,7 @@ import {
 import { ensureOnboarding, idLinkForReminder, stayIdsVerified } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
+import { CHECKOUT_MESSAGE_HOUR } from "./owner-settings-rules.ts";
 import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { cafePhone, collabMessagesOn, collabWelcomeAt, collabWelcomeTemplate, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
@@ -97,7 +98,7 @@ function addDays(isoDate: string, days: number): string {
 }
 
 /** When each kind should reach the guest, or null if it no longer makes sense. */
-function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
+export function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | null {
   switch (kind) {
     case "booking_confirmed":
       // The confirmation PDF with the house rules, at payment (owner's step 1): its wording doesn't say "ID verified".
@@ -122,8 +123,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return balanceRemindersOn(process.env) && owedBalancePaise(booking) > 0 ? firstBalanceReminder(booking.checkIn, booking.checkOut, now) : null;
 
     case "checkout_today":
-      // An hour before the 11 am check-out: time to call the caretaker for the deposit check.
-      return istMoment(booking.checkOut, 10);
+      // Early on the day of the 11 am check-out: time to call the caretaker for the deposit check.
+      return istMoment(booking.checkOut, CHECKOUT_MESSAGE_HOUR);
 
     case "booking_received":
       // The first thing a new booking gets. Website guests already have the payment confirmation.
