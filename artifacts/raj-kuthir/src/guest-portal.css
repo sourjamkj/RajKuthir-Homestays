@@ -44,6 +44,7 @@ html[data-daylight="night"] .gp {
 .gp-pair { display: grid; grid-template-columns: minmax(0,1.75fr) minmax(0,1fr); gap: 8px; margin: 16px 0 8px; font-size: var(--t4); font-weight: 500; color: var(--soft); }
 .gp-pair input { display: block; width: 100%; height: 56px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--field); color: var(--ink); font-size: var(--t3); font-weight: 500; }
 .gp-pair input::placeholder { color: var(--soft); opacity: .8; font-weight: 400; }
+.gp-pair--even { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .gp-pair .gp-last4 { letter-spacing: .28em; }
 .gp-go { width: 100%; min-height: 56px; padding: 8px 16px; border-radius: 16px; background: var(--act); color: var(--on-act); font-weight: 600; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px; transition: background-color .9s ease, color .9s ease, transform .15s; }
 .gp-go:active { transform: scale(.98); }

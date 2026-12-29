@@ -3,11 +3,9 @@ import { requireAdmin } from "../lib/admin-auth";
 import { getGuestInfo, setGuestInfo } from "../lib/guest-info-repo";
 import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
 import { guestTier } from "../lib/booking-flow-rules";
-import { depositPaidAtFor } from "../lib/deposit-repo";
-import { notifyOwner } from "../lib/owner-alerts";
-import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
-import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
-import { wifiQrSvg } from "../lib/wifi-qr";
+import { depositPaidAtFor, depositTokenFor } from "../lib/deposit-repo";
+import { letPhoneIn } from "../lib/stay-lock";
+import { stayDevice } from "../lib/stay-device";
 
 const router: IRouter = Router();
 
@@ -70,9 +68,7 @@ async function packClosed(result: { bookingId: string; phoneOnFile: boolean; boo
 
 /**
  * Public. A guest enters the reservation number from their confirmation and
- * gets the arrival pack — but only while the stay is still running. The
- * details are never rendered into the public bundle; they are fetched here,
- * after a match, and never cached.
+ * is sent on to their stay page, but only while the stay is still running.
  */
 router.post("/guest/lookup", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -109,14 +105,14 @@ router.post("/guest/lookup", async (req, res) => {
     return;
   }
 
-  const info = await getGuestInfo();
-
-  if (!info.wifiPassword) {
-    void notifyOwner({ event: "guest_wants_host", ...wifiMissingAlert({ bookingId: result.bookingId, guestName: result.booking.guestName, reference: result.booking.reference }, todayInIndia()), href: "/admin/guest-info", urgent: true });
+  // One door (owner, 28 Dec 2026): the same details open the stay page's lock, so the guest goes straight in there.
+  const deposit = await depositTokenFor(result.bookingId);
+  if (!deposit) {
+    res.status(503).json({ error: "Could not open your stay page just now. Please message the host." });
+    return;
   }
-  // The same contacts as the stay page: the owner's saved list, or the villa's standing one.
-  const { contacts } = stayPack(info, { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() });
-  res.json({ booking: result.booking, info: { ...info, contacts, wifiQrSvg: await wifiQrSvg(info) } });
+  await letPhoneIn(result.bookingId, stayDevice(req, res, result.booking.checkOut));
+  res.json({ stayPath: `/deposit/${deposit.token}` });
 });
 
 /**

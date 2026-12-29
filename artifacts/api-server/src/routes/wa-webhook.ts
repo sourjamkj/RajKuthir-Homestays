@@ -15,6 +15,7 @@
 
 import { optOutOnStop } from "../lib/guest-consent";
 import { welcomeCreatorOnWhatsapp } from "../lib/collab-desk";
+import { answerStayTap } from "../lib/stay-lock";
 import { Router, type IRouter } from "express";
 import { createHmac } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -211,6 +212,11 @@ async function dispatchNewMessages(
       // Skip reaction messages (emoji reactions) - they are not conversation messages
       if (msg.type === "reaction") {
         waLog.debug({ event: "wa_route", waId: msg.waId, route: "none", reason: "reaction" }, "WhatsApp reaction not sent to the AI");
+        continue;
+      }
+      // Before the staff check: the owner's own number is the guest on a test stay.
+      if (await answerStayTap(msg.phone, msg.text ?? null)) {
+        waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "stay_lock" }, "Stay page tap answered");
         continue;
       }
       if (staffRole(msg.phone)) {
