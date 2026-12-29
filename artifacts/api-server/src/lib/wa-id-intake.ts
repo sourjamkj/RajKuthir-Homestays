@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 
 import { hashesOnStay } from "./document-hashes";
-import { alreadyFiled, ensureGuestDocumentMail, rememberFile } from "./guest-id-mail";
+import { ensureGuestDocumentMail, rememberFile } from "./guest-id-mail";
 import { adminUploadStack, stayIdsVerified } from "./guest-onboarding-repo";
 import { checkUploadedIds } from "./id-check";
 import { idCheckOn } from "./id-check-rules";
@@ -141,7 +141,8 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
 
     const sha = createHash("sha256").update(input.bytes).digest("hex");
     await ensureGuestDocumentMail();
-    if ((await hashesOnStay(stay.bookingId)).has(sha) || (await alreadyFiled(sha))) return await settle(input, stay.bookingId, "duplicate");
+    // Only a photo that still counts on this stay is a duplicate: one that was turned down is checked again.
+    if ((await hashesOnStay(stay.bookingId)).has(sha)) return await settle(input, stay.bookingId, "duplicate");
 
     const files = [{ filename: chatIdFilename(mime, input.filename, input.waId), mimeType: mime, fileData: input.bytes }];
     const reads = await readIdFiles(files).catch(() => null);

@@ -27,6 +27,7 @@ export type DeskStay = {
   checkIn: string;
   checkOut: string;
   guests: number | null;
+  /** Guests with a verified ID, however many files each sent. */
   verifiedDocs: number;
   depositPaid: boolean;
 };

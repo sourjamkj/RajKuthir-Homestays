@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { confirmDepositClaim, dismissDepositClaim, getNeedsYou } from '@workspace/admin-client';
+
+import { NEEDS_YOU_KEY, refreshGuestValues } from '@/components/NeedsYou';
 import { adminFetch } from '@/lib/admin-api';
 import { GuestMoney } from '@/components/GuestMoney';
 import {
@@ -20,7 +23,7 @@ export type GuestFileContext = {
   contactName: string | null;
   tags: string[];
   hostNotes: string | null;
-  booking: (GuestFileBooking & { id: string; guestName: string | null; guests: number | null; pets: number | null }) | null;
+  booking: (GuestFileBooking & { id: string; guestName: string | null; pets: number | null }) | null;
   latestEnquiry:
     | (GuestFileEnquiry & {
         name: string;
@@ -137,7 +140,8 @@ export function AdminGuestFile(props: {
       children: e?.children ?? 0,
       pets: e?.pets ?? 0,
     });
-  }, [ctx, phone]);
+    // Only when a saved value itself changes: the file reloads every 30 s, and that must not wipe what is being typed.
+  }, [phone, ctx?.phone, ctx?.contactName, ctx?.booking?.guestName, ctx?.hostNotes, ctx?.tags, ctx?.latestEnquiry]);
 
   useEffect(() => {
     setQuoteText(null);
@@ -169,6 +173,13 @@ export function AdminGuestFile(props: {
     onError: (error) => props.onNotice(error instanceof Error ? error.message : 'Could not work out the quote.'),
   });
 
+  const needsYou = useQuery({ queryKey: NEEDS_YOU_KEY, queryFn: getNeedsYou, refetchInterval: 30_000, retry: false });
+  const settleClaim = useMutation({
+    mutationFn: (act: () => Promise<unknown>) => act(),
+    onSuccess: () => refreshGuestValues(queryClient),
+    onError: (error) => props.onNotice(error instanceof Error ? error.message : 'That did not go through. Try again.'),
+  });
+
   if (props.loading && !ctx) {
     return (
       <div className="space-y-3" aria-busy="true" aria-label="Loading guest file">
@@ -182,7 +193,7 @@ export function AdminGuestFile(props: {
 
   const quotes = ctx.quotes ?? [];
   const latestQuote = quotes[0] ?? null;
-  const step = nextStep({ booking: ctx.booking, enquiry: ctx.latestEnquiry, failed, today: indiaToday(), quote: latestQuote });
+  const step = nextStep({ booking: ctx.booking, enquiry: ctx.latestEnquiry, failed, today: indiaToday(), quote: latestQuote, needs: needsYou.data?.items.filter((n) => n.phone === phone) });
   const rows = stayChecklist(ctx.booking, ctx.latestEnquiry, latestQuote);
   const summary = staySummary(ctx);
   const addTag = (t: string) => {
@@ -219,6 +230,16 @@ export function AdminGuestFile(props: {
               <button type="button" className={primaryBtn} onClick={() => props.onOpenTemplate('deposit')}>
                 Send deposit link
               </button>
+            )}
+            {step.action === 'deposit_claim' && step.claimId && (
+              <>
+                <button type="button" className={primaryBtn} disabled={settleClaim.isPending} onClick={() => settleClaim.mutate(() => confirmDepositClaim(step.claimId!))}>
+                  Confirm paid
+                </button>
+                <button type="button" className={quietBtn} disabled={settleClaim.isPending} onClick={() => settleClaim.mutate(() => dismissDepositClaim(step.claimId!))}>
+                  Not paid
+                </button>
+              </>
             )}
             {step.action === 'quote' && (
               <button type="button" className={primaryBtn} onClick={() => setQuoting(true)}>
@@ -294,7 +315,7 @@ export function AdminGuestFile(props: {
               ? { totalPaise: ctx.latestEnquiry.quotedTotalPaise, advancePaise: ctx.latestEnquiry.quotedAdvancePaise }
               : null
         }
-        onChanged={() => void queryClient.invalidateQueries({ queryKey: ['wa-crm-context', phone] })}
+        onChanged={() => void refreshGuestValues(queryClient)}
         onNotice={props.onNotice}
       />
 

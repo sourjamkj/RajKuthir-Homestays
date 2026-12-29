@@ -4,6 +4,7 @@ import {
   documentLabel,
   extraGuestPerNightPaise,
   partyProblem,
+  replacedRejections,
   requiredSides,
   type GuestSlotInput,
 } from "./guest-id-rules.ts";
@@ -84,4 +85,16 @@ test("DigiLocker help stays off unless the owner switches it on", async () => {
   assert.equal(digilockerHelpOn({}), false);
   assert.equal(digilockerHelpOn({ DIGILOCKER_UPLOAD_HELP: "true" }), false);
   assert.equal(digilockerHelpOn({ DIGILOCKER_UPLOAD_HELP: " ON " }), true);
+});
+
+test("a rejected ID is replaced side by side, or by a whole new ID, and never by another guest's", () => {
+  const row = (documentId: string, slot: number, side: string, status: string, idType: "aadhaar" | "passport" = "aadhaar") => ({ documentId, slot, side, status, idType });
+  const old = [row("f", 3, "Front", "rejected"), row("b", 3, "Back", "rejected")];
+  assert.deepEqual(replacedRejections([...old, row("x", 1, "Front", "verified")]), []);
+  assert.deepEqual(replacedRejections([...old, row("n", 3, "Front", "submitted")]), [], "not checked yet");
+  assert.deepEqual(replacedRejections([...old, row("n", 3, "Front", "verified")]), ["f"], "the back is still needed");
+  assert.deepEqual(replacedRejections([...old, row("n", 3, "Front", "verified"), row("m", 3, "Back", "verified")]), ["f", "b"]);
+  assert.deepEqual(replacedRejections([...old, row("n", 3, "Front and back (PDF)", "verified")]), ["f", "b"]);
+  assert.deepEqual(replacedRejections([...old, row("n", 3, "Photo page", "verified", "passport")]), ["f", "b"], "another ID type");
+  assert.deepEqual(replacedRejections([row("p", 1, "Photo page", "verified", "passport"), row("v", 1, "Indian visa", "rejected", "passport")]), [], "a visa is still needed");
 });

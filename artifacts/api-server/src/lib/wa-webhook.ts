@@ -45,6 +45,7 @@ import {
   type WaMediaInfo,
 } from "./wa-crm-rules";
 import { istToday } from "./caretaker-messages-rules";
+import { verifiedGuestCoverage } from "./guest-id-slots.ts";
 import { listGuestQuotes, type GuestQuote } from "./guest-quotes";
 import { guestKeyFromPhone } from "./guest-requests-rules.ts";
 
@@ -827,6 +828,7 @@ export type WaCrmContext = {
     commissionPaise: number | null;
     depositStatus: "paid" | "refunded" | "pending" | "none";
     onboardingStatus: string | null;
+    /** Guests with a verified ID (totalDocs counts files). */
     verifiedDocs: number;
     totalDocs: number;
   } | null;
@@ -934,7 +936,8 @@ export async function getWaCrmContext(phone: string): Promise<WaCrmContext> {
             WHERE booking_id = $1 AND deleted_at IS NULL`,
           [b.id],
         );
-        verifiedDocs = docRes.rows[0]?.verified_count ?? 0;
+        const coverage = await verifiedGuestCoverage(b.id);
+        verifiedDocs = coverage.slotted ? coverage.verifiedGuests : (docRes.rows[0]?.verified_count ?? 0);
         totalDocs = docRes.rows[0]?.total_count ?? 0;
       } catch {
         // Ignore if onboarding tables not migrated yet.
