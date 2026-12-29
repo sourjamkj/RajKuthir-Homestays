@@ -46,8 +46,7 @@ import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 import { ensureGuestConsentColumns } from "./lib/guest-consent";
 import { ensureCampaignTables, startCampaignCron } from "./lib/campaign-repo";
-import { backfillChatIdsOnce } from "./lib/media-read";
-import { saveRecentChatMedia } from "./lib/wa-media";
+import { backfillChatIdsOnce, saveRecentChatMedia } from "./lib/media-read";
 import { clearReplacedRejectionsOnce, recheckPartyCoverageOnce } from "./lib/guest-onboarding-repo";
 
 const rawPort = process.env["PORT"];
@@ -164,7 +163,7 @@ app.listen(port, (err) => {
     .catch((error) => logger.error({ err: error instanceof Error ? error.message : "unknown" }, "Could not fill the Arrival pack's Wi-Fi"));
   // IDs guests sent in the chat before chat ID filing existed: filed and checked once, a minute after start.
   setTimeout(() => void backfillChatIdsOnce(), 60_000);
-  // Photos and files guests send are copied before WhatsApp deletes them (7 days).
+  // Photos and voice notes guests send are copied before WhatsApp deletes them (7 days); IDs never are.
   const saveChatMedia = () =>
     void saveRecentChatMedia().catch((error) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Saving chat files failed"));
   setTimeout(saveChatMedia, 90_000);
