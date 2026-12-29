@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { askAboutFiles, siteGeminiKey } from "./id-reader";
 import { logger } from "./logger";
-import { downloadWhatsappMedia } from "./whatsapp-client";
+import { extractWaMedia } from "./wa-crm-rules";
+import { dropOldChatMedia, keepChatMedia } from "./wa-media";
+import { ensureWaInboundTables } from "./wa-webhook";
+import { downloadWhatsappMedia, isWhatsappConfigured } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
@@ -12,7 +15,7 @@ import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardF
 /**
  * Reads one screenshot (design: plans/media-understanding-design.md). Off unless MEDIA_READER=on.
  * Gemini reads first and Claude Haiku is the backup (owner, 15 Dec 2026); each has its own daily limits.
- * The image bytes live only in memory for this call; the extract is all that is kept or passed on, and nothing read is logged.
+ * The reader keeps only the extract and logs nothing it read. A chat photo that is not an ID is also copied, sealed (wa-media.ts).
  * Images only go to Gemini (Google AI Studio, paid key) or the Anthropic API, never to Nemotron or any other model.
  */
 const DEFAULT_MODEL = "claude-haiku-5-5";
@@ -144,6 +147,7 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
     logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
   }
   logger.info({ who: tag(msg.phone), klass: read?.klass ?? "unread" }, "WhatsApp image read");
+  if (file && read && read.klass !== "id_document") await keepChatMedia(mediaId, file);
   // An ID goes onto the guest's stay and through the ID check; a deposit screenshot is checked with Razorpay.
   // The two never cross: only an image read as an ID is filed, only one read as a payment is checked.
   let handled: string | null = null;
@@ -171,6 +175,38 @@ async function noteDocument(msg: WaImageMsg): Promise<string | null> {
   logger.info({ who: tag(msg.phone), isId }, "WhatsApp document read");
   if (!isId) return null;
   return fileChatId({ phone: msg.phone, waId: msg.waId, bytes: got.bytes, mimeType: mime ?? got.mimeType, filename });
+}
+
+/**
+ * Copies guests' recent photos, voice notes and videos before WhatsApp deletes them, and drops copies older than
+ * 90 days. No image is sent to a model here: a photo is kept only if it was already read and is not an ID.
+ */
+export async function saveRecentChatMedia(): Promise<number> {
+  await dropOldChatMedia();
+  if (!isWhatsappConfigured()) return 0;
+  await ensureWaInboundTables();
+  const { rows } = await pool.query<{ msg_type: string; payload: unknown }>(
+    `SELECT m.msg_type, m.payload FROM wa_inbound_messages m
+      WHERE m.direction = 'inbound' AND m.msg_type IN ('image', 'audio', 'video', 'sticker')
+        AND m.created_at > now() - interval '7 days'
+        AND NOT EXISTS (SELECT 1 FROM wa_media w WHERE w.media_id = m.payload -> m.msg_type ->> 'id')
+      ORDER BY m.created_at LIMIT 50`,
+  );
+  let saved = 0;
+  for (const row of rows) {
+    const media = extractWaMedia(row.msg_type, row.payload);
+    if (!media) continue;
+    const got = await downloadWhatsappMedia(media.mediaId);
+    if (!got.ok) {
+      if (got.status === 410 || got.status === 413) await keepChatMedia(media.mediaId, null);
+      continue;
+    }
+    const read = row.msg_type === "image" ? await savedRead(createHash("sha256").update(got.bytes).digest("hex")) : null;
+    const safe = row.msg_type !== "image" || (read !== null && read.klass !== "id_document");
+    if (await keepChatMedia(media.mediaId, safe ? got : null)) saved += 1;
+  }
+  if (saved) logger.info({ saved }, "Chat files saved");
+  return saved;
 }
 
 const CHAT_ID_BACKFILL_KEY = "wa.backfill.chatIds.v1";

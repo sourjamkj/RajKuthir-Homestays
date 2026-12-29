@@ -15,6 +15,8 @@ import { guestApiSendingOn } from "./whatsapp-mode";
  * for reading OTA emails (mail_accounts). An app password that can read over
  * IMAP can send over SMTP, so there is no new credential to manage; the SMTP
  * host is derived from the IMAP one (imap.gmail.com -> smtp.gmail.com).
+ * The owner's own alerts are put in that mailbox's inbox over
+ * IMAP instead, which works on every Railway plan.
  * nodemailer is loaded on demand, never at startup — the same rule as the
  * IMAP adapter (see mail-runner.ts): a mail problem must not stop the site.
  *
@@ -34,6 +36,7 @@ function smtpHostFor(imapHost: string): string {
   return host;
 }
 
+/** Sends one email. One to a guest that does not go alerts the owner (app list, push, Telegram), never silently. */
 export async function sendEmail(
   to: string | null,
   subject: string,
@@ -41,6 +44,22 @@ export async function sendEmail(
   attachments?: Attachment[],
 ): Promise<boolean> {
   if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return false;
+  const sent = await deliverEmail(to, subject, text, attachments);
+  if (!sent && to !== (await ownerEmail())) {
+    const { notifyOwner } = await import("./owner-alerts"); // owner-alerts imports this file
+    await notifyOwner({
+      event: "message_failed",
+      title: "🔴 An email to a guest did not go out",
+      body: `"${subject}" to ${to} was not sent. Send it yourself, or check the guest got it on WhatsApp.`,
+      href: "/admin/guests",
+      // Retried sends (the hold-expired notice) alert once a day, not every run.
+      dedupeKey: `email-failed:${to}:${subject}:${new Date().toISOString().slice(0, 10)}`,
+    });
+  }
+  return sent;
+}
+
+async function deliverEmail(to: string, subject: string, text: string, attachments?: Attachment[]): Promise<boolean> {
 
   try {
     // A database outage must not stop the email that reports it.
@@ -65,6 +84,14 @@ export async function sendEmail(
     if (!account) {
       logger.info("No mailbox connected; skipping Book & Pay email");
       return false;
+    }
+
+    // The owner's own alerts: no sending needed, the message goes straight into the mailbox he connected.
+    if (to === (await ownerEmail())) {
+      const { appendToInbox } = await import("./mail-imap");
+      await appendToInbox(account, await rawMessage(mailFor(account.username, to, subject, text, attachments)));
+      logger.info({ provider: "imap" }, "Email put in the owner's inbox");
+      return true;
     }
 
     // SMTP through the connected mailbox: works locally and on Railway Pro.

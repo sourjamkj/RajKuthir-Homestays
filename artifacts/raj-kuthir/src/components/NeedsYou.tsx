@@ -1,8 +1,12 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { confirmDepositClaim, dismissDepositClaim, getNeedsYou, markChatIdDone, type NeedsYouItem } from '@workspace/admin-client';
 
 export const NEEDS_YOU_KEY = ['needs-you'];
+
+/** The banner, the guest file and the Needs you list all show the same recorded values, so they reload together. */
+export const refreshGuestValues = (queryClient: QueryClient) =>
+  Promise.all([NEEDS_YOU_KEY, ['admin-desk'], ['wa-crm-context']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 
 const TONE: Record<NeedsYouItem['kind'], string> = {
   failed_message: 'text-terracotta',
@@ -39,7 +43,7 @@ export function NeedsYou(props: { enabled: boolean; knownPhones: Set<string>; on
     setProblem(null);
     try {
       await act(claimId);
-      await queryClient.invalidateQueries({ queryKey: NEEDS_YOU_KEY });
+      await refreshGuestValues(queryClient);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'That did not go through. Try again.');
     } finally {

@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
 import { listStoredCrmGuests } from "./guest-crm-sync";
+import { verifiedGuestsLookup } from "./guest-id-slots.ts";
 import { readNeedsYou } from "./needs-you-repo";
 import { needsYouItems } from "./needs-you-rules";
 import { staffContacts } from "./staff-wa";
@@ -24,7 +25,7 @@ const DEPOSIT_PAID = `EXISTS (SELECT 1 FROM booking_security_deposits d JOIN sec
 
 /** Everything the Front desk is built from. `today` is YYYY-MM-DD in India. */
 export async function readDesk(today: string): Promise<DeskInput> {
-  const [guests, stays, waChats, igChats, needs, reviewStays] = await Promise.all([
+  const [guests, stays, waChats, igChats, needs, reviewStays, verifiedGuests] = await Promise.all([
     listStoredCrmGuests().catch((error) => {
       logger.warn({ err: error }, "Front desk: could not read the guest list");
       return [];
@@ -79,6 +80,7 @@ export async function readDesk(today: string): Promise<DeskInput> {
       [today],
       "review asks",
     ).then(withoutTestStays),
+    verifiedGuestsLookup(),
   ]);
 
   const chat = (channel: DeskChat["channel"]) => (r: { id: string; name: string | null; lastText: string | null; lastAt: Date; direction: string }): DeskChat => ({
@@ -105,7 +107,7 @@ export async function readDesk(today: string): Promise<DeskInput> {
       sources: g.sources,
       lastSeenAt: g.lastSeenAt,
     })),
-    stays,
+    stays: stays.map((s) => ({ ...s, verifiedDocs: verifiedGuests(s.id, s.verifiedDocs) })),
     chats: [...waChats.map(chat("whatsapp")), ...igChats.map(chat("instagram"))],
     needsYou: needs,
     staffPhones: staffContacts().map((s) => s.phone),

@@ -15,6 +15,9 @@
 
 export type Attachment = { filename: string; content: Buffer | Uint8Array; contentType: string };
 
+/** On every mail the site sends. */
+export const OWN_MAIL_HEADER = "X-Raj-Kuthir-Site";
+
 /** The message as nodemailer describes it; the same object feeds SMTP or the Gmail API. */
 export function mailFor(from: string | null, to: string, subject: string, text: string, attachments?: Attachment[]) {
   return {
@@ -22,6 +25,8 @@ export function mailFor(from: string | null, to: string, subject: string, text: 
     to,
     subject,
     text,
+    // The mailbox sync reads the same inbox and must not take our own PDFs for a guest's.
+    headers: { [OWN_MAIL_HEADER]: "1" },
     ...(attachments?.length
       ? { attachments: attachments.map((file) => ({ ...file, content: Buffer.from(file.content) })) }
       : {}),

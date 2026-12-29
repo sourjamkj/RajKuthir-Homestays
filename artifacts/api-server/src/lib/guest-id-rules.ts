@@ -110,6 +110,28 @@ export function partyProblem(input: { booked: number; keptSlots: number[]; slots
   return null;
 }
 
+/**
+ * Rejected files that a newer accepted one has replaced: the same side of the same ID, or any side once the
+ * guest's accepted files make a whole ID. A side nobody sent again stays rejected, so the stay keeps asking for it.
+ * A rejection covers all of a guest's files, so an accepted one beside it always came later.
+ */
+export function replacedRejections(
+  rows: ReadonlyArray<{ documentId: string; slot: number; idType: IdTypeKey; side: string; status: string }>,
+): string[] {
+  return rows.filter((r) => {
+    if (r.status !== "rejected") return false;
+    const guest = rows.filter((o) => o.slot === r.slot);
+    const accepted = guest.filter((o) => o.status === "verified");
+    const foreign = guest.some((o) => o.side === VISA_SIDE);
+    return accepted.some((a) => {
+      const sides = accepted.filter((o) => o.idType === a.idType).map((o) => o.side);
+      return (a.idType === r.idType && a.side === r.side)
+        || sides.includes(PDF_BOTH_SIDES)
+        || requiredSides(a.idType, foreign).every((side) => sides.includes(side));
+    });
+  }).map((r) => r.documentId);
+}
+
 /** How the extra charge is worked out, sent to the page with the booking. */
 export type ExtraGuestRates = {
   includedGuests: number;

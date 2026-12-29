@@ -14,9 +14,14 @@ export type GuestFileBooking = {
   /** The channel's commission and tax, when recorded. */
   commissionPaise?: number | null;
   depositStatus: 'paid' | 'refunded' | 'pending' | 'none';
+  guests: number | null;
+  /** Guests with a verified ID; totalDocs counts files on hand. */
   verifiedDocs: number;
   totalDocs: number;
 };
+
+/** Every guest booked needs an ID, sent or not. */
+const idsNeeded = (b: GuestFileBooking) => Math.max(b.guests ?? b.totalDocs, 1);
 
 const CHANNEL_NAMES: Record<string, string> = { airbnb: 'Airbnb', bookingCom: 'Booking.com', makeMyTrip: 'MakeMyTrip' };
 
@@ -64,9 +69,13 @@ export type GuestFileQuote = {
 
 export type GuestFileFailed = { id: string; label: string };
 
-export type NextAction = 'resend' | 'quote' | 'link_booking' | 'id_request' | 'deposit_link' | null;
+export type NextAction = 'resend' | 'quote' | 'link_booking' | 'id_request' | 'deposit_link' | 'deposit_claim' | null;
 
-export type NextStep = { text: string; detail: string | null; action: NextAction; messageId?: string };
+export type NextStep = { text: string; detail: string | null; action: NextAction; messageId?: string; claimId?: string };
+
+/** One line of the server's Needs you list (NeedsYouItem). */
+export type GuestFileNeed = { kind: string; title: string; detail: string | null; claimId?: string };
+const NEED_ACTIONS: Record<string, NextAction> = { ids: 'id_request', deposit: 'deposit_link', deposit_claim: 'deposit_claim' };
 
 export type CheckState = 'done' | 'partial' | 'todo' | 'later';
 export type CheckRow = { label: string; state: CheckState; value: string };
@@ -88,6 +97,8 @@ export function nextStep(input: {
   today: string;
   /** The newest quote sent, which may be a chat quote with no enquiry behind it yet. */
   quote?: GuestFileQuote | null;
+  /** This guest's lines on the Needs you list, most urgent first: the banner above the chat shows the same first one. */
+  needs?: GuestFileNeed[];
 }): NextStep {
   const { booking, enquiry, failed, today } = input;
   const sent = quotedAmounts(enquiry, input.quote ?? null);
@@ -100,12 +111,14 @@ export function nextStep(input: {
       messageId: first.id,
     };
   }
+  const need = input.needs?.[0];
+  if (need) return { text: `${need.title}.`, detail: need.detail, action: NEED_ACTIONS[need.kind] ?? null, claimId: need.claimId };
   if (live(booking)) {
     const stayOver = booking.checkOut < today;
-    if (!stayOver && booking.verifiedDocs < Math.max(booking.totalDocs, 1)) {
+    if (!stayOver && booking.verifiedDocs < idsNeeded(booking)) {
       return {
         text: booking.totalDocs
-          ? `IDs: ${booking.verifiedDocs} of ${booking.totalDocs} verified.`
+          ? `IDs ${booking.verifiedDocs} of ${idsNeeded(booking)} verified.`
           : 'No guest IDs uploaded yet.',
         detail: 'Arrival messages and the confirmation PDF wait for verified IDs.',
         action: 'id_request',
@@ -170,11 +183,11 @@ export function stayChecklist(booking: GuestFileBooking | null, enquiry: GuestFi
           value: gross != null ? `${rupees(received)} of ${rupees(gross)}` : rupees(received),
         },
   );
-  const ids = booking.verifiedDocs >= Math.max(booking.totalDocs, 1);
+  const ids = booking.verifiedDocs >= idsNeeded(booking);
   rows.push({
     label: 'IDs verified',
     state: ids ? 'done' : booking.verifiedDocs > 0 ? 'partial' : 'todo',
-    value: booking.totalDocs ? `${booking.verifiedDocs} of ${booking.totalDocs}` : 'none uploaded',
+    value: booking.totalDocs ? `${booking.verifiedDocs} of ${idsNeeded(booking)}` : 'none uploaded',
   });
   const deposit = booking.depositStatus;
   rows.push({
