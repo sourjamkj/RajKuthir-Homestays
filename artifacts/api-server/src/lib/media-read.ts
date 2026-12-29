@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { askAboutFiles, siteGeminiKey } from "./id-reader";
 import { logger } from "./logger";
-import { downloadWhatsappMedia } from "./whatsapp-client";
+import { chatMedia } from "./wa-media";
 import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
@@ -135,7 +135,7 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
   let read: MediaRead | null = null;
   let file: { bytes: Buffer; mimeType: string } | null = null;
   try {
-    const got = await downloadWhatsappMedia(mediaId);
+    const got = await chatMedia(mediaId);
     if (got.ok) {
       file = got;
       read = await readImage(got.bytes, msg.phone);
@@ -165,7 +165,7 @@ async function noteDocument(msg: WaImageMsg): Promise<string | null> {
   if (typeof doc?.id !== "string") return null;
   const mime = typeof doc.mime_type === "string" ? doc.mime_type : null;
   const filename = typeof doc.filename === "string" ? doc.filename : null;
-  const got = await downloadWhatsappMedia(doc.id);
+  const got = await chatMedia(doc.id);
   if (!got.ok) return null;
   const isId = await documentIsId(got.bytes, mime ?? got.mimeType, filename);
   logger.info({ who: tag(msg.phone), isId }, "WhatsApp document read");
@@ -202,7 +202,7 @@ export async function backfillChatIdsOnce(): Promise<void> {
         }
         const mediaId = (msg.payload as { image?: { id?: unknown } })?.image?.id;
         if (typeof mediaId !== "string" || !mediaReaderOn()) continue;
-        const got = await downloadWhatsappMedia(mediaId);
+        const got = await chatMedia(mediaId);
         if (!got.ok) continue;
         const read = await readImage(got.bytes, msg.phone);
         if (read?.klass === "id_document" && read.confidence >= 0.5) {
