@@ -197,22 +197,28 @@ Sample values for the approval form:
 - {{1}} Riya
 - {{2}} +91 78726 85558
 
-## rk_deposit_refunded_v2
+## rk_deposit_refunded_v3
 
-- **Replaces:** rk_deposit_refunded
+- **Replaces:** rk_deposit_refunded, rk_deposit_refunded_v2
 - **Flow step:** Step 10: deposit refunded
 - **Header:** None
 - **Buttons:**
   1. Quick reply **REFUND**
 
 ```
-Hello {{1}}, your ₹2,500 security deposit has been refunded (refund ref {{2}}).
+Hello {{1}}, your security deposit for your stay at Raj Kuthir Homestays – Sobuj Potro has been refunded.
 
-Refunds to UPI usually arrive the same day. Card and bank refunds can take 5 to 7 working days to show.
+*Amount:* ₹{{2}}
+*Transaction ID:* {{3}}
+*Refund started:* {{4}}
+
+It goes back to the account you paid from. Refunds to UPI usually arrive the same day. Card and bank refunds can take 5 to 7 working days to show.
 
 Any questions about the refund? Tap *REFUND* below, or just reply here. Thank you for staying with us.
 ```
 
 Sample values for the approval form:
 - {{1}} Riya
-- {{2}} pay_ABC123
+- {{2}} 2,500
+- {{3}} 123456789012
+- {{4}} 24 Dec 2026, 11:30 am

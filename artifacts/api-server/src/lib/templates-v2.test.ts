@@ -40,7 +40,7 @@ const booking = {
 test("each replacement takes as many variables as the old template is sent with", () => {
   const sent: [MessageKind, number][] = [
     ["booking_confirmed", 0], ["verification_reminder", 0], ["checkin_reminder", 0],
-    ["checkin_deposit", 0], ["checkout_today", 0], ["booking_received", 0], ["deposit_refunded", 1],
+    ["checkin_deposit", 0], ["checkout_today", 0], ["booking_received", 0], ["deposit_refunded", 3],
   ];
   for (const [kind, extra] of sent) {
     const spec = buildTemplate(kind, booking);

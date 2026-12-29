@@ -1,7 +1,8 @@
 import { pool } from "@workspace/db";
 
 import { logger } from "./logger";
-import { DEPOSIT_PAISE, newDepositToken, refundNoticeRef } from "./deposit-rules";
+import { DEPOSIT_PAISE, newDepositToken, refundNotice, type RefundNoticeRow } from "./deposit-rules";
+import type { RazorpayRefund } from "./razorpay";
 
 /**
  * Normalized refundable-deposit ledger.
@@ -52,6 +53,8 @@ ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS manual_ref text;
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS notify_guest boolean NOT NULL DEFAULT false;
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS deduction_paise integer NOT NULL DEFAULT 0;
 ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS deduction_note text;
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS rrn text;
+ALTER TABLE security_deposit_refunds ADD COLUMN IF NOT EXISTS started_at timestamptz;
 -- At most one live (pending or processed) refund per payment: this is what makes a refund claimable once.
 CREATE UNIQUE INDEX IF NOT EXISTS security_deposit_refund_live_idx
   ON security_deposit_refunds (payment_id) WHERE status IN ('pending', 'processed');
@@ -291,19 +294,41 @@ export async function finishDepositRefund(id: string, providerRefundId: string |
   );
 }
 
-/** What the guest's refund notice quotes: the Razorpay refund reference ("" for a manual one); null while no notice should be sent. Never creates tables. */
-export async function depositRefundReference(bookingId: string): Promise<string | null> {
+/** Keeps what Razorpay says about a recorded refund: the bank's transaction number once it has one, and when it started. */
+export async function saveRefundDetails(refund: RazorpayRefund): Promise<void> {
+  await pool.query(
+    `UPDATE security_deposit_refunds SET rrn = COALESCE($2, rrn), started_at = COALESCE(to_timestamp($3), started_at)
+      WHERE provider_refund_id = $1 OR manual_ref = $1`,
+    [refund.id, refund.acquirer_data?.rrn || null, refund.created_at ?? null],
+  );
+}
+
+/** Razorpay refunds of the last week whose bank transaction number has not come in yet. */
+export async function refundsWithoutRrn(): Promise<string[]> {
+  if (!(await ensureDepositsTable())) return [];
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT COALESCE(provider_refund_id, manual_ref) AS id FROM security_deposit_refunds
+      WHERE status = 'processed' AND rrn IS NULL AND processed_at > now() - interval '7 days'
+        AND COALESCE(provider_refund_id, manual_ref) LIKE 'rfnd\\_%' LIMIT 50`,
+  );
+  return rows.map((r) => r.id);
+}
+
+/** What the guest's refund notice says (see refundNotice), from the recorded refund; null while no notice should be sent. Never creates tables. */
+export async function depositRefundNotice(bookingId: string, now = new Date()): Promise<ReturnType<typeof refundNotice>> {
   const { rows: exists } = await pool.query<{ t: string | null }>(`SELECT to_regclass('security_deposit_refunds') AS t`);
   if (!exists[0]?.t || !(await ensureDepositsTable())) return null;
-  const { rows } = await pool.query<{ method: string; notifyGuest: boolean; providerRefundId: string | null; deductionPaise: number }>(
-    `SELECT r.method, r.notify_guest AS "notifyGuest", r.provider_refund_id AS "providerRefundId", r.deduction_paise AS "deductionPaise" FROM security_deposit_refunds r
+  const { rows } = await pool.query<RefundNoticeRow>(
+    `SELECT r.method, r.notify_guest AS "notifyGuest", r.provider_refund_id AS "providerRefundId", r.deduction_paise AS "deductionPaise",
+            r.amount_paise AS "amountPaise", r.rrn, r.manual_ref AS "manualRef", COALESCE(r.started_at, r.created_at) AS "startedAt", r.processed_at AS "processedAt"
+       FROM security_deposit_refunds r
        JOIN security_deposit_payments p ON p.id = r.payment_id
        JOIN booking_security_deposits d ON d.id = p.deposit_id
       WHERE d.booking_id = $1 AND r.status = 'processed'
       ORDER BY r.created_at DESC LIMIT 1`,
     [bookingId],
   );
-  return rows[0] ? refundNoticeRef(rows[0]) : null;
+  return rows[0] ? refundNotice(rows[0], now) : null;
 }
 
 /** Records a claimed refund as paid back outside Razorpay. Money never moves here. */

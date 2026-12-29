@@ -13,7 +13,7 @@ const SAME_AS: Readonly<Record<string, readonly string[]>> = {
   checkin_deposit: ["rk_deposit_due_v2"],
   verification_reminder: ["rk_id_reminder_v2", "rk_payment_received_v2"],
   checkout_today: ["rk_checkout_v2"],
-  deposit_refunded: ["rk_deposit_refunded_v2"],
+  deposit_refunded: ["rk_deposit_refunded_v3"],
   balance_due: ["rk_balance_due", "rk_extra_payment"],
 };
 

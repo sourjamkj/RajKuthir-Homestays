@@ -109,11 +109,33 @@ export function otherRefundsPaise(refunds: { amount: number; status: string }[])
   return refunds.filter((r) => r.status !== "failed").reduce((sum, r) => sum + r.amount, 0);
 }
 
-/** What the guest's refund notice quotes for a processed refund row; null = send no notice. A part refund sends none: the approved template says the full ₹2,500 went back. A manual refund tells the guest only after the owner allowed it, and has no Razorpay reference. */
-export function refundNoticeRef(row: { method: string; notifyGuest: boolean; providerRefundId: string | null; deductionPaise: number }): string | null {
-  if (row.deductionPaise > 0) return null;
-  if (row.method === "manual") return row.notifyGuest ? "" : null;
-  return row.providerRefundId ?? "";
+export type RefundNoticeRow = {
+  method: string;
+  notifyGuest: boolean;
+  deductionPaise: number;
+  amountPaise: number;
+  rrn: string | null;
+  providerRefundId: string | null;
+  manualRef: string | null;
+  startedAt: Date;
+  processedAt: Date | null;
+};
+
+/** The notice waits this long for the bank's transaction number, then quotes Razorpay's refund id instead. */
+const RRN_WAIT_MS = 60 * 60_000;
+
+/**
+ * What the guest's refund notice says for a processed refund row, as template variables 2 to 4: amount,
+ * transaction ID and the time the refund started (India). null = send no notice. A part refund sends none.
+ * A manual refund tells the guest only after the owner allowed it. `waiting`: the bank's number is not in yet.
+ */
+export function refundNotice(row: RefundNoticeRow, now: Date): { params: [amount: string, transactionId: string, startedAt: string]; waiting: boolean } | null {
+  if (row.deductionPaise > 0 || (row.method === "manual" && !row.notifyGuest)) return null;
+  const at = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(row.startedAt);
+  return {
+    params: [(row.amountPaise / 100).toLocaleString("en-IN"), row.rrn || row.providerRefundId || row.manualRef || "-", at],
+    waiting: !row.rrn && row.method !== "manual" && now.getTime() - (row.processedAt ?? row.startedAt).getTime() < RRN_WAIT_MS,
+  };
 }
 
 /** Why a Razorpay payment the owner names can't be recorded as this deposit, or null when it can. */

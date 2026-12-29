@@ -29,7 +29,7 @@ export const V2_NAMES: Readonly<Record<string, string>> = {
   rk_checkin_deposit: "rk_deposit_due_v2",
   rk_checkout_today: "rk_checkout_v2",
   rk_checkout_deposit: "rk_checkout_v2",
-  rk_deposit_refunded: "rk_deposit_refunded_v2",
+  rk_deposit_refunded: "rk_deposit_refunded_v3",
 };
 
 /** The name actually sent: the replacement while the switch is on, the name as given otherwise. */
@@ -76,9 +76,10 @@ export const V2_BODIES: Readonly<Record<string, string>> = {
     "Hello {{1}}, check-out is at 11 am today.\n\n" +
     "Before you leave, please call our caretaker on {{2}} so the villa can be checked together. Once it is checked, we refund your ₹2,500 security deposit.\n\n" +
     "Any questions about check-out? Tap *CHECK-OUT* below, or just reply here. Thank you for staying with us, and safe travels!",
-  rk_deposit_refunded_v2:
-    "Hello {{1}}, your ₹2,500 security deposit has been refunded (refund ref {{2}}).\n\n" +
-    "Refunds to UPI usually arrive the same day. Card and bank refunds can take 5 to 7 working days to show.\n\n" +
+  rk_deposit_refunded_v3:
+    "Hello {{1}}, your security deposit for your stay at Raj Kuthir Homestays – Sobuj Potro has been refunded.\n\n" +
+    "*Amount:* ₹{{2}}\n*Transaction ID:* {{3}}\n*Refund started:* {{4}}\n\n" +
+    "It goes back to the account you paid from. Refunds to UPI usually arrive the same day. Card and bank refunds can take 5 to 7 working days to show.\n\n" +
     "Any questions about the refund? Tap *REFUND* below, or just reply here. Thank you for staying with us.",
 };
 
@@ -96,7 +97,7 @@ export const V2_BUTTONS: Readonly<Record<string, { url?: { label: string; link: 
   rk_deposit_due_v2: { url: { label: "Pay deposit", link: "https://rajkuthirhomestays.casa/deposit/{{1}}" }, reply: "DEPOSIT" },
   rk_stay_details_v2: { url: { label: "Stay details", link: "https://rajkuthirhomestays.casa/deposit/{{1}}" }, reply: "STAY HELP" },
   rk_checkout_v2: { reply: "CHECK-OUT" },
-  rk_deposit_refunded_v2: { reply: "REFUND" },
+  rk_deposit_refunded_v3: { reply: "REFUND" },
 };
 
 /** How many `{{n}}` variables a body takes. */
