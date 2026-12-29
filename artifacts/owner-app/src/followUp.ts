@@ -46,7 +46,7 @@ export function buildEnquiryFollowUp(row: Enquiry, now = Date.now()): string {
     `• The entire 2-bedroom villa is yours: 2 AC bedrooms, private garden, parking, Wi-Fi\n` +
     `• Pets welcome\n` +
     `• Booking direct costs less than the booking apps\n` +
-    `• Food: Cafe Soi in the villa grounds serves breakfast, Bengali home cooking, tea and snacks (menu: ${SITE}/cafe-soi-shantiniketan). Home-cooked meals can also be arranged with the caretaker.\n` +
+    `• Food: Cafe Soi in the villa grounds serves breakfast, Bengali home cooking, tea and snacks (menu: ${SITE}/cafe-soi-shantiniketan). Home-cooked meals from the caretaker depend on availability and need prior notice.\n` +
     `• Photos: ${SITE}/gallery\n` +
     `• Rates: ${SITE}/rates\n` +
     `• Live availability: ${SITE}/#availability${sign}`

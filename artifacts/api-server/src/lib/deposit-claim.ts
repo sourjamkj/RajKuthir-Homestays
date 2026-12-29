@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 
 import { depositCard, depositNote, depositPaymentProblem, screenshotAmountProblem, upiPaymentFor, type ClaimOutcome, type RzpPaymentLike } from "./deposit-claim-rules.ts";
-import { depositTokenFor, recordOutsideDepositPayment } from "./deposit-repo";
+import { depositTokenFor, ensureDepositsTable, recordOutsideDepositPayment } from "./deposit-repo";
 import { DEPOSIT_PAISE, isRazorpayPaymentId } from "./deposit-rules";
 import { ensureGuestPaymentsTable } from "./guest-payments-repo";
 import { logger } from "./logger";
@@ -142,13 +142,17 @@ export type OpenDepositClaim = {
   createdAt: string;
 };
 
+/** Claims still waiting on the owner. The recorded deposit decides: once it is paid, however that was recorded, its claims are settled. */
 export async function openDepositClaims(): Promise<OpenDepositClaim[]> {
-  await ensureDepositClaimsTable();
+  await Promise.all([ensureDepositClaimsTable(), ensureDepositsTable()]);
   const { rows } = await pool.query<Omit<OpenDepositClaim, "reference"> & { refLast4: string | null }>(
     `SELECT c.id, c.booking_id AS "bookingId", c.phone, b.guest_name AS name, right(c.reference, 4) AS "refLast4",
             c.amount_paise AS "amountPaise", c.created_at::text AS "createdAt"
        FROM deposit_claims c JOIN bookings b ON b.id = c.booking_id
-      WHERE c.status = 'open' ORDER BY c.created_at DESC LIMIT 30`,
+      WHERE c.status = 'open'
+        AND NOT EXISTS (SELECT 1 FROM booking_security_deposits d JOIN security_deposit_payments p ON p.deposit_id = d.id
+                         WHERE d.booking_id = c.booking_id AND p.status = 'captured')
+      ORDER BY c.created_at DESC LIMIT 30`,
   );
   return rows.map(({ refLast4, ...r }) => ({ ...r, reference: refLast4 }));
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { collabAskHandle } from "./collab-negotiation-rules.ts";
 import assert from "node:assert/strict";
@@ -31,6 +32,22 @@ test("reply preserves verified booking/payment links and extracts CTA action lin
   assert.ok(payPieces[0].includes("https://rajkuthirhomestays.casa/pay#tok_abc123"));
   assert.ok(!payPieces[0].includes("phish.test"));
   assert.equal(extractIgActionLink(payPieces[0])?.kind, "pay");
+});
+
+test("links Hermes's rules tell it to send reach Instagram guests, without a booking button", () => {
+  const soul = readFileSync(new URL("../../../../services/hermes/SOUL.md", import.meta.url), "utf8");
+  for (const url of [
+    "https://rajkuthirhomestays.casa/house-rules",
+    "https://rajkuthirhomestays.casa/cafe-soi-shantiniketan",
+    "https://rajkuthirhomestays.casa/gallery",
+    "https://maps.app.goo.gl/aEdaJaaeEy1DZ8Ps8",
+  ]) {
+    assert.ok(soul.includes(url), url);
+    const [piece] = composeReply(`More here: ${url}.`, false);
+    assert.equal(piece, `More here: ${url}.`);
+    assert.equal(extractIgActionLink(piece!), null);
+  }
+  assert.ok(!composeReply("See https://rajkuthirhomestays.casa/house-rules/../admin and https://maps.app.goo.gl/other ok", false).join().includes("http"));
 });
 
 test("model-name leaks and provider errors are blocked before sending to a guest", () => {
@@ -81,6 +98,8 @@ test("flags Instagram handoff for collabs, refunds, host requests or bot handoff
   assert.equal(igNeedsOwnerHandoff(["hello"], "Welcome!"), false);
   assert.equal(igNeedsOwnerHandoff(["What is the price for Dec 20-22?"], "Total for 2 nights is ₹8,000."), false);
   assert.equal(igNeedsOwnerHandoff(["Yes book it, Riya 9876543210"], "Your hold is ready! Advance ₹4,000."), false);
+  assert.equal(igNeedsOwnerHandoff(["Hi Sourja, Soumya this side. Is the roof open for my dogs?"], "Yes, it is!"), false);
+  assert.equal(igNeedsOwnerHandoff(["Hi Sourja, can I talk to the host?"], "Sure!"), true);
   assert.equal(igNeedsOwnerHandoff(["hello"], null), true);
   assert.equal(igNeedsOwnerHandoff(["I need a refund"], "Let me check."), true);
   assert.equal(igNeedsOwnerHandoff(["Interested in a reel collab"], "Thanks!"), true);

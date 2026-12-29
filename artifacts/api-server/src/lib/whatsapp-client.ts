@@ -1,6 +1,7 @@
 import { logger } from "./logger";
 import { phoneEnd } from "./wa-log-rules.ts";
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 
 /**
  * Transport for Meta's WhatsApp Cloud API.
@@ -71,6 +72,22 @@ export type SendResult =
   | { ok: true; providerMessageId: string }
   /** `unknownOutcome`: Meta may have accepted it (timeout, or no id returned), so a resend could duplicate. */
   | { ok: false; error: string; retryable: boolean; unknownOutcome?: boolean; code?: number };
+
+/** Errors from a connection that never opened (DNS, refused, dropped during TLS): the request was never written. */
+const neverConnected = new WeakSet<object>();
+channel("undici:client:connectError").subscribe((message) => {
+  const { error } = message as { error?: unknown };
+  if (error && typeof error === "object") neverConnected.add(error);
+});
+
+/** A send that threw. Every one is logged. Only a request that may have reached Meta has an unknown outcome. */
+function thrownSend(error: unknown, kind: string, to: string): Extract<SendResult, { ok: false }> & { unknownOutcome: boolean } {
+  const cause = error instanceof Error ? (error.cause as { code?: string; message?: string } | undefined) : undefined;
+  const unknownOutcome = !(cause && typeof cause === "object" && neverConnected.has(cause));
+  const detail = cause?.code ?? cause?.message ?? (error instanceof Error ? error.message : "Network error.");
+  logger.warn({ area: "whatsapp", kind, err: detail, reachedMeta: unknownOutcome ? "unknown" : "no", phoneEnd: phoneEnd(to) }, "WhatsApp send failed: network");
+  return { ok: false, error: unknownOutcome ? detail : `Could not connect to WhatsApp (${detail})`, retryable: true, unknownOutcome };
+}
 
 /**
  * Sends one pre-approved template.
@@ -155,7 +172,7 @@ async function postText(input: {
     }
     return { ok: true, providerMessageId };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Network error.", retryable: true };
+    return thrownSend(error, "text", input.to);
   } finally {
     clearTimeout(timeout);
   }
@@ -251,7 +268,7 @@ export async function sendInteractive(input: {
     }
     return { ok: true, providerMessageId };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Network error.", retryable: true };
+    return thrownSend(error, "interactive", input.to);
   } finally {
     clearTimeout(timeout);
   }
@@ -284,7 +301,7 @@ export async function sendBookingEnquiryFlow(input: { to: string }): Promise<Sen
     }
     return { ok: true, providerMessageId: result.messages[0].id };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Network error.", retryable: true };
+    return thrownSend(error, "flow", input.to);
   }
 }
 
@@ -438,13 +455,8 @@ async function postTemplate(input: TemplateSend): Promise<SendResult> {
 
     return { ok: true, providerMessageId };
   } catch (error) {
-    // Network failure or the 15s abort. The request may have reached Meta, so the outcome is unknown.
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : "Network error.",
-      retryable: true,
-      unknownOutcome: true,
-    };
+    // Network failure or the 15s abort: unknown outcome unless the connection never opened.
+    return thrownSend(error, input.templateName, input.to);
   } finally {
     clearTimeout(timeout);
   }
@@ -510,7 +522,10 @@ export async function downloadWhatsappMedia(
       error?: { message?: string };
     };
     if (!metaRes.ok || !meta.url) {
-      return { ok: false, status: metaRes.status === 404 ? 404 : 502, error: meta.error?.message ?? "Media lookup failed." };
+      logger.warn({ area: "whatsapp", status: metaRes.status, err: meta.error?.message }, "WhatsApp media lookup failed");
+      // Meta drops a guest's file 7 days after the message; the id then no longer exists (4xx).
+      const gone = metaRes.status === 400 || metaRes.status === 404;
+      return { ok: false, status: gone ? 410 : 502, error: gone ? "WhatsApp no longer has this file: it deletes guests' files after 7 days." : (meta.error?.message ?? "Media lookup failed.") };
     }
     if (typeof meta.file_size === "number" && meta.file_size > MAX_DOWNLOAD_BYTES) {
       return { ok: false, status: 413, error: "Media file exceeds 15 MB preview limit." };

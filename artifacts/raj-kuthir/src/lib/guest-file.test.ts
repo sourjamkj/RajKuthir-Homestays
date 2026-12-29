@@ -12,6 +12,7 @@ const booking = (over: Partial<GuestFileBooking> = {}): GuestFileBooking => ({
   grossPaise: 690_000,
   receivedPaise: 300_000,
   depositStatus: "pending",
+  guests: 3,
   verifiedDocs: 3,
   totalDocs: 3,
   ...over,
@@ -95,4 +96,21 @@ test("a channel stay paid in full shows the channel's fees and the payout, not p
   const rows = stayChecklist(booking({ source: "airbnb", grossPaise: 1_260_000, receivedPaise: 1_014_000 }), null);
   assert.equal(rows[1]!.state, "done");
   assert.equal(rows[1]!.value, "₹12,600 via Airbnb · its fees ₹2,460 · your payout ₹10,140");
+});
+
+test("IDs are counted against the guests booked, not the files that happened to arrive", () => {
+  const b = booking({ guests: 4, depositStatus: "paid" });
+  assert.equal(nextStep({ booking: b, enquiry: null, failed: [], today }).text, "IDs 3 of 4 verified.");
+  assert.equal(stayChecklist(b, null).find((r) => r.label === "IDs verified")!.value, "3 of 4");
+  assert.equal(stayChecklist(b, null).find((r) => r.label === "IDs verified")!.state, "partial");
+});
+
+test("the next step is the banner's first line, so the two can't disagree", () => {
+  const ready = booking({ depositStatus: "paid" });
+  const balance = { kind: "balance", title: "₹3,900 balance due at check-in", detail: "Arrives Sat, 19 Dec" };
+  assert.deepEqual(nextStep({ booking: ready, enquiry: null, failed: [], today, needs: [balance] }).text, "₹3,900 balance due at check-in.");
+  assert.equal(nextStep({ booking: ready, enquiry: null, failed: [], today, needs: [] }).text, "Nothing needs you for this guest.");
+  const claim = nextStep({ booking: booking(), enquiry: null, failed: [], today, needs: [{ kind: "deposit_claim", title: "Deposit claimed, not yet confirmed", detail: null, claimId: "c1" }, balance] });
+  assert.equal(claim.action, "deposit_claim");
+  assert.equal(claim.claimId, "c1");
 });

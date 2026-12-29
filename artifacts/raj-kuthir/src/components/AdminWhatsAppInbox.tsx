@@ -192,7 +192,7 @@ const CANNED_SNIPPETS: Array<{ label: string; text: string }> = [
   },
   {
     label: 'Cafe Soi',
-    text: 'Cafe Soi on campus serves snacks & drinks from 10 am to 9 pm, and home-cooked meals can be arranged with our caretaker (+91 78726 85558).',
+    text: 'Cafe Soi on campus serves snacks & drinks from 10 am to 9 pm, and home-cooked meals from our caretaker (+91 78726 85558) depend on availability and need prior notice.',
   },
   {
     label: 'Deposit ₹2,500',
@@ -249,6 +249,17 @@ function preview(row: Conversation): string {
 }
 
 /** A day like "20 Dec" for a YYYY-MM-DD stay date. */
+/** A guest's photo, or a plain line when it can't be loaded (WhatsApp deletes files after 7 days; newer ones are saved). */
+function ChatImage({ url, alt }: { url: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p className="text-xs italic opacity-80">Photo not available. If it was an ID, open it from the guest&apos;s stay.</p>;
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={alt} loading="lazy" onError={() => setFailed(true)} className="max-h-64 rounded-lg border border-border object-contain" />
+    </a>
+  );
+}
+
 function stayDay(value: string | null | undefined): string {
   if (!value) return '';
   return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
@@ -478,6 +489,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
     queryKey: ['wa-crm-context', selectedPhone],
     queryFn: () => adminFetch<CrmContext>('/api/admin/whatsapp/conversations/' + encodeURIComponent(selectedPhone) + '/context'),
     enabled: enabled && Boolean(selectedPhone) && !roleOf(selectedPhone),
+    refetchInterval: 30_000,
     retry: false,
   });
 
@@ -766,9 +778,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                               {mediaUrl && item.media && (
                                 <div className="mb-1.5">
                                   {(item.media.kind === 'image' || item.media.kind === 'sticker') && (
-                                    <a href={mediaUrl} target="_blank" rel="noreferrer">
-                                      <img src={mediaUrl} alt={item.media.caption || 'Guest image'} loading="lazy" className="max-h-64 rounded-lg border border-border object-contain" />
-                                    </a>
+                                    <ChatImage url={mediaUrl} alt={item.media.caption || 'Guest image'} />
                                   )}
                                   {item.media.kind === 'audio' && <audio controls preload="none" src={mediaUrl} className="max-w-full" />}
                                   {item.media.kind === 'video' && <video controls preload="none" src={mediaUrl} className="max-h-64 rounded-lg" />}

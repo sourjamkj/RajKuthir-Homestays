@@ -2,6 +2,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { firstAuthenticationResults } from "./payment-mail-rules";
 
+import { OWN_MAIL_HEADER } from "./gmail-api";
 import { logger } from "./logger";
 import { bodyText, isSentAsAttachment } from "./mail-body";
 import type { MailAttachment, MailboxRead, MailMessage, SyncableAccount } from "./mail-sync";
@@ -67,10 +68,12 @@ async function readableBody(
 
   try {
     const parsed = await simpleParser(source);
+    const own = parsed.headers.has(OWN_MAIL_HEADER.toLowerCase());
     // PDFs, JPGs and PNGs: OTA vouchers and statements, and the guest IDs the
     // owner receives at the same address. Anything else (calendars, vCards,
     // tracking pixels) is dropped here and never stored.
-    const attachments = (parsed.attachments ?? [])
+    // Mail the site itself sent (an owner alert) brings none: its PDFs are ours, not a guest's.
+    const attachments = (own ? [] : (parsed.attachments ?? []))
       // Pictures drawn inside the body (a logo, a signature photo) are dropped;
       // files sent as attachments are kept even with a Content-ID, as Gmail sends them.
       .filter(isSentAsAttachment)
@@ -109,6 +112,17 @@ export function imapClient(account: SyncableAccount): ImapFlow {
     logger.warn({ code: error.code ?? null, err: error.message }, "Mailbox connection error");
   });
   return client;
+}
+
+/** Puts one finished message in the account's own inbox. For the owner's mail to himself: no SMTP, which Railway blocks. */
+export async function appendToInbox(account: SyncableAccount, raw: Buffer): Promise<void> {
+  const client = imapClient(account);
+  await client.connect();
+  try {
+    await client.append("INBOX", raw);
+  } finally {
+    await client.logout().catch(() => client.close());
+  }
 }
 
 export async function readMailbox(

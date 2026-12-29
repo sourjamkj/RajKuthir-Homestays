@@ -80,9 +80,9 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
       .where(and(inArray(guestDocuments.id, cleanIds), eq(guestDocuments.status, "submitted"), isNull(guestDocuments.deletedAt)));
   }
 
-  let stayVerified = false;
   let missingGuests = false;
-  if (!rejected.length) stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
+  // Also when another guest was just turned down: it clears the rejections these IDs replaced.
+  const stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
   // Every listed guest needs an ID: when some of the group has none yet, the ID request goes out again for the rest.
   if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId));
   // The stay waits on the guest again, so the reminder goes out with the link they already have.

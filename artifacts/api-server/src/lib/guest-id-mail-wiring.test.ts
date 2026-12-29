@@ -61,7 +61,7 @@ test("one ID email is handled once, and a stay's files are checked across both r
   assert.ok(at.every((i) => i > 0), "done mark, complete-stay skip, shared list and read are all there");
   assert.deepEqual([...at].sort((a, b) => a - b), at, "nothing is sent to Claude before the cheaper checks");
   assert.match(idMail, /markMailDone\(key, upload\.held \? "held_for_review" : "filed"/);
-  assert.match(repo, /const onStay = await hashesOnStay\(found\.booking\.id\);/, "the link refuses a file already on the stay");
+  assert.match(repo, /const onStay = await hashesOnStay\(found\.booking\.id, replacing\);/, "the link refuses a file already on the stay");
   assert.match(repo, /INSERT INTO guest_document_hashes/, "the link records its files in the shared list");
   assert.match(repo, /await rememberHash\(inserted\.id, input\.bookingId/, "console and email uploads record theirs");
   assert.match(imap, /messageId: message\.envelope\?\.messageId/);

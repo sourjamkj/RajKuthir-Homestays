@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { BackIcon, LeafIcon, PhoneIcon, WhatsappIcon } from '@/components/icons';
 
-import { CONFIG, NEIGHBOURHOOD, basePath, phoneHref, track } from '@/lib/site';
+import { CONFIG, NEIGHBOURHOOD, basePath, phoneHref, placeMapsUrl, track } from '@/lib/site';
 import { LightsSwitch } from '@/components/LightsSwitch';
 
 /**
@@ -10,7 +10,7 @@ import { LightsSwitch } from '@/components/LightsSwitch';
  * This was the "neighbourhood" section on the homepage. It earns a page of
  * its own because, unlike most of the site, it answers a question people type
  * into Google before they have chosen anywhere to stay — and because the
- * material is genuinely useful: eighteen places with road distances from the
+ * material is genuinely useful: places with road distances from the
  * villa rather than from "Shantiniketan" in the abstract.
  *
  * Every distance and note comes from NEIGHBOURHOOD in lib/site.ts, which is
@@ -112,25 +112,28 @@ export default function PlacesToVisit() {
                 </div>
                 <div>
                   {group.places.map((place) => (
-                    <div
+                    <a
                       key={place.title}
-                      className="flex items-center gap-5 border-b border-border py-5"
+                      href={placeMapsUrl(place)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="group flex items-center gap-5 border-b border-border py-5"
                       data-testid={`place-${place.title.toLowerCase().replace(/[^a-z]+/g, '-')}`}
                     >
                      
                       <div className="min-w-0 flex-1">
-                        <p className="font-journal text-xl text-primary md:text-2xl">{place.title}</p>
+                        <p className="font-journal text-xl text-primary group-hover:underline md:text-2xl">{place.title}</p>
                         <p className="mt-1 text-xs leading-5 text-muted-foreground">{place.note}</p>
                       </div>
                       <p className="shrink-0 font-journal text-xl text-accent md:text-2xl">{place.distance}</p>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </div>
             ))}
           </div>
           <p className="pt-6 text-xs leading-5 text-muted-foreground">
-            Distances are by road from the villa and rounded to the nearest
+            Tap a place to open it in Google Maps. Distances are by road from the villa and rounded to the nearest
             useful number. Routes and traffic vary.
           </p>
           <p className="max-w-[640px] pt-4 text-sm leading-6 text-muted-foreground" data-testid="text-places-pets">
@@ -156,7 +159,7 @@ export default function PlacesToVisit() {
               Now fit it<br />into your days.
             </h2>
             <p className="mt-7 max-w-[640px] text-[15px] leading-7 text-muted-foreground md:text-[17px]">
-              Eighteen places is more than a short trip holds. Two things decide
+              {placeCount} places is more than a short trip holds. Two things decide
               most of it: the haat only runs on certain afternoons, and
               Ballavpur only rewards an early start. These pages are built
               around both.
