@@ -60,3 +60,9 @@ test("a channel guest's gap to the payout is the channel's fees, never a balance
   const items = needsYouItems({ ...empty, upcoming: [{ ...stay, source: "airbnb", grossPaise: 1_260_000, receivedPaise: 1_014_000, verifiedDocs: 3, depositPaid: true }] });
   assert.deepEqual(items, []);
 });
+
+test("what is still open stays listed while the guest is in the house, due today", () => {
+  const items = needsYouItems({ ...empty, today: "2026-12-17", upcoming: [{ ...stay, depositPaid: true }] });
+  assert.deepEqual(items.map((i) => [i.title, i.due]), [["IDs 2 of 3 verified", "2026-12-17"], ["₹3,900 balance due", "2026-12-17"]]);
+  assert.match(items[0]!.detail!, /^Staying since /);
+});

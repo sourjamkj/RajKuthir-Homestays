@@ -110,6 +110,15 @@ export async function verifiedGuestCoverageAll(): Promise<Map<string, { verified
   return out;
 }
 
+/** Guests of a stay with a verified ID. Files from before guest slots existed don't say whose they are, so there each file counts. */
+export async function verifiedGuestsLookup(): Promise<(bookingId: string, verifiedFiles: number) => number> {
+  const coverage = await verifiedGuestCoverageAll().catch((error) => {
+    logger.warn({ err: error }, "Could not read which guest each ID belongs to");
+    return new Map<string, { verifiedGuests: number }>();
+  });
+  return (bookingId, verifiedFiles) => coverage.get(bookingId)?.verifiedGuests ?? verifiedFiles;
+}
+
 /** Live document ids for one guest of a booking. */
 export async function documentIdsForSlot(bookingId: string, slot: number): Promise<string[]> {
   if (!(await ensureGuestDocumentSlots())) return [];

@@ -30,6 +30,7 @@ export type UpcomingStay = {
   guests: number | null;
   grossPaise: number | null;
   receivedPaise: number | null;
+  /** Guests with a verified ID, however many files each sent. */
   verifiedDocs: number;
   depositPaid: boolean;
   /** The booking's channel: a channel guest paid the channel in full, so gross minus received is its fees, never owed. */
@@ -132,8 +133,8 @@ export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
     });
   }
   for (const s of input.upcoming) {
-    const base = { phone: inboxPhone(s.phone), name: s.name, due: s.checkIn };
-    const arrives = `Arrives ${shortDay(s.checkIn)}${s.reference ? ` · ${s.reference}` : ""}`;
+    const base = { phone: inboxPhone(s.phone), name: s.name, due: s.checkIn > today ? s.checkIn : today };
+    const arrives = `${s.checkIn < today ? "Staying since" : "Arrives"} ${shortDay(s.checkIn)}${s.reference ? ` · ${s.reference}` : ""}`;
     const needed = Math.max(s.guests ?? 1, 1);
     if (s.verifiedDocs < needed) {
       items.push({ ...base, key: `ids:${s.id}`, kind: "ids", title: `IDs ${s.verifiedDocs} of ${needed} verified`, detail: arrives });
@@ -143,7 +144,7 @@ export function needsYouItems(input: NeedsYouInput): NeedsYouItem[] {
     }
     const balance = (s.grossPaise ?? 0) - (s.receivedPaise ?? 0);
     if (s.grossPaise != null && balance > 0 && !CHANNEL_SOURCES.has(s.source ?? "")) {
-      items.push({ ...base, key: `balance:${s.id}`, kind: "balance", title: `${rupees(balance)} balance due at check-in`, detail: arrives });
+      items.push({ ...base, key: `balance:${s.id}`, kind: "balance", title: `${rupees(balance)} balance due${s.checkIn < today ? "" : " at check-in"}`, detail: arrives });
     }
   }
   return items.sort((a, b) => a.due.localeCompare(b.due) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));

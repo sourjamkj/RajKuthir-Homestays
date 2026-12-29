@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { KIND_LABELS } from "./outbox-rules";
 import { listUnmatched } from "./guest-payments-repo";
 import { openDepositClaims } from "./deposit-claim";
+import { verifiedGuestsLookup } from "./guest-id-slots.ts";
 import { openChatIds } from "./wa-id-intake";
 import type { NeedsYouInput } from "./needs-you-rules";
 import { staffRole } from "./staff-wa";
@@ -27,7 +28,7 @@ const DEPOSIT_PAID = `EXISTS (SELECT 1 FROM booking_security_deposits d JOIN sec
 
 /** Reads every source of the Needs you list. `today` is YYYY-MM-DD in India. */
 export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
-  const [failed, unmatched, upcoming, refundsDue, lapsingQuotes, depositClaims, chatIds] = await Promise.all([
+  const [failed, unmatched, upcoming, refundsDue, lapsingQuotes, depositClaims, chatIds, verifiedGuests] = await Promise.all([
     rows<{ id: string; phone: string; kind: string; name: string | null }>(
       `SELECT m.id, m.to_phone AS phone, m.kind::text AS kind, b.guest_name AS name
          FROM whatsapp_messages m LEFT JOIN bookings b ON b.id = m.booking_id
@@ -43,7 +44,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
               (SELECT count(*)::int FROM guest_documents g WHERE g.booking_id = b.id AND g.deleted_at IS NULL AND g.status = 'verified') AS "verifiedDocs",
               ${DEPOSIT_PAID} AS "depositPaid"
          FROM bookings b
-        WHERE b.status = 'confirmed' AND b.check_in >= $1::date AND b.check_in <= $1::date + 3
+        WHERE b.status = 'confirmed' AND b.check_out >= $1::date AND b.check_in <= $1::date + 3
         ORDER BY b.check_in`,
       [today],
       "upcoming stays",
@@ -76,6 +77,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
       logger.warn({ err: error, what: "chat IDs" }, "Needs you: could not read one source");
       return [];
     }),
+    verifiedGuestsLookup(),
   ]);
   // A test stay's deposit marked paid by hand has nothing to refund; a real Razorpay one still shows.
   const tests = await testStayIds().catch(() => new Set<string>());
@@ -86,7 +88,7 @@ export async function readNeedsYou(today: string): Promise<NeedsYouInput> {
     failed: failed.map((f) => ({ id: f.id, phone: f.phone, name: f.name, label: KIND_LABELS[f.kind] ?? "Message" })),
     unmatched,
     // A staff number typed on a walk-in booking must not open the staff chat as the guest's.
-    upcoming: upcoming.map((u) => ({ ...u, phone: guestPhone(u.phone) })),
+    upcoming: upcoming.map((u) => ({ ...u, phone: guestPhone(u.phone), verifiedDocs: verifiedGuests(u.id, u.verifiedDocs) })),
     refundsDue: refundsShown.map((r) => ({ ...r, phone: guestPhone(r.phone) })),
     lapsingQuotes: lapsingQuotes.map((q) => ({ ...q, phone: guestPhone(q.phone), holdExpiresAt: new Date(q.holdExpiresAt).toISOString() })),
     depositClaims,
