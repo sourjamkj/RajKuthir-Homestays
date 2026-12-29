@@ -478,6 +478,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
     queryKey: ['wa-crm-context', selectedPhone],
     queryFn: () => adminFetch<CrmContext>('/api/admin/whatsapp/conversations/' + encodeURIComponent(selectedPhone) + '/context'),
     enabled: enabled && Boolean(selectedPhone) && !roleOf(selectedPhone),
+    refetchInterval: 30_000,
     retry: false,
   });
 
