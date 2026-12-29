@@ -16,9 +16,14 @@ import {
   acceptanceRecorded,
   COLLAB_CALL_LATER,
   instagramHandle,
+  settledByCode,
+  reopenedAfterExpiry,
+  codeHeld,
   type CollabEntry,
 } from "./collab-negotiation-rules.ts";
-import { deskHandover, deskLink } from "./collab-handoff-rules.ts";
+import { deskHandover, deskLink, deskWelcome } from "./collab-handoff-rules.ts";
+import { creatorDatesReply } from "./collab-dates-rules.ts";
+import { formatApprovedCollabOffer } from "./collab-rules.ts";
 import type { IgEvent } from "./ig-rules.ts";
 import type { IgMediaAnalysis } from "./ig-multimodal-rules.ts";
 
@@ -318,3 +323,81 @@ describe("a call ask is settled only on a recorded acceptance", () => {
     assert.equal(acceptanceRecorded(["countered", "accepted"]), true);
   });
 });
+
+describe("a creator who already has a code stays settled (@potherpanchali_, 27 Dec)", () => {
+  const ev = (direction: "in" | "echo", text: string, atMs: number, sentBy: string | null = null): IgEvent => ({
+    mid: `m${atMs}`, igsid: "1", direction, msgType: "text", text, timestampMs: atMs, sentBy,
+  });
+  // Parked on the Approve card at 8:01 PM; Sourja approved at 10:35 PM and the site sent the code.
+  const parked: CollabEntry = { ...initialCollabEntry("1", "instagram"), state: "awaiting_owner_approval", creatorHandle: "@potherpanchali_", proposedNights: 2, updatedAt: new Date(1000).toISOString() };
+  const codeMessage = formatApprovedCollabOffer({
+    channel: "instagram", handle: "@potherpanchali_", couponCode: "RK-ZBX5-ZRY1", proposedKind: "free", proposedValue: 0,
+    minNights: 2, maxNights: 2, maxGuests: 4, allowPets: true, weekdaysOnly: true, stayFrom: null, stayTo: null, expiresOn: "2027-01-26", deliverablesNote: null,
+  });
+  const events = [ev("echo", codeMessage, 2000, "owner"), ev("in", "Ok", 3000)];
+
+  it("the code message itself reads like a host offer, which is what reopened the chat before", () => {
+    const offer = latestHostOffer(events);
+    assert.ok(offer);
+    assert.equal(adoptHostOffer(parked, offer!, null, 4)?.state, "offered");
+  });
+
+  it('replying "Ok" after the code: no new card, no new code, no "code coming" message', () => {
+    const settled = settledByCode(parked, true);
+    assert.equal(settled?.state, "approved");
+    assert.equal(adoptHostOffer(settled!, latestHostOffer(events)!, null, 4), null);
+    const step = collabNegotiateStep(settled!, events, null, { offerMode: true, ceilings: { minNights: 2, maxNights: 3, maxGuests: 4, weekdaysOnly: true } as never, peaks: [], todayIso: "2026-12-27", publicStats: null });
+    assert.equal(step.submitProposal, false);
+    assert.equal(step.reply, null);
+    // No code yet, or already settled or with the host: nothing changes.
+    assert.equal(settledByCode(parked, false), null);
+    assert.equal(settledByCode({ ...parked, state: "approved" }, true), null);
+    assert.equal(settledByCode({ ...parked, state: "handed_off" }, true), null);
+  });
+
+  it("dates and the desk welcome name the code they have, never a code still to come", () => {
+    const cal = { taken: [], peaks: [], held: [] };
+    const dates = creatorDatesReply({ nights: 2, asked: null, todayIso: "2026-12-27", cal, code: "RK-ZBX5-ZRY1" }).reply;
+    assert.ok(dates.includes("with your code RK-ZBX5-ZRY1"));
+    assert.doesNotMatch(dates, /sends your booking code|code will come/);
+    const welcome = deskWelcome({ handle: "@potherpanchali_", nights: 2, guests: null, codeFollows: false, codeSent: "RK-ZBX5-ZRY1" });
+    assert.ok(welcome.includes("Your booking code is RK-ZBX5-ZRY1"));
+    assert.doesNotMatch(welcome, /code will come|reviewing/);
+    // Before any code, the old wording stands.
+    assert.match(creatorDatesReply({ nights: 2, asked: null, todayIso: "2026-12-27", cal }).reply, /sends your booking code/);
+  });
+
+  it("a new card waits until the earlier code has expired (owner, 27 Dec)", () => {
+    // Unexpired code: the reply settles the chat and nothing new is offered.
+    const settled = settledByCode(parked, true)!;
+    assert.equal(reopenedAfterExpiry(settled, true), null);
+    const held = collabNegotiateStep(settled, [...events, ev("in", "Can we do another collab?", 4000)], null, { offerMode: true, ceilings: { minNights: 2, maxNights: 3, maxGuests: 4, weekdaysOnly: true } as never, peaks: [], todayIso: "2026-12-27", publicStats: null });
+    assert.equal(held.submitProposal, false);
+    assert.equal(held.reply, null);
+    // Expired code: the chat starts afresh, keeping who they are, so a new offer and card can follow.
+    assert.equal(settledByCode(settled, false), null);
+    const fresh = reopenedAfterExpiry(settled, false);
+    assert.equal(fresh?.state, "asking_handle");
+    assert.equal(fresh?.creatorHandle, "@potherpanchali_");
+    assert.equal(fresh?.proposedNights, null);
+    // A host offer typed after that is picked up again, which is what leads to a new Approve card.
+    assert.equal(adoptHostOffer(fresh!, { nights: 2, guests: null, atMs: Date.now() + 1000 }, null, 4)?.state, "offered");
+    // A chat that isn't settled is left alone.
+    assert.equal(reopenedAfterExpiry(parked, false), null);
+  });
+
+  it("only a switched-on code inside its use-by date holds back a new card", () => {
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2026-12-28"), true);
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2027-01-26"), true, "valid through its use-by day");
+    assert.equal(codeHeld({ active: true, expiresOn: "2027-01-26" }, "2027-01-27"), false);
+    assert.equal(codeHeld({ active: true, expiresOn: null }, "2030-01-01"), true);
+    // Switched off by Sourja: the creator is free for a new card, like an expired code.
+    assert.equal(codeHeld({ active: false, expiresOn: "2027-01-26" }, "2026-12-28"), false);
+    assert.equal(codeHeld({ active: false, expiresOn: null }, "2026-12-28"), false);
+    // While a code is held the old card can't make a second one; once it's off, the chat reopens.
+    const settled = settledByCode(parked, codeHeld({ active: true, expiresOn: "2027-01-26" }, "2026-12-28"))!;
+    assert.equal(settled.state, "approved");
+    assert.equal(reopenedAfterExpiry(settled, codeHeld({ active: false, expiresOn: "2027-01-26" }, "2026-12-28"))?.state, "asking_handle");
+  });
+});
+

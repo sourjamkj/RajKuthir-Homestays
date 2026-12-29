@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { codeHeld } from "./collab-negotiation-rules";
 import type { CouponKind } from "./coupon-rules";
 import type { CollabOfferStatus, NormalizedCollabProposal } from "./collab-rules";
 
@@ -244,6 +245,20 @@ export async function latestCollabOfferForSender(senderId: string): Promise<Stor
   await ensureCollabTables();
   const { rows } = await pool.query<DbRow>(`SELECT * FROM collab_offers WHERE sender_id = $1 ORDER BY created_at DESC LIMIT 1`, [senderId]);
   return rows[0] ? mapRow(rows[0]) : null;
+}
+
+/** The creator's approved offer whose code still holds them (sent, or saved as a draft), newest first. */
+export async function codedCollabOfferForSender(senderId: string, todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)): Promise<StoredCollabOffer | null> {
+  await ensureCollabTables();
+  const { rows } = await pool.query<DbRow & { code_active: boolean; code_expires_on: string | null }>(
+    `SELECT o.*, c.active AS code_active, to_char(c.expires_on, 'YYYY-MM-DD') AS code_expires_on
+       FROM collab_offers o JOIN coupons c ON c.id = o.coupon_id
+      WHERE o.sender_id = $1 AND o.status IN ('approved', 'sent', 'send_failed')
+      ORDER BY o.created_at DESC`,
+    [senderId],
+  );
+  const held = rows.find((r) => codeHeld({ active: r.code_active, expiresOn: r.code_expires_on }, todayIst));
+  return held ? mapRow(held) : null;
 }
 
 /** Single-use state transition: claims a `pending` offer once, atomically. */

@@ -20,7 +20,7 @@ import {
   validateCollabProposal,
   type CollabProposalInput,
 } from "./collab-rules";
-import {
+import { codedCollabOfferForSender,
   claimPendingCollabOffer,
   createOrReusePendingCollabOffer,
   getCollabOffer,
@@ -241,6 +241,20 @@ export async function reviewCollabOffer(
       text: `This collab offer for ${existing.handle} expired on ${existing.expiresOn}, so I didn't approve it. Nothing was sent to the creator.`,
       offer: existing,
     };
+  }
+
+  if (action === "approve" && existing.status === "pending") {
+    // One code per creator deal: a later card (a repeat "Ok", an old card) closes instead of minting a second one.
+    const coded = await codedCollabOfferForSender(existing.senderId);
+    if (coded && coded.id !== id) {
+      const closed = await claimPendingCollabOffer(id, "rejected", `${reviewedBy}:already-coded`);
+      return {
+        ok: true,
+        status: "rejected",
+        text: `${existing.handle} already has code ${coded.couponCode}${coded.sentAt ? ", sent to them" : ""}. This card is closed, no second code was made and nothing was sent.`,
+        offer: closed ?? existing,
+      };
+    }
   }
 
   const claimed = await claimPendingCollabOffer(id, action === "approve" ? "approved" : "rejected", reviewedBy);

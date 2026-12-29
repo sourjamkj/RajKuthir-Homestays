@@ -18,7 +18,7 @@ import { NEGOTIATION_SQL } from "./collab-negotiate-sql";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import {
+import { reopenedAfterExpiry, settledByCode,
   adoptHostOffer,
   buildProposalInput,
   collabAwaitingOwner,
@@ -35,7 +35,7 @@ import {
 } from "./collab-negotiation-rules";
 import { proposeCollabDeal } from "./collab-service";
 import { answerCreatorDates } from "./collab-dates";
-import { recordCollabTrace } from "./collab-repo";
+import { codedCollabOfferForSender, recordCollabTrace } from "./collab-repo";
 import { collabCeilings, hermesCollabOfferOn, hermesCollabOn } from "./owner-settings-state";
 import { fetchCreatorPublicStats } from "./ig-client";
 import { getPeaks } from "./rates-repo";
@@ -225,9 +225,10 @@ async function answerCallAsk(
   }).catch(() => undefined);
   await recordCollabTrace({ channel, senderRef: igsid, handle: entry.creatorHandle, event: "engine", detail: "accepted and asked for a call: given the WhatsApp booking desk link, owner alerted" });
   const ceilings = collabCeilings();
+  const coded = await codedCollabOfferForSender(igsid).catch(() => null);
   const steps = collabBookingSteps({
     channel,
-    code: null,
+    code: coded?.couponCode ?? null,
     free: (entry.proposedKind ?? "free") === "free",
     minNights: entry.proposedNights ?? ceilings.minNights,
     maxNights: null,
@@ -244,7 +245,16 @@ async function negotiationStep(
   mediaAnalysis: IgMediaAnalysis | null,
   accountHandle: string | null,
 ): Promise<StepOutcome> {
-  const saved = await getOrCreateCollabEntry(igsid, channel);
+  const loaded = await getOrCreateCollabEntry(igsid, channel);
+  const coded = await codedCollabOfferForSender(igsid).catch(() => null);
+  // While their code is valid the deal is settled; once it has expired, a fresh offer is allowed.
+  const settled = settledByCode(loaded, Boolean(coded)) ?? reopenedAfterExpiry(loaded, Boolean(coded));
+  if (settled) {
+    await saveCollabEntry(settled);
+    const why = coded ? `already has code ${coded.couponCode}: no new card` : "earlier code expired: a new offer is allowed";
+    await recordCollabTrace({ channel, senderRef: igsid, handle: settled.creatorHandle, event: "engine", detail: `${loaded.state} → ${settled.state} · ${why}` });
+  }
+  const saved = settled ?? loaded;
   const stored = channel === "instagram" && !saved.creatorHandle && accountHandle ? { ...saved, creatorHandle: accountHandle } : saved;
   const hostOffer = latestHostOffer(events);
   const guestHandle = [...events].reverse().map((e) => (e.direction === "in" ? extractCreatorHandle(e.text) : null)).find(Boolean) ?? null;
@@ -267,14 +277,14 @@ async function negotiationStep(
   if (entry.state === "awaiting_owner_approval" || entry.state === "proposed" || entry.state === "approved") {
     // The creator accepted and the host hasn't confirmed yet: a date question gets the calendar, not "Sourja will reply".
     const todayIso = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-    const dates = await answerCreatorDates(events, entry.proposedNights ?? 2, todayIso);
+    const dates = await answerCreatorDates(events, entry.proposedNights ?? 2, todayIso, coded?.couponCode ?? null);
     if (dates) {
       await trace(entry, entry, dates.note);
       const who = entry.creatorHandle ?? "A creator";
       await notifyOwner({
         event: "guest_wants_host",
         title: `${who} asked about collab dates`,
-        body: `They were told:\n${dates.reply}\n\nNothing is booked: confirm the dates and send the code.`,
+        body: `They were told:\n${dates.reply}\n\n${coded ? `Nothing is booked: they book with their code ${coded.couponCode}.` : "Nothing is booked: confirm the dates and send the code."}`,
         dedupeKey: `collab-dates:${igsid}:${dates.note}`,
         href: "/admin/guests#collab-codes",
       }).catch(() => undefined);
