@@ -265,7 +265,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     invoiceReady: Boolean(ctx?.booking) && invoiceErr === null,
     invoiceProblem: invoiceErr,
     depositPaid: ctx?.booking?.depositStatus === "paid",
-    inHouse: guestTier(ctx?.booking ? { ...ctx.booking, depositPaid: ctx.booking.depositStatus === "paid" } : null, new Date()) === "in_house",
+    inHouse: guestTier(ctx?.booking ? { ...ctx.booking, depositPaid: ctx.booking.depositStatus === "paid", idsVerified: await stayIdsVerified(ctx.booking.id).catch(() => false) } : null, new Date()) === "in_house",
     refundRef,
     pets: ctx?.booking?.pets ?? ctx?.latestEnquiry?.pets ?? null,
     verificationTemplate: verificationTemplateName(),
