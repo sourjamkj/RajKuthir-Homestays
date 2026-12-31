@@ -5,6 +5,7 @@ import { arrivalProblem, portalProblem } from "./arrival-rules";
 import { depositTemplatesOn } from "./deposit-rules";
 import { depositTokenFor } from "./deposit-repo";
 import { stayIdsVerified } from "./guest-onboarding-repo";
+import { balanceSettled } from "./invoices";
 import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
 import { queueMessage } from "./notifications-repo";
@@ -82,7 +83,7 @@ export async function queueStayPortalOnArrival(bookingId: string, now = new Date
     .where(and(eq(whatsappMessages.bookingId, bookingId), eq(whatsappMessages.kind, "checkin_welcome")))
     .limit(1);
   const problem = portalProblem(
-    { status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut, depositPaid: Boolean(deposit?.paid), hasPhone: Boolean(to), idsVerified: await stayIdsVerified(bookingId) },
+    { status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut, depositPaid: Boolean(deposit?.paid), hasPhone: Boolean(to), idsVerified: await stayIdsVerified(bookingId), balancePaid: await balanceSettled(bookingId) },
     todayInIndia(now),
     existing?.sentAt ?? null,
     now,

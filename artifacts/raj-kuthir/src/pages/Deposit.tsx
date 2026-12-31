@@ -33,6 +33,8 @@ type View = {
   ids?: 'needed' | 'checking' | 'done';
   /** The ID page, while an ID is still to be added. */
   idUrl?: string | null;
+  /** Still to pay on the stay, asked for with the deposit at check-in. */
+  balancePaise?: number;
 };
 
 type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -216,7 +218,7 @@ export default function Deposit() {
           <>
             <Lead big={amount} name="Left to pay for your stay" sub={who} />
             <Panel>
-              <p className="mb-4">The refundable security deposit is separate.</p>
+              <p className="mb-4">The refundable security deposit is separate. <a href={`/deposit/${token}`} className="underline">Back to your deposit and stay page</a></p>
               {view.onlineUrl && <a href={view.onlineUrl} className="gp-go" data-testid="button-pay-balance-online">Pay online by card, UPI or net banking</a>}
               <UpiPay view={view} second={Boolean(view.onlineUrl)} />
               {!view.onlineUrl && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
@@ -228,6 +230,9 @@ export default function Deposit() {
       </GuestShell>
     );
   }
+
+  const owed = view.balancePaise ?? 0;
+  const payBalance = owed > 0 ? <a href={`/deposit/${token}?pay=balance`} className="gp-go mb-2" data-testid="link-pay-balance">Pay the {formatRupees(owed)} balance</a> : null;
 
   if (view.paid) {
     const before = todayInIndia() < view.checkOut;
@@ -242,8 +247,11 @@ export default function Deposit() {
                 ? `Your ${amount} is held safely. A photo ID is still needed: every guest's ID has to be in before the Wi-Fi, contacts and house rules open here.`
                 : view.ids === 'checking'
                   ? `Your ${amount} is held safely. Your IDs are being checked. The Wi-Fi, contacts and house rules open here once they pass.`
-                  : `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`}
+                  : owed > 0
+                    ? `Your ${amount} is held safely. A balance of ${formatRupees(owed)} is left: the Wi-Fi, contacts and house rules open here once it is received.`
+                    : `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`}
           </p>
+          {before && payBalance}
           {before && view.idUrl && <a href={view.idUrl} className="gp-go mb-2" data-testid="link-upload-id">Upload the ID</a>}
           {before && <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="gp-go"><MapPinIcon size="md" /> Directions to the villa</a>}
           {ref}
@@ -257,7 +265,8 @@ export default function Deposit() {
     <GuestShell pane="deposit">
       <Lead big={amount} name="Refundable deposit" sub={who} />
       <Panel>
-        <p className="mb-4">Pay it once. Your stay page opens with the Wi-Fi on check-in day, once every guest's ID is in too. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
+        <p className="mb-4">Pay it once. Your stay page opens with the Wi-Fi on check-in day, once every guest's ID is in too{owed > 0 ? ' and your balance is paid' : ''}. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
+        {payBalance}
         {error && <PanelError>{error}</PanelError>}
         {view.online && (
           <button type="button" onClick={() => void pay()} disabled={busy} className="gp-go" data-testid="button-pay-deposit">

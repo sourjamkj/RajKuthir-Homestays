@@ -20,7 +20,7 @@ import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requ
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 import { recordGuestQuote } from "./guest-quotes";
 import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
-import { guestDues } from "./invoices";
+import { balanceSettled, guestDues } from "./invoices";
 import { notifyOwner } from "./owner-alerts";
 import { normalisePhone, todayInIndia } from "./guest-lookup";
 import { depositTokenFor } from "./deposit-repo";
@@ -457,7 +457,7 @@ export function buildGuestMcpServer(): McpServer {
       title: "Send the staying guest their stay page button",
       description:
         "Use when a guest checking in today or staying now asks for the Wi-Fi, contacts, house rules or their stay page, or taps STAY HELP. Pass messageId (their latest WhatsApp message id); the stay comes from their number, never from you. " +
-        "The server sends them a WhatsApp button to their stay page: the deposit payment until it is paid, then the Wi-Fi, contacts and house rules once every guest's ID is verified, which close at the 11 am check-out. " +
+        "The server sends them a WhatsApp button to their stay page: the deposit payment until it is paid, then the Wi-Fi, contacts and house rules once every guest's ID is verified and no balance is left, which close at the 11 am check-out. " +
         "It opens on check-in day only. After it is sent, say in one line that the button is just above; never type the Wi-Fi, contacts or link yourself. If it is not sent, pass the reason on kindly.",
       inputSchema: { messageId: z.string().min(5).max(128) },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -485,7 +485,9 @@ export function buildGuestMcpServer(): McpServer {
       const body = !deposit.paid
         ? "Here is your stay page. Please pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid and every guest's ID is verified."
         : (await stayIdsVerified(stays[0].id))
-          ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
+          ? (await balanceSettled(stays[0].id))
+            ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
+            : "Here is your stay page. A balance is still to be paid: pay it from the page, and the Wi-Fi, contacts and house rules open there once it is received."
           : "Here is your stay page. A guest's photo ID is still needed: add it from the page, and the Wi-Fi, contacts and house rules open there once it is verified.";
       const sent = await sendInteractive({ to, message: { type: "cta_url", body, buttonText: "Open stay page", url: `${SITE_ORIGIN}/deposit/${deposit.token}` } });
       if (!sent.ok) return { content: [{ type: "text" as const, text: `Could not send the stay page: ${sent.error}. Hand off.` }], isError: true };

@@ -1,7 +1,7 @@
 import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, renderTemplatePreview, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
-import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
+import { balanceSettled, sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
 import { chargesTotalPaise } from "./booking-charges-repo";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
@@ -541,6 +541,12 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         await cancelWithReason(message.id, "Not sent: deposit recorded on or after check-out day", message.claimToken);
         continue;
       }
+    }
+
+    // Nor while a balance is left: it is paid with the deposit (owner, 31 Dec 2026). Looked at again shortly.
+    if (message.kind === "checkin_welcome" && message.bookingId && !(await balanceSettled(message.bookingId))) {
+      await requeueMessage(message.id, new Date(now.getTime() + 15 * 60_000));
+      continue;
     }
 
     // Check-in day welcome with the Pay button; an already-paid deposit needs no ask.

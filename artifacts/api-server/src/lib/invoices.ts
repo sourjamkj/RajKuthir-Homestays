@@ -11,7 +11,7 @@ import { rupees, upiDetails } from "./whatsapp-templates";
 import { CONFIRMATION_V2_TEMPLATE } from "./templates-v2";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { balancePaymentFor } from "./balance-payment";
-import { listCharges } from "./booking-charges-repo";
+import { ensureBookingChargesTable, listCharges } from "./booking-charges-repo";
 import { directExtrasFor } from "./booking-extension-repo";
 import { depositRecordFor } from "./deposit-repo";
 import { listBookingPayments } from "./guest-payments-repo";
@@ -28,6 +28,7 @@ import {
   type ConfirmationDelivery,
 } from "./confirmation-delivery";
 import {
+  keptLine,
   AUTO_EMAIL_SOURCES,
   SEND_WINDOW_DAYS,
   autoEmailDecision,
@@ -213,8 +214,32 @@ export async function buildInvoice(
           })
         : null,
   });
-  const pdf = await renderInvoicePdf(content, { receipt });
+  // What was kept from the deposit, with its reason, read live so a re-made invoice follows any change.
+  const kept = keptLine(await depositRecordFor(booking.id).catch(() => null));
+  const pdf = await renderInvoicePdf(content, { receipt: [receipt, kept].filter(Boolean).join(" ") || null });
   return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Invoice-${row.number}`, now) } };
+}
+
+/**
+ * What a guest must clear, with the deposit, before the check-in details open (owner, 31 Dec 2026): the
+ * confirmation's balance, less charges added after check-in began, so an in-stay extra never locks a guest out.
+ * A channel's commission is never in it. 0 when no figure can be worked out, since nothing can then be asked for.
+ */
+export async function checkinBalancePaise(bookingId: string): Promise<number> {
+  const balance = await confirmationBalance(bookingId);
+  if (!balance.ok || balance.balancePaise <= 0) return 0;
+  await ensureBookingChargesTable();
+  const { rows } = await pool.query<{ later: number }>(
+    `SELECT COALESCE(sum(amount_paise), 0)::int AS later FROM booking_charges
+      WHERE booking_id = $1 AND created_at > ($2::date + time '12:00') AT TIME ZONE 'Asia/Kolkata'`,
+    [bookingId, balance.booking.checkIn],
+  );
+  return Math.max(0, balance.balancePaise - rows[0]!.later);
+}
+
+/** For the gate: an unreadable balance counts as unpaid. */
+export async function balanceSettled(bookingId: string): Promise<boolean> {
+  return checkinBalancePaise(bookingId).then((owed) => owed === 0, () => false);
 }
 
 /** What the booking confirmation would show as still to pay, without building the PDF. */
@@ -492,7 +517,7 @@ export async function emailConfirmationFirstTime(bookingId: string): Promise<voi
 }
 
 /** The confirmation PDF as the Document header of the confirmation template. */
-async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoice, params?: string[]): Promise<SendResult> {
+async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoice, params?: string[], manual = false): Promise<SendResult> {
   const { content, pdf, filename } = invoice;
   const media = await uploadMedia({ bytes: pdf, mimeType: "application/pdf", filename });
   if (!media.ok) return { ok: false, error: `PDF upload refused: ${media.error}`, retryable: true };
@@ -503,6 +528,7 @@ async function sendPdfTemplate(to: string, template: string, invoice: BuiltInvoi
     // the guest types into /welcome and the pre-arrival form.
     params: params ?? [content.billedTo.name.split(/\s+/)[0] || "there", content.stay.reference ?? content.number],
     headerDocument: { mediaId: media.mediaId, filename },
+    manual,
   });
   return sent;
 }
@@ -530,14 +556,14 @@ export async function sendConfirmationOnWhatsapp(
  * UPI QR is for exactly what is still owed. Without a UPI ID the PDF has no QR,
  * so it is refused rather than sent pointing at nothing.
  */
-export async function sendBalanceReminderOnWhatsapp(bookingId: string, to: string, now = new Date()): Promise<SendResult> {
+export async function sendBalanceReminderOnWhatsapp(bookingId: string, to: string, now = new Date(), manual = false): Promise<SendResult> {
   if (!upiDetails()) return { ok: false, error: "Not sent: RAJ_KUTHIR_UPI_ID / RAJ_KUTHIR_UPI_NAME are not set, so the PDF would have no QR", retryable: false };
   const built = await buildConfirmation(bookingId, now);
   if (!built.ok) return { ok: false, error: `Not sent: ${built.error}`, retryable: false };
   const { content } = built.invoice;
   if (content.balancePaise <= 0) return { ok: false, error: "Not sent: nothing left to pay", retryable: false };
   const first = content.billedTo.name.split(/\s+/)[0] || "there";
-  return sendPdfTemplate(to, BALANCE_TEMPLATE, built.invoice, [first, rupees(content.balancePaise), content.stay.reference ?? content.number]);
+  return sendPdfTemplate(to, BALANCE_TEMPLATE, built.invoice, [first, rupees(content.balancePaise), content.stay.reference ?? content.number], manual);
 }
 
 /**

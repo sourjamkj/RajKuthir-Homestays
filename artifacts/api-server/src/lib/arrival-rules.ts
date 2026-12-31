@@ -10,6 +10,7 @@ export type ArrivalFacts = {
   depositPaid: boolean;
   hasPhone: boolean;
   idsVerified: boolean;
+  balancePaid?: boolean;
 };
 
 /** Why the deposit link can't go now, in words for the owner, or null when it can. */
@@ -58,6 +59,7 @@ export function portalProblem(b: ArrivalFacts, todayIst: string, lastSentAt: Dat
   if (todayIst > b.checkOut) return "This stay has checked out.";
   if (!b.depositPaid) return "The deposit isn't paid yet.";
   if (!b.idsVerified) return "The guests' IDs aren't all verified yet.";
+  if (b.balancePaid === false) return "A balance is still to be paid.";
   if (!b.hasPhone) return "The booking has no WhatsApp number.";
   if (lastSentAt && now.getTime() - lastSentAt.getTime() < 10 * 60_000) return "The stay page was sent a few minutes ago.";
   return null;

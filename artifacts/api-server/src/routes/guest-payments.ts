@@ -2,6 +2,9 @@ import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
 import { changeCharge, listCharges } from "../lib/booking-charges-repo";
+import { depositKept } from "../lib/deposit-repo";
+import { confirmationBalance, sendBalanceReminderOnWhatsapp } from "../lib/invoices";
+import { toWhatsappNumber } from "../lib/whatsapp-client";
 import { parseCharge } from "../lib/booking-charges-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
@@ -120,7 +123,31 @@ router.get("/admin/bookings/:id/charges", requireAdmin, async (req, res) => {
     return;
   }
   res.setHeader("Cache-Control", "no-store");
-  res.json({ charges: await listCharges(req.params.id) });
+  const balance = await confirmationBalance(req.params.id);
+  res.json({
+    charges: await listCharges(req.params.id),
+    // The invoice's own balance, so the console can't show a channel's commission as due.
+    balancePaise: balance.ok ? balance.balancePaise : null,
+    kept: await depositKept(req.params.id).catch(() => null),
+  });
+});
+
+/** The owner's "Send balance reminder": the approved message with a fresh confirmation PDF. Counts as that reminder, so it isn't repeated. */
+router.post("/admin/bookings/:id/balance-reminder", requireAdmin, async (req, res) => {
+  const { id } = req.params;
+  const booking = isId(id) ? await bookingForLedger(id) : null;
+  const to = toWhatsappNumber(booking?.phone);
+  if (!booking || booking.status === "cancelled" || !to) {
+    res.status(409).json({ error: "This booking has no WhatsApp number to send to." });
+    return;
+  }
+  const result = await sendBalanceReminderOnWhatsapp(booking.id, to, new Date(), true);
+  if (!result.ok) {
+    res.status(502).json({ error: result.error });
+    return;
+  }
+  recordOwnerAudit(res, "balance.remind", { bookingId: booking.id });
+  res.json({ sent: true });
 });
 
 /** Adds, edits or removes an extra charge. The booking's total moves with it; nothing is sent to the guest. */
@@ -136,7 +163,7 @@ router.post(["/admin/bookings/:id/charges", "/admin/bookings/:id/charges/:charge
     res.status(400).json({ error: parsed.error });
     return;
   }
-  const result = await changeCharge(id, chargeId ?? null, parsed?.value ?? null);
+  const result = await changeCharge(id, chargeId ?? null, parsed?.value ?? null, chargeId === undefined && req.body?.fromDeposit === true);
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;
