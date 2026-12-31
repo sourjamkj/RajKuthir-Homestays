@@ -12,6 +12,8 @@ import { CONFIRMATION_V2_TEMPLATE } from "./templates-v2";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { balancePaymentFor } from "./balance-payment";
 import { directExtrasFor } from "./booking-extension-repo";
+import { depositRecordFor } from "./deposit-repo";
+import { listBookingPayments } from "./guest-payments-repo";
 import { documentsForRefs, type OtaDocumentMeta } from "./ota-documents";
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_ORIGIN } from "./seo";
@@ -32,6 +34,7 @@ import {
   invoiceContent,
   invoiceEmail,
   invoiceNumber,
+  confirmationMoney,
   confirmationProblem,
   invoiceProblem,
   invoiceWhatsappParams,
@@ -215,8 +218,8 @@ export async function confirmationBalance(bookingId: string): Promise<{ ok: true
 
 /**
  * The booking confirmation: the same layout, titled BOOKING CONFIRMATION,
- * with the booking reference, advance received, the balance due at check-in
- * and — when there is a balance and a UPI ID is configured — a QR for it.
+ * with the booking reference, each payment and the deposit as the guest file
+ * has them now, the balance and — when there is a balance and a UPI ID is configured — a QR for it.
  * Not numbered and not an invoice; nothing is stored.
  */
 export async function buildConfirmation(
@@ -255,7 +258,18 @@ export async function buildConfirmation(
           utr: source.utr,
         })
       : null;
-  const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt }));
+  const payments = await listBookingPayments(booking.id);
+  const money = confirmationMoney({
+    content,
+    source: booking.source,
+    receivedPaise: booking.receivedPaise,
+    payments,
+    deposit: await depositRecordFor(booking.id),
+    today: istDateOf(now),
+  });
+  // The receipt is the advance's own; next to later payments it has to say so.
+  const receiptLine = receipt && payments.length > 0 ? `Advance: ${receipt}` : receipt;
+  const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt: receiptLine, money, asOf: now }));
   return { ok: true, invoice: { content, pdf, filename: `Booking-Confirmation-${reference.replace(/[^\w-]+/g, "-")}.pdf` } };
 }
 

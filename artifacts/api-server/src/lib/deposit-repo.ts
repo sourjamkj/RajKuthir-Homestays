@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 
+import type { DepositRecord } from "./invoice-rules";
 import { logger } from "./logger";
 import { DEPOSIT_PAISE, newDepositToken, refundNoticeRef } from "./deposit-rules";
 
@@ -375,6 +376,27 @@ export async function depositPaidAtFor(bookingId: string): Promise<{ paidAt: Dat
     [bookingId],
   );
   return rows[0]?.paidAt ? { paidAt: rows[0].paidAt, checkOut: rows[0].checkOut } : null;
+}
+
+/** The stay's deposit as recorded: when it came in and what has gone back. Null when it is not paid. */
+export async function depositRecordFor(bookingId: string): Promise<DepositRecord | null> {
+  if (!(await ensureDepositsTable())) throw new Error("The security deposit tables are not ready.");
+  const { rows } = await pool.query<{ paidPaise: number; paidOn: string | null; refundedPaise: number; refundedOn: string | null }>(
+    `SELECT COALESCE(sum(p.amount_paise), 0)::int AS "paidPaise",
+            to_char(min(COALESCE(p.paid_at, p.created_at)) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "paidOn",
+            COALESCE(sum(r.amount), 0)::int AS "refundedPaise",
+            to_char(max(r.at) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "refundedOn"
+       FROM booking_security_deposits d
+       JOIN security_deposit_payments p ON p.deposit_id = d.id AND p.status = 'captured'
+       LEFT JOIN LATERAL (
+         SELECT sum(f.amount_paise) AS amount, max(COALESCE(f.processed_at, f.created_at)) AS at
+           FROM security_deposit_refunds f WHERE f.payment_id = p.id AND f.status = 'processed'
+       ) r ON true
+      WHERE d.booking_id = $1`,
+    [bookingId],
+  );
+  const row = rows[0];
+  return row?.paidOn ? { ...row, paidOn: row.paidOn } : null;
 }
 
 /** The deposit a Razorpay payment id was recorded against, with how many captured payments that deposit has. */

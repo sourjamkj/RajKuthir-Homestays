@@ -79,6 +79,12 @@ if (!url) {
     assert.match(sent[0]!.notes.note, /Broken vase/);
     assert.deepEqual(await live(), [{ amount_paise: 90_000, deduction_paise: 160_000, deduction_note: "Broken vase", method: "razorpay", status: "processed" }]);
     assert.equal(await repo.depositRefundReference(bookingId), null);
+    // The booking confirmation prints this record.
+    const record = await repo.depositRecordFor(bookingId);
+    assert.equal(record?.paidPaise, 250_000);
+    assert.equal(record?.refundedPaise, 90_000);
+    assert.match(String(record?.refundedOn), /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(await repo.depositRecordFor("00000000-0000-4000-8000-000000000000"), null);
   });
 
   test("a different refund already on Razorpay stops it; the matching deduction records that one", async () => {

@@ -128,12 +128,23 @@ router.patch("/admin/whatsapp/conversations/:phone/crm", async (req, res) => {
     res.status(400).json({ error: "Invalid booking ID." });
     return;
   }
+  // The form sends the name on every save, so only a name that was changed goes to the booking.
+  const name = typeof body.contactName === "string" ? body.contactName.trim().slice(0, 120) : "";
+  const before = name ? await getWaCrmContext(phone) : null;
   await updateWaCrmMetadata(phone, {
     ...(body.contactName !== undefined ? { contactName: typeof body.contactName === "string" ? body.contactName : null } : {}),
     ...(body.tags !== undefined ? { tags: Array.isArray(body.tags) ? body.tags.map(String) : [] } : {}),
     ...(body.hostNotes !== undefined ? { hostNotes: typeof body.hostNotes === "string" ? body.hostNotes : null } : {}),
     ...(bookingId !== undefined ? { assignedBookingId: bookingId } : {}),
   });
+  if (before?.booking && name !== (before.contactName ?? before.booking.guestName)) {
+    // The confirmation and invoice print the booking's name. Only on the guest's own booking: a companion's chat can be linked to it too.
+    await pool.query(
+      `UPDATE bookings SET guest_name = $2, updated_at = now()
+        WHERE id = $1 AND right(regexp_replace(COALESCE(guest_phone, ''), '\\D', '', 'g'), 10) = right($3, 10)`,
+      [before.booking.id, name, phone],
+    );
+  }
   recordOwnerAudit(res, "whatsapp.conversation.crm_update", { phone });
   res.json(await getWaCrmContext(phone));
 });
