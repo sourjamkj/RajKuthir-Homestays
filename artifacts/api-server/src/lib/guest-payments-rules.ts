@@ -17,6 +17,9 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = {
   ota: "OTA payout",
 };
 
+/** Kept out of the security deposit: never typed in "Record payment", only by a deduction. */
+export const DEPOSIT_METHOD_LABEL = "From security deposit";
+
 // One stay never costs more than this; a bigger figure is a typo.
 const MAX_PAISE = 10_00_000_00;
 

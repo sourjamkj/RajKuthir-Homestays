@@ -8,7 +8,7 @@
  * Pure — invoices.ts does the database, PDF and email.
  */
 
-import { ledgerView, METHOD_LABELS, type LedgerRow, type PaymentMethod } from "./guest-payments-rules.ts";
+import { DEPOSIT_METHOD_LABEL, ledgerView, METHOD_LABELS, type LedgerRow, type PaymentMethod } from "./guest-payments-rules.ts";
 import { securityDepositNote } from "./party.ts";
 
 export const BUSINESS = {
@@ -280,15 +280,21 @@ export function invoiceContent(input: {
 }
 
 /** What the site has on record for the stay's security deposit. Null: not paid yet. */
-export type DepositRecord = { paidPaise: number; paidOn: string; refundedPaise: number; refundedOn: string | null };
+export type DepositRecord = { paidPaise: number; paidOn: string; refundedPaise: number; refundedOn: string | null; keptPaise?: number; keptNote?: string | null };
+
+/** "₹270 kept from the security deposit: broken vase." Empty when nothing was kept. */
+export function keptLine(deposit: DepositRecord | null): string {
+  return deposit?.keptPaise ? `₹${rupeesText(deposit.keptPaise)} kept from the security deposit${deposit.keptNote ? `: ${deposit.keptNote}` : ""}.` : "";
+}
 
 /** The deposit as the guest file has it: still to pay, received, or refunded. */
 export function depositLine(deposit: DepositRecord | null): string {
   if (!deposit) return `${securityDepositNote()}.`;
   const received = `₹${rupeesText(deposit.paidPaise)} received on ${prettyDate(deposit.paidOn)}`;
+  const kept = keptLine(deposit) ? ` ${keptLine(deposit)}` : "";
   return deposit.refundedOn
-    ? `Security deposit: ${received}, ₹${rupeesText(deposit.refundedPaise)} refunded on ${prettyDate(deposit.refundedOn)}.`
-    : `Refundable security deposit: ${received}, to be refunded after check-out.`;
+    ? `Security deposit: ${received}, ₹${rupeesText(deposit.refundedPaise)} refunded on ${prettyDate(deposit.refundedOn)}.${kept}`
+    : `Refundable security deposit: ${received}, to be refunded after check-out.${kept}`;
 }
 
 export type ConfirmationMoney = {
@@ -324,7 +330,7 @@ export function confirmationMoney(input: {
     ? [
         ...(ledger.earlierPaise > 0 ? [{ label: "Advance received", amountPaise: ledger.earlierPaise }] : []),
         ...payments.map((p) => ({
-          label: `${METHOD_LABELS[p.method as PaymentMethod] ?? p.method}, ${prettyDate(p.paidOn).replace(/ \d{4}$/, "")}`,
+          label: `${p.method === "deposit" ? DEPOSIT_METHOD_LABEL : (METHOD_LABELS[p.method as PaymentMethod] ?? p.method)}, ${prettyDate(p.paidOn).replace(/ \d{4}$/, "")}`,
           amountPaise: p.amountPaise,
         })),
         { label: "Total received", amountPaise: content.paidPaise },

@@ -5,6 +5,7 @@ import { lookupBooking, todayInIndia } from "../lib/guest-lookup";
 import { guestTier } from "../lib/booking-flow-rules";
 import { stayIdsVerified } from "../lib/guest-onboarding-repo";
 import { depositPaidAtFor } from "../lib/deposit-repo";
+import { balanceSettled } from "../lib/invoices";
 import { notifyOwner } from "../lib/owner-alerts";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
 import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
@@ -56,7 +57,7 @@ const MESSAGES = {
   phone_mismatch:
     "That mobile number does not match the one on this booking. Use the number you booked with, or message the host.",
   not_open:
-    "The Wi-Fi, contacts and arrival details open on your check-in day once every guest's ID is verified and the refundable security deposit is paid, and close at the 11 am check-out.",
+    "The Wi-Fi, contacts and arrival details open on your check-in day once every guest's ID is verified and the refundable security deposit and any balance are paid, and close at the 11 am check-out.",
 } as const;
 
 /**
@@ -66,7 +67,7 @@ const MESSAGES = {
 async function packClosed(result: { bookingId: string; phoneOnFile: boolean; booking: { checkIn: string; checkOut: string } }): Promise<boolean> {
   if (!result.phoneOnFile) return true;
   const paid = (await depositPaidAtFor(result.bookingId).catch(() => null)) !== null;
-  return guestTier({ status: "confirmed", checkIn: result.booking.checkIn, checkOut: result.booking.checkOut, depositPaid: paid, idsVerified: await stayIdsVerified(result.bookingId).catch(() => false) }, new Date()) !== "in_house";
+  return guestTier({ status: "confirmed", checkIn: result.booking.checkIn, checkOut: result.booking.checkOut, depositPaid: paid, idsVerified: await stayIdsVerified(result.bookingId).catch(() => false), balancePaid: await balanceSettled(result.bookingId) }, new Date()) !== "in_house";
 }
 
 /**

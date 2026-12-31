@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { channelPayment } from '@/lib/guest-file';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, parseISO } from 'date-fns';
@@ -2745,6 +2746,8 @@ const PREPAID_CHANNELS = new Set<string>(['airbnb', 'makeMyTrip']);
 function guestBalancePaise(stay: GuestStay): number | null {
   if (PREPAID_CHANNELS.has(stay.source)) return 0;
   if (stay.grossPaise == null || stay.receivedPaise == null) return null;
+  // Booking.com paid out: the gap is its commission (guest-file.ts channelPayment).
+  if (channelPayment(stay)) return 0;
   return Math.max(0, stay.grossPaise - stay.receivedPaise);
 }
 

@@ -26,6 +26,7 @@ export type AlertBooking = {
   pets: number | null;
   grossPaise: number | null;
   receivedPaise: number | null;
+  commissionPaise?: number | null;
   createdAt: Date;
 };
 
@@ -89,6 +90,9 @@ const PREPAID = new Set(["airbnb", "makeMyTrip"]);
  */
 export function paymentStatus(b: AlertBooking): "Paid" | "Due" {
   if (PREPAID.has(b.source)) return "Paid";
+  // Booking.com can be pay-at-property: once its payout is in, the gap is commission (guest-file.ts channelPayment).
+  const received = b.receivedPaise ?? 0;
+  if (b.source === "bookingCom" && b.grossPaise !== null && received > 0 && received + (b.commissionPaise ?? b.grossPaise - received) >= b.grossPaise) return "Paid";
   const balance = balancePaise(b);
   return balance === 0 ? "Paid" : "Due";
 }

@@ -117,6 +117,7 @@ export async function runCaretakerAlerts(now = new Date()): Promise<{ sent: numb
         pets: bookings.pets,
         grossPaise: bookings.grossPaise,
         receivedPaise: bookings.receivedPaise,
+        commissionPaise: bookings.commissionPaise,
         createdAt: bookings.createdAt,
       })
       .from(bookings)
@@ -231,6 +232,7 @@ export async function caretakerQueue(now = new Date()): Promise<CaretakerQueueIt
       pets: bookings.pets,
       grossPaise: bookings.grossPaise,
       receivedPaise: bookings.receivedPaise,
+      commissionPaise: bookings.commissionPaise,
       createdAt: bookings.createdAt,
     })
     .from(bookings)
@@ -276,6 +278,7 @@ const ALERT_COLUMNS = {
   pets: bookings.pets,
   grossPaise: bookings.grossPaise,
   receivedPaise: bookings.receivedPaise,
+  commissionPaise: bookings.commissionPaise,
   createdAt: bookings.createdAt,
 };
 

@@ -10,6 +10,7 @@ import {
   removeBookingCharge,
   removeBookingPayment,
   saveBookingCharge,
+  sendBalanceReminder,
   type BookingCharge,
   type PaymentMethod,
 } from '@workspace/admin-client';
@@ -23,7 +24,8 @@ const METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'ota', label: 'OTA payout' },
   { value: 'cash', label: 'Cash' },
 ];
-const methodLabel = (m: string) => METHODS.find((x) => x.value === m)?.label ?? m;
+const methodLabel = (m: string) => (m === 'deposit' ? 'From security deposit' : (METHODS.find((x) => x.value === m)?.label ?? m));
+const CHANNELS: Record<string, string> = { airbnb: 'Airbnb', bookingCom: 'Booking.com', makeMyTrip: 'MakeMyTrip' };
 const day = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const indiaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
@@ -41,7 +43,7 @@ const field =
  */
 export function GuestMoney(props: {
   phone: string;
-  booking: { id: string; reference: string | null; grossPaise: number | null; status: string } | null;
+  booking: { id: string; reference: string | null; grossPaise: number | null; status: string; source: string; commissionPaise?: number | null; depositStatus?: string | null } | null;
   quote: { totalPaise: number; advancePaise: number | null } | null;
   onChanged: () => void;
   onNotice: (text: string) => void;
@@ -65,7 +67,7 @@ export function GuestMoney(props: {
   });
 
   // null: form closed. id null: a new charge.
-  const [charge, setCharge] = useState<{ id: string | null; label: string; amount: string } | null>(null);
+  const [charge, setCharge] = useState<{ id: string | null; label: string; amount: string; fromDeposit?: boolean } | null>(null);
   const chargeList = useQuery({
     queryKey: ['booking-charges', live?.id],
     queryFn: () => getBookingCharges(live!.id),
@@ -124,7 +126,7 @@ export function GuestMoney(props: {
   });
 
   const saveCharge = useMutation({
-    mutationFn: () => saveBookingCharge(live!.id, charge!.id, { label: charge!.label, amountRupees: Number(charge!.amount.replace(/,/g, '')) }),
+    mutationFn: () => saveBookingCharge(live!.id, charge!.id, { label: charge!.label, amountRupees: Number(charge!.amount.replace(/,/g, '')), fromDeposit: charge!.fromDeposit }),
     onSuccess: () => {
       props.onNotice('Charge saved. Nothing was sent to the guest.');
       setCharge(null);
@@ -149,6 +151,21 @@ export function GuestMoney(props: {
   const earlier = ledger.data?.earlierPaise ?? 0;
   const received = ledger.data?.receivedPaise ?? 0;
   const total = live?.grossPaise ?? null;
+  // The server's balance is the invoice's: a channel's commission is never in it. Only Booking.com can still be
+  // pay-at-property, when nothing shows the guest paid it there.
+  const commissionKnown = live?.commissionPaise ?? null;
+  const atProperty = live?.source === 'bookingCom' && total !== null && received + (commissionKnown ?? (received > 0 ? total - received : 0)) < total;
+  const balance = total === null ? 0 : atProperty ? Math.max(total - (commissionKnown ?? 0) - received, 0) : (chargeList.data?.balancePaise ?? Math.max(total - received, 0));
+  const channel = live ? CHANNELS[live.source] : undefined;
+  const commission = channel && total !== null ? Math.max(total - received - balance, 0) : 0;
+  const kept = chargeList.data?.kept;
+
+  const remind = useMutation({
+    mutationFn: () => sendBalanceReminder(live!.id),
+    onSuccess: () => props.onNotice('Balance reminder sent on WhatsApp.'),
+    onError: fail,
+  });
+
   const amountOk = /^\d[\d,]*$/.test(form.amount.trim()) && Number(form.amount.replace(/,/g, '')) > 0;
   const chargeRupees = charge && /^\d[\d,]*$/.test(charge.amount.trim()) ? Number(charge.amount.replace(/,/g, '')) : 0;
   const chargeOk = Boolean(charge?.label.trim()) && chargeRupees > 0;
@@ -256,10 +273,31 @@ export function GuestMoney(props: {
                 <td colSpan={2} className="py-2 text-muted-foreground">No payments recorded yet.</td>
               </tr>
             )}
-            {total != null && ledger.isSuccess && (
+            {ledger.isSuccess && !chargeList.isLoading && commission > 0 && (
+              <tr className="border-t border-muted">
+                <td className="py-2">{channel} commission <span className="text-muted-foreground">· not owed by the guest</span></td>
+                <td className="py-2 text-right font-mono tabular-nums">−{rupees(commission)}</td>
+              </tr>
+            )}
+            {total != null && ledger.isSuccess && !chargeList.isLoading && (
               <tr className="border-t border-foreground/60">
-                <td className="py-2 font-semibold">Balance</td>
-                <td className="py-2 text-right font-mono font-medium tabular-nums">{rupees(Math.max(total - received, 0))}</td>
+                <td className="py-2 font-semibold">
+                  Balance
+                  {/* Booking.com pay-at-property isn't on the invoice's balance, so there is no reminder to send for it. */}
+                  {balance > 0 && !atProperty && (
+                    <button
+                      type="button"
+                      className="ml-3 text-xs font-semibold text-primary underline-offset-2 hover:underline disabled:opacity-50"
+                      disabled={remind.isPending}
+                      onClick={() => {
+                        if (window.confirm(`Send a WhatsApp reminder for ${rupees(balance)} to this guest?`)) remind.mutate();
+                      }}
+                    >
+                      {remind.isPending ? 'Sending…' : 'Send balance reminder'}
+                    </button>
+                  )}
+                </td>
+                <td className="py-2 text-right font-mono font-medium tabular-nums">{rupees(balance)}</td>
               </tr>
             )}
           </tbody>
@@ -278,6 +316,9 @@ export function GuestMoney(props: {
           </tbody>
         </table>
       ) : null}
+      {kept && kept.paise > 0 && (
+        <p className="text-sm">{rupees(kept.paise)} kept from the security deposit{kept.note ? `: ${kept.note}` : ''}.</p>
+      )}
       {ledger.isError && <p className="text-sm text-terracotta">Couldn't load the payments. Refresh to try again.</p>}
 
       {chargeList.isError && <p className="text-sm text-terracotta">Couldn't load the extra charges. Refresh to try again.</p>}
@@ -308,8 +349,14 @@ export function GuestMoney(props: {
             <span className="mb-1 block text-xs text-muted-foreground">Amount (₹)</span>
             <input inputMode="numeric" value={charge.amount} onChange={(e) => setCharge({ ...charge, amount: e.target.value })} className={field + ' font-mono'} />
           </label>
+          {!charge.id && (live.depositStatus === 'paid' || live.depositStatus === 'refunded') && (
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={charge.fromDeposit ?? false} onChange={(e) => setCharge({ ...charge, fromDeposit: e.target.checked })} />
+              Taken from their security deposit
+            </label>
+          )}
           <p className="text-xs text-muted-foreground">
-            {chargeOk && nextTotal !== null ? `Total becomes ${rupees(nextTotal)} and balance ${rupees(Math.max(nextTotal - received, 0))}. ` : ''}
+            {chargeOk && nextTotal !== null ? `Total becomes ${rupees(nextTotal)}${charge.fromDeposit ? ', paid from the deposit' : ` and balance ${rupees(Math.max(balance + nextTotal - (total ?? 0), 0))}`}. ` : ''}
             The confirmation, invoice and payment link use the new figure. Nothing is sent to the guest.
           </p>
           <div className="flex flex-wrap gap-2">

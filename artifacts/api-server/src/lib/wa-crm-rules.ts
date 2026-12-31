@@ -345,7 +345,7 @@ export function buildCrmTemplateOptions(ctx: {
       ready: hasBooking && ctx.inHouse !== false,
       notReadyReason: !hasBooking
         ? "Link a booking first for the Stay details button."
-        : ctx.inHouse === false ? "Wi-Fi and contacts go only to a guest staying now whose IDs are all verified and ₹2,500 deposit is paid." : null,
+        : ctx.inHouse === false ? "Wi-Fi and contacts go only to a guest staying now whose IDs are all verified, deposit paid and no balance left." : null,
       paramLabels: ["Guest first name"],
       defaultParams: [first],
     },

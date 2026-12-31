@@ -45,7 +45,8 @@ import {
 import { razorpaySignatureValid } from "../lib/razorpay-rules";
 import { upiDetails } from "../lib/whatsapp-templates";
 import { balanceOnlineLink, balancePaymentFor } from "../lib/balance-payment";
-import { confirmationBalance } from "../lib/invoices";
+import { checkinBalancePaise, confirmationBalance } from "../lib/invoices";
+import { deductionsFromConsole, recordDeduction } from "../lib/booking-charges-repo";
 import { runNotifications } from "../lib/notifications";
 import { testStayIds } from "../lib/test-stay-filter";
 import { refundNeedsOwner } from "../lib/test-stay-rules";
@@ -75,7 +76,7 @@ router.post("/deposit/sos", async (req, res) => {
   try {
     const deposit = await openDeposit(req.body?.token);
     // SOS never waits on the ID check: it is safety, not check-in details.
-    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified: true }, new Date()) === "in_house";
+    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified: true, balancePaid: true }, new Date()) === "in_house";
     if (!deposit || !staying) {
       res.status(404).json({ error: "This link isn't active just now. Please call 112 in an emergency." });
       return;
@@ -104,7 +105,8 @@ router.post("/deposit/view", async (req, res) => {
     // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
     // notes, from check-in day until the 11 am check-out, then they are gone.
     const idsVerified = await stayIdsVerified(deposit.bookingId);
-    const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified }, new Date()) === "in_house";
+    const balancePaise = await checkinBalancePaise(deposit.bookingId);
+    const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified, balancePaid: balancePaise === 0 }, new Date()) === "in_house";
     const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" ? "checking" : "needed";
     // The link to the ID page, only while an ID is still to be added.
     // Without the key a link can't be reused, and a page view must never replace the one already sent.
@@ -127,6 +129,7 @@ router.post("/deposit/view", async (req, res) => {
       payee: !razorpayConfig() && upi ? { upiId: upi.id, name: upi.name } : null,
       stay,
       ids,
+      balancePaise,
       idUrl: idToken ? `/pre-arrival#${idToken}` : null,
     });
   } catch (error) {
@@ -345,6 +348,7 @@ router.post("/ops/deposits/refund/partial", async (req, res) => {
   }
   for (const claim of claims) await finishManualRefund(claim.id, null);
   logger.info({ bookingId, deductionPaise: split.deductionPaise }, "Part deposit refund recorded as made outside Razorpay");
+  await noteDeduction(bookingId, split);
   res.json({ ok: true, reference: deposit.reference, amountPaise: deposit.amountPaise, refundPaise: split.refundPaise, deductionPaise: split.deductionPaise });
 });
 
@@ -355,6 +359,18 @@ router.post("/ops/deposits/refund/partial", async (req, res) => {
  * each payment at most once; a refund already made in the Razorpay dashboard
  * is recorded, never repeated.
  */
+/** Puts a deduction on the stay's money. A failure is logged and alerted, never undoes the refund. */
+async function noteDeduction(bookingId: string, split: { deductionPaise: number; note: string | null }): Promise<void> {
+  if (split.deductionPaise <= 0) return;
+  try {
+    const balance = await confirmationBalance(bookingId);
+    await recordDeduction(bookingId, split.deductionPaise, split.note ?? "Kept from security deposit", balance.ok ? balance.balancePaise : 0);
+  } catch (error) {
+    logger.error({ err: error, bookingId }, "Could not put the deposit deduction on the stay");
+    void notifyOwner({ event: "guest_wants_host", title: "Deduction not on the stay", body: `₹${split.deductionPaise / 100} was kept from a deposit but not added to the booking. Add it in Money.`, href: "/admin/desk", urgent: true });
+  }
+}
+
 async function refundBooking(
   bookingId: string,
   opts: { deductRupees?: unknown; deductReason?: unknown; upiRef?: string | null; tellGuest?: boolean },
@@ -364,7 +380,9 @@ async function refundBooking(
   const deposit = (await dueDeposits()).find((d) => d.bookingId === bookingId);
   if (!deposit) return refuse(409, "Nothing to refund for that booking (not paid, or already refunded).");
   if (!refundDue(deposit, now)) return refuse(409, `The deposit can be refunded from the 11 am check-out on ${deposit.checkOut}, after the caretaker's check.`);
-  const split = refundSplit(deposit.amountPaise, opts.deductRupees, opts.deductReason);
+  // A deduction already recorded from the console is kept here too, so the money matches the invoice.
+  const noted = opts.deductRupees === undefined ? await deductionsFromConsole(bookingId) : null;
+  const split = noted?.paise ? refundSplit(deposit.amountPaise, noted.paise / 100, noted.note) : refundSplit(deposit.amountPaise, opts.deductRupees, opts.deductReason);
   if (!split.ok) return refuse(400, split.error);
   if (split.deductionPaise > 0 && deposit.payments > 1) return refuse(409, "This deposit came in more than one payment, so a deduction can't be split here. Refund it in Razorpay.");
   const claims = await claimDepositRefunds(bookingId, { paise: split.deductionPaise, note: split.note });
@@ -424,6 +442,7 @@ async function refundBooking(
     }
   }
   if (manual && opts.tellGuest) await allowManualRefundNotice(bookingId);
+  if (refunded + adopted + manual) await noteDeduction(bookingId, split);
   if (refunded + adopted + manual && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Post-refund send failed"));
   if (needsUpiRef && !(refunded + adopted + manual)) {
     return refuse(400, `This deposit was paid by UPI to you. Pay ₹${(split.refundPaise / 100).toLocaleString("en-IN")} back by UPI, then enter its UPI reference here.`);

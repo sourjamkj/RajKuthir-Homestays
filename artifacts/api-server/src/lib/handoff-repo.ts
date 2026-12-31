@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 import { newTicketCode } from "./handoff-rules";
 import { guestTier, tierLine, type GuestTier } from "./booking-flow-rules";
 import { stayIdsVerified } from "./guest-onboarding-repo";
+import { balanceSettled } from "./invoices";
 
 const MIGRATION = `
 CREATE TABLE IF NOT EXISTS wa_handoff_tickets (
@@ -95,7 +96,7 @@ export async function tierForPhone(phone: string, now = new Date()): Promise<{ t
   ).catch(() => ({ rows: [] as Array<{ id: string; status: string; ci: string; co: string; paid: boolean }> }));
   let best: { tier: GuestTier; checkOut: string | null } = { tier: "not_guest", checkOut: null };
   for (const r of rows) {
-    const tier = guestTier({ status: r.status, checkIn: r.ci, checkOut: r.co, depositPaid: r.paid, idsVerified: r.paid && (await stayIdsVerified(r.id).catch(() => false)) }, now);
+    const tier = guestTier({ status: r.status, checkIn: r.ci, checkOut: r.co, depositPaid: r.paid, idsVerified: r.paid && (await stayIdsVerified(r.id).catch(() => false)), balancePaid: r.paid && (await balanceSettled(r.id)) }, now);
     if (tier === "in_house") return { tier, checkOut: r.co };
     if (tier === "booked" && best.tier === "not_guest") best = { tier, checkOut: r.co };
   }

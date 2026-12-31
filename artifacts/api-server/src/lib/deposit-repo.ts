@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 
 import type { DepositRecord } from "./invoice-rules";
 import { logger } from "./logger";
+import { deductionsFromConsole } from "./booking-charges-repo";
 import { DEPOSIT_PAISE, newDepositToken, refundNoticeRef } from "./deposit-rules";
 
 /**
@@ -396,7 +397,21 @@ export async function depositRecordFor(bookingId: string): Promise<DepositRecord
     [bookingId],
   );
   const row = rows[0];
-  return row?.paidOn ? { ...row, paidOn: row.paidOn } : null;
+  if (!row?.paidOn) return null;
+  const kept = await depositKept(bookingId);
+  return { ...row, paidOn: row.paidOn, keptPaise: kept.paise, keptNote: kept.note };
+}
+
+/** What was kept out of the deposit, from the refund (Ryan's /deduct) or the console, whichever is more. */
+export async function depositKept(bookingId: string): Promise<{ paise: number; note: string | null }> {
+  const { rows } = await pool.query<{ paise: number; note: string | null }>(
+    `SELECT COALESCE(sum(f.deduction_paise), 0)::int AS paise, max(f.deduction_note) AS note
+       FROM security_deposit_refunds f JOIN security_deposit_payments p ON p.id = f.payment_id JOIN booking_security_deposits d ON d.id = p.deposit_id
+      WHERE d.booking_id = $1 AND f.status IN ('pending', 'processed')`,
+    [bookingId],
+  );
+  const noted = await deductionsFromConsole(bookingId);
+  return noted.paise > rows[0]!.paise ? noted : rows[0]!;
 }
 
 /** The deposit a Razorpay payment id was recorded against, with how many captured payments that deposit has. */
