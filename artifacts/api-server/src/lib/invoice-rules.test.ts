@@ -261,3 +261,35 @@ test("a channel stay's extras added here are owed directly, with their own line 
   assert.equal(direct.balancePaise, 150_000);
   assert.equal(direct.lines.length, 1);
 });
+
+test("the confirmation's money follows the guest file: payments, balance wording and deposit", async () => {
+  const { confirmationMoney, depositLine, invoiceContent } = await import("./invoice-rules.ts");
+  const stay = booking({ source: "direct", grossPaise: 735_000, receivedPaise: 695_000, checkIn: "2026-12-29", checkOut: "2026-12-31" });
+  const content = invoiceContent({ booking: stay, number: "RK-29DEC-AAAAA", issuedOn: "2026-12-31", email: null });
+  const upi = { id: "p", amountPaise: 367_500, method: "upi", reference: null, paidOn: "2026-12-31", source: "owner" };
+  const deposit = { paidPaise: 250_000, paidOn: "2026-12-29", refundedPaise: 0, refundedOn: null };
+  const now = confirmationMoney({ content, source: "direct", receivedPaise: 695_000, payments: [upi], deposit, today: "2026-12-31" });
+  assert.deepEqual(now.received, [
+    { label: "Advance received", amountPaise: 327_500 },
+    { label: "Direct UPI, 31 Dec", amountPaise: 367_500 },
+    { label: "Total received", amountPaise: 695_000 },
+  ]);
+  assert.equal(now.balanceLabel, "Balance due");
+  assert.match(now.payable, /check-out on 31 Dec 2026/);
+  assert.match(now.deposit, /₹2,500 received on 29 Dec 2026/);
+  assert.match(depositLine({ ...deposit, refundedPaise: 200_000, refundedOn: "2026-12-31" }), /₹2,000 refunded on 31 Dec 2026/);
+  assert.ok((await renderInvoicePdf(content, { kind: "confirmation", money: now, asOf: new Date() })).length > 500);
+
+  // Before the stay, with nothing but the advance: worded as before.
+  const early = confirmationMoney({ content, source: "direct", receivedPaise: 695_000, payments: [], deposit: null, today: "2026-12-29" });
+  assert.deepEqual(early.received, [{ label: "Advance received", amountPaise: 695_000 }]);
+  assert.equal(early.balanceLabel, "Balance (at check-in)");
+  assert.match(early.payable, /check-in on 29 Dec 2026/);
+  assert.match(early.deposit, /paid online before check-in/);
+
+  // An overpaid stay's list would not add up to its total, and a channel's payout is not what the guest paid: one line each.
+  const over = confirmationMoney({ content: invoiceContent({ booking: { ...stay, receivedPaise: 800_000 }, number: "X", issuedOn: "2026-12-31", email: null }), source: "direct", receivedPaise: 800_000, payments: [upi], deposit, today: "2026-12-31" });
+  assert.deepEqual(over.received, [{ label: "Total received", amountPaise: 735_000 }]);
+  const ota = confirmationMoney({ content, source: "airbnb", receivedPaise: 695_000, payments: [upi], deposit, today: "2026-12-31" });
+  assert.equal(ota.received.length, 1);
+});

@@ -8,6 +8,9 @@
  * Pure — invoices.ts does the database, PDF and email.
  */
 
+import { ledgerView, METHOD_LABELS, type LedgerRow, type PaymentMethod } from "./guest-payments-rules.ts";
+import { securityDepositNote } from "./party.ts";
+
 export const BUSINESS = {
   name: "Raj Kuthir Homestays – Sobuj Potro",
   address: ["Sobuj, Dopati 148, Potro Bunglow, Bandh Nabagram", "Bolpur, West Bengal 731204, India"],
@@ -251,6 +254,70 @@ export function invoiceContent(input: {
     paidPaise: paid,
     balancePaise: total - paid,
     ...(platformGst ? { gstNote: PLATFORM_GST_NOTE } : {}),
+  };
+}
+
+/** What the site has on record for the stay's security deposit. Null: not paid yet. */
+export type DepositRecord = { paidPaise: number; paidOn: string; refundedPaise: number; refundedOn: string | null };
+
+/** The deposit as the guest file has it: still to pay, received, or refunded. */
+export function depositLine(deposit: DepositRecord | null): string {
+  if (!deposit) return `${securityDepositNote()}.`;
+  const received = `₹${rupeesText(deposit.paidPaise)} received on ${prettyDate(deposit.paidOn)}`;
+  return deposit.refundedOn
+    ? `Security deposit: ${received}, ₹${rupeesText(deposit.refundedPaise)} refunded on ${prettyDate(deposit.refundedOn)}.`
+    : `Refundable security deposit: ${received}, to be refunded after check-out.`;
+}
+
+export type ConfirmationMoney = {
+  /** What came in, one line per payment in the guest file; always adds up to what the PDF says was received. */
+  received: { label: string; amountPaise: number }[];
+  balanceLabel: string;
+  payable: string;
+  deposit: string;
+};
+
+/** More payment lines than this would push the balance QR into the footer. */
+const MAX_PAYMENT_LINES = 5;
+
+/**
+ * The money part of a booking confirmation, from the same records as the
+ * guest file's Money and deposit lines (owner, 31 Dec 2026: "updated as per
+ * the latest guest file or payment details updated on CRM").
+ */
+export function confirmationMoney(input: {
+  content: InvoiceContent;
+  source: string;
+  receivedPaise: number | null;
+  payments: LedgerRow[];
+  deposit: DepositRecord | null;
+  today: string;
+}): ConfirmationMoney {
+  const { content, payments, today } = input;
+  const { checkIn, checkOut } = content.stay;
+  const ledger = ledgerView(input.receivedPaise, payments);
+  // A channel's guest paid the channel, and an overpaid stay shows only its total: neither matches the list, so one line.
+  const listed = !OTA_SOURCES.includes(input.source) && payments.length > 0 && payments.length <= MAX_PAYMENT_LINES && ledger.receivedPaise === content.paidPaise;
+  const received = listed
+    ? [
+        ...(ledger.earlierPaise > 0 ? [{ label: "Advance received", amountPaise: ledger.earlierPaise }] : []),
+        ...payments.map((p) => ({
+          label: `${METHOD_LABELS[p.method as PaymentMethod] ?? p.method}, ${prettyDate(p.paidOn).replace(/ \d{4}$/, "")}`,
+          amountPaise: p.amountPaise,
+        })),
+        { label: "Total received", amountPaise: content.paidPaise },
+      ]
+    : [{ label: payments.length > 0 ? "Total received" : "Advance received", amountPaise: content.paidPaise }];
+  const arrived = today > checkIn;
+  return {
+    received,
+    balanceLabel: arrived ? "Balance due" : "Balance (at check-in)",
+    payable: !arrived
+      ? `Payable at check-in on ${prettyDate(checkIn)}.`
+      : today <= checkOut
+        ? `Payable by check-out on ${prettyDate(checkOut)}.`
+        : "Payable now.",
+    deposit: depositLine(input.deposit),
   };
 }
 

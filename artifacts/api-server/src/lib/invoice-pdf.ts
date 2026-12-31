@@ -1,7 +1,7 @@
 import { securityDepositNote } from "./party.ts";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 
-import { BUSINESS, GST_NOTE, money, prettyDate, type InvoiceContent } from "./invoice-rules.ts";
+import { BUSINESS, GST_NOTE, money, prettyDate, type ConfirmationMoney, type InvoiceContent } from "./invoice-rules.ts";
 import { INVOICE_LOGO_JPEG_BASE64 } from "./invoice-logo.ts";
 
 /**
@@ -100,6 +100,10 @@ export async function renderInvoicePdf(
     receipt?: string | null;
     /** Required for kind "summary". */
     summary?: SummaryDetails;
+    /** Kind "confirmation": the payments, balance wording and deposit as recorded now. */
+    money?: ConfirmationMoney;
+    /** Kind "confirmation": when it was made, so an older copy can be told from the latest. */
+    asOf?: Date;
   } = {},
 ): Promise<Uint8Array> {
   // A summary shares the confirmation's layout (guest, stay, QR) but is about
@@ -150,7 +154,7 @@ export async function renderInvoicePdf(
     rightText(page, "INVOICE", right, y - 4, 20, bold, GREEN);
   }
   rightText(page, confirmation ? `No. ${invoice.number}` : invoice.number, right, y - 24, 10, bold);
-  rightText(page, `Date: ${prettyDate(invoice.issuedOn)}`, right, y - 38, 9, regular, MUTED);
+  rightText(page, options.asOf ? `As of ${istDateTime(options.asOf)}` : `Date: ${prettyDate(invoice.issuedOn)}`, right, y - 38, 9, regular, MUTED);
   if (confirmation) {
     // The one word the guest is looking for, impossible to miss.
     const stamp = "CONFIRMED";
@@ -221,13 +225,15 @@ export async function renderInvoicePdf(
     row(`Advance now (${summary.advancePercent}%)`, money(summary.advancePaise), true);
     row("Balance (at check-in)", money(invoice.totalPaise - summary.advancePaise));
   } else {
-    row(confirmation ? "Advance received" : "Amount paid", money(invoice.paidPaise));
-    row(confirmation ? "Balance (at check-in)" : "Balance due", money(invoice.balancePaise), invoice.balancePaise > 0);
+    for (const line of options.money?.received ?? [{ label: confirmation ? "Advance received" : "Amount paid", amountPaise: invoice.paidPaise }]) {
+      row(line.label, money(line.amountPaise));
+    }
+    row(options.money?.balanceLabel ?? (confirmation ? "Balance (at check-in)" : "Balance due"), money(invoice.balancePaise), invoice.balancePaise > 0);
   }
 
   if (summary || confirmation) {
     y -= 16;
-    rightText(page, pdfSafe(`${securityDepositNote()}.`), right, y, 8.5, regular, MUTED);
+    rightText(page, pdfSafe(options.money?.deposit ?? `${securityDepositNote()}.`), right, y, 8.5, regular, MUTED);
   }
 
   if (options.receipt) {
@@ -273,7 +279,7 @@ export async function renderInvoicePdf(
       `Name: ${options.payment.payeeName}`,
       `Amount: ${money(invoice.balancePaise)}`,
       `Note: ${options.payment.note}`,
-      `Payable at check-in on ${prettyDate(invoice.stay.checkIn)}.`,
+      options.money?.payable ?? `Payable at check-in on ${prettyDate(invoice.stay.checkIn)}.`,
     ];
     let infoY = top - 22;
     for (const [index, line] of info.entries()) {
