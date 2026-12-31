@@ -1,3 +1,4 @@
+import { chargesTotalPaise } from "./booking-charges-repo";
 import { unpaidAlertSlot } from "./arrival-rules";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
@@ -123,10 +124,12 @@ export async function alertUnpaidBalances(now = new Date()): Promise<number> {
     const owed = owedBalancePaise({ source: row.source, status: row.status, grossPaise: row.gross_paise, receivedPaise: row.received_paise });
     const slot = balanceAlertSlot(row.check_in, row.check_out, now);
     if (!owed || !slot) continue;
+    // Guest reminders skip extra charges, so don't say one is coming for a charge alone.
+    const reminded = owed > (await chargesTotalPaise(row.id));
     await notifyOwner({
       event: "payment_submitted",
       title: `Balance unpaid: ${row.guest_name ?? "Guest"}`,
-      body: `${row.reference ?? "This stay"} still owes ₹${rupees(owed)}${slot === "checkout" ? " and checks out today at 11 am" : " on check-in day"}. The guest gets balance reminders with the payment QR; record the payment in the console once it comes in.`,
+      body: `${row.reference ?? "This stay"} still owes ₹${rupees(owed)}${slot === "checkout" ? " and checks out today at 11 am" : " on check-in day"}. ${reminded ? "The guest gets balance reminders with the payment QR" : "No reminder goes for extra charges, so ask the guest yourself"}; record the payment in the console once it comes in.`,
       href: `/admin/guests#stay-${row.id}`,
       dedupeKey: `balance-unpaid:${row.id}:${slot}`,
     });

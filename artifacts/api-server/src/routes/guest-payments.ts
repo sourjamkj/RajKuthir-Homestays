@@ -1,6 +1,8 @@
 import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
+import { changeCharge, listCharges } from "../lib/booking-charges-repo";
+import { parseCharge } from "../lib/booking-charges-rules";
 import { todayInIndia } from "../lib/guest-lookup";
 import { logger } from "../lib/logger";
 import {
@@ -109,6 +111,38 @@ router.post("/admin/bookings/:id/payments/:paymentId/remove", requireAdmin, asyn
   recordOwnerAudit(res, "payment.remove", { bookingId: req.params.id, paymentId: req.params.paymentId, amountPaise: removed.amountPaise });
   const booking = await bookingForLedger(req.params.id);
   res.json(ledgerView(booking?.receivedPaise ?? null, await listBookingPayments(req.params.id)));
+});
+
+/** The extra charges on one stay. */
+router.get("/admin/bookings/:id/charges", requireAdmin, async (req, res) => {
+  if (!isId(req.params.id)) {
+    res.status(400).json({ error: "Invalid booking id." });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ charges: await listCharges(req.params.id) });
+});
+
+/** Adds, edits or removes an extra charge. The booking's total moves with it; nothing is sent to the guest. */
+router.post(["/admin/bookings/:id/charges", "/admin/bookings/:id/charges/:chargeId", "/admin/bookings/:id/charges/:chargeId/remove"], requireAdmin, async (req, res) => {
+  const { id, chargeId } = req.params as { id: string; chargeId?: string };
+  if (!isId(id) || (chargeId !== undefined && !isId(chargeId))) {
+    res.status(400).json({ error: "Invalid booking or charge id." });
+    return;
+  }
+  const remove = req.path.endsWith("/remove");
+  const parsed = remove ? null : parseCharge(req.body);
+  if (parsed && !parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const result = await changeCharge(id, chargeId ?? null, parsed?.value ?? null);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  recordOwnerAudit(res, remove ? "charge.remove" : chargeId ? "charge.edit" : "charge.add", { bookingId: id, chargeId: result.charge.id, amountPaise: result.charge.amountPaise });
+  res.json({ charges: await listCharges(id) });
 });
 
 /** Razorpay payments the webhook could not put on a booking, newest first; ?phone= narrows to one guest. */

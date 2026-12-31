@@ -93,7 +93,7 @@ export function AdminExtendStays({ bookingId }: { bookingId?: string } = {}) {
         <CalendarPlus size={16} className="text-primary" />
         <h2 className="font-journal text-2xl text-primary">Change a stay · {stays.length}</h2>
       </div>
-      <p className="mt-1 text-[12px] text-muted-foreground">Add nights, guests or pets, or an extra charge. The price is suggested; you can change it. Nothing is sent to the guest.</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">Add nights, guests or pets. The price is suggested; you can change it. For a named charge, use Add charge under Money. Nothing is sent to the guest.</p>
       {done && (
         <p className="mt-3 flex items-center gap-1 text-[12px] text-primary" data-testid="text-extend-done">
           <Check size={13} /> {done}

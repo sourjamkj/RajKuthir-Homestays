@@ -299,3 +299,18 @@ test("every PDF made has its own file name, in India time", async () => {
   assert.equal(pdfFilename("Booking-Confirmation-RK-29DEC-AAAAA", new Date("2026-12-31T05:50:03Z")), "Booking-Confirmation-RK-29DEC-AAAAA-2026-12-31-112003.pdf");
   assert.equal(pdfFilename("Invoice-RK/2026-27/0007", new Date("2026-12-31T20:00:00Z")), "Invoice-RK-2026-27-0007-2027-01-01-013000.pdf");
 });
+
+test("named charges get their own lines and the lines still add up to the total", () => {
+  const booking = { id: "1", reference: "RK-1", source: "direct", status: "confirmed", guestName: "A", guestPhone: null, checkIn: "2027-01-01", checkOut: "2027-01-02", guests: 2, pets: 0, grossPaise: 705_000, receivedPaise: 600_000 };
+  const charges = [{ label: "Late check-out", amountPaise: 30_000 }, { label: "Extra guest", amountPaise: 75_000 }];
+  const base = { number: "n", issuedOn: "2027-01-01", email: null, charges };
+  const direct = invoiceContent({ ...base, booking });
+  assert.deepEqual(direct.lines.map((l) => l.amountPaise), [600_000, 30_000, 75_000]);
+  assert.equal(direct.balancePaise, 105_000);
+  // Channel stay: the charges are part of what is owed directly, beside a stay change of 50,000.
+  const ota = invoiceContent({ ...base, booking: { ...booking, source: "airbnb", grossPaise: 755_000 }, extras: { owedPaise: 155_000, paidPaise: 0 } });
+  assert.deepEqual(ota.lines.map((l) => l.amountPaise), [600_000, 50_000, 30_000, 75_000]);
+  assert.equal(ota.balancePaise, 155_000);
+  // Total since edited below the charges: folded in, never a negative line.
+  assert.deepEqual(invoiceContent({ ...base, booking: { ...booking, grossPaise: 100_000 } }).lines.map((l) => l.amountPaise), [100_000]);
+});

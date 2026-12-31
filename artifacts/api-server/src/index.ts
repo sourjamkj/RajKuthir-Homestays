@@ -13,6 +13,7 @@ import { startBookPayCron } from "./lib/book-pay-cron";
 import { ensureCashfreeTables } from "./lib/cashfree-migrate";
 import { ensureGuestPaymentsTable } from "./lib/guest-payments-repo";
 import { ensureBookPayTables } from "./lib/book-pay-migrate";
+import { ensureBookingChargesTable } from "./lib/booking-charges-repo";
 import { ensureBookingExtensionsTable } from "./lib/booking-extension-repo";
 import { ensureStayChangesTable } from "./lib/stay-change-repo";
 import { startReviewsCron } from "./lib/reviews-cron";
@@ -140,6 +141,7 @@ app.listen(port, (err) => {
     .then(ensureCollabTables)
     .then(ensureCollabNegotiationTables)
     .then(ensureGuestPaymentsTable)
+    .then(ensureBookingChargesTable)
     .then(ensureStayChangesTable)
     .then(ensureGuestConsentColumns)
     .then(ensureCampaignTables)

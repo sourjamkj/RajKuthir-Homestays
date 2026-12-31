@@ -2,6 +2,7 @@ import { logger } from "./logger";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, renderTemplatePreview, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
+import { chargesTotalPaise } from "./booking-charges-repo";
 import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBalancePaise } from "./balance-reminder-rules";
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS, retryWhenFixed } from "./outbox-rules";
@@ -94,6 +95,11 @@ function addDays(isoDate: string, days: number): string {
   const at = new Date(`${isoDate}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() + days);
   return at.toISOString().slice(0, 10);
+}
+
+async function withoutCharges<T extends { id: string; grossPaise: number | null }>(booking: T): Promise<T> {
+  if (booking.grossPaise === null) return booking;
+  return { ...booking, grossPaise: Math.max(0, booking.grossPaise - (await chargesTotalPaise(booking.id))) };
 }
 
 /** When each kind should reach the guest, or null if it no longer makes sense. */
@@ -211,7 +217,8 @@ export async function scheduleForBooking(
       refundRef = await depositRefundReference(booking.id);
       if (refundRef === null) continue;
     }
-    const at = scheduleFor(kind, booking, now);
+    // Extra charges never start a balance reminder by themselves: the owner asks for those by hand.
+    const at = scheduleFor(kind, kind === "balance_due" ? await withoutCharges(booking) : booking, now);
     if (!at) continue;
 
     // Don't queue things whose moment has already passed — a reminder sent
@@ -729,7 +736,7 @@ async function balanceBookingOf(bookingId: string): Promise<{ source: string; st
   );
   const row = rows[0];
   if (!row) return null;
-  return { source: row.source, status: row.status, grossPaise: row.gross_paise === null ? null : Number(row.gross_paise), receivedPaise: row.received_paise === null ? null : Number(row.received_paise) };
+  return { source: row.source, status: row.status, grossPaise: row.gross_paise === null ? null : (await withoutCharges({ id: bookingId, grossPaise: Number(row.gross_paise) })).grossPaise, receivedPaise: row.received_paise === null ? null : Number(row.received_paise) };
 }
 
 let inFlight: Promise<DrainResult> | null = null;
