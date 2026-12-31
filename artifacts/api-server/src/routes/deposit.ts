@@ -19,6 +19,8 @@ import {
 } from "../lib/deposit-repo";
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
+import { encryptionAvailable } from "../lib/secret-box.ts";
+import { idLinkForReminder, onboardingStatusOf, stayIdsVerified } from "../lib/guest-onboarding-repo";
 import { getGuestInfo } from "../lib/guest-info-repo";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
 import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
@@ -72,7 +74,8 @@ router.post("/deposit/sos", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const deposit = await openDeposit(req.body?.token);
-    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
+    // SOS never waits on the ID check: it is safety, not check-in details.
+    const staying = deposit && guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified: true }, new Date()) === "in_house";
     if (!deposit || !staying) {
       res.status(404).json({ error: "This link isn't active just now. Please call 112 in an emergency." });
       return;
@@ -100,7 +103,12 @@ router.post("/deposit/view", async (req, res) => {
       : null;
     // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
     // notes, from check-in day until the 11 am check-out, then they are gone.
-    const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null }, new Date()) === "in_house";
+    const idsVerified = await stayIdsVerified(deposit.bookingId);
+    const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified }, new Date()) === "in_house";
+    const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" ? "checking" : "needed";
+    // The link to the ID page, only while an ID is still to be added.
+    // Without the key a link can't be reused, and a page view must never replace the one already sent.
+    const idToken = ids === "needed" && encryptionAvailable() ? await idLinkForReminder(deposit.bookingId, new Date(), false) : null;
     const pack = staying ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
     const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).
@@ -118,6 +126,8 @@ router.post("/deposit/view", async (req, res) => {
       qrSvg: !razorpayConfig() && upiUrl ? await QRCode.toString(upiUrl, { type: "svg", errorCorrectionLevel: "M", margin: 1 }) : null,
       payee: !razorpayConfig() && upi ? { upiId: upi.id, name: upi.name } : null,
       stay,
+      ids,
+      idUrl: idToken ? `/pre-arrival#${idToken}` : null,
     });
   } catch (error) {
     logger.error({ err: error }, "Deposit page failed");

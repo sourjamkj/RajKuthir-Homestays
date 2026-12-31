@@ -38,7 +38,7 @@ router.post("/admin/bookings/:bookingId/arrived", requireAdmin, async (req, res)
 });
 
 const arriveLimiter = createLimiter(10, 60 * 60 * 1000);
-const SAME_ANSWER = "If these details match a stay checking in, your link is on its way to the WhatsApp number on your booking: the deposit link, or your stay page once the deposit is paid.";
+const SAME_ANSWER = "If these details match a stay checking in, your link is on its way to the WhatsApp number on your booking: the deposit link, or your stay page once every ID is verified and the deposit is paid. If an ID is still missing, use the Upload IDs button we sent you, or message us.";
 
 router.post("/arrive", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");

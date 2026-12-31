@@ -21,7 +21,11 @@ import {
   adminUploadDocument,
   adminUploadStack,
   partyCoverageLookup,
+  guestContactFor,
+  stayIdsVerified,
 } from "../lib/guest-onboarding-repo";
+import { depositTokenFor } from "../lib/deposit-repo";
+import { emailConfirmationFirstTime, guestEmailFor } from "../lib/invoices";
 import { effectiveOnboardingStatus } from "../lib/verification-state";
 import { documentDownloadHeaders } from "../lib/document-security";
 import { buildAdminIdPack, managementPackEnabled } from "../lib/management-pack";
@@ -114,6 +118,10 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
       guests: found.booking.guests,
       pets: found.booking.pets,
     },
+    contact: await guestContactFor(found.booking.id, found.booking.guestPhone),
+    // Every ID is in and verified: the page offers the way on instead of the form.
+    complete: await stayIdsVerified(found.booking.id),
+    next: await depositPagePath(found.booking.id),
     verificationDeadline: found.onboarding.verificationDeadline,
     deadlinePassed,
     status: found.onboarding.status,
@@ -131,6 +139,12 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
     },
   });
 });
+
+/** The booking's deposit page, where the guest goes after the IDs; it opens the stay page once everything is in. */
+async function depositPagePath(bookingId: string): Promise<string | null> {
+  const deposit = await depositTokenFor(bookingId).catch(() => null);
+  return deposit ? `/deposit/${deposit.token}` : null;
+}
 
 async function extraRates() {
   try {
@@ -176,11 +190,15 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     return;
   }
   const documents: any[] = [];
+  const token = cleanToken(body.token);
+  const before = token ? await findOnboarding(token) : null;
+  const hadEmail = before ? Boolean(await guestEmailFor(before.booking.id)) : true;
+  const email = clean(body.email, 160);
   const result = await submitGuestOnboarding({
-    token: cleanToken(body.token),
+    token,
     fullName: clean(body.fullName, 160) ?? "",
     phone: clean(body.phone, 40) ?? "",
-    email: clean(body.email, 160),
+    email,
     address: clean(body.address, 500),
     city: clean(body.city, 100),
     state: clean(body.state, 100),
@@ -206,6 +224,10 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     res.status(status).json({ error: uploadErrors[result.reason] ?? result.reason.replaceAll("_", " ") });
     return;
   }
+  // The first address this booking gets: the confirmation goes there, once.
+  if (email && !hadEmail) {
+    void emailConfirmationFirstTime(result.bookingId).catch((err) => logger.warn({ err, bookingId: result.bookingId }, "Confirmation email after ID upload failed"));
+  }
   // Claude checks the IDs now, so the guest sees on this page which ones to upload again.
   const check = idCheckOn() && result.slots.length
     ? await checkUploadedIds(result.bookingId, result.slots).catch((err) => {
@@ -214,7 +236,7 @@ router.post("/guest/onboarding/submit", async (req, res) => {
     })
     : { ran: false as const };
   const rejected = check.ran ? check.rejected.map(({ slot, reason }) => ({ slot, reason })) : [];
-  res.json({ saved: true, status: rejected.length ? "rejected" : check.ran ? "verified" : "submitted", rejected });
+  res.json({ saved: true, status: rejected.length ? "rejected" : check.ran ? "verified" : "submitted", rejected, next: await depositPagePath(result.bookingId) });
 });
 
 router.post("/admin/guest-stays/:bookingId/management-access", requireAdmin, async (req, res) => {

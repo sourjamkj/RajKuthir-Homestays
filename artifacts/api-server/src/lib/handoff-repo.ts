@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { newTicketCode } from "./handoff-rules";
 import { guestTier, tierLine, type GuestTier } from "./booking-flow-rules";
+import { stayIdsVerified } from "./guest-onboarding-repo";
 
 const MIGRATION = `
 CREATE TABLE IF NOT EXISTS wa_handoff_tickets (
@@ -81,8 +82,8 @@ async function depositState(bookingId: string): Promise<string | null> {
  * number or the chat's linked booking. Fails closed: any error reads as "not a guest".
  */
 export async function tierForPhone(phone: string, now = new Date()): Promise<{ tier: GuestTier; checkOut: string | null }> {
-  const { rows } = await pool.query<{ status: string; ci: string; co: string; paid: boolean }>(
-    `SELECT b.status::text AS status, b.check_in::text AS ci, b.check_out::text AS co,
+  const { rows } = await pool.query<{ id: string; status: string; ci: string; co: string; paid: boolean }>(
+    `SELECT b.id::text AS id, b.status::text AS status, b.check_in::text AS ci, b.check_out::text AS co,
             EXISTS (SELECT 1 FROM booking_security_deposits d JOIN security_deposit_payments p ON p.deposit_id = d.id
                      WHERE d.booking_id = b.id AND p.status = 'captured') AS paid
        FROM bookings b
@@ -91,10 +92,10 @@ export async function tierForPhone(phone: string, now = new Date()): Promise<{ t
              OR b.id = (SELECT assigned_booking_id FROM wa_conversations WHERE phone = $1))
       ORDER BY b.check_in ASC LIMIT 3`,
     [phone, now],
-  ).catch(() => ({ rows: [] as Array<{ status: string; ci: string; co: string; paid: boolean }> }));
+  ).catch(() => ({ rows: [] as Array<{ id: string; status: string; ci: string; co: string; paid: boolean }> }));
   let best: { tier: GuestTier; checkOut: string | null } = { tier: "not_guest", checkOut: null };
   for (const r of rows) {
-    const tier = guestTier({ status: r.status, checkIn: r.ci, checkOut: r.co, depositPaid: r.paid }, now);
+    const tier = guestTier({ status: r.status, checkIn: r.ci, checkOut: r.co, depositPaid: r.paid, idsVerified: r.paid && (await stayIdsVerified(r.id).catch(() => false)) }, now);
     if (tier === "in_house") return { tier, checkOut: r.co };
     if (tier === "booked" && best.tier === "not_guest") best = { tier, checkOut: r.co };
   }

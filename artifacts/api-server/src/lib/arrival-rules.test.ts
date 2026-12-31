@@ -10,7 +10,7 @@ test("arrival · the deposit link goes only on or after check-in day, before che
   assert.match(arrivalProblem(stay, "2026-12-19")!, /checks in on/);
   assert.match(arrivalProblem(stay, "2026-12-22")!, /checked out/);
   assert.match(arrivalProblem({ ...stay, depositPaid: true }, "2026-12-20")!, /already paid/);
-  assert.match(arrivalProblem({ ...stay, idsVerified: false }, "2026-12-20")!, /IDs/);
+  assert.equal(arrivalProblem({ ...stay, idsVerified: false }, "2026-12-20"), null, "the deposit ask never waits for IDs");
   assert.match(arrivalProblem({ ...stay, hasPhone: false }, "2026-12-20")!, /WhatsApp/);
   assert.match(arrivalProblem({ ...stay, status: "cancelled" }, "2026-12-20")!, /isn't confirmed/);
 });
@@ -41,6 +41,7 @@ test("the stay portal goes from check-in day, once the deposit is cleared, and n
   assert.match(portalProblem(paid, "2026-12-19", null, now) ?? "", /opens on check-in day/);
   assert.match(portalProblem(paid, "2026-12-23", null, now) ?? "", /checked out/);
   assert.match(portalProblem(stay, "2026-12-20", null, now) ?? "", /deposit isn't paid/);
+  assert.match(portalProblem({ ...paid, idsVerified: false }, "2026-12-20", null, now) ?? "", /IDs/);
   assert.match(portalProblem(paid, "2026-12-20", new Date("2026-12-20T06:55:00Z"), now) ?? "", /few minutes ago/);
   assert.equal(portalProblem(paid, "2026-12-20", new Date("2026-12-20T06:40:00Z"), now), null);
 });

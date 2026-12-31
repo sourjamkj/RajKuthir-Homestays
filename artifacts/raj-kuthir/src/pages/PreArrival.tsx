@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { AlertIcon, CameraIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
+import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes } from 'react';
+import { CameraIcon, CaretDownIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
+import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
+import { stayDates } from '@/lib/stay-view';
 import IdCamera from '@/components/IdCamera';
 import { DIGILOCKER_STEPS, DIGILOCKER_URL } from '@/lib/id-camera';
 import { ID_TYPES, PDF_BOTH_SIDES, UPLOAD_INSTRUCTIONS, extraGuestPerNightPaise, requiredSides, type ExtraGuestRates, type IdTypeKey } from '@/lib/id-upload';
@@ -24,6 +26,12 @@ function tokenFromFragment(): string {
 type PartyGuest = { slot: number; name: string; age: 'adult' | 'child'; idType: IdTypeKey };
 type Lookup = {
   booking: { reference: string | null; guestName: string | null; guestPhone: string | null; checkIn: string; checkOut: string; guests: number | null; pets: number | null };
+  /** What we already hold about the booking contact; filled details are not asked again. */
+  contact?: { email: string | null; address: string | null; country: string | null };
+  /** Every guest's ID is verified. */
+  complete?: boolean;
+  /** The booking's deposit page, which opens the stay page once everything is in. */
+  next?: string | null;
   verificationDeadline: string;
   deadlinePassed: boolean;
   status: string;
@@ -106,6 +114,8 @@ export default function PreArrival() {
   const [country, setCountry] = useState('India');
   const foreignGuest = !/^\s*(india|indian|bharat|in)\s*$/i.test(country) && country.trim() !== '';
   const [cards, setCards] = useState<Card[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [next, setNext] = useState<string | null>(null);
   const [camera, setCamera] = useState<{ slot: number; side: string; label: string } | null>(null);
 
   useEffect(() => {
@@ -128,6 +138,10 @@ export default function PreArrival() {
         setLookup(data);
         setName(data.booking.guestName ?? '');
         setPhone(data.booking.guestPhone ?? '');
+        setEmail(data.contact?.email ?? '');
+        setAddress(data.contact?.address ?? '');
+        setCountry(data.contact?.country || 'India');
+        setNext(data.next ?? null);
         const booked = Math.max(1, data.party?.booked ?? data.booking.guests ?? 1);
         const accepted = new Set((data.party?.accepted ?? []).map((g) => g.slot));
         const rejected = new Map((data.party?.rejected ?? []).map((g) => [g.slot, g]));
@@ -200,71 +214,106 @@ export default function PreArrival() {
       if (!response.ok) throw new Error(body?.error ?? 'Could not save your verification.');
       // IDs Claude turned down come back as cards with the reason; the rest stay done.
       if (Array.isArray(body?.rejected) && body.rejected.length) { setLookup(null); setReload((n) => n + 1); window.scrollTo(0, 0); }
-      else setSaved(body?.status === 'verified' ? 'verified' : 'submitted');
+      else {
+        setNext(body?.next ?? next);
+        setSaved(body?.status === 'verified' ? 'verified' : 'submitted');
+        window.scrollTo(0, 0);
+      }
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your verification.'); }
     finally { setSaving(false); }
   };
 
-  if (error && !lookup) return <Shell><div className="rounded-2xl border border-border bg-card p-7"><AlertIcon size="md" className="text-accent" /><h1 className="mt-4 font-journal text-3xl text-primary">Verification link unavailable</h1><p className="mt-3 text-sm leading-6 text-muted-foreground">{error}</p></div></Shell>;
-  if (!lookup) return <Shell><SpinnerIcon size="md" className="animate-spin text-primary" /></Shell>;
+  if (!lookup) return (
+    <GuestShell pane="opening">
+      <Lead bangla big="নমস্কার" name={error ? 'Verification link unavailable' : 'Opening your page'} />
+      <section className="gp-glass gp-panel">
+        {error ? <><PanelError>{error}</PanelError><MessageHost /></> : <p className="flex items-center gap-2" role="status"><SpinnerIcon className="animate-spin" /> One moment…</p>}
+      </section>
+    </GuestShell>
+  );
 
   const deadline = new Date(lookup.verificationDeadline);
-  const deadlinePassed = lookup.deadlinePassed || lookup.status === 'blocked';
   const fixing = accepted.length > 0;
-  // On a re-upload the contact details are already on file; ask only if missing.
-  const needContact = !fixing || !lookup.booking.guestPhone || !lookup.booking.guestName;
-  const inputLine = 'mt-2 w-full border-b border-border bg-transparent py-3 text-base focus:border-primary';
-  return <Shell>
-    <div className="max-w-[720px]">
-      <p className="eyebrow text-accent">Mandatory pre-arrival check-in</p>
-      <h1 className="mt-4 font-journal text-[clamp(2.6rem,6vw,4.4rem)] leading-[.95] text-primary">Verify your <em className="text-accent">stay.</em></h1>
-      <p className="mt-6 text-sm leading-7 text-muted-foreground">Please add one photo ID for each guest staying at Raj Kuthir Homestays – Sobuj Potro. Photos are checked on your phone first, so you can retake any that will not be accepted.</p>
+  const who = `${(lookup.booking.guestName ?? 'Guest').split(/\s+/)[0]}, ${stayDates(lookup.booking.checkIn, lookup.booking.checkOut)} · ${booked} guest${booked === 1 ? '' : 's'}${lookup.booking.pets ? ` · ${lookup.booking.pets} pet${lookup.booking.pets === 1 ? '' : 's'}` : ''}`;
 
-      <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-5">
-        <div className="flex gap-3"><div><p className="font-bold text-primary">Complete at least 48 hours before check-in</p><p className="mt-1 text-sm leading-6 text-muted-foreground">Deadline: <strong>{deadline.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}</strong>.</p><p className="mt-2 text-sm font-semibold text-terracotta">{deadlinePassed ? 'The verification deadline has passed. Check-in is blocked until the property team reviews the booking.' : 'Failure to complete mandatory verification may result in check-in being denied without refund, in accordance with the booking terms.'}</p></div></div>
-      </div>
+  const done = saved || (lookup.complete && !cards.some((c) => c.added || c.reason) ? 'verified' : false);
+  if (done) return (
+    <GuestShell pane="done">
+      <Lead bangla big="ধন্যবাদ" name={done === 'verified' ? 'IDs verified' : 'IDs received'} sub={who} />
+      <section className="gp-glass gp-panel">
+        <p className="mb-4">{done === 'verified'
+          ? 'Every ID is verified. Your check-in details open on check-in day, once the refundable deposit is paid too.'
+          : 'Your documents have been submitted for review. Please keep your phone available in case we need clarification. Your check-in details open once they pass and the deposit is paid.'}</p>
+        {next && <a href={next} className="gp-go" data-testid="link-continue">Continue</a>}
+        {!saved && <button type="button" className="gp-or" onClick={addGuest}>+ Someone extra is coming</button>}
+        <MessageHost />
+      </section>
+    </GuestShell>
+  );
 
-      <div className="mt-7 rounded-2xl border border-border bg-card p-5 text-sm"><p className="font-medium text-primary">{lookup.booking.guestName ?? 'Guest'}</p><p className="mt-1 text-muted-foreground">{lookup.booking.checkIn} → {lookup.booking.checkOut} · {booked} guest{booked === 1 ? '' : 's'}{lookup.booking.pets ? ` · ${lookup.booking.pets} pet${lookup.booking.pets === 1 ? '' : 's'}` : ''}</p></div>
+  // What we already hold shows as text; only what is missing (or being corrected) is asked for.
+  const known = { name: lookup.booking.guestName, phone: lookup.booking.guestPhone, email: lookup.contact?.email, address: lookup.contact?.address, country: lookup.contact?.country };
+  const detail = (key: keyof typeof known, label: string, value: string, set: (v: string) => void, props: InputHTMLAttributes<HTMLInputElement> = {}) =>
+    known[key] && !editing
+      ? <div className="gp-li" key={key}><span><span className="gp-small">{label}</span><b className="gp-pass">{value}</b></span></div>
+      : <label className="gp-field" key={key}>{label}<input {...props} value={value} onChange={(e) => set(e.target.value)} data-testid={`input-prearrival-${key}`} /></label>;
 
-      {deadlinePassed && !saved ? <div className="mt-7 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-7"><AlertIcon size="md" className="text-terracotta" /><h2 className="mt-4 font-journal text-3xl text-primary">Verification deadline passed.</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">The mandatory 48-hour verification window has closed. Please contact the property team; they will review your booking and advise you on the next step.</p></div> : saved ? <div className="mt-7 rounded-2xl border border-olive/40 bg-olive/10 p-7"><CheckCircleIcon size="md" className="text-olive-ink" /><h2 className="mt-4 font-journal text-3xl text-primary">{saved === 'verified' ? 'IDs verified.' : 'Verification submitted.'}</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">{saved === 'verified' ? 'Thank you. Every ID is verified, and your confirmation and arrival details follow on WhatsApp.' : 'Thank you. Your documents have been submitted for review. Please keep your phone available in case the property team needs clarification.'}</p></div> : <form onSubmit={submit} className="mt-7 space-y-6">
-        {lookup.rejection && <div className="rounded-2xl border border-terracotta/40 bg-terracotta/10 p-5" role="alert" data-testid="text-prearrival-rejected"><p className="font-bold text-primary">{fixing ? 'Some IDs need to be uploaded again' : 'Your earlier upload was not accepted'}</p>{!fixing && <p className="mt-1 text-sm leading-6 text-terracotta">Reason: {lookup.rejection.reason || 'The documents could not be verified.'}</p>}<p className="mt-2 text-sm leading-6 text-muted-foreground">{fixing ? 'Only the guests below need a new upload. The others are already accepted.' : 'Please upload again, following the checklist below.'}</p></div>}
+  return <>
+    <GuestShell pane="ids">
+      <Lead bangla big="নমস্কার" name="Verify your stay" sub={who} />
+      <section className="gp-glass gp-panel">
+        <p className="mb-4">Please add one photo ID for each guest staying at Raj Kuthir Homestays – Sobuj Potro. Photos are checked on your phone first, so you can retake any that will not be accepted.</p>
+        <p className="gp-strong">Complete at least 48 hours before check-in</p>
+        <p>Deadline: <b className="gp-strong">{deadline.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}</b>.{lookup.deadlinePassed && ' It has passed, so please add the IDs now.'}</p>
+        <p className="gp-small gp-mark mt-2" style={{ whiteSpace: 'normal' }}>Failure to complete mandatory verification may result in check-in being denied without refund, in accordance with the booking terms.</p>
+      </section>
 
-        {needContact && <>
-          <label className="block"><span className="eyebrow text-muted-foreground">Your full name (booking contact)</span><input required value={name} onChange={e=>setName(e.target.value)} className={inputLine}/></label>
-          <label className="block"><span className="eyebrow text-muted-foreground">Mobile number</span><input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} className={inputLine}/></label>
-          <label className="block"><span className="eyebrow text-muted-foreground">Email (optional)</span><input type="email" value={email} onChange={e=>setEmail(e.target.value)} className={inputLine}/></label>
-          <label className="block"><span className="eyebrow text-muted-foreground">Address (optional)</span><textarea value={address} onChange={e=>setAddress(e.target.value)} rows={3} className="mt-2 w-full rounded-xl border border-border bg-transparent p-3 text-sm focus:border-primary"/></label>
-          <label className="block"><span className="eyebrow text-muted-foreground">Nationality</span><input required value={country} onChange={e=>setCountry(e.target.value)} autoComplete="country-name" className={inputLine} data-testid="input-prearrival-country"/></label>
-          {foreignGuest && <p className="rounded-xl border border-border bg-card p-4 text-sm leading-6 text-muted-foreground" data-testid="text-prearrival-foreign">For guests who are not Indian nationals, please upload the photo page of your passport and your Indian visa. We file the Form C with the Foreigners Regional Registration Office within 24 hours of arrival, as the law requires.</p>}
-        </>}
+      <form onSubmit={submit}>
+        {lookup.rejection && <section className="gp-glass gp-panel" role="alert" data-testid="text-prearrival-rejected"><p className="gp-strong">{fixing ? 'Some IDs need to be uploaded again' : 'Your earlier upload was not accepted'}</p>{!fixing && <p>Reason: {lookup.rejection.reason || 'The documents could not be verified.'}</p>}<p className="gp-small">{fixing ? 'Only the guests below need a new upload. The others are already accepted.' : 'Please upload again, following the checklist below.'}</p></section>}
 
-        <details className="rounded-2xl border border-border bg-card p-5" open><summary className="cursor-pointer text-sm font-semibold text-primary">How to upload</summary><p className="mt-2 text-sm leading-6 text-muted-foreground">Tap <strong>Use camera</strong> to photograph each ID right here, or <strong>Choose file</strong> to pick a photo or PDF already on your phone.</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-muted-foreground" data-testid="list-prearrival-instructions">{UPLOAD_INSTRUCTIONS.map((line) => <li key={line}>{line}</li>)}</ul></details>
+        <section className="gp-glass gp-tight">
+          <p className="gp-strong mt-2">Your details, from your booking</p>
+          {detail('name', 'Booking contact', name, setName, { required: true, autoComplete: 'name' })}
+          {detail('phone', 'Mobile number', phone, setPhone, { required: true, type: 'tel', autoComplete: 'tel' })}
+          {detail('email', 'Email', email, setEmail, { type: 'email', autoComplete: 'email', placeholder: 'Optional: for your booking confirmation' })}
+          {detail('address', 'Address', address, setAddress, { autoComplete: 'street-address', placeholder: 'Optional' })}
+          {detail('country', 'Nationality', country, setCountry, { required: true, autoComplete: 'country-name' })}
+          {foreignGuest && <p className="gp-small mb-2" data-testid="text-prearrival-foreign">For guests who are not Indian nationals, please upload the photo page of your passport and your Indian visa. We file the Form C with the Foreigners Regional Registration Office within 24 hours of arrival, as the law requires.</p>}
+          {!editing && Object.values(known).some(Boolean) && <button type="button" className="gp-or" onClick={() => setEditing(true)} data-testid="button-edit-details">Something wrong? Edit</button>}
+        </section>
 
-        {lookup.digilockerHelp && <details className="rounded-2xl border border-border bg-card p-5" data-testid="panel-prearrival-digilocker"><summary className="cursor-pointer text-sm font-semibold text-primary">Your ID is in DigiLocker?</summary><ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-muted-foreground">{DIGILOCKER_STEPS.map((line) => <li key={line}>{line}</li>)}</ol><a href={DIGILOCKER_URL} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-primary underline">Open DigiLocker <ExternalIcon /></a></details>}
+        <section className="gp-glass gp-tight">
+          <details open>
+            <summary>How to upload<CaretDownIcon className="gp-icon" /></summary>
+            <p>Tap <b>Use camera</b> to photograph each ID right here, or <b>Choose file</b> to pick a photo or PDF already on your phone.</p>
+            <ul className="gp-bullets" data-testid="list-prearrival-instructions">{UPLOAD_INSTRUCTIONS.map((line) => <li key={line}>{line}</li>)}</ul>
+          </details>
+          {lookup.digilockerHelp && <details data-testid="panel-prearrival-digilocker"><summary>Your ID is in DigiLocker?<CaretDownIcon className="gp-icon" /></summary><ol className="gp-small">{DIGILOCKER_STEPS.map((line) => <li key={line}>{line}</li>)}</ol><a href={DIGILOCKER_URL} target="_blank" rel="noopener noreferrer" className="gp-or">Open DigiLocker <ExternalIcon /></a></details>}
+        </section>
 
-        <div className="rounded-2xl border border-border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-semibold text-primary">{doneCount} of {cards.length} guest{cards.length === 1 ? '' : 's'} ready</span><span className="text-muted-foreground">Booked for {booked} · {listed} listed</span></div>
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${cards.length ? (100 * doneCount) / cards.length : 0}%` }} /></div>
-        </div>
-
-        {accepted.map((g) => <div key={`ok-${g.slot}`} className="flex items-center justify-between gap-3 rounded-2xl border border-olive/50 bg-olive/10 px-5 py-4 text-sm" data-testid={`card-accepted-${g.slot}`}><span><span className="font-mono-ui text-xs text-muted-foreground">GUEST {g.slot}</span> <span className="ml-2 font-medium text-primary">{g.name}</span> <span className="text-muted-foreground">· {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="flex items-center gap-1 font-semibold text-olive-ink"><CheckCircleIcon /> Received</span></div>)}
+        <section className="gp-glass gp-tight">
+          <div className="gp-li"><span><b>{doneCount} of {cards.length} guest{cards.length === 1 ? '' : 's'} ready</b><span className="gp-small">Booked for {booked} · {listed} listed</span></span></div>
+          {accepted.map((g) => <div key={`ok-${g.slot}`} className="gp-li" data-testid={`card-accepted-${g.slot}`}><span><b>{g.name}</b><span className="gp-small">Guest {g.slot} · {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="gp-mark"><CheckCircleIcon /> Received</span></div>)}
+        </section>
 
         {cards.map((card, index) => {
           const { complete, dupes } = status[index]!;
           const types = (Object.entries(ID_TYPES) as Array<[IdTypeKey, (typeof ID_TYPES)[IdTypeKey]]>).filter(([, t]) => (card.age === 'child' ? t.child : t.adult));
-          return <fieldset key={card.slot} className={`space-y-4 rounded-2xl border bg-card p-5 ${complete ? 'border-olive/60' : 'border-border'}`} data-testid={`card-guest-${card.slot}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <legend className="contents"><span className="font-mono-ui text-xs text-muted-foreground">GUEST {card.slot}{card.added ? ' · EXTRA' : ''}</span></legend>
-              <span className="flex items-center gap-2">{complete ? <span className="rounded-full bg-olive/15 px-2.5 py-1 text-[11px] font-bold text-olive-ink">Ready</span> : <span className="rounded-full bg-terracotta/10 px-2.5 py-1 text-[11px] font-bold text-terracotta">Needs ID</span>}{card.added && !card.reason && <button type="button" onClick={() => setCards((all) => all.filter((c) => c.slot !== card.slot))} className="text-xs font-semibold text-muted-foreground underline">Remove</button>}</span>
+          return <fieldset key={card.slot} className="gp-glass gp-panel" data-testid={`card-guest-${card.slot}`}>
+            <div className="gp-li">
+              <legend className="contents"><span className="gp-strong">Guest {card.slot}{card.added ? ' · extra' : ''}</span></legend>
+              <span className="flex items-center gap-2">{complete ? <span className="gp-mark">Ready</span> : <span className="gp-mark">Needs ID</span>}{card.added && !card.reason && <button type="button" onClick={() => setCards((all) => all.filter((c) => c.slot !== card.slot))} className="gp-small underline min-h-11">Remove</button>}</span>
             </div>
-            {card.reason && <p className="rounded-xl bg-terracotta/10 p-3 text-sm text-terracotta" role="alert">Not accepted: {card.reason}</p>}
-            <div className="grid gap-4 sm:grid-cols-[1fr_auto_auto]">
-              <label className="block min-w-0"><span className="eyebrow text-muted-foreground">Full name as on the ID</span><input required value={card.name} onChange={(e) => update(card.slot, (c) => ({ ...c, name: e.target.value }))} className={inputLine} data-testid={`input-guest-name-${card.slot}`}/></label>
-              <label className="block"><span className="eyebrow text-muted-foreground">Guest is</span><select value={card.age} onChange={(e) => update(card.slot, (c) => { const age = e.target.value as Card['age']; const ok = age === 'child' ? ID_TYPES[c.idType].child : ID_TYPES[c.idType].adult; return { ...c, age, ...(ok ? {} : { idType: age === 'child' ? 'school' : 'aadhaar', files: {} }) }; })} className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm"><option value="adult">Adult</option><option value="child">Child (under 18)</option></select></label>
-              <label className="block"><span className="eyebrow text-muted-foreground">ID type</span><select value={card.idType} onChange={(e) => update(card.slot, (c) => ({ ...c, idType: e.target.value as IdTypeKey, files: {} }))} className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm" data-testid={`select-id-type-${card.slot}`}>{types.map(([key, t]) => <option key={key} value={key}>{t.label}</option>)}</select></label>
+            {card.reason && <p className="gp-strong mb-2" role="alert">Not accepted: {card.reason}</p>}
+            <div>
+              <label className="gp-field">Full name as on the ID<input required value={card.name} onChange={(e) => update(card.slot, (c) => ({ ...c, name: e.target.value }))} data-testid={`input-guest-name-${card.slot}`}/></label>
+              <div className="gp-two">
+              <label className="gp-field">Guest is<select value={card.age} onChange={(e) => update(card.slot, (c) => { const age = e.target.value as Card['age']; const ok = age === 'child' ? ID_TYPES[c.idType].child : ID_TYPES[c.idType].adult; return { ...c, age, ...(ok ? {} : { idType: age === 'child' ? 'school' : 'aadhaar', files: {} }) }; })} ><option value="adult">Adult</option><option value="child">Child (under 18)</option></select></label>
+              <label className="gp-field">ID type<select value={card.idType} onChange={(e) => update(card.slot, (c) => ({ ...c, idType: e.target.value as IdTypeKey, files: {} }))} data-testid={`select-id-type-${card.slot}`}>{types.map(([key, t]) => <option key={key} value={key}>{t.label}</option>)}</select></label>
+              </div>
             </div>
-            {card.idType === 'passport' && <label className="flex items-center gap-2 text-sm text-muted-foreground"><input type="checkbox" checked={card.foreign} onChange={(e) => update(card.slot, (c) => ({ ...c, foreign: e.target.checked }))}/> Not an Indian national (add the visa page)</label>}
-            <div className="grid gap-3 sm:grid-cols-2">
+            {card.idType === 'passport' && <label className="gp-small flex items-center gap-2 min-h-11"><input type="checkbox" checked={card.foreign} onChange={(e) => update(card.slot, (c) => ({ ...c, foreign: e.target.checked }))}/> Not an Indian national (add the visa page)</label>}
+            <div>
               {cardSides(card).map((side) => {
                 const file = card.files[side];
                 const checking = Boolean(file && 'checking' in file);
@@ -274,31 +323,31 @@ export default function PreArrival() {
                 const inputId = `id-${card.slot}-${side.replace(/\W/g, '')}`;
                 const sideLabel = side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? 'Front (or one PDF with both sides)' : side;
                 const openCamera = () => setCamera({ slot: card.slot, side, label: `${side} of ${card.name.trim() || `Guest ${card.slot}`}'s ${ID_TYPES[card.idType].label}` });
-                return <div key={side} className={`min-w-0 space-y-2 rounded-xl border p-3 ${ok ? 'border-olive/60' : bad ? 'border-terracotta/60' : 'border-dashed border-border'}`}>
-                  <div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold text-primary">{sideLabel}</span>{file && !checking && <span className="flex gap-3"><button type="button" onClick={openCamera} className="text-xs font-semibold text-muted-foreground underline">Retake</button><label htmlFor={inputId} className="cursor-pointer text-xs font-semibold text-muted-foreground underline">Choose file</label></span>}</div>
-                  {preview && <img src={preview} alt={`${side} of ${card.name || `guest ${card.slot}`}'s ID`} className="aspect-[1.6] w-full max-w-full rounded-lg object-cover"/>}
-                  {checking ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><SpinnerIcon className="animate-spin"/> Checking the photo…</p>
-                    : file && 'ok' in file ? <p className={`text-xs leading-5 ${ok ? 'text-olive-ink' : 'text-terracotta'}`} role={bad ? 'alert' : undefined}>{dupes[side] ?? (file.ok ? (file.mimeType === 'application/pdf' && side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? `${file.note} · covers front and back` : file.warn ?? file.note) : file.message)}</p>
-                    : <div className="grid grid-cols-2 gap-2"><button type="button" onClick={openCamera} className="flex items-center justify-center gap-2 rounded-lg border border-primary bg-primary/5 px-3 py-4 text-[13px] font-semibold text-primary" data-testid={`button-camera-${card.slot}-${side.replace(/\W/g, '')}`}><CameraIcon /> Use camera</button><label htmlFor={inputId} className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-border px-3 py-4 text-[13px] font-medium text-primary hover:border-primary"><UploadIcon /> Choose file</label></div>}
-                  <input id={inputId} type="file" accept={DOCUMENT_ACCEPT} className="hidden" onChange={(e) => { void addFile(card.slot, side, e.target.files?.[0]); e.target.value = ''; }} data-testid={`input-file-${card.slot}-${side.replace(/\W/g, '')}`}/>
+                return <div key={side} className="mt-4">
+                  <div className="flex items-center justify-between gap-2"><span className="gp-strong">{sideLabel}</span>{file && !checking && <span className="flex gap-3"><button type="button" onClick={openCamera} className="gp-mark min-h-11">Retake</button><label htmlFor={inputId} className="gp-mark cursor-pointer min-h-11 flex items-center">Choose file</label></span>}</div>
+                  {preview && <img src={preview} alt={`${side} of ${card.name || `guest ${card.slot}`}'s ID`} className="aspect-[1.6] w-full max-w-full rounded-2xl object-cover"/>}
+                  {checking ? <p className="gp-small flex items-center gap-2"><SpinnerIcon className="animate-spin"/> Checking the photo…</p>
+                    : file && 'ok' in file ? <p className={ok ? 'gp-small' : 'gp-small gp-strong'} role={bad ? 'alert' : undefined}>{dupes[side] ?? (file.ok ? (file.mimeType === 'application/pdf' && side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? `${file.note} · covers front and back` : file.warn ?? file.note) : file.message)}</p>
+                    : <div className="gp-two mt-2"><button type="button" onClick={openCamera} className="gp-go" data-testid={`button-camera-${card.slot}-${side.replace(/\W/g, '')}`}><CameraIcon /> Use camera</button><label htmlFor={inputId} className="gp-go gp-line cursor-pointer"><UploadIcon /> Choose file</label></div>}
+                  <input id={inputId} type="file" accept={DOCUMENT_ACCEPT} className="sr-only" tabIndex={-1} onChange={(e) => { void addFile(card.slot, side, e.target.files?.[0]); e.target.value = ''; }} data-testid={`input-file-${card.slot}-${side.replace(/\W/g, '')}`}/>
                 </div>;
               })}
             </div>
           </fieldset>;
         })}
 
-        <button type="button" onClick={addGuest} className="rounded-full border border-border px-4 py-2.5 text-sm font-semibold text-primary hover:border-primary" data-testid="button-add-guest">+ Someone extra is coming</button>
-        {listed > booked && <p className="rounded-xl border border-terracotta/40 bg-terracotta/10 p-4 text-sm leading-6 text-primary" data-testid="text-extra-guests"><strong>{listed - booked} more guest{listed - booked === 1 ? '' : 's'} than booked.</strong> {extraPerNight > 0 ? `The extra charge is about ₹${(extraPerNight / 100).toLocaleString('en-IN')} a night (₹${((extraPerNight * nights) / 100).toLocaleString('en-IN')} for ${nights} night${nights === 1 ? '' : 's'}), payable at check-in.` : 'Any extra charge is payable at check-in.'} We'll confirm on WhatsApp.</p>}
-        {tooBig && <p className="text-sm text-terracotta" role="alert">These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</p>}
-        {error && <p className="text-sm text-terracotta" role="alert">{error}</p>}
-        <div className="flex flex-wrap items-center gap-3">
-          <button disabled={saving || !ready} className="flex items-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
-          {!ready && !tooBig && <span className="text-sm text-muted-foreground">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</span>}
-        </div>
-      </form>}
-    </div>
+        <section className="gp-glass gp-panel">
+          <button type="button" onClick={addGuest} className="gp-or mt-0 mb-2" data-testid="button-add-guest">+ Someone extra is coming</button>
+          {listed > booked && <p className="mb-4" data-testid="text-extra-guests"><b className="gp-strong">{listed - booked} more guest{listed - booked === 1 ? '' : 's'} than booked.</b> {extraPerNight > 0 ? `The extra charge is about ₹${(extraPerNight / 100).toLocaleString('en-IN')} a night (₹${((extraPerNight * nights) / 100).toLocaleString('en-IN')} for ${nights} night${nights === 1 ? '' : 's'}), payable at check-in.` : 'Any extra charge is payable at check-in.'} We'll confirm on WhatsApp.</p>}
+          {tooBig && <PanelError>These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</PanelError>}
+          {error && <PanelError>{error}</PanelError>}
+          <button disabled={saving || !ready} className="gp-go" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
+          {!ready && !tooBig && cards.length > 0 && <p className="gp-small mt-4">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</p>}
+          {next && <a href={next} className="gp-or">Go to the deposit page</a>}
+          <MessageHost />
+        </section>
+      </form>
+    </GuestShell>
     {camera && <IdCamera label={camera.label} onClose={() => setCamera(null)} onCapture={(file) => { const { slot, side } = camera; setCamera(null); void addFile(slot, side, file); }} />}
-  </Shell>;
+  </>;
 }
-
-function Shell({ children }: { children: ReactNode }) { return <div className="min-h-[100dvh] bg-background text-foreground"><header className="border-b border-foreground/10"><div className="mx-auto max-w-[1180px] px-5 py-5"><span className="font-mono-ui text-xs tracking-[.18em] text-muted-foreground">RAJ KUTHIR HOMESTAYS</span><span className="ml-2 font-journal text-xl text-primary">Sobuj Potro</span></div></header><main className="mx-auto max-w-[1180px] px-5 py-12 md:py-20">{children}</main></div>; }
