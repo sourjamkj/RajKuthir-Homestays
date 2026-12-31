@@ -4,6 +4,7 @@ import { AlertIcon, CalendarIcon, SpinnerIcon, WhatsappIcon } from '@/components
 import { MAX_HEADS_INPUT, stayFromLink } from '@/lib/book-link';
 import { formatRupees, useRatePlan } from '@/lib/rates';
 import { basePath, track } from '@/lib/site';
+import { payButtonLabel } from '@/lib/quote-money';
 
 /**
  * Self-serve "Book & Pay by UPI".
@@ -321,8 +322,8 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
             {quote.couponError && <p className="mt-2 text-xs text-terracotta" data-testid="text-book-coupon-error">{quote.couponError}</p>}
             {quote.coupon && <p className="mt-2 text-xs text-primary" data-testid="text-book-coupon-applied">{quote.coupon.label} applied: {formatRupees(quote.coupon.discountPaise)} off.</p>}
             <div className="mt-2 flex justify-between text-xs text-muted-foreground tabular-nums">
-              <span>{quote.advancePercent >= 100 ? 'Peak dates, paid in full now' : `Advance now (${quote.advancePercent}%)`}: <strong className="text-primary">{formatRupees(quote.advancePaise)}</strong></span>
-              <span>At check-in: {formatRupees(quote.balancePaise)}</span>
+              {quote.totalPaise === 0 ? <span>Complimentary stay: nothing to pay for the room</span> : <><span>{quote.advancePercent >= 100 ? 'Peak dates, paid in full now' : `Advance now (${quote.advancePercent}%)`}: <strong className="text-primary">{formatRupees(quote.advancePaise)}</strong></span>
+              <span>At check-in: {formatRupees(quote.balancePaise)}</span></>}
             </div>
           </div>
         </div>
@@ -377,10 +378,10 @@ export function BookAndPay({ id = 'book-online' }: { id?: string }) {
             data-testid="button-book-start"
           >
             {busy === 'start' ? <SpinnerIcon className="animate-spin" /> : null}
-            Hold dates &amp; pay {formatRupees(quote.advancePaise)}
+            {payButtonLabel(quote, formatRupees(quote.advancePaise))}
           </button>
           <p className="text-xs leading-5 text-muted-foreground">
-            Paying holds these dates for {quote.holdMinutes} minutes; we confirm as soon as we see the payment. By booking you
+            {quote.totalPaise !== 0 && <>Paying holds these dates for {quote.holdMinutes} minutes; we confirm as soon as we see the payment. </>}By booking you
             agree to our{' '}
             <a href={`${basePath}/house-rules`} className="underline decoration-accent underline-offset-2">house rules</a>.
           </p>
