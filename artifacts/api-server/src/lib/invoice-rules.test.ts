@@ -293,3 +293,9 @@ test("the confirmation's money follows the guest file: payments, balance wording
   const ota = confirmationMoney({ content, source: "airbnb", receivedPaise: 695_000, payments: [upi], deposit, today: "2026-12-31" });
   assert.equal(ota.received.length, 1);
 });
+
+test("every PDF made has its own file name, in India time", async () => {
+  const { pdfFilename } = await import("./invoice-rules.ts");
+  assert.equal(pdfFilename("Booking-Confirmation-RK-29DEC-AAAAA", new Date("2026-12-31T05:50:03Z")), "Booking-Confirmation-RK-29DEC-AAAAA-2026-12-31-112003.pdf");
+  assert.equal(pdfFilename("Invoice-RK/2026-27/0007", new Date("2026-12-31T20:00:00Z")), "Invoice-RK-2026-27-0007-2027-01-01-013000.pdf");
+});

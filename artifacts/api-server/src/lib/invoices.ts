@@ -44,6 +44,7 @@ import {
   nextSequence,
   OTA_SOURCES,
   paymentMethodLine,
+  pdfFilename,
   type InvoiceContent,
 } from "./invoice-rules";
 import { guestApiSendingOn } from "./whatsapp-mode";
@@ -203,7 +204,7 @@ export async function buildInvoice(
         : null,
   });
   const pdf = await renderInvoicePdf(content, { receipt });
-  return { ok: true, invoice: { content, pdf, filename: `Invoice-${row.number.replace(/\//g, "-")}.pdf` } };
+  return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Invoice-${row.number}`, now) } };
 }
 
 /** What the booking confirmation would show as still to pay, without building the PDF. */
@@ -270,7 +271,7 @@ export async function buildConfirmation(
   // The receipt is the advance's own; next to later payments it has to say so.
   const receiptLine = receipt && payments.length > 0 ? `Advance: ${receipt}` : receipt;
   const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt: receiptLine, money, asOf: now }));
-  return { ok: true, invoice: { content, pdf, filename: `Booking-Confirmation-${reference.replace(/[^\w-]+/g, "-")}.pdf` } };
+  return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Booking-Confirmation-${reference}`, now) } };
 }
 
 /**
