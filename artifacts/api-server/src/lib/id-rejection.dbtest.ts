@@ -275,6 +275,20 @@ if (!url) {
     assert.deepEqual(sent.map((m) => m.template.name), ["rk_deposit_refunded_v2"]);
   });
 
+  test("unsent messages take today's words; sent ones keep what went", async () => {
+    for (const [kind, status] of [["checkout_today", "pending"], ["checkin_reminder", "sent"]]) {
+      await pool.query(
+        `INSERT INTO whatsapp_messages (booking_id, kind, status, to_phone, template_name, template_params, preview) VALUES ($1, $2, $3, $4, $5, '["Asha","+91 1"]', 'old words')`,
+        [bookingId, kind, status, PHONE, kind === "checkout_today" ? "rk_checkout_today" : "rk_checkin_reminder"],
+      );
+    }
+    const { refreshQueuedPreviews } = await import("./notifications");
+    assert.deepEqual(await refreshQueuedPreviews(), { checked: 1, refreshed: 1 });
+    const { rows } = await pool.query<{ status: string; preview: string }>("SELECT status::text, preview FROM whatsapp_messages ORDER BY status::text");
+    assert.match(rows[0]!.preview, /check-out is at 11 am today/);
+    assert.equal(rows[1]!.preview, "old words");
+  });
+
   test("the check-in link adds IDs for its own stay, and a wrong or unknown one opens nothing", async () => {
     const { depositTokenFor } = await import("./deposit-repo");
     const link = (await depositTokenFor(bookingId))!.token;

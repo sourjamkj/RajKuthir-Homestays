@@ -16,7 +16,7 @@ import {
 } from "./whatsapp-client";
 import { MANUAL_WINDOW_HOURS, manualSendCovers } from "./manual-sends-rules";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
-import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview } from "./templates-v2";
+import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview, v2TemplateName } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable } from "./review-requests";
 import {
@@ -753,6 +753,29 @@ async function balanceBookingOf(bookingId: string): Promise<{ source: string; st
 
 let inFlight: Promise<DrainResult> | null = null;
 let again = false;
+
+/**
+ * Unsent rows keep the words they were queued with; show today's. Template name and link are chosen at send
+ * time, so only the stored text changes: nothing is re-timed, re-queued or sent.
+ */
+export async function refreshQueuedPreviews(): Promise<{ checked: number; refreshed: number }> {
+  const { rows } = await pool.query<{ id: string; kind: string; template_name: string; template_params: string[]; preview: string }>(
+    "SELECT id, kind, template_name, template_params, preview FROM whatsapp_messages WHERE status IN ('pending', 'draft')",
+  );
+  let refreshed = 0;
+  for (const row of rows) {
+    const words = row.kind === "checkin_welcome"
+      ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(row.template_params))
+      : v2Preview(v2TemplateName(row.template_name), row.template_params);
+    if (!words) continue;
+    const next = words + (row.preview.match(/\n\[Attachment: [^\]]*\]$/)?.[0] ?? "");
+    if (next === row.preview) continue;
+    const done = await pool.query("UPDATE whatsapp_messages SET preview = $2 WHERE id = $1 AND status IN ('pending', 'draft')", [row.id, next]);
+    refreshed += done.rowCount ?? 0;
+  }
+  logger.info({ checked: rows.length, refreshed }, "Unsent WhatsApp previews brought up to date");
+  return { checked: rows.length, refreshed };
+}
 
 /**
  * One run at a time: the cron, an Approve tap and an ID verification can all
