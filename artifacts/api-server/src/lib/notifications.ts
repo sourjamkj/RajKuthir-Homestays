@@ -227,7 +227,10 @@ export async function scheduleForBooking(
 
     const spec = buildTemplate(kind, booking, collab?.deliverablesNote ?? undefined, collab?.cafeDinner);
     // The approved rk_deposit_refunded takes a second variable: the refund reference.
-    if (kind === "deposit_refunded") spec.params.push(refundRef || booking.reference || "-");
+    if (kind === "deposit_refunded") {
+      spec.params.push(refundRef || booking.reference || "-");
+      spec.preview = renderTemplatePreview(spec.name, spec.params);
+    }
 
     // FIX: Queue booking_received for DIRECT bookings too (not just OTA)
     // Also skip if no phone (OTA masking) — but still queue verification_reminder for when phone becomes available
@@ -442,13 +445,14 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
      WHERE m.booking_id = b.id AND b.status = 'cancelled' AND m.status IN ('draft', 'pending')`,
   );
   // Nothing stays scheduled from before today (IST). The confirmation PDF is the exception
-  // while the stay is still on: it waits for a verified ID, however late that comes.
+  // while the stay is still on: it waits for a verified ID, however late that comes, and the check-in
+  // welcome likewise waits for a deposit paid after midnight (expireArrivalMessages ends it at check-out).
   await pool.query(
     `UPDATE whatsapp_messages m
        SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
      WHERE m.status IN ('draft', 'pending')
        AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND NOT (m.kind IN ('booking_received', 'booking_confirmed', 'verification_reminder') AND EXISTS (
+       AND NOT (m.kind IN ('booking_received', 'booking_confirmed', 'verification_reminder', 'checkin_welcome') AND EXISTS (
          SELECT 1 FROM bookings b WHERE b.id = m.booking_id
            AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
     [now],

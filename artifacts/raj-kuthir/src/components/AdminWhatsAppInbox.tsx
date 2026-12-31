@@ -948,7 +948,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                           >
                             {tplOptions.map((t) => (
                               <option key={t.name} value={t.name}>
-                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — needs booking' : ''}
+                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — not ready' : ''}
                               </option>
                             ))}
                           </select>
@@ -1044,7 +1044,7 @@ export function AdminWhatsAppInbox({ enabled, phone, pane = 'both' }: { enabled:
                           >
                             {tplOptions.map((t) => (
                               <option key={t.name} value={t.name}>
-                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — needs booking' : ''}
+                                {t.attachmentKind ? '📄 ' : t.requiresUrlToken ? '🔗 ' : ''}{t.label} ({t.name}){t.ready === false ? ' — not ready' : ''}
                               </option>
                             ))}
                           </select>
