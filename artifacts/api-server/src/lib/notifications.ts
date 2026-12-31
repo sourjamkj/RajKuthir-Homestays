@@ -114,15 +114,15 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return istMoment(addDays(booking.checkIn, -1), 10);
 
     case "checkin_welcome":
-      // Check-in time, so the Wi-Fi poster is at hand when they walk in.
-      return istMoment(booking.checkIn, 12);
+      // 10 am on check-in day (owner, 31 Dec 2026); it waits for every ID and the deposit.
+      return istMoment(booking.checkIn, 10);
 
     case "deposit_refunded":
       return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
 
     case "checkin_deposit":
-      // Owner's step 6: at the 12 noon check-in time, or sooner from "Guest arrived" / the arrival QR (arrival.ts).
-      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 12) : null;
+      // 10 am on check-in day (owner, 31 Dec 2026), or sooner from "Guest arrived" / the arrival QR (arrival.ts).
+      return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 10) : null;
 
     case "balance_due":
       // Website/direct stays that still owe part of the total; the send re-checks the balance (drainOutbox).

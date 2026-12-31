@@ -19,7 +19,6 @@ export function arrivalProblem(b: ArrivalFacts, todayIst: string): string | null
   if (todayIst >= b.checkOut) return "This stay has checked out.";
   if (b.depositPaid) return "The deposit is already paid.";
   if (!b.hasPhone) return "The booking has no WhatsApp number.";
-  if (!b.idsVerified) return "The guests' IDs aren't all verified yet; the deposit link follows the ID check.";
   return null;
 }
 
@@ -39,7 +38,7 @@ export function cleanReference(raw: unknown): string | null {
 
 /**
  * Owner escalations for an unpaid deposit on check-in day: one after each unanswered
- * Pay deposit message (3 pm, 6 pm, 9 pm IST, the ask going at 12 noon).
+ * Pay deposit message (3 pm, 6 pm, 9 pm IST, the ask going at 10 am).
  * Returns the slot's dedupe suffix, or null when no alert is due yet.
  */
 export function unpaidAlertSlot(checkIn: string, now: Date): string | null {
@@ -53,11 +52,12 @@ export function unpaidAlertSlot(checkIn: string, now: Date): string | null {
  * and Hermes send it to a guest staying now. Why it can't go, or null. `lastSentAt` is the welcome's last send,
  * so repeated scans don't send it again and again.
  */
-export function portalProblem(b: Omit<ArrivalFacts, "idsVerified">, todayIst: string, lastSentAt: Date | null, now: Date): string | null {
+export function portalProblem(b: ArrivalFacts, todayIst: string, lastSentAt: Date | null, now: Date): string | null {
   if (b.status !== "confirmed") return "This stay isn't confirmed.";
   if (todayIst < b.checkIn) return "The stay page opens on check-in day.";
   if (todayIst > b.checkOut) return "This stay has checked out.";
   if (!b.depositPaid) return "The deposit isn't paid yet.";
+  if (!b.idsVerified) return "The guests' IDs aren't all verified yet.";
   if (!b.hasPhone) return "The booking has no WhatsApp number.";
   if (lastSentAt && now.getTime() - lastSentAt.getTime() < 10 * 60_000) return "The stay page was sent a few minutes ago.";
   return null;

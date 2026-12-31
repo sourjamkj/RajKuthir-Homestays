@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
-import { bookings, db, enquiries, pool, type Booking, type Enquiry, type PaymentRequest } from "@workspace/db";
+import { bookingGuests, bookings, db, enquiries, guests, pool, type Booking, type Enquiry, type PaymentRequest } from "@workspace/db";
 
 import { logger } from "./logger";
 import { sendEmail } from "./book-pay-notify";
@@ -121,7 +121,7 @@ async function invoiceRow(bookingId: string): Promise<InvoiceRow | null> {
   return rows[0] ?? null;
 }
 
-/** The guest's email, from the enquiry the booking came from. Bookings themselves hold none. */
+/** The guest's email: from the enquiry the booking came from, else the one typed on the ID page. Bookings themselves hold none. */
 export async function guestEmailFor(bookingId: string): Promise<string | null> {
   const [row] = await db
     .select({ email: enquiries.email })
@@ -129,7 +129,15 @@ export async function guestEmailFor(bookingId: string): Promise<string | null> {
     .where(and(eq(enquiries.convertedBookingId, bookingId), isNotNull(enquiries.email)))
     .orderBy(desc(enquiries.createdAt))
     .limit(1);
-  return row?.email?.trim() || null;
+  if (row?.email?.trim()) return row.email.trim();
+  const [typed] = await db
+    .select({ email: guests.email })
+    .from(bookingGuests)
+    .innerJoin(guests, eq(guests.id, bookingGuests.guestId))
+    .where(and(eq(bookingGuests.bookingId, bookingId), isNotNull(guests.email)))
+    .orderBy(desc(guests.updatedAt))
+    .limit(1);
+  return typed?.email?.trim() || null;
 }
 
 /** The invoice number for a booking, issuing one the first time. */
@@ -469,6 +477,18 @@ export async function deliverConfirmation(
     logger.error({ err: error, bookingId }, "Sending the booking confirmation failed");
     return { email: "failed", whatsapp: "failed", emailTo: null, whatsappTo: null, notes: ["Could not send the confirmation."], built: null };
   }
+}
+
+/**
+ * The confirmation by email only, for a booking that had no address until the guest typed one
+ * (owner, 31 Dec 2026). The caller checks "had none"; a failure alerts the owner (sendEmail).
+ */
+export async function emailConfirmationFirstTime(bookingId: string): Promise<void> {
+  const built = await buildConfirmation(bookingId, new Date());
+  if (!built.ok) return;
+  const { content, pdf, filename } = built.invoice;
+  const message = confirmationEmail(content);
+  await sendEmail(content.billedTo.email, message.subject, message.text, [{ filename, content: pdf, contentType: "application/pdf" }]);
 }
 
 /** The confirmation PDF as the Document header of the confirmation template. */

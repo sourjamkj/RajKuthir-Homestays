@@ -39,6 +39,14 @@ if (!url) {
     pool.query("UPDATE whatsapp_messages SET claimed_until = now() - interval '1 second' WHERE id = $1", [id]);
   const reset = () => pool.query("DELETE FROM whatsapp_messages");
 
+  test("an unverified stay still gets the deposit ask, never the welcome", async () => {
+    await reset();
+    const ask = await queue("919999900001", "checkin_deposit");
+    const welcome = await queue("919999900001", "checkin_welcome");
+    await pool.query("INSERT INTO guest_onboarding SELECT booking_id, 'pending' FROM whatsapp_messages WHERE id = ANY($1::uuid[])", [[ask, welcome]]);
+    assert.deepEqual((await repo.claimDueMessages(5)).map((m) => m.id), [ask]);
+  });
+
   test("two drains at once get different messages", async () => {
     await reset();
     for (let i = 0; i < 6; i += 1) await queue();
