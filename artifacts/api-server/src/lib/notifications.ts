@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { testStayIds } from "./test-stay-filter";
 import type { Booking } from "@workspace/db";
 import { buildTemplate, buttonTwin, checkoutTemplateName, confirmationTemplateName, renderTemplatePreview, verificationTemplateName, type MessageKind } from "./whatsapp-templates";
 import { sendBalanceReminderOnWhatsapp, sendConfirmationOnWhatsapp } from "./invoices";
@@ -236,7 +237,8 @@ export async function scheduleForBooking(
     // Also skip if no phone (OTA masking) — but still queue verification_reminder for when phone becomes available
     const needsPhone = kind !== "verification_reminder";
     // The dinner note goes to Cafe Soi, not the guest.
-    const toPhone = kind === "collab_cafe_dinner" ? toWhatsappNumber(cafePhone(process.env)) : to;
+    // A test stay's note stays with the owner: the café must never hear of a test.
+    const toPhone = kind === "collab_cafe_dinner" && !(await testStayIds()).has(booking.id) ? toWhatsappNumber(cafePhone(process.env)) : to;
     if (needsPhone && !toPhone) {
       // Common for OTA bookings, where the channel masks the guest's number.
       // We still queue verification_reminder (doesn't need phone yet) so it fires when onboarding is created.

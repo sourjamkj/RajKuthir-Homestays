@@ -695,12 +695,12 @@ export function buildMcpServer(): McpServer {
     {
       title: "Start a test stay on the owner's number",
       description:
-        "Only when the owner asks to test the guest messages. Makes tonight's one-night stay for the owner's own WhatsApp number (from Settings), ID marked verified, so the owner gets the check-in messages a guest gets: the deposit message at 12 noon (or at once if later), then Stay details with the Wi-Fi page once the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. Returns the stay and its deposit link. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
-      inputSchema: { apply: APPLY },
+        "Only when the owner asks to test the guest messages. Makes tonight's one-night stay for the owner's own WhatsApp number (from Settings), ID marked verified, so the owner gets the check-in messages a guest gets: the deposit message at 12 noon (or at once if later), then Stay details with the Wi-Fi page once the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. With collab: true it is a creator's stay instead: confirmed on a new free one-use code with the booking confirmation a creator gets, the ID left for the owner to upload, then the check-in note with the agreed posts (the café's dinner note also comes to the owner, never to the café). Returns the stay, its deposit link and, for collab, the confirmation page. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
+      inputSchema: { collab: z.boolean().optional().describe("Test a creator (free code) stay with the ID left to upload"), apply: APPLY },
     },
-    async ({ apply }) => {
-      if (!apply) return preview(null, { stay: "tonight, one night, 1 guest, Test stay (owner)", to: "the owner's own WhatsApp number", calendars: "none" });
-      const out = await startTestStay();
+    async ({ collab, apply }) => {
+      if (!apply) return preview(null, { collab: collab === true, stay: "tonight, one night, 1 guest, Test stay (owner)", to: "the owner's own WhatsApp number", calendars: "none" });
+      const out = await startTestStay({ collab });
       if (!out.ok) return fail(out.error);
       await logChange("booking.test_stay_started", { bookingId: out.bookingId });
       return json(out);
