@@ -88,6 +88,15 @@ export function istDateOf(at: Date): string {
   return new Date(at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * A PDF's file name with the India time it was made. Phones keep opened PDFs by
+ * name, so one fixed name could bring back an old copy (Hirak Dey, 31 Dec 2026).
+ */
+export function pdfFilename(base: string, at: Date): string {
+  const [day, time] = new Date(at.getTime() + IST_OFFSET_MS).toISOString().split("T") as [string, string];
+  return `${base.replace(/[^\w-]+/g, "-")}-${day}-${time.slice(0, 8).replace(/:/g, "")}.pdf`;
+}
+
 function istHourOf(at: Date): number {
   return new Date(at.getTime() + IST_OFFSET_MS).getUTCHours();
 }
