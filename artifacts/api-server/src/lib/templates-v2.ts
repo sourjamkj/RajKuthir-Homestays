@@ -107,11 +107,15 @@ export const NO_REPLY_NAMES: Readonly<Record<string, string>> = {
   rk_deposit_due_v2: "rk_checkin_v3",
   rk_stay_details_v2: "rk_stay_details_v3",
   rk_checkout_v2: "rk_checkout_v3",
-  rk_deposit_refunded_v2: "rk_deposit_refunded_v3",
+  // Not _v3: Meta already holds rk_deposit_refunded_v3 with 4 variables (submitted 29 Dec, used by PR 390).
+  rk_deposit_refunded_v2: "rk_deposit_refunded_plain_v1",
 };
 
-/** Meta's codes for a template it can't send: not found or not approved yet, paused, disabled. */
-export const TEMPLATE_UNAVAILABLE: ReadonlySet<number> = new Set([132001, 132015, 132016]);
+/**
+ * Meta's codes for a template it can't send as given: not found or not approved yet, paused, disabled, or
+ * holding other variables or buttons than we send. Each is a refusal, so sending the old one can't double up.
+ */
+export const TEMPLATE_UNAVAILABLE: ReadonlySet<number> = new Set([132001, 132015, 132016, 131008, 132000, 132012, 132018]);
 
 /** How many `{{n}}` variables a body takes. */
 export function variableCount(body: string): number {

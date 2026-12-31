@@ -1,5 +1,4 @@
-import { eq } from "drizzle-orm";
-import { db, guestOnboarding, pool } from "@workspace/db";
+import { pool } from "@workspace/db";
 
 import { confirmPaymentRequest } from "./book-pay-confirm";
 import { hashPayToken, newPayToken } from "./book-pay-rules";
@@ -18,9 +17,9 @@ import { TEST_STAYS_SQL } from "./test-stay-filter";
 
 /**
  * Test stays (owner, 22 Dec 2026): a one-night stay on the owner's own WhatsApp so the owner can walk the
- * guest messages first-hand (deposit, Stay details, Wi-Fi page). It stays off every calendar and Book & Pay,
+ * guest flow first-hand (ID upload, deposit, Stay details, Wi-Fi page). It stays off every calendar and Book & Pay,
  * and out of the caretaker's alerts, review asks, the management pack, the register and clash checks.
- * A collab test (owner, 31 Dec 2026) is the same stay on a free one-use code, with the ID left for the owner to upload.
+ * A collab test (owner, 31 Dec 2026) is the same stay on a free one-use code, on the host number.
  * The mark lives in its own table (test-stay-filter.ts) so the bookings table keeps its shape.
  */
 
@@ -32,27 +31,31 @@ async function openTestStay(): Promise<{ id: string; reference: string | null } 
   return rows[0] ?? null;
 }
 
+// Owner, 31 Dec 2026: the normal flow is tested on the owner's personal number, the collab flow on the host number.
+const NORMAL_TEST_PHONE = "+91 96741 38627";
+const TEST_GUEST = { name: "Sourja Mukherjee", guests: 2 };
+
 type CollabTest = { code: string; confirmationPage: string; delivery: string };
 
 export type TestStayStart =
   | { ok: true; bookingId: string; reference: string | null; phone: string; checkIn: string; checkOut: string; depositLink: string | null; collab?: CollabTest }
   | { ok: false; error: string };
 
-/** Tonight's test stay on the owner's number. Plain: ID marked verified so the check-in messages aren't held for one. */
+/** Tonight's test stay on the owner's own number, with the IDs left to upload like any guest's. */
 export async function startTestStay({ collab = false, now = new Date() } = {}): Promise<TestStayStart> {
   const open = await openTestStay();
   if (open) return { ok: false, error: `Test stay ${open.reference ?? open.id} is still open; end it first.` };
 
   const checkIn = todayInIndia(now);
-  const phone = ownerWhatsappNumber();
+  const phone = collab ? ownerWhatsappNumber() : NORMAL_TEST_PHONE;
   // Saved as pending first: alerts, calendars and the message scheduler read only confirmed stays, so none sees it unmarked.
   const booking = await createBooking({
     source: "direct",
-    guestName: "Test stay (owner)",
+    guestName: TEST_GUEST.name,
     guestPhone: phone,
     checkIn,
     checkOut: addDays(checkIn, 1),
-    guests: 1,
+    guests: TEST_GUEST.guests,
     pets: 0,
     status: "pending",
     grossPaise: 0,
@@ -61,7 +64,6 @@ export async function startTestStay({ collab = false, now = new Date() } = {}): 
   });
   await pool.query("INSERT INTO test_stays (booking_id) VALUES ($1)", [booking.id]);
   await ensureOnboarding(booking);
-  if (!collab) await db.update(guestOnboarding).set({ status: "verified", completedAt: now }).where(eq(guestOnboarding.bookingId, booking.id));
   // The collab path records the code first, then confirms, so the scheduler never sees the stay without it.
   const collabTest = collab ? await confirmOnFreeCode(booking, phone, now) : undefined;
   await updateBooking(booking.id, { status: "confirmed" }, "Claude");
@@ -92,7 +94,7 @@ async function confirmOnFreeCode(booking: { id: string; reference: string | null
   const token = newPayToken();
   const created = await pgStartStore.withLock(async (tx) => {
     const hold = await pgStartStore.createHold(tx, {
-      input: { name: "Test stay (owner)", phone, email: null, requests: `Test collab, code ${coupon.code}`, checkIn: booking.checkIn, checkOut: booking.checkOut, adults: 1, children: 0, pets: 0 },
+      input: { name: TEST_GUEST.name, phone, email: null, requests: `Test collab, code ${coupon.code}`, checkIn: booking.checkIn, checkOut: booking.checkOut, adults: TEST_GUEST.guests, children: 0, pets: 0 },
       reference: booking.reference!,
       tokenHash: hashPayToken(token),
       totalPaise: 0,

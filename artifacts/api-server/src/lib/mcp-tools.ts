@@ -693,13 +693,13 @@ export function buildMcpServer(): McpServer {
   server.registerTool(
     "start_test_stay",
     {
-      title: "Start a test stay on the owner's number",
+      title: "Start a test stay on the owner's own number",
       description:
-        "Only when the owner asks to test the guest messages. Makes tonight's one-night stay for the owner's own WhatsApp number (from Settings), ID marked verified, so the owner gets the check-in messages a guest gets: the deposit message at 12 noon (or at once if later), then Stay details with the Wi-Fi page once the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. With collab: true it is a creator's stay instead: confirmed on a new free one-use code with the booking confirmation a creator gets, the ID left for the owner to upload, then the check-in note with the agreed posts (the café's dinner note also comes to the owner, never to the café). Returns the stay, its deposit link and, for collab, the confirmation page. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
-      inputSchema: { collab: z.boolean().optional().describe("Test a creator (free code) stay with the ID left to upload"), apply: APPLY },
+        "Only when the owner asks to test the guest flow. Makes tonight's one-night stay for Sourja Mukherjee, 2 guests, on the owner's personal number, with the IDs left to upload, so the owner gets what a guest gets: the booking confirmation, the ID request, the deposit message at 10 am (or at once if later), then Stay details with the Wi-Fi page once the IDs are verified and the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. With collab: true it is a creator's stay instead, on the host number (from Settings): confirmed on a new free one-use code with the booking confirmation a creator gets, then the check-in note with the agreed posts (the café's dinner note also comes to the owner, never to the café). Returns the stay, its deposit link and, for collab, the confirmation page. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
+      inputSchema: { collab: z.boolean().optional().describe("Test a creator (free code) stay on the host number"), apply: APPLY },
     },
     async ({ collab, apply }) => {
-      if (!apply) return preview(null, { collab: collab === true, stay: "tonight, one night, 1 guest, Test stay (owner)", to: "the owner's own WhatsApp number", calendars: "none" });
+      if (!apply) return preview(null, { collab: collab === true, stay: "tonight, one night, Sourja Mukherjee, 2 guests", to: collab ? "the host number" : "the owner's personal number", calendars: "none" });
       const out = await startTestStay({ collab });
       if (!out.ok) return fail(out.error);
       await logChange("booking.test_stay_started", { bookingId: out.bookingId });

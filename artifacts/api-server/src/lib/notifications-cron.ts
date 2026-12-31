@@ -1,5 +1,5 @@
 import { logger } from "./logger";
-import { runNotifications } from "./notifications";
+import { refreshQueuedPreviews, runNotifications } from "./notifications";
 import { isWhatsappConfigured } from "./whatsapp-client";
 import { jobFailed, jobOk, jobStarted } from "./ops-watch";
 import { runInboxConvert } from "./inbox-convert";
@@ -44,6 +44,7 @@ export function startNotificationsCron(): void {
       });
   };
 
+  void refreshQueuedPreviews().catch((error) => logger.warn({ err: error }, "Could not refresh WhatsApp previews"));
   jobStarted("notifications");
   const interval = setInterval(poll, POLL_INTERVAL_MS);
   interval.unref?.();

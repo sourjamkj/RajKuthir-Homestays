@@ -23,6 +23,8 @@ if (!url) {
   const { ensureWaInboundTables } = await import("./wa-webhook");
   const { runNotifications } = await import("./notifications");
   const { setOwnerSettingsState } = await import("./owner-settings-state");
+  const { NO_REPLY_NAMES } = await import("./templates-v2");
+  const NEWER = new Set(Object.values(NO_REPLY_NAMES));
   setOwnerSettingsState({ whatsappMode: "api", whatsappAutoSend: ["verification_reminder"] } as never);
   await ensureGuestDocumentSlots();
   await ensureWaInboundTables();
@@ -31,6 +33,7 @@ if (!url) {
   let readable = false;
   let metaRefuses = false;
   let v3Approved = false;
+  let newerRefusal = 132001;
   let sent: Array<Record<string, any>> = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -44,7 +47,7 @@ if (!url) {
     if (target.includes("graph.facebook.com") && body.messaging_product) {
       if (metaRefuses) return Response.json({ error: { message: "Recipient not on WhatsApp", code: 131026 } }, { status: 400 });
       // A version without the old buttons that Meta hasn't approved is "not found": the approved one must follow.
-      if (!v3Approved && String(body.template?.name).endsWith("_v3")) return Response.json({ error: { message: "template name does not exist", code: 132001 } }, { status: 400 });
+      if (!v3Approved && NEWER.has(String(body.template?.name))) return Response.json({ error: { message: "template not usable", code: newerRefusal } }, { status: 400 });
       sent.push(body);
       return Response.json({ messages: [{ id: `wamid.${Math.random()}` }] });
     }
@@ -64,6 +67,7 @@ if (!url) {
     readable = false;
     metaRefuses = false;
     v3Approved = false;
+    newerRefusal = 132001;
     sent = [];
     await pool.query("TRUNCATE bookings, guest_onboarding, guest_documents, guest_document_slots, whatsapp_messages, wa_inbound_messages, wa_conversations, owner_alerts CASCADE").catch(async () => {
       // owner_alerts appears with the first alert
@@ -261,6 +265,28 @@ if (!url) {
     const { sendTemplate } = await import("./whatsapp-client");
     await sendTemplate({ to: PHONE, templateName: "rk_deposit_due_v2", params: ["Asha", "+91 1"], urlButtonParam: "x" });
     assert.deepEqual(sent.map((m) => m.template.name), ["rk_checkin_v3"]);
+  });
+
+  test("a newer template holding other variables at Meta falls back to the approved one", async () => {
+    newerRefusal = 132000;
+    const { sendTemplate } = await import("./whatsapp-client");
+    const result = await sendTemplate({ to: PHONE, templateName: "rk_deposit_refunded", params: ["Asha", "rfnd_1"] });
+    assert.equal(result.ok, true);
+    assert.deepEqual(sent.map((m) => m.template.name), ["rk_deposit_refunded_v2"]);
+  });
+
+  test("unsent messages take today's words; sent ones keep what went", async () => {
+    for (const [kind, status] of [["checkout_today", "pending"], ["checkin_reminder", "sent"]]) {
+      await pool.query(
+        `INSERT INTO whatsapp_messages (booking_id, kind, status, to_phone, template_name, template_params, preview) VALUES ($1, $2, $3, $4, $5, '["Asha","+91 1"]', 'old words')`,
+        [bookingId, kind, status, PHONE, kind === "checkout_today" ? "rk_checkout_today" : "rk_checkin_reminder"],
+      );
+    }
+    const { refreshQueuedPreviews } = await import("./notifications");
+    assert.deepEqual(await refreshQueuedPreviews(), { checked: 1, refreshed: 1 });
+    const words = async (kind: string) => (await pool.query<{ preview: string }>("SELECT preview FROM whatsapp_messages WHERE booking_id = $1 AND kind = $2", [bookingId, kind])).rows[0]!.preview;
+    assert.match(await words("checkout_today"), /check-out is at 11 am today/);
+    assert.equal(await words("checkin_reminder"), "old words");
   });
 
   test("the check-in link adds IDs for its own stay, and a wrong or unknown one opens nothing", async () => {

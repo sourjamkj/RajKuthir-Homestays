@@ -129,7 +129,9 @@ Before you leave, please call our caretaker on {{2}} so the villa can be checked
 Any questions about check-out? Just reply here. Thank you for staying with us, and safe travels!
 ```
 
-## rk_deposit_refunded_v3
+## rk_deposit_refunded_plain_v1
+
+Not `_v3`: that name is already at Meta with 4 variables. Leave it there.
 
 - **Replaces:** rk_deposit_refunded_v2
 - **Header:** None

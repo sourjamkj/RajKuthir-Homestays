@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CameraIcon, CaretDownIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
-import { stayDates } from '@/lib/stay-view';
+import { stayDates, todayInIndia } from '@/lib/stay-view';
 import IdCamera from '@/components/IdCamera';
 import { DIGILOCKER_STEPS, DIGILOCKER_URL } from '@/lib/id-camera';
 import { ID_TYPES, PDF_BOTH_SIDES, UPLOAD_INSTRUCTIONS, extraGuestPerNightPaise, requiredSides, type ExtraGuestRates, type IdTypeKey } from '@/lib/id-upload';
@@ -139,6 +139,9 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
     fetch('/api/guest/onboarding/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })
       .then(async (r) => { const b = await r.json(); if (!r.ok) throw new Error(b.error); return b as Lookup; })
       .then((data) => {
+        // Every ID link, old or new, lands on the one Check in page. A guest whose IDs are all in stays here,
+        // as does anyone on check-out day, when that page no longer shows the ID step.
+        if (!embedded && data.next && !data.complete && data.booking.checkOut > todayInIndia()) { window.location.replace(data.next); return; }
         setLookup(data);
         setName(data.booking.guestName ?? '');
         setPhone(data.booking.guestPhone ?? '');
