@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, lte, notInArray } from "drizzle-orm";
 import { bookingExtensions, bookings, db, pool, type Booking } from "@workspace/db";
 
+import { ensureBookingChargesTable } from "./booking-charges-repo";
 import { clashesWith, isNotMigrated } from "./book-pay-rules";
 import { pgStartStore, readTakenRanges } from "./book-pay-repo";
 import {
@@ -130,7 +131,8 @@ async function lastChanges(bookingIds: string[]): Promise<Map<string, Extendable
  * Refused once the guest has paid anything directly since the change.
  */
 export async function undoLastExtension(bookingId: string, now = new Date()) {
-  const paid = await directExtrasFor(bookingId);
+  // Undo only cares about money paid towards stay changes, not towards separate charges.
+  const paid = await directExtrasFor(bookingId, { charges: false });
   type UndoResult = { error: string; status: number } | { restored: boolean; amountPaise: number };
   const result = await pgStartStore.withLock(async (tx): Promise<UndoResult> => {
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
@@ -321,15 +323,18 @@ export async function extensionsAsEvents(): Promise<MergedEvent[]> {
 
 /**
  * For a channel booking (paid in full on the channel), what the owner added
- * here and what the guest has paid towards it directly: the confirmation's
+ * here (stay changes and named charges) and what the guest has paid towards it directly: the confirmation's
  * balance and QR. Payments count only once the first change was made, so the
  * channel's own payout, if ever recorded by hand earlier, is not mistaken for
  * the extra. Never throws: no table yet means nothing owed.
  */
-export async function directExtrasFor(bookingId: string): Promise<{ owedPaise: number; paidPaise: number }> {
+export async function directExtrasFor(bookingId: string, options: { charges?: boolean } = {}): Promise<{ owedPaise: number; paidPaise: number }> {
   try {
+    await ensureBookingChargesTable();
     const { rows } = await pool.query<{ owed: string | null; paid: string | null }>(
-      `WITH ext AS (SELECT sum(amount_paise) AS owed, min(created_at) AS since FROM booking_extensions WHERE booking_id = $1)
+      `WITH ext AS (SELECT sum(amount_paise) AS owed, min(created_at) AS since FROM (
+          SELECT amount_paise, created_at FROM booking_extensions WHERE booking_id = $1
+          UNION ALL SELECT amount_paise, created_at FROM booking_charges WHERE booking_id = $1 AND $2::boolean) x)
        SELECT ext.owed::text AS owed,
               (SELECT sum(p.amount_paise) FROM guest_payments p
                  WHERE p.booking_id = $1 AND p.status = 'recorded'
@@ -337,7 +342,7 @@ export async function directExtrasFor(bookingId: string): Promise<{ owedPaise: n
                         -- a paid stay-change link can be filed by the mail sync before the change is applied
                         OR p.razorpay_payment_id IN (SELECT payment_id FROM stay_change_requests WHERE booking_id = $1 AND payment_id IS NOT NULL)))::text AS paid
          FROM ext`,
-      [bookingId],
+      [bookingId, options.charges ?? true],
     );
     return { owedPaise: Number(rows[0]?.owed ?? 0), paidPaise: Number(rows[0]?.paid ?? 0) };
   } catch (error) {

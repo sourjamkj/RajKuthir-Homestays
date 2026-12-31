@@ -88,6 +88,15 @@ export function istDateOf(at: Date): string {
   return new Date(at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * A PDF's file name with the India time it was made. Phones keep opened PDFs by
+ * name, so one fixed name could bring back an old copy (Hirak Dey, 31 Dec 2026).
+ */
+export function pdfFilename(base: string, at: Date): string {
+  const [day, time] = new Date(at.getTime() + IST_OFFSET_MS).toISOString().split("T") as [string, string];
+  return `${base.replace(/[^\w-]+/g, "-")}-${day}-${time.slice(0, 8).replace(/:/g, "")}.pdf`;
+}
+
 function istHourOf(at: Date): number {
   return new Date(at.getTime() + IST_OFFSET_MS).getUTCHours();
 }
@@ -208,6 +217,8 @@ export function invoiceContent(input: {
   email: string | null;
   /** A channel stay's extras added from the console (in its total) and what the guest paid us for them. */
   extras?: { owedPaise: number; paidPaise: number };
+  /** Extra charges named by the owner; already inside the booking's total (and a channel stay's extras). */
+  charges?: { label: string; amountPaise: number }[];
 }): InvoiceContent {
   const { booking } = input;
   const total = booking.grossPaise ?? 0;
@@ -216,6 +227,14 @@ export function invoiceContent(input: {
   const extrasOwed = ota ? Math.min(total, Math.max(0, input.extras?.owedPaise ?? 0)) : 0;
   const extrasPaid = Math.min(extrasOwed, Math.max(0, input.extras?.paidPaise ?? 0));
   const channelTotal = total - extrasOwed;
+  // Named charges get their own lines, taken out of the line that would otherwise hold them. If the total was
+  // since edited below them, they are left folded in rather than printed as lines that don't add up.
+  const listed = input.charges ?? [];
+  const listedPaise = listed.reduce((sum, c) => sum + c.amountPaise, 0);
+  const named = listedPaise <= (ota ? extrasOwed : total) ? listed : [];
+  const namedPaise = named.length ? listedPaise : 0;
+  const stayPaise = ota ? channelTotal : total - namedPaise;
+  const otherExtrasPaise = ota ? extrasOwed - namedPaise : 0;
   // A channel guest paid the channel in full; what reached us is the payout, not what they paid.
   const paid = ota ? channelTotal + extrasPaid : Math.min(total, Math.max(0, booking.receivedPaise ?? 0));
   const nights = nightsBetween(booking.checkIn, booking.checkOut);
@@ -228,8 +247,11 @@ export function invoiceContent(input: {
     .join(", ");
 
   const stayDetail = `${prettyDate(booking.checkIn)} to ${prettyDate(booking.checkOut)} · ${nights} night${nights === 1 ? "" : "s"}${party ? ` · ${party}` : ""}`;
-  const platformGst = PLATFORM_GST_SOURCES.includes(booking.source) ? platformGstSplit(channelTotal, nights) : null;
-  const extrasLine: InvoiceLine[] = extrasOwed > 0 ? [{ description: "Changes to the stay, paid directly", detail: "Extra guests, pets or nights added with the host", amountPaise: extrasOwed }] : [];
+  const platformGst = PLATFORM_GST_SOURCES.includes(booking.source) ? platformGstSplit(stayPaise, nights) : null;
+  const extrasLine: InvoiceLine[] = [
+    ...(otherExtrasPaise > 0 ? [{ description: "Changes to the stay, paid directly", detail: "Extra guests, pets or nights added with the host", amountPaise: otherExtrasPaise }] : []),
+    ...named.map((c) => ({ description: c.label, detail: "", amountPaise: c.amountPaise })),
+  ];
   const lines = (): InvoiceLine[] => [
     ...(platformGst
       ? [
@@ -240,7 +262,7 @@ export function invoiceContent(input: {
             amountPaise: platformGst.gstPaise,
           },
         ]
-      : [{ description: "Accommodation – entire two-bedroom villa", detail: stayDetail, amountPaise: channelTotal }]),
+      : [{ description: "Accommodation – entire two-bedroom villa", detail: stayDetail, amountPaise: stayPaise }]),
     ...extrasLine,
   ];
 
@@ -297,7 +319,7 @@ export function confirmationMoney(input: {
   const { checkIn, checkOut } = content.stay;
   const ledger = ledgerView(input.receivedPaise, payments);
   // A channel's guest paid the channel, and an overpaid stay shows only its total: neither matches the list, so one line.
-  const listed = !OTA_SOURCES.includes(input.source) && payments.length > 0 && payments.length <= MAX_PAYMENT_LINES && ledger.receivedPaise === content.paidPaise;
+  const listed = !OTA_SOURCES.includes(input.source) && payments.length > 0 && payments.length + content.lines.length - 1 <= MAX_PAYMENT_LINES && ledger.receivedPaise === content.paidPaise;
   const received = listed
     ? [
         ...(ledger.earlierPaise > 0 ? [{ label: "Advance received", amountPaise: ledger.earlierPaise }] : []),

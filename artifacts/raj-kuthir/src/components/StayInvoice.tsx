@@ -27,15 +27,23 @@ export type InvoiceStatus = {
 const KIND_LABEL: Record<string, string> = { voucher: 'OTA voucher', cancellation: 'Cancellation', statement: 'Statement', other: 'OTA document' };
 
 /**
+ * A PDF made on the spot gets a new address each time it is opened: a phone's
+ * browser can show the copy it kept from an earlier visit to the same one.
+ */
+const freshUrl = (url: string) => `${url}?at=${Date.now()}`;
+
+/**
  * Shares a PDF through the phone's share sheet — WhatsApp included — with
  * the file attached. Where the browser cannot share files (most desktops),
  * opens it instead so it can be saved and attached by hand.
  */
 export async function sharePdf(url: string, filename: string): Promise<'shared' | 'opened'> {
   try {
-    const response = await fetch(url, { credentials: 'include' });
+    const response = await fetch(freshUrl(url), { credentials: 'include' });
     if (!response.ok) throw new Error('fetch failed');
-    const file = new File([await response.blob()], filename, { type: 'application/pdf' });
+    // The server's dated name, so a shared copy never collides with an older one on a phone.
+    const named = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1];
+    const file = new File([await response.blob()], named ?? filename, { type: 'application/pdf' });
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: filename });
       return 'shared';
@@ -43,7 +51,7 @@ export async function sharePdf(url: string, filename: string): Promise<'shared' 
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return 'shared';
   }
-  window.open(url, '_blank', 'noopener');
+  window.open(freshUrl(url), '_blank', 'noopener');
   return 'opened';
 }
 
@@ -176,7 +184,7 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
       </p>
       {status.canInvoice && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <a href={`/api/admin/bookings/${bookingId}/confirmation.pdf`} target="_blank" rel="noreferrer" className={PILL} title="Booking confirmation with payment summary and UPI QR for the balance">
+          <a href={`/api/admin/bookings/${bookingId}/confirmation.pdf`} target="_blank" rel="noreferrer" className={PILL} onClick={(event) => { event.currentTarget.href = freshUrl(`/api/admin/bookings/${bookingId}/confirmation.pdf`); }} title="Booking confirmation with payment summary and UPI QR for the balance">
             <FileText size={11} /> Confirmation
           </a>
           <button
@@ -253,7 +261,7 @@ export function StayInvoice({ bookingId, status }: { bookingId: string; status: 
       )}
       {status.canInvoice && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <a href={`/api/admin/bookings/${bookingId}/invoice.pdf`} target="_blank" rel="noreferrer" className={PILL} onClick={() => setTimeout(refresh, 1500)}>
+          <a href={`/api/admin/bookings/${bookingId}/invoice.pdf`} target="_blank" rel="noreferrer" className={PILL} onClick={(event) => { event.currentTarget.href = freshUrl(`/api/admin/bookings/${bookingId}/invoice.pdf`); setTimeout(refresh, 1500); }}>
             <FileText size={11} /> Our invoice
           </a>
           <button

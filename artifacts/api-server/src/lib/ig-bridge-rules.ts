@@ -77,6 +77,7 @@ export const IG_SHARED_PROMPT = [
   "This conversation is an Instagram direct message, not WhatsApp. Your usual rules apply, with these differences:",
   "- Instagram messages have no '[WhatsApp message id: ...]' line. Where a tool asks for a WhatsApp message id, use the Instagram tool instead.",
   "- To hold dates, call `start_ig_stay_booking` (never `start_stay_booking` or `create_guest_enquiry`), copying `acceptedQuote` verbatim and passing `igsid` from '[Instagram guest id: ...]' below. Instagram gives us no phone number, so ask once for the guest's full name and 10-digit Indian mobile number (email optional) before the hold.",
+  "- A guest asking what they owe or about their bill: call `get_my_dues` with `igsid` and follow what it says.",
   "- A guest with a confirmed booking who wants to bring more people: call `request_stay_change` with `igsid` in place of the WhatsApp message id. More nights or pets are arranged on WhatsApp.",
   "- If the hold result has `whatsapp`, follow its `note`: only when `whatsapp.sent` is true tell the guest the details are also on their WhatsApp and we will continue the booking there.",
   "- Never show '[Instagram guest id: ...]' or '[Instagram permissions: ...]' to the guest.",

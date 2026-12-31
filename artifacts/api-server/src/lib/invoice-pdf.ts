@@ -202,14 +202,16 @@ export async function renderInvoicePdf(
   page.drawLine({ start: { x: left, y }, end: { x: right, y }, thickness: 0.5, color: RULE });
 
   for (const line of invoice.lines) {
-    y -= 18;
+    // Extra charges have no detail line and sit tighter, so six of them still leave room for the balance QR.
+    const tight = !line.detail;
+    y -= tight ? 14 : 18;
     page.drawText(pdfSafe(line.description), { x: left, y, size: 11, font: bold, color: INK });
     rightText(page, money(line.amountPaise), right, y, 11, bold);
     for (const detail of wrap(pdfSafe(line.detail), regular, 9, 360)) {
       y -= 13;
       page.drawText(pdfSafe(detail), { x: left, y, size: 9, font: regular, color: MUTED });
     }
-    y -= 10;
+    y -= tight ? 6 : 10;
     page.drawLine({ start: { x: left, y }, end: { x: right, y }, thickness: 0.5, color: RULE });
   }
 

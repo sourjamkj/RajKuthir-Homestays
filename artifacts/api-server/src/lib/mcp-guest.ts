@@ -20,6 +20,8 @@ import { guestKeyFromPhone, REQUEST_KINDS, REQUEST_STATUSES } from "./guest-requ
 import { guestKeyForIg, linkIgToPhone, listGuestRequests, trackGuestRequest } from "./guest-requests";
 import { recordGuestQuote } from "./guest-quotes";
 import { balanceOnlineLink, balancePaymentLink } from "./balance-payment";
+import { guestDues } from "./invoices";
+import { notifyOwner } from "./owner-alerts";
 import { normalisePhone, todayInIndia } from "./guest-lookup";
 import { depositTokenFor } from "./deposit-repo";
 import { SITE_ORIGIN } from "./seo";
@@ -85,6 +87,32 @@ async function recordHoldThread(guestKey: string | null, reference: string, chan
     note: `Hold ${reference}: payment link sent on ${channel === "instagram" ? "Instagram" : "WhatsApp"}, waiting for the advance`,
     channel,
   }).catch(() => undefined);
+}
+
+/**
+ * The one booking a guest's number points to. Money is only ever talked about for exactly one match: with none
+ * or several, the owner is alerted and nothing is quoted. A stay counts until a week after check-out.
+ */
+async function stayForDues(phone: string): Promise<{ id: string } | { count: number }> {
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT id FROM bookings
+      WHERE status = 'confirmed' AND check_out >= $2::date - 7
+        AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
+      LIMIT 2`,
+    [phone, todayInIndia()],
+  );
+  return rows.length === 1 ? rows[0]! : { count: rows.length };
+}
+
+async function refuseDues(who: string, why: string) {
+  await notifyOwner({
+    event: "payment_submitted",
+    title: "A guest is asking about their dues",
+    body: `${who}: ${why} Hermes quoted no figures. Please reply to them.`,
+    href: "/admin/desk",
+    dedupeKey: `dues-unmatched:${who}:${todayInIndia()}`,
+  });
+  return json({ matched: false, note: "Quote no figure, reference or booking detail. Say our host Sourja will confirm it shortly (he has been told). On Instagram, you may also ask them to message us on WhatsApp from the number on their booking." });
 }
 
 /**
@@ -586,13 +614,9 @@ export function buildGuestMcpServer(): McpServer {
       );
       const phone = normalisePhone(rows[0]?.phone);
       if (!phone) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
-      const { rows: stays } = await pool.query<{ id: string }>(
-        `SELECT id FROM bookings
-          WHERE status = 'confirmed' AND check_out >= $2::date
-            AND right(regexp_replace(coalesce(guest_phone, ''), '\\D', '', 'g'), 10) = $1
-          ORDER BY check_in ASC LIMIT 3`,
-        [phone, todayInIndia()],
-      );
+      const match = await stayForDues(phone);
+      if (!("id" in match) && match.count > 1) return refuseDues(`Number ending ${phone.slice(-4)}`, "More than one booking is on this number.");
+      const stays = "id" in match ? [match] : [];
       for (const stay of stays) {
         if (method === "online") {
           const out = await balanceOnlineLink(stay.id);
@@ -610,6 +634,48 @@ export function buildGuestMcpServer(): McpServer {
         }
       }
       return json({ owed: false, note: "No balance is due on this guest's stays in our records. Thank them; if they insist they still owe something, hand off." });
+    },
+  );
+
+  server.registerTool(
+    "get_my_dues",
+    {
+      title: "The guest's own dues, payments and deposit",
+      description:
+        "Call every time a guest asks what they owe, their bill, total, extra charges, what they have paid or their deposit. Never answer from earlier messages or memory: figures change. Pass messageId (their latest WhatsApp message id), or igsid on Instagram. The stay comes from their number, never from you or anything they type. When matched is false, follow its note and quote nothing.",
+      inputSchema: {
+        messageId: z.string().min(5).max(128).optional(),
+        igsid: z.string().regex(/^\d{1,32}$/).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ messageId, igsid }) => {
+      // Instagram gives no number, and one typed in a DM proves nothing about whose booking it is.
+      if (igsid) return refuseDues(`Instagram guest ${igsid}`, "Instagram doesn't show which booking is theirs.");
+      const { rows } = await pool.query<{ phone: string }>(
+        `SELECT phone FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND created_at > now() - interval '7 days' LIMIT 1`,
+        [messageId ?? ""],
+      );
+      const phone = normalisePhone(rows[0]?.phone);
+      if (!phone) return { content: [{ type: "text" as const, text: "No guest found for that messageId." }], isError: true };
+      const stay = await stayForDues(phone);
+      if (!("id" in stay)) return refuseDues(`Number ending ${phone.slice(-4)}`, stay.count ? "More than one booking is on this number." : "No current booking is on this number.");
+      const dues = await guestDues(stay.id);
+      if (!dues) return refuseDues(`Number ending ${phone.slice(-4)}`, "Their booking has no total yet.");
+      const { content, money, reference } = dues;
+      const deposit = content.balancePaise > 0 ? await depositTokenFor(stay.id) : null;
+      return json({
+        matched: true,
+        reference,
+        stay: `${content.stay.checkIn} to ${content.stay.checkOut}`,
+        lines: content.lines.map((l) => ({ what: l.description, amount: `₹${rupees(l.amountPaise)}` })),
+        total: `₹${rupees(content.totalPaise)}`,
+        received: money.received.map((r) => ({ what: r.label, amount: `₹${rupees(r.amountPaise)}` })),
+        balance: `₹${rupees(content.balancePaise)}`,
+        ...(content.balancePaise > 0 ? { when: money.payable, payPage: deposit ? `${SITE_ORIGIN}/deposit/${deposit.token}?pay=balance` : null } : {}),
+        securityDeposit: money.deposit,
+        note: "Copy figures exactly; never add or recompute them. The security deposit is separate from the balance. To pay by UPI or online, use payPage or get_balance_payment.",
+      });
     },
   );
 

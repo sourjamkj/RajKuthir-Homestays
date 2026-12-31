@@ -2,11 +2,15 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   attachPayment,
+  getBookingCharges,
   getBookingPayments,
   getUnmatchedPayments,
   ignorePayment,
   recordBookingPayment,
+  removeBookingCharge,
   removeBookingPayment,
+  saveBookingCharge,
+  type BookingCharge,
   type PaymentMethod,
 } from '@workspace/admin-client';
 
@@ -60,7 +64,17 @@ export function GuestMoney(props: {
     retry: false,
   });
 
+  // null: form closed. id null: a new charge.
+  const [charge, setCharge] = useState<{ id: string | null; label: string; amount: string } | null>(null);
+  const chargeList = useQuery({
+    queryKey: ['booking-charges', live?.id],
+    queryFn: () => getBookingCharges(live!.id),
+    enabled: Boolean(live),
+    retry: false,
+  });
+
   const refreshAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ['booking-charges', live?.id] });
     void queryClient.invalidateQueries({ queryKey: ['booking-ledger', live?.id] });
     void queryClient.invalidateQueries({ queryKey: ['unmatched-payments'] });
     props.onChanged();
@@ -109,12 +123,36 @@ export function GuestMoney(props: {
     onError: fail,
   });
 
+  const saveCharge = useMutation({
+    mutationFn: () => saveBookingCharge(live!.id, charge!.id, { label: charge!.label, amountRupees: Number(charge!.amount.replace(/,/g, '')) }),
+    onSuccess: () => {
+      props.onNotice('Charge saved. Nothing was sent to the guest.');
+      setCharge(null);
+      refreshAll();
+    },
+    onError: fail,
+  });
+  const removeCharge = useMutation({
+    mutationFn: (c: BookingCharge) => removeBookingCharge(live!.id, c.id),
+    onSuccess: () => {
+      props.onNotice('Charge removed. Nothing was sent to the guest.');
+      setCharge(null);
+      refreshAll();
+    },
+    onError: fail,
+  });
+
   const loose = unmatched.data?.payments ?? [];
+  const charges = chargeList.data?.charges ?? [];
+  const chargesPaise = charges.reduce((sum, c) => sum + c.amountPaise, 0);
   const rows = ledger.data?.rows ?? [];
   const earlier = ledger.data?.earlierPaise ?? 0;
   const received = ledger.data?.receivedPaise ?? 0;
   const total = live?.grossPaise ?? null;
   const amountOk = /^\d[\d,]*$/.test(form.amount.trim()) && Number(form.amount.replace(/,/g, '')) > 0;
+  const chargeRupees = charge && /^\d[\d,]*$/.test(charge.amount.trim()) ? Number(charge.amount.replace(/,/g, '')) : 0;
+  const chargeOk = Boolean(charge?.label.trim()) && chargeRupees > 0;
+  const nextTotal = total === null || !charge ? null : total - (charges.find((c) => c.id === charge.id)?.amountPaise ?? 0) + chargeRupees * 100;
 
   if (!live && !props.quote && !loose.length) return null;
 
@@ -145,8 +183,38 @@ export function GuestMoney(props: {
           <tbody>
             {total != null && (
               <tr className="border-t border-muted">
-                <td className="py-2">Stay total</td>
-                <td className="py-2 text-right font-mono tabular-nums">{rupees(total)}</td>
+                <td className="py-2">{charges.length ? 'Stay' : 'Stay total'}</td>
+                <td className="py-2 text-right font-mono tabular-nums">{rupees(charges.length ? Math.max(total - chargesPaise, 0) : total)}</td>
+              </tr>
+            )}
+            {charges.map((c) => (
+              <tr key={c.id} className="border-t border-muted">
+                <td className="py-2">
+                  <span className="break-words">{c.label}</span>
+                  <span className="mt-0.5 flex gap-4 text-xs font-semibold">
+                    <button type="button" className="text-primary underline-offset-2 hover:underline" aria-label={`Edit the ${c.label} charge`} onClick={() => setCharge({ id: c.id, label: c.label, amount: String(c.amountPaise / 100) })}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="text-terracotta underline-offset-2 hover:underline disabled:opacity-50"
+                      disabled={removeCharge.isPending}
+                      aria-label={`Remove the ${c.label} charge`}
+                      onClick={() => {
+                        if (window.confirm(`Remove “${c.label}” (${rupees(c.amountPaise)})? It comes off the total. Nothing is sent to the guest.`)) removeCharge.mutate(c);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                </td>
+                <td className="py-2 text-right align-top font-mono tabular-nums">{rupees(c.amountPaise)}</td>
+              </tr>
+            ))}
+            {charges.length > 0 && total != null && (
+              <tr className="border-t border-foreground/60">
+                <td className="py-2 font-semibold">Total</td>
+                <td className="py-2 text-right font-mono font-medium tabular-nums">{rupees(total)}</td>
               </tr>
             )}
             {ledger.isLoading && (
@@ -212,10 +280,45 @@ export function GuestMoney(props: {
       ) : null}
       {ledger.isError && <p className="text-sm text-terracotta">Couldn't load the payments. Refresh to try again.</p>}
 
-      {live && !recording && (
-        <button type="button" className={quietBtn} onClick={() => setRecording(true)}>
-          Record payment
-        </button>
+      {chargeList.isError && <p className="text-sm text-terracotta">Couldn't load the extra charges. Refresh to try again.</p>}
+
+      {live && !recording && !charge && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryBtn} onClick={() => setCharge({ id: null, label: '', amount: '' })}>
+            Add charge
+          </button>
+          <button type="button" className={quietBtn} onClick={() => setRecording(true)}>
+            Record payment
+          </button>
+        </div>
+      )}
+      {live && charge && (
+        <form
+          className="space-y-3 border-t border-muted pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (chargeOk && !saveCharge.isPending) saveCharge.mutate();
+          }}
+        >
+          <label className="block">
+            <span className="mb-1 block text-xs text-muted-foreground">What it is for (the guest sees this)</span>
+            <input autoFocus maxLength={60} value={charge.label} onChange={(e) => setCharge({ ...charge, label: e.target.value })} className={field} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs text-muted-foreground">Amount (₹)</span>
+            <input inputMode="numeric" value={charge.amount} onChange={(e) => setCharge({ ...charge, amount: e.target.value })} className={field + ' font-mono'} />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {chargeOk && nextTotal !== null ? `Total becomes ${rupees(nextTotal)} and balance ${rupees(Math.max(nextTotal - received, 0))}. ` : ''}
+            The confirmation, invoice and payment link use the new figure. Nothing is sent to the guest.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primaryBtn} disabled={!chargeOk || saveCharge.isPending}>
+              {saveCharge.isPending ? 'Saving…' : `${charge.id ? 'Save' : 'Add'}${chargeRupees ? ` ₹${chargeRupees.toLocaleString('en-IN')}` : ' charge'}`}
+            </button>
+            <button type="button" className={quietBtn} onClick={() => setCharge(null)}>Cancel</button>
+          </div>
+        </form>
       )}
       {live && recording && (
         <form

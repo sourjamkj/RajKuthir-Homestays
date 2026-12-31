@@ -11,6 +11,7 @@ import { rupees, upiDetails } from "./whatsapp-templates";
 import { CONFIRMATION_V2_TEMPLATE } from "./templates-v2";
 import { BALANCE_TEMPLATE } from "./balance-reminder-rules";
 import { balancePaymentFor } from "./balance-payment";
+import { listCharges } from "./booking-charges-repo";
 import { directExtrasFor } from "./booking-extension-repo";
 import { depositRecordFor } from "./deposit-repo";
 import { listBookingPayments } from "./guest-payments-repo";
@@ -44,6 +45,7 @@ import {
   nextSequence,
   OTA_SOURCES,
   paymentMethodLine,
+  pdfFilename,
   type InvoiceContent,
 } from "./invoice-rules";
 import { guestApiSendingOn } from "./whatsapp-mode";
@@ -186,6 +188,7 @@ export async function buildInvoice(
     issuedOn: row.issued_on,
     email: (await guestEmailFor(booking.id)) ?? row.email_to,
     extras: await directExtrasFor(booking.id),
+    charges: await listCharges(booking.id),
   });
   // How the guest paid: Booking.com requires it on the invoice (and the law expects it).
   const paid = OTA_SOURCES.includes(booking.source) || content.paidPaise <= 0 ? null : await paymentSourceForBooking(booking.id).catch(() => null);
@@ -203,7 +206,7 @@ export async function buildInvoice(
         : null,
   });
   const pdf = await renderInvoicePdf(content, { receipt });
-  return { ok: true, invoice: { content, pdf, filename: `Invoice-${row.number.replace(/\//g, "-")}.pdf` } };
+  return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Invoice-${row.number}`, now) } };
 }
 
 /** What the booking confirmation would show as still to pay, without building the PDF. */
@@ -214,6 +217,38 @@ export async function confirmationBalance(bookingId: string): Promise<{ ok: true
   if (problem) return { ok: false, status: 409, error: problem };
   const content = invoiceContent({ booking, number: booking.reference ?? "", issuedOn: istDateOf(new Date()), email: null, extras: await directExtrasFor(booking.id) });
   return { ok: true, balancePaise: content.balancePaise, booking };
+}
+
+/** The confirmation's figures as recorded right now: the PDF and Hermes's "what do I owe" both read these. */
+async function confirmationFigures(booking: Booking, now: Date) {
+  const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();
+  const content = invoiceContent({
+    booking,
+    number: reference,
+    issuedOn: istDateOf(now),
+    email: await guestEmailFor(booking.id),
+    extras: await directExtrasFor(booking.id),
+    charges: await listCharges(booking.id),
+  });
+
+  const payments = await listBookingPayments(booking.id);
+  const money = confirmationMoney({
+    content,
+    source: booking.source,
+    receivedPaise: booking.receivedPaise,
+    payments,
+    deposit: await depositRecordFor(booking.id),
+    today: istDateOf(now),
+  });
+  return { reference, content, payments, money };
+}
+
+/** What a guest may be told about their own stay's money. Read-only: sends, queues and records nothing. */
+export async function guestDues(bookingId: string, now = new Date()) {
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  if (!booking || confirmationProblem(booking)) return null;
+  const { reference, content, money } = await confirmationFigures(booking, now);
+  return { reference, content, money };
 }
 
 /**
@@ -231,14 +266,8 @@ export async function buildConfirmation(
   const problem = confirmationProblem(booking);
   if (problem) return { ok: false, status: 409, error: problem };
 
-  const reference = booking.reference ?? booking.externalRef ?? booking.id.slice(0, 8).toUpperCase();
-  const content = invoiceContent({
-    booking,
-    number: reference,
-    issuedOn: istDateOf(now),
-    email: await guestEmailFor(booking.id),
-    extras: await directExtrasFor(booking.id),
-  });
+  const figures = await confirmationFigures(booking, now);
+  const { reference, content, payments, money } = figures;
 
   // The balance QR comes from the shared balance link, so the confirmation and the check-in QR never disagree.
   const payment = await balancePaymentFor(reference, content.balancePaise);
@@ -258,19 +287,10 @@ export async function buildConfirmation(
           utr: source.utr,
         })
       : null;
-  const payments = await listBookingPayments(booking.id);
-  const money = confirmationMoney({
-    content,
-    source: booking.source,
-    receivedPaise: booking.receivedPaise,
-    payments,
-    deposit: await depositRecordFor(booking.id),
-    today: istDateOf(now),
-  });
   // The receipt is the advance's own; next to later payments it has to say so.
   const receiptLine = receipt && payments.length > 0 ? `Advance: ${receipt}` : receipt;
   const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt: receiptLine, money, asOf: now }));
-  return { ok: true, invoice: { content, pdf, filename: `Booking-Confirmation-${reference.replace(/[^\w-]+/g, "-")}.pdf` } };
+  return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Booking-Confirmation-${reference}`, now) } };
 }
 
 /**
