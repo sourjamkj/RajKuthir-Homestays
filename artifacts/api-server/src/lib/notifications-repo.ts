@@ -350,7 +350,8 @@ export async function listRecentMessages(limit = 100): Promise<WhatsappMessage[]
     .select()
     .from(whatsappMessages)
     .where(sql`${whatsappMessages.status} not in ('draft', 'pending', 'failed')`)
-    .orderBy(sql`${whatsappMessages.createdAt} desc`)
+    // By last change, so a message just cancelled stays in view however long ago it was queued.
+    .orderBy(sql`${whatsappMessages.updatedAt} desc`)
     .limit(limit);
   return [...open, ...recent];
 }
@@ -382,6 +383,17 @@ export async function setMessageStatus(
     .where(status === "cancelled" ? and(eq(whatsappMessages.id, id), inArray(whatsappMessages.status, ["draft", "pending", "failed"])) : eq(whatsappMessages.id, id))
     .returning();
 
+  return updated ?? null;
+}
+
+/** Undoes a cancel: back in the queue at its own time, or now if that has passed. Every send gate still applies. */
+export async function restoreMessage(id: string): Promise<WhatsappMessage | null> {
+  const now = new Date();
+  const [updated] = await db
+    .update(whatsappMessages)
+    .set({ status: "pending", sendAfter: sql`greatest(${whatsappMessages.sendAfter}, now())`, error: null, ...noLease, updatedAt: now })
+    .where(and(eq(whatsappMessages.id, id), eq(whatsappMessages.status, "cancelled")))
+    .returning();
   return updated ?? null;
 }
 

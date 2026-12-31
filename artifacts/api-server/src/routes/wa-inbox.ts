@@ -264,6 +264,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     invoiceReady: Boolean(ctx?.booking) && invoiceErr === null,
     invoiceProblem: invoiceErr,
     depositPaid: ctx?.booking?.depositStatus === "paid",
+    inHouse: guestTier(ctx?.booking ? { ...ctx.booking, depositPaid: ctx.booking.depositStatus === "paid" } : null, new Date()) === "in_house",
     refundRef,
     pets: ctx?.booking?.pets ?? ctx?.latestEnquiry?.pets ?? null,
     verificationTemplate: verificationTemplateName(),
@@ -569,7 +570,8 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
       phone,
       type: "template",
       text: preview,
-      payload: { source: "admin_template", templateName: finalTemplateName, params: finalParams },
+      // `manual` is what stops the automation repeating it; this copy replaces sendTemplate's own.
+      payload: { source: "admin_template", templateName: finalTemplateName, params: finalParams, manual: true },
     });
     recordOwnerAudit(res, "whatsapp.send_template", {
       phone,

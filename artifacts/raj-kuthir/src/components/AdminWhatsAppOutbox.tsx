@@ -29,12 +29,13 @@ export const OUTBOX_KIND_LABEL: Record<OutboxMessage['kind'], string> = {
   enquiry_quote: 'Enquiry quote',
 };
 
-type Filter = 'all' | 'waiting' | 'scheduled' | 'sent';
+type Filter = 'all' | 'waiting' | 'scheduled' | 'sent' | 'cancelled';
 const FILTERS: { key: Filter; label: string; match: (m: OutboxMessage) => boolean }[] = [
   { key: 'all', label: 'All', match: (m) => m.status !== 'cancelled' && m.status !== 'sent' },
   { key: 'waiting', label: 'Needs you', match: (m) => m.status === 'draft' || m.status === 'failed' },
   { key: 'scheduled', label: 'Scheduled', match: (m) => m.status === 'pending' },
   { key: 'sent', label: 'Sent', match: (m) => m.status === 'sent' },
+  { key: 'cancelled', label: 'Cancelled', match: (m) => m.status === 'cancelled' },
 ];
 
 const IST = 'Asia/Kolkata';
@@ -234,7 +235,12 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
                         manual={manual}
                         busy={act.isPending}
                         onApprove={approve}
-                        onCancel={(x) => act.mutate({ path: `/api/notifications/${x.id}/cancel`, done: 'Cancelled.' })}
+                        onCancel={(x) => {
+                          if (window.confirm(`Cancel "${OUTBOX_KIND_LABEL[x.kind]}"? It will not be sent. You can restore it from the Cancelled tab.`)) act.mutate({ path: `/api/notifications/${x.id}/cancel`, done: 'Cancelled.' });
+                        }}
+                        onRestore={(x) => {
+                          if (window.confirm(`Restore "${OUTBOX_KIND_LABEL[x.kind]}"? It goes at its time, or now if that has passed. ID and deposit checks still apply.`)) act.mutate({ path: `/api/notifications/${x.id}/restore`, done: 'Restored.' });
+                        }}
                         onPause={(x, paused) => act.mutate({ path: `/api/notifications/${x.id}/${paused ? 'pause' : 'resume'}`, done: paused ? 'Paused: it will not go out until you resume it.' : 'Resumed.' })}
                         onReschedule={(x, iso) => act.mutate({ path: `/api/notifications/${x.id}/reschedule`, body: { sendAfter: iso }, done: 'Rescheduled.' })}
                       />
@@ -252,12 +258,13 @@ export function AdminWhatsAppOutbox({ enabled }: { enabled: boolean }) {
 
 const BTN = 'cursor-pointer rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.08em] disabled:cursor-not-allowed disabled:opacity-40';
 
-function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }: {
+function Bubble({ m, manual, busy, onApprove, onCancel, onRestore, onPause, onReschedule }: {
   m: OutboxMessage;
   manual: boolean;
   busy: boolean;
   onApprove: (m: OutboxMessage, done: string) => void;
   onCancel: (m: OutboxMessage) => void;
+  onRestore: (m: OutboxMessage) => void;
   onPause: (m: OutboxMessage, paused: boolean) => void;
   onReschedule: (m: OutboxMessage, iso: string) => void;
 }) {
@@ -304,6 +311,11 @@ function Bubble({ m, manual, busy, onApprove, onCancel, onPause, onReschedule }:
               </button>
             )}
             <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => onCancel(m)}>Cancel</button>
+          </div>
+        )}
+        {m.status === 'cancelled' && (
+          <div className="mt-2 flex justify-end">
+            <button type="button" disabled={busy} className={`${BTN} border border-border text-primary`} onClick={() => onRestore(m)}>Restore</button>
           </div>
         )}
         {m.status === 'pending' && (

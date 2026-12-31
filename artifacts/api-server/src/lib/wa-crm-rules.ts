@@ -271,6 +271,8 @@ export function buildCrmTemplateOptions(ctx: {
   invoiceReady?: boolean;
   invoiceProblem?: string | null;
   depositPaid?: boolean;
+  /** Staying now with the deposit paid: the only time the Stay details send is accepted. */
+  inHouse?: boolean;
   refundRef?: string | null;
   pets?: number | null;
   verificationTemplate: string;
@@ -340,8 +342,10 @@ export function buildCrmTemplateOptions(ctx: {
       attachmentKind: null,
       requiresUrlToken: "deposit",
       requiresBooking: true,
-      ready: hasBooking,
-      notReadyReason: hasBooking ? null : "Link a booking first for the Stay details button.",
+      ready: hasBooking && ctx.inHouse !== false,
+      notReadyReason: !hasBooking
+        ? "Link a booking first for the Stay details button."
+        : ctx.inHouse === false ? "Wi-Fi and contacts go only to a guest staying now whose ₹2,500 deposit is paid." : null,
       paramLabels: ["Guest first name"],
       defaultParams: [first],
     },
