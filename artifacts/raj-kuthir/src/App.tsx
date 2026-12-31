@@ -1808,7 +1808,7 @@ function Router() {
             path, so it never reaches the server, the proxy access log or a
             Referer header — see the note in PreArrival.tsx. The path itself
             carries no parameter and is safe to serve to anyone. */}
-        <Route path="/pre-arrival" component={PreArrival} />
+        <Route path="/pre-arrival">{() => <PreArrival />}</Route>
         <Route path="/pay" component={Pay} />
         <Route path="/offer" component={Offer} />
         {/* Security deposit: Meta's URL button puts the token in the path; the page moves it to the fragment. */}

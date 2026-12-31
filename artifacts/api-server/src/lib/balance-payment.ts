@@ -5,7 +5,7 @@ import { reusableBalanceLink } from "./balance-reminder-rules";
 import { upiIntentUrl } from "./book-pay-rules";
 import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
-import { payLinkProblem, payLinkRequest } from "./pay-link-command-rules";
+import { payLinkProblem, checkoutPrefill, payLinkRequest } from "./pay-link-command-rules";
 import { cancelRazorpayPaymentLink, createRazorpayPaymentLink, razorpayConfig, RazorpayError } from "./razorpay";
 import { upiDetails } from "./whatsapp-templates";
 
@@ -95,7 +95,7 @@ export async function balanceOnlineLink(bookingId: string, now = new Date()): Pr
     if (!(await closeLink(config, row.link_id))) return { ok: false, status: 502, error: "An older payment link for this stay could not be closed, so no new one was made." };
   }
   try {
-    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference, amountPaise, note: "Balance for your stay", now }));
+    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference, amountPaise, note: "Balance for your stay", now, customer: await guestOf(bookingId) }));
     const expiresAt = new Date((link.expire_by ?? Math.floor(now.getTime() / 1000) + 7 * 86_400) * 1000);
     await pool.query(
       "INSERT INTO balance_payment_links (link_id, booking_id, amount_paise, url, expires_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (link_id) DO NOTHING",
@@ -145,4 +145,10 @@ export async function closeStaleBalanceLinks(now = new Date()): Promise<number> 
     if (await closeLink(config, row.link_id)) closed += 1;
   }
   return closed;
+}
+
+/** The guest's name and number, so the payment page doesn't ask for them. */
+async function guestOf(bookingId: string) {
+  const { rows } = await pool.query<{ guest_name: string | null; guest_phone: string | null }>("SELECT guest_name, guest_phone FROM bookings WHERE id = $1", [bookingId]);
+  return checkoutPrefill(rows[0]?.guest_name, rows[0]?.guest_phone);
 }

@@ -5,6 +5,7 @@ import { formatRupees } from '@/lib/rates';
 import { CONFIG } from '@/lib/site';
 import { shortDay, stayDates, todayInIndia } from '@/lib/stay-view';
 import { StayApp, type Stay } from '@/components/StayApp';
+import PreArrival from '@/pages/PreArrival';
 
 /**
  * The ₹2,500 refundable security deposit, paid before arrival. Reached from the
@@ -31,8 +32,6 @@ type View = {
   stay?: Stay | null;
   /** Whether every guest's ID is in: the stay page stays closed until it is. */
   ids?: 'needed' | 'checking' | 'done';
-  /** The ID page, while an ID is still to be added. */
-  idUrl?: string | null;
   /** Still to pay on the stay, asked for with the deposit at check-in. */
   balancePaise?: number;
 };
@@ -129,7 +128,7 @@ export default function Deposit() {
     setBusy(true);
     setError(null);
     try {
-      const order = await post<{ keyId: string; orderId: string; amountPaise: number; name: string }>('order', { token });
+      const order = await post<{ keyId: string; orderId: string; amountPaise: number; name: string; prefill?: Record<string, string> }>('order', { token });
       const Razorpay = await loadRazorpay();
       const checkout = new Razorpay({
         key: order.keyId,
@@ -140,6 +139,7 @@ export default function Deposit() {
         // UPI apps show this as the payment note; PhonePe blocked "Refundable…" as a refund-scam sign, so no refund words here.
         description: `Security deposit ${view?.reference ?? ''}`.trim(),
         theme: { color: '#2F4A3A' },
+        ...(order.prefill ? { prefill: order.prefill } : {}),
         modal: { ondismiss: () => setBusy(false) },
         handler: async (response: RazorpaySuccess) => {
           try {
@@ -232,13 +232,16 @@ export default function Deposit() {
   }
 
   const owed = view.balancePaise ?? 0;
+  // Until every ID passes, the ID step is on this page, above the deposit.
+  const idsDue = view.ids !== 'done' && todayInIndia() < view.checkOut;
+  const withIds = (panel: ReactNode) => idsDue
+    ? <PreArrival token={token} ids={view.ids ?? 'needed'} onSaved={() => void load()}>{panel}</PreArrival>
+    : null;
   const payBalance = owed > 0 ? <a href={`/deposit/${token}?pay=balance`} className="gp-go mb-2" data-testid="link-pay-balance">Pay the {formatRupees(owed)} balance</a> : null;
 
   if (view.paid) {
     const before = todayInIndia() < view.checkOut;
-    return (
-      <GuestShell pane="paid">
-        {before ? <Lead big={shortDay(view.checkIn)} name="Your deposit is in" sub={`${view.firstName}, see you from 12 noon`} /> : <Lead bangla big="ধন্যবাদ" name={`Thank you, ${view.firstName}`} sub="Your stay page closed at the 11 am check-out." />}
+    const paidPanel = (
         <Panel testId="text-deposit-paid">
           <p className="mb-4">
             {!before
@@ -252,19 +255,22 @@ export default function Deposit() {
                     : `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`}
           </p>
           {before && payBalance}
-          {before && view.idUrl && <a href={view.idUrl} className="gp-go mb-2" data-testid="link-upload-id">Upload the ID</a>}
           {before && <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="gp-go"><MapPinIcon size="md" /> Directions to the villa</a>}
           {ref}
           <MessageHost />
         </Panel>
+    );
+    return withIds(paidPanel) ?? (
+      <GuestShell pane="paid">
+        {before ? <Lead big={shortDay(view.checkIn)} name="Your deposit is in" sub={`${view.firstName}, see you from 12 noon`} /> : <Lead bangla big="ধন্যবাদ" name={`Thank you, ${view.firstName}`} sub="Your stay page closed at the 11 am check-out." />}
+        {paidPanel}
       </GuestShell>
     );
   }
 
-  return (
-    <GuestShell pane="deposit">
-      <Lead big={amount} name="Refundable deposit" sub={who} />
+  const depositPanel = (
       <Panel>
+        {idsDue && <p className="gp-strong mb-2">Step 2: {amount} refundable deposit</p>}
         <p className="mb-4">Pay it once. Your stay page opens with the Wi-Fi on check-in day, once every guest's ID is in too{owed > 0 ? ' and your balance is paid' : ''}. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
         {payBalance}
         {error && <PanelError>{error}</PanelError>}
@@ -279,6 +285,11 @@ export default function Deposit() {
         {ref}
         <MessageHost />
       </Panel>
+  );
+  return withIds(depositPanel) ?? (
+    <GuestShell pane="deposit">
+      <Lead big={amount} name="Refundable deposit" sub={who} />
+      {depositPanel}
     </GuestShell>
   );
 }

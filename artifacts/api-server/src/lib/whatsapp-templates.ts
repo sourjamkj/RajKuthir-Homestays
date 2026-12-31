@@ -489,7 +489,7 @@ export function renderTemplatePreview(
       return (
         `Hello ${p(0, "there")}, we checked the IDs for your stay on ${p(1)}, and we need a new photo for:\n\n${p(2)}\n\n` +
         `Please send what is named above again with the button below, or send clear photos of the front and back here in this chat. ` +
-        `Good light and all four corners in the picture help most.\n\nNeed a hand? Tap *ID HELP* below, or just reply here.`
+        `Good light and all four corners in the picture help most.\n\nNeed a hand? Just reply here.`
       );
 
     case "rk_extra_payment":

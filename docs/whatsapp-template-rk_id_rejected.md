@@ -19,14 +19,13 @@ Hello {{1}}, we checked the IDs for your stay on {{2}}, and we need a new photo 
 
 Please send what is named above again with the button below, or send clear photos of the front and back here in this chat. Good light and all four corners in the picture help most.
 
-Need a hand? Tap *ID HELP* below, or just reply here.
+Need a hand? Just reply here.
 ```
 
 Samples for Meta: {{1}} `Asha`, {{2}} `26 Dec 2026`, {{3}} `Guest 2 (Rahul Sen): The back is blurred or too dark to read.`
 
-**Buttons**, in this order:
+**Button** (no quick reply):
 
 1. Visit website, dynamic URL. Text `Upload IDs`, URL the same as on `rk_id_reminder_v2`.
-2. Quick reply `ID HELP`
 
 **Not submitted yet.** Once Meta approves it, set `WHATSAPP_ID_REJECTED_TEMPLATE=rk_id_rejected` on the api-server.

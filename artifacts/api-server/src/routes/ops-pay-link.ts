@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { pool } from "@workspace/db";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
-import { PAY_LINK_MAX_PAISE, parsePayLinkCommand, payLinkProblem, payLinkRequest } from "../lib/pay-link-command-rules";
+import { PAY_LINK_MAX_PAISE, parsePayLinkCommand, payLinkProblem, checkoutPrefill, payLinkRequest } from "../lib/pay-link-command-rules";
 import { createRazorpayPaymentLink, razorpayConfig, RazorpayError } from "../lib/razorpay";
 import { logger } from "../lib/logger";
 import { requireAdmin } from "../lib/admin-auth";
@@ -41,8 +41,8 @@ router.post("/ops/payments/link", async (req, res) => {
     res.status(400).json({ error: parsed.error });
     return;
   }
-  const { rows } = await pool.query<{ id: string; reference: string | null; source: string; status: string; guest_name: string | null; check_in: string; check_out: string }>(
-    `SELECT id, reference, source, status, guest_name, check_in::text, check_out::text FROM bookings
+  const { rows } = await pool.query<{ id: string; reference: string | null; source: string; status: string; guest_name: string | null; guest_phone: string | null; check_in: string; check_out: string }>(
+    `SELECT id, reference, source, status, guest_name, guest_phone, check_in::text, check_out::text FROM bookings
       WHERE upper(reference) = $1 OR upper(external_ref) = $1
       ORDER BY (status = 'confirmed') DESC, check_in DESC LIMIT 2`,
     [parsed.booking],
@@ -63,7 +63,7 @@ router.post("/ops/payments/link", async (req, res) => {
     return;
   }
   try {
-    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference: stay.reference!, amountPaise: parsed.amountPaise, note: parsed.note, now: new Date() }));
+    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference: stay.reference!, amountPaise: parsed.amountPaise, note: parsed.note, now: new Date(), customer: checkoutPrefill(stay.guest_name, stay.guest_phone) }));
     logger.info({ bookingId: stay.id, linkId: link.id, amountPaise: link.amount }, "Payment link made from Agent Ryan");
     res.json({
       url: link.short_url,
@@ -123,7 +123,7 @@ router.post("/admin/bookings/:id/payment-link", requireAdmin, async (req, res) =
   }
   const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.replace(/[^\p{L}\p{N} .,'&()/+-]/gu, "").trim().slice(0, 80) || "Balance for your stay" : "Balance for your stay";
   try {
-    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference: booking.reference!, amountPaise, note, now: new Date() }));
+    const link = await createRazorpayPaymentLink(config, payLinkRequest({ reference: booking.reference!, amountPaise, note, now: new Date(), customer: checkoutPrefill(booking.guestName, booking.guestPhone) }));
     recordOwnerAudit(res, "payment_link.created", { bookingId: booking.id, linkId: link.id, amountPaise: link.amount });
     res.json({ url: link.short_url, amountPaise: link.amount, expiresBy: link.expire_by ?? null });
   } catch (error) {

@@ -1,4 +1,5 @@
 import { BOOKING_REFERENCE } from "./guest-phone-rules.ts";
+import { toE164 } from "./caretaker-rules.ts";
 
 /**
  * Agent Ryan's /paylink: the owner asks for a Razorpay payment link for an
@@ -43,8 +44,17 @@ export function payLinkProblem(stay: { status: string; checkOut: string; referen
  * and notes, which is how the mail sync and webhook file the payment on the stay.
  * Razorpay sends nothing itself: the owner forwards the link.
  */
-export function payLinkRequest(input: { reference: string; amountPaise: number; note: string; now: Date; minutes?: number; tag?: string }) {
+export type CheckoutPrefill = { name?: string; contact?: string; email?: string };
+
+/** What Razorpay needs to open on payment, not on "Contact details": only the values we actually hold. */
+export function checkoutPrefill(name?: string | null, phone?: string | null, email?: string | null): CheckoutPrefill {
+  const contact = toE164(phone);
+  return { ...(name?.trim() ? { name: name.trim().slice(0, 50) } : {}), ...(contact ? { contact } : {}), ...(email?.trim() ? { email: email.trim() } : {}) };
+}
+
+export function payLinkRequest(input: { reference: string; amountPaise: number; note: string; now: Date; minutes?: number; tag?: string; customer?: CheckoutPrefill }) {
   return {
+    ...(input.customer && Object.keys(input.customer).length ? { customer: input.customer } : {}),
     amount: input.amountPaise,
     currency: "INR",
     accept_partial: false,
