@@ -34,4 +34,15 @@ if (!url) {
     assert.equal(to.get("collab_cafe_dinner"), to.get("collab_welcome"), "the café note goes to the owner");
     assert.ok((await endTestStay()).ok);
   });
+
+  test("a normal test stay goes to the personal number, for two, with the IDs still to upload", async () => {
+    const out = await startTestStay();
+    assert.ok(out.ok && !out.collab);
+    assert.equal(out.phone, "+91 96741 38627");
+    const id = (await pool.query("SELECT status FROM guest_onboarding WHERE booking_id = $1", [out.bookingId])).rows[0];
+    assert.notEqual(id.status, "verified");
+    const stay = (await pool.query("SELECT guest_name, guests FROM bookings WHERE id = $1", [out.bookingId])).rows[0];
+    assert.deepEqual(stay, { guest_name: "Sourja Mukherjee", guests: 2 });
+    assert.ok((await endTestStay()).ok);
+  });
 }
