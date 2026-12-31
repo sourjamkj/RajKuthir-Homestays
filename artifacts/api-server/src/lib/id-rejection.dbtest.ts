@@ -284,9 +284,9 @@ if (!url) {
     }
     const { refreshQueuedPreviews } = await import("./notifications");
     assert.deepEqual(await refreshQueuedPreviews(), { checked: 1, refreshed: 1 });
-    const { rows } = await pool.query<{ status: string; preview: string }>("SELECT status::text, preview FROM whatsapp_messages ORDER BY status::text");
-    assert.match(rows[0]!.preview, /check-out is at 11 am today/);
-    assert.equal(rows[1]!.preview, "old words");
+    const words = async (kind: string) => (await pool.query<{ preview: string }>("SELECT preview FROM whatsapp_messages WHERE booking_id = $1 AND kind = $2", [bookingId, kind])).rows[0]!.preview;
+    assert.match(await words("checkout_today"), /check-out is at 11 am today/);
+    assert.equal(await words("checkin_reminder"), "old words");
   });
 
   test("the check-in link adds IDs for its own stay, and a wrong or unknown one opens nothing", async () => {
