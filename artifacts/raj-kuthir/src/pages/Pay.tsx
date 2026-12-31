@@ -506,7 +506,7 @@ export default function Pay() {
           `Booking reference: ${data.reference}`,
           `Check-in: ${pretty(data.checkIn)} · Check-out: ${pretty(data.checkOut)}`,
           `Guests: ${data.guests}${data.pets ? ` · Pets: ${data.pets}` : ''}`,
-          `Advance: ${formatRupees(data.advancePaise)} of ${formatRupees(data.totalPaise)}`,
+          data.totalPaise === 0 ? 'Complimentary stay' : `Advance: ${formatRupees(data.advancePaise)} of ${formatRupees(data.totalPaise)}`,
           data.status === 'awaiting_payment' && data.upiUrl ? "I'm paying the advance with the QR now and will send the payment screenshot here." : '',
           data.status === 'submitted' ? "I've paid the advance — the payment screenshot is attached." : '',
         ]
@@ -646,6 +646,7 @@ export default function Pay() {
                       </>
                     )}
                     <dt className="text-muted-foreground">Total for the stay</dt><dd className="text-right text-primary">{formatRupees(data.totalPaise)}</dd>
+                    {data.totalPaise > 0 && <>
                     <dt className="text-muted-foreground">{data.advancePercent >= 100 ? 'Peak dates, paid in full' : `Advance (${data.advancePercent}%)`}</dt><dd className="text-right text-primary">{formatRupees(data.advancePaise)}</dd>
                     {chosen === 'card' && fee && data.status === 'awaiting_payment' && (
                       <>
@@ -653,6 +654,7 @@ export default function Pay() {
                       </>
                     )}
                     <dt className="text-muted-foreground">Balance at check-in</dt><dd className="text-right text-primary">{formatRupees(data.balancePaise)}</dd>
+                    </>}
                     {data.securityDepositPaise ? (
                       <>
                         <dt className="text-muted-foreground">Security deposit, refundable</dt><dd className="text-right text-primary">{formatRupees(data.securityDepositPaise)} at check-in</dd>

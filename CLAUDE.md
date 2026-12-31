@@ -30,6 +30,12 @@ Solve the whole problem with the least new code.
 - New non-trivial logic (branch, loop, parser, money, dates, security) gets one small `node:test` test.
 - Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility.
 
+## Money and guest flows (Sourja, 31 Dec 2026)
+
+- **₹0 is a real price** (free collaborator codes, waived charges). Check money with `!== undefined`, `!== null` or `=== 0`, never for truth (`amountPaise ? …`).
+- A booking or payment change is not done until it has been **clicked through on the real screens to the final button and the confirmation**, for paid, discounted and free. A passing API call is not proof the guest can finish.
+- In the PR, list every path as walked or not walked.
+
 ## Repo map
 
 pnpm monorepo (pnpm only), TypeScript, Express + React/Vite + Postgres/Drizzle, hosted on Railway.
@@ -54,6 +60,7 @@ pnpm monorepo (pnpm only), TypeScript, Express + React/Vite + Postgres/Drizzle, 
 ```bash
 pnpm run typecheck                        # whole workspace, must exit 0
 cd artifacts/api-server && pnpm test      # all tests must pass
+cd artifacts/raj-kuthir && pnpm test      # site logic tests must pass
 ```
 
 GitHub runs both on every PR (`.github/workflows/ci.yml`); a red CI run is never "waiting on review". Report "typecheck passes, N tests pass" in the PR body, plus anything you could not verify. For SQL that matters, run it against a local Postgres with the schema.
