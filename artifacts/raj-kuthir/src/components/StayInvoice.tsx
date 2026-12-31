@@ -41,7 +41,9 @@ export async function sharePdf(url: string, filename: string): Promise<'shared' 
   try {
     const response = await fetch(freshUrl(url), { credentials: 'include' });
     if (!response.ok) throw new Error('fetch failed');
-    const file = new File([await response.blob()], filename, { type: 'application/pdf' });
+    // The server's dated name, so a shared copy never collides with an older one on a phone.
+    const named = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1];
+    const file = new File([await response.blob()], named ?? filename, { type: 'application/pdf' });
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: filename });
       return 'shared';
