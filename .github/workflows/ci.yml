@@ -40,6 +40,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm test
         working-directory: artifacts/api-server
+      - run: pnpm test
+        working-directory: artifacts/raj-kuthir
       - run: pnpm run test:db
         working-directory: artifacts/api-server
         env:
