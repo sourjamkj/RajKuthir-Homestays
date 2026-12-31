@@ -14,7 +14,7 @@ import { toWhatsappNumber } from "./whatsapp-client";
 export type ArrivalOutcome = { ok: true; phoneEnd: string } | { ok: false; status: number; error: string };
 
 /**
- * The guest has arrived: their Pay deposit message goes now instead of at 12 noon (owner's
+ * The guest has arrived: their Pay deposit message goes now instead of at 10 am (owner's
  * step 6). Reuses the booking's one checkin_deposit outbox row, so the 3-hourly reminders and
  * the "paid deposit cancels it" rule work as for the scheduled send. Sends nothing itself.
  */
@@ -33,7 +33,7 @@ export async function queueDepositOnArrival(bookingId: string, now = new Date())
       checkOut: booking.checkOut,
       depositPaid: Boolean(deposit?.paid),
       hasPhone: Boolean(to),
-      idsVerified: await stayIdsVerified(bookingId),
+      idsVerified: true, // the deposit ask never waits for IDs (owner, 31 Dec 2026)
     },
     todayInIndia(now),
   );
@@ -58,7 +58,7 @@ export async function queueDepositOnArrival(bookingId: string, now = new Date())
       status: "pending",
     });
   }
-  // Marked as the owner's "Send now", so the 2-minute sweep doesn't move it back to 12 noon and a takeover hold doesn't keep it.
+  // Marked as the owner's "Send now", so the 2-minute sweep doesn't move it back to 10 am and a takeover hold doesn't keep it.
   await pool.query(
     "UPDATE whatsapp_messages SET status = 'pending', send_after = $2, owner_edited_at = $2, claim_token = NULL, claimed_until = NULL, updated_at = now() WHERE booking_id = $1 AND kind = 'checkin_deposit'",
     [bookingId, now],
@@ -82,7 +82,7 @@ export async function queueStayPortalOnArrival(bookingId: string, now = new Date
     .where(and(eq(whatsappMessages.bookingId, bookingId), eq(whatsappMessages.kind, "checkin_welcome")))
     .limit(1);
   const problem = portalProblem(
-    { status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut, depositPaid: Boolean(deposit?.paid), hasPhone: Boolean(to) },
+    { status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut, depositPaid: Boolean(deposit?.paid), hasPhone: Boolean(to), idsVerified: await stayIdsVerified(bookingId) },
     todayInIndia(now),
     existing?.sentAt ?? null,
     now,

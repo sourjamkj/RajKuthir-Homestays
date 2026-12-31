@@ -3,8 +3,8 @@ import { REVIEW_MAX_DAYS, addDays, istDateOf, istMoment } from "./review-rules.t
 /**
  * When a repeating guest message goes out again, or null when it is done.
  * Verification: the first ID request goes at payment. Repeats start 48 hours before the 12 noon
- * check-in and go 3 a day at ID_REMINDER_HOURS (10 am, 3 pm, 8 pm IST), the last on the evening
- * before check-in (owner's rule, 21 Dec 2026). A fully verified party cancels the row.
+ * check-in and go 3 a day at ID_REMINDER_HOURS (10 am, 3 pm, 8 pm IST), then a last one at
+ * 10 am on check-in day (owner's rules, 21 and 31 Dec 2026). A fully verified party cancels the row.
  * Review request: REVIEW_REMINDERS reminders, each at 6 pm IST two days after the previous send (owner's rule,
  * 22 Dec 2026: every guest, with reminders), never beyond 10 days after check-out. `sendsSoFar` counts this send.
  */
@@ -28,16 +28,16 @@ export const ID_REMINDER_HOURS = [10, 15, 20] as const;
 
 /**
  * The first ID reminder slot at or after `from`: within the 48 hours before the 12 noon
- * check-in and before midnight on the night before check-in (owner's step 3). Null once none is left.
+ * check-in (owner's step 3), ending with 10 am on check-in day. Null once none is left.
  */
 export function idReminderSlot(checkIn: string, from: Date): Date | null {
   const windowStart = istMoment(checkIn, 12).getTime() - 48 * 60 * 60 * 1000;
-  const cutoff = istMoment(checkIn, 0).getTime();
+  const checkInDay = istMoment(checkIn, 10);
   for (const day of [addDays(checkIn, -2), addDays(checkIn, -1)]) {
     for (const hour of ID_REMINDER_HOURS) {
       const slot = istMoment(day, hour).getTime();
-      if (slot >= windowStart && slot < cutoff && slot >= from.getTime()) return new Date(slot);
+      if (slot >= windowStart && slot >= from.getTime()) return new Date(slot);
     }
   }
-  return null;
+  return checkInDay.getTime() >= from.getTime() ? checkInDay : null;
 }

@@ -29,6 +29,10 @@ type View = {
   onlineUrl?: string | null;
   /** Sent only while the guest is staying (deposit paid, check-in day to the 11 am check-out). */
   stay?: Stay | null;
+  /** Whether every guest's ID is in: the stay page stays closed until it is. */
+  ids?: 'needed' | 'checking' | 'done';
+  /** The ID page, while an ID is still to be added. */
+  idUrl?: string | null;
 };
 
 type RazorpaySuccess = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -108,8 +112,8 @@ export default function Deposit() {
     void load();
   }, [load]);
 
-  // Back on an open stay page (another app, a locked phone): fetch it again, so a changed Wi-Fi password or QR shows at once.
-  const staying = Boolean(view?.stay);
+  // Back on an open page (another app, a locked phone): fetch it again, so a changed Wi-Fi password or a checked ID shows at once.
+  const staying = Boolean(view?.stay) || Boolean(view?.paid && view.ids !== 'done');
   useEffect(() => {
     if (!staying) return;
     const refresh = () => {
@@ -232,10 +236,15 @@ export default function Deposit() {
         {before ? <Lead big={shortDay(view.checkIn)} name="Your deposit is in" sub={`${view.firstName}, see you from 12 noon`} /> : <Lead bangla big="ধন্যবাদ" name={`Thank you, ${view.firstName}`} sub="Your stay page closed at the 11 am check-out." />}
         <Panel testId="text-deposit-paid">
           <p className="mb-4">
-            {before
-              ? `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`
-              : `Your ${amount} goes back to the same account once the caretaker has checked the villa.`}
+            {!before
+              ? `Your ${amount} goes back to the same account once the caretaker has checked the villa.`
+              : view.ids === 'needed'
+                ? `Your ${amount} is held safely. A photo ID is still needed: every guest's ID has to be in before the Wi-Fi, contacts and house rules open here.`
+                : view.ids === 'checking'
+                  ? `Your ${amount} is held safely. Your IDs are being checked. The Wi-Fi, contacts and house rules open here once they pass.`
+                  : `Your ${amount} is held safely. On check-in day this same link opens the Wi-Fi, contacts and house rules.`}
           </p>
+          {before && view.idUrl && <a href={view.idUrl} className="gp-go mb-2" data-testid="link-upload-id">Upload the ID</a>}
           {before && <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="gp-go"><MapPinIcon size="md" /> Directions to the villa</a>}
           {ref}
           <MessageHost />
@@ -248,7 +257,7 @@ export default function Deposit() {
     <GuestShell pane="deposit">
       <Lead big={amount} name="Refundable deposit" sub={who} />
       <Panel>
-        <p className="mb-4">Pay it once and your stay page opens with the Wi-Fi on check-in day. It comes back after check-out, once the caretaker has checked the villa with you.</p>
+        <p className="mb-4">Pay it once. Your stay page opens with the Wi-Fi on check-in day, once every guest's ID is in too. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
         {error && <PanelError>{error}</PanelError>}
         {view.online && (
           <button type="button" onClick={() => void pay()} disabled={busy} className="gp-go" data-testid="button-pay-deposit">

@@ -37,6 +37,7 @@ import { documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, 
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
+import { guestEmailFor } from "./invoices";
 import { encryptionAvailable, open as openSecret, seal as sealSecret } from "./secret-box.ts";
 import { notifyOwner } from "./owner-alerts";
 import { effectiveOnboardingStatus, documentsSayVerified, idsCoverParty } from "./verification-state.ts";
@@ -121,9 +122,9 @@ export async function createOrRefreshOnboarding(bookingId: string) {
 }
 
 /*
- * The guest keeps one ID link until it runs out (owner's rule, 14 Dec 2026): a
- * reminder resends the link the guest already has, and only a link that has
- * expired, or whose upload deadline has passed, is replaced. The token itself
+ * The guest keeps one ID link until it runs out at check-out (owner's rules, 14 and
+ * 31 Dec 2026): a reminder resends the link the guest already has, and only an
+ * expired one is replaced. The token itself
  * is kept sealed with the server key; the row still stores only its hash, so a
  * database read alone opens nothing.
  */
@@ -159,20 +160,18 @@ const LINK_REUSE_MARGIN_MS = 60 * 60 * 1000;
  * The ID link for a reminder: the one the guest already has while it still
  * works, otherwise a fresh one (createOrRefreshOnboarding).
  */
-export async function idLinkForReminder(bookingId: string, now = new Date()): Promise<string | null> {
+export async function idLinkForReminder(bookingId: string, now = new Date(), sending = true): Promise<string | null> {
   const row = (
-    await db.select({ tokenHash: guestOnboarding.tokenHash, expiresAt: guestOnboarding.expiresAt, deadline: guestOnboarding.verificationDeadline, status: guestOnboarding.status })
+    await db.select({ tokenHash: guestOnboarding.tokenHash, expiresAt: guestOnboarding.expiresAt })
       .from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1)
   )[0];
-  const stillWorks = row && row.status === "pending"
-    && row.expiresAt.getTime() > now.getTime() + LINK_REUSE_MARGIN_MS
-    && row.deadline.getTime() > now.getTime() + LINK_REUSE_MARGIN_MS;
+  const stillWorks = row && row.expiresAt.getTime() > now.getTime() + LINK_REUSE_MARGIN_MS;
   if (stillWorks && encryptionAvailable() && (await ensureLinkTokens())) {
     const { rows } = await pool.query<{ sealed: string }>("SELECT sealed FROM guest_link_tokens WHERE booking_id = $1", [bookingId]);
     try {
       const token = rows[0] ? openSecret(rows[0].sealed) : null;
       if (token && hashToken(token) === row.tokenHash) {
-        await db.update(guestOnboarding).set({ lastSentAt: now }).where(eq(guestOnboarding.bookingId, bookingId));
+        if (sending) await db.update(guestOnboarding).set({ lastSentAt: now }).where(eq(guestOnboarding.bookingId, bookingId));
         return token;
       }
     } catch {
@@ -421,11 +420,6 @@ export async function submitGuestOnboarding(input: {
   if (!phone) return { ok: false as const, reason: "invalid_phone" as const };
   if (!input.fullName.trim()) return { ok: false as const, reason: "invalid_name" as const };
   if (!input.documents.length) return { ok: false as const, reason: "document_required" as string };
-  if (new Date() >= found.onboarding.verificationDeadline) {
-    await db.update(guestOnboarding).set({ status: "blocked" }).where(eq(guestOnboarding.id, found.onboarding.id));
-    return { ok: false as const, reason: "deadline_passed" as string };
-  }
-
   if (input.party) {
     if (input.documents.length > MAX_FILES_PER_SUBMIT) return { ok: false as const, reason: "Too many files in one upload." as string };
     if (!(await ensureGuestDocumentSlots())) return { ok: false as const, reason: "Uploads are unavailable for a moment. Please try again." as string };
@@ -478,11 +472,11 @@ export async function submitGuestOnboarding(input: {
     const guest = existing
       ? (await tx.update(guests).set({
           fullName: input.fullName.trim(),
-          email: input.email?.trim() || null,
-          address: input.address?.trim() || null,
-          city: input.city?.trim() || null,
-          state: input.state?.trim() || null,
-          country: input.country?.trim() || null,
+          email: input.email?.trim() || existing.email,
+          address: input.address?.trim() || existing.address,
+          city: input.city?.trim() || existing.city,
+          state: input.state?.trim() || existing.state,
+          country: input.country?.trim() || existing.country,
           updatedAt: new Date(),
         }).where(eq(guests.id, existing.id)).returning())[0]
       : (await tx.insert(guests).values({
@@ -1358,4 +1352,19 @@ export async function adminUploadStack(input: {
   });
 
   return { ok: true as const, uploaded: filed.length, assignments: filed, held, readFromPhotos: Boolean(read) };
+}
+
+export async function onboardingStatusOf(bookingId: string): Promise<string | null> {
+  const [row] = await db.select({ status: guestOnboarding.status }).from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1);
+  return row?.status ?? null;
+}
+
+/** What we already hold about the booking contact, to fill the ID page: this booking's guest, else the same number's. */
+export async function guestContactFor(bookingId: string, bookingPhone: string | null) {
+  const pick = { email: guests.email, address: guests.address, country: guests.country };
+  const [linked] = await db.select(pick).from(bookingGuests).innerJoin(guests, eq(guests.id, bookingGuests.guestId))
+    .where(eq(bookingGuests.bookingId, bookingId)).orderBy(desc(guests.updatedAt)).limit(1);
+  const phone = bookingPhone ? normalisePhone(bookingPhone) : null;
+  const found = linked ?? (phone ? (await db.select(pick).from(guests).where(eq(guests.phone, phone)).orderBy(desc(guests.updatedAt)).limit(1))[0] : undefined);
+  return { email: found?.email ?? (await guestEmailFor(bookingId)), address: found?.address ?? null, country: found?.country ?? null };
 }

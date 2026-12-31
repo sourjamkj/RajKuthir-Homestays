@@ -77,7 +77,7 @@ export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = 
     AND NOT EXISTS (SELECT 1 FROM booking_message_pauses p WHERE p.booking_id = m.booking_id)
     AND NOT EXISTS (SELECT 1 FROM outbox_circuit c WHERE c.open_until > now()
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
-    AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') AND EXISTS (
+    AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
     AND (m.kind::text NOT IN ('collab_welcome', 'collab_cafe_dinner') OR EXISTS (
       SELECT 1 FROM whatsapp_messages w WHERE w.booking_id = m.booking_id AND w.kind = 'checkin_welcome' AND w.status = 'sent'))
@@ -132,7 +132,7 @@ export async function claimDueMessages(
           sql`not exists (select 1 from booking_message_pauses p where p.booking_id = ${whatsappMessages.bookingId})`,
           // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
           sql`${whatsappMessages.toPhone} <> ''`,
-          sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'checkin_deposit', 'balance_due') and exists (
+          sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'balance_due') and exists (
             select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
           // A collab guest's dinner notes wait until check-in is completed: the stay's check-in welcome has gone out (ID verified, deposit paid).
           // As text: the outbox keeps working even where the newer enum values aren't added yet.

@@ -1,4 +1,5 @@
 import { guestTier } from "../lib/booking-flow-rules";
+import { stayIdsVerified } from "../lib/guest-onboarding-repo";
 import { STAY_DETAILS_TEMPLATE } from "../lib/templates-v2";
 import { Router, type IRouter } from "express";
 import { queueWaResumeReply } from "../lib/ai-retry-queue";
@@ -264,7 +265,7 @@ router.get("/admin/whatsapp/templates", async (req, res) => {
     invoiceReady: Boolean(ctx?.booking) && invoiceErr === null,
     invoiceProblem: invoiceErr,
     depositPaid: ctx?.booking?.depositStatus === "paid",
-    inHouse: guestTier(ctx?.booking ? { ...ctx.booking, depositPaid: ctx.booking.depositStatus === "paid" } : null, new Date()) === "in_house",
+    inHouse: guestTier(ctx?.booking ? { ...ctx.booking, depositPaid: ctx.booking.depositStatus === "paid", idsVerified: await stayIdsVerified(ctx.booking.id).catch(() => false) } : null, new Date()) === "in_house",
     refundRef,
     pets: ctx?.booking?.pets ?? ctx?.latestEnquiry?.pets ?? null,
     verificationTemplate: verificationTemplateName(),
@@ -529,8 +530,9 @@ router.post("/admin/whatsapp/send-template", async (req, res) => {
         ? await db.select({ status: bookings.status, checkIn: bookings.checkIn, checkOut: bookings.checkOut }).from(bookings).where(eq(bookings.id, resolvedBookingId)).limit(1)
         : [];
       const paid = resolvedBookingId ? (await depositPaidAtFor(resolvedBookingId).catch(() => null)) !== null : false;
-      if (!stay || guestTier({ ...stay, depositPaid: paid }, new Date()) !== "in_house") {
-        res.status(422).json({ error: "The Wi-Fi and contacts go only to a guest staying now whose ₹2,500 deposit is paid. Link their booking, or record the deposit first." });
+      const idsVerified = resolvedBookingId ? await stayIdsVerified(resolvedBookingId).catch(() => false) : false;
+      if (!stay || guestTier({ ...stay, depositPaid: paid, idsVerified }, new Date()) !== "in_house") {
+        res.status(422).json({ error: "The Wi-Fi and contacts go only to a guest staying now whose IDs are all verified and ₹2,500 deposit is paid. Link their booking, verify the IDs or record the deposit first." });
         return;
       }
     }
