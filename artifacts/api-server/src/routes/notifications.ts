@@ -11,6 +11,7 @@ import {
   rescheduleMessage,
   setBookingPaused,
   setMessageStatus,
+  restoreMessage,
   setPaused,
 } from "../lib/notifications-repo";
 import { previewWith, validateParams, validateReschedule } from "../lib/outbox-rules";
@@ -173,6 +174,7 @@ async function control(req: { params: Record<string, unknown> }, res: Parameters
 
 router.post("/notifications/:id/pause", (req, res) => control(req, res, "pause", async (id) => ({ row: await setPaused(id, true) })));
 router.post("/notifications/:id/resume", (req, res) => control(req, res, "resume", async (id) => ({ row: await setPaused(id, false) })));
+router.post("/notifications/:id/restore", (req, res) => control(req, res, "restore", async (id) => ({ row: await restoreMessage(id) })));
 
 router.post("/notifications/:id/reschedule", (req, res) =>
   control(req, res, "reschedule", async (id, existing) => {

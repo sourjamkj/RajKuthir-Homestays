@@ -5,7 +5,7 @@ import type { Quote } from "./enquiry-quote.ts";
 import { formatDeadline, HOLD_HOURS } from "./enquiry-hold.ts";
 import { BALANCE_TEMPLATE, owedBalancePaise } from "./balance-reminder-rules.ts";
 import { COLLAB_CAFE_TEMPLATE, COLLAB_DELIVERABLES_TEMPLATE, collabWelcomeTemplate, deliverablesParam, dueDateOf } from "./collab-stay-rules.ts";
-import { CONFIRMATION_V2_TEMPLATE, v2Preview, v2TemplateName } from "./templates-v2.ts";
+import { CONFIRMATION_V2_TEMPLATE, STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview, v2TemplateName } from "./templates-v2.ts";
 import {
   LEAVE_REVIEW_URL,
   REVIEW_TEMPLATE_NAMES,
@@ -127,7 +127,16 @@ function firstName(full: string | null): string {
   return name || "there";
 }
 
-export function buildTemplate(
+export function buildTemplate(...args: Parameters<typeof specOf>): TemplateSpec {
+  const spec = specOf(...args);
+  // The Outbox shows the words the guest really gets (templates-v2.ts), never the retired ones.
+  const sent = args[0] === "checkin_welcome"
+    ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(spec.params))
+    : v2Preview(v2TemplateName(spec.name), spec.params);
+  return sent ? { ...spec, preview: sent } : spec;
+}
+
+function specOf(
   kind: MessageKind,
   booking: Booking,
   /** collab_* only: the agreed posts, as one line (collab-stay-rules deliverablesParam). */

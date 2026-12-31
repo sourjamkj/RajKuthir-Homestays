@@ -238,3 +238,11 @@ it("the check-in welcome chip sends the Stay details link, not the old poster", 
   assert.equal(welcome.requiresUrlToken, "deposit");
   assert.deepEqual(welcome.defaultParams, ["Satavisha"]);
 });
+
+it("Stay details is offered only to a guest staying now with the deposit paid", () => {
+  const offer = (inHouse: boolean) =>
+    buildCrmTemplateOptions({ hasBooking: true, inHouse, verificationTemplate: "v", checkoutTemplate: "c" })
+      .find((t) => t.name === "rk_stay_details_v2")!;
+  assert.equal(offer(false).ready, false);
+  assert.equal(offer(true).ready, true);
+});
