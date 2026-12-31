@@ -6,7 +6,7 @@ test("renderTemplatePreview renders full guest-facing copy instead of raw templa
   const ver = renderTemplatePreview("rk_verification_reminder_deposit", ["Rajarshi Ghosh", "17 Dec"]);
   assert.match(ver, /Hello Rajarshi Ghosh/);
   assert.match(ver, /17 Dec/);
-  assert.match(ver, /ID HELP/);
+  assert.match(ver, /Just reply here/);
   assert.doesNotMatch(ver, /\[Template:/);
 
   const stay = renderTemplatePreview("rk_stay_details_v2", ["Rajarshi"]);

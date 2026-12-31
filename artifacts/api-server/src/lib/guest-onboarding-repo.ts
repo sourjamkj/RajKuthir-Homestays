@@ -37,6 +37,9 @@ import { documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, 
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
+import { depositByToken } from "./deposit-repo";
+import { depositPageOpen, looksLikeDepositToken } from "./deposit-rules.ts";
+import { todayInIndia } from "./guest-lookup";
 import { guestEmailFor } from "./invoices";
 import { encryptionAvailable, open as openSecret, seal as sealSecret } from "./secret-box.ts";
 import { notifyOwner } from "./owner-alerts";
@@ -378,11 +381,23 @@ export async function getManagementDocument(token: string, documentId: string) {
 
 export async function findOnboarding(token: string) {
   const hash = hashToken(token);
-  const row = (await db.select().from(guestOnboarding).where(eq(guestOnboarding.tokenHash, hash)).limit(1))[0];
+  let row: typeof guestOnboarding.$inferSelect | undefined = (await db.select().from(guestOnboarding).where(eq(guestOnboarding.tokenHash, hash)).limit(1))[0];
+  // The check-in page sends its own stay link: IDs are added there, with no second link to lose or rotate.
+  if (!row && looksLikeDepositToken(token)) row = await onboardingForStayLink(token);
   if (!row || row.expiresAt <= new Date()) return null;
   const booking = (await db.select().from(bookings).where(eq(bookings.id, row.bookingId)).limit(1))[0];
   if (!booking || booking.status === "cancelled") return null;
   return { onboarding: row, booking };
+}
+
+/** The stay's ID row for an open check-in link, made if the stay has none yet; closed after check-out day. */
+async function onboardingForStayLink(token: string) {
+  const stay = await depositByToken(token);
+  if (!stay || !depositPageOpen(stay, todayInIndia())) return undefined;
+  const booking = (await db.select().from(bookings).where(eq(bookings.id, stay.bookingId)).limit(1))[0];
+  if (!booking) return undefined;
+  await ensureOnboarding(booking);
+  return (await db.select().from(guestOnboarding).where(eq(guestOnboarding.bookingId, booking.id)).limit(1))[0];
 }
 
 export async function submitGuestOnboarding(input: {

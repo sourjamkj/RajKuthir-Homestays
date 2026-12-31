@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import type { Booking } from "@workspace/db";
 import { buildTemplate, renderTemplatePreview, type MessageKind } from "./whatsapp-templates.ts";
-import { STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
+import { NO_REPLY_NAMES, STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
 
 test("the flow's guest templates always go out under their new names, and only those", () => {
   assert.equal(v2TemplateName("rk_booking_confirmation_pdf"), "rk_booking_confirmation_v2");
@@ -57,17 +57,16 @@ test("each replacement takes as many variables as the old template is sent with"
 
 test("the inbox copy reads the v2 body with its values", () => {
   const text = v2Preview("rk_deposit_due_v2", ["Riya", "+91 78726 85558"]);
-  assert.match(text ?? "", /^Hello Riya, to complete your check-in/);
+  assert.match(text ?? "", /^Hello Riya, to complete your check-in[\s\S]*open \*Check in\*/);
   assert.match(text ?? "", /caretaker is on \+91 78726 85558/);
   assert.equal(v2Preview("rk_checkin_welcome", ["Riya"]), null);
   assert.match(renderTemplatePreview("rk_booking_confirmation_v2", ["Riya", "RK-1"], "c.pdf"), /confirmation \(ref RK-1\)[\s\S]*\[Attachment: c\.pdf\]/);
 });
 
-test("every template offers a quick-reply word, named in its body, and a URL button only first", () => {
-  for (const name of Object.keys(V2_BODIES)) {
-    const buttons = V2_BUTTONS[name];
-    assert.ok(buttons, `${name} has buttons`);
-    assert.ok(V2_BODIES[name]!.includes(`*${buttons.reply}*`), `${name} names its reply word`);
-    assert.ok(buttons.reply.length <= 25, `${name}: Meta caps a quick reply at 25 characters`);
+test("no template tells the guest to tap a reply button, and each has a new Meta name", () => {
+  for (const [name, body] of Object.entries(V2_BODIES)) {
+    assert.doesNotMatch(body, /\btap\b/i, name);
+    assert.ok(NO_REPLY_NAMES[name] && NO_REPLY_NAMES[name] !== name, `${name} has a new name`);
   }
+  assert.equal(V2_BUTTONS["rk_deposit_due_v2"]?.label, "Check in");
 });

@@ -30,6 +30,7 @@ if (!url) {
   /** What Claude says of the next upload, and what Meta was asked to send. */
   let readable = false;
   let metaRefuses = false;
+  let v3Approved = false;
   let sent: Array<Record<string, any>> = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -42,6 +43,8 @@ if (!url) {
     }
     if (target.includes("graph.facebook.com") && body.messaging_product) {
       if (metaRefuses) return Response.json({ error: { message: "Recipient not on WhatsApp", code: 131026 } }, { status: 400 });
+      // A version without the old buttons that Meta hasn't approved is "not found": the approved one must follow.
+      if (!v3Approved && String(body.template?.name).endsWith("_v3")) return Response.json({ error: { message: "template name does not exist", code: 132001 } }, { status: 400 });
       sent.push(body);
       return Response.json({ messages: [{ id: `wamid.${Math.random()}` }] });
     }
@@ -60,6 +63,7 @@ if (!url) {
   beforeEach(async () => {
     readable = false;
     metaRefuses = false;
+    v3Approved = false;
     sent = [];
     await pool.query("TRUNCATE bookings, guest_onboarding, guest_documents, guest_document_slots, whatsapp_messages, wa_inbound_messages, wa_conversations, owner_alerts CASCADE").catch(async () => {
       // owner_alerts appears with the first alert
@@ -250,5 +254,21 @@ if (!url) {
     } as never);
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.deepEqual(await live(), ["1 Front verified", "2 Back submitted", "2 Front submitted"]);
+  });
+
+  test("once Meta approves it, the template without the old buttons is the one sent", async () => {
+    v3Approved = true;
+    const { sendTemplate } = await import("./whatsapp-client");
+    await sendTemplate({ to: PHONE, templateName: "rk_deposit_due_v2", params: ["Asha", "+91 1"], urlButtonParam: "x" });
+    assert.deepEqual(sent.map((m) => m.template.name), ["rk_checkin_v3"]);
+  });
+
+  test("the check-in link adds IDs for its own stay, and a wrong or unknown one opens nothing", async () => {
+    const { depositTokenFor } = await import("./deposit-repo");
+    const link = (await depositTokenFor(bookingId))!.token;
+    assert.equal((await findOnboarding(link))?.booking.id, bookingId);
+    assert.equal(await findOnboarding("A".repeat(24)), null);
+    await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [bookingId]);
+    assert.equal(await findOnboarding(link), null);
   });
 }

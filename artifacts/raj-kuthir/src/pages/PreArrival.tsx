@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CameraIcon, CaretDownIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
 import { stayDates } from '@/lib/stay-view';
@@ -97,8 +97,12 @@ function cardProblems(card: Card, allCards: Card[]): { complete: boolean; dupes:
   return { complete, dupes };
 }
 
-export default function PreArrival() {
-  const [token] = useState(tokenFromFragment);
+/** Set when the check-in page holds this form: its own link, and the deposit step shown under it. */
+type Embedded = { token?: string; ids?: 'needed' | 'checking' | 'done'; onSaved?: () => void; children?: ReactNode };
+
+export default function PreArrival({ token: stayToken, ids, onSaved, children }: Embedded = {}) {
+  const embedded = stayToken !== undefined;
+  const [token] = useState(() => stayToken ?? tokenFromFragment());
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -119,7 +123,7 @@ export default function PreArrival() {
   const [camera, setCamera] = useState<{ slot: number; side: string; label: string } | null>(null);
 
   useEffect(() => {
-    document.title = 'Pre-arrival verification | Raj Kuthir Homestays';
+    document.title = embedded ? 'Check in | Raj Kuthir Homestays' : 'Pre-arrival verification | Raj Kuthir Homestays';
     document.querySelector('meta[name="robots"]')?.remove();
     const meta = document.createElement('meta'); meta.name = 'robots'; meta.content = 'noindex, nofollow'; document.head.appendChild(meta);
 
@@ -218,6 +222,7 @@ export default function PreArrival() {
         setNext(body?.next ?? next);
         setSaved(body?.status === 'verified' ? 'verified' : 'submitted');
         window.scrollTo(0, 0);
+        onSaved?.();
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your verification.'); }
     finally { setSaving(false); }
@@ -229,6 +234,7 @@ export default function PreArrival() {
       <section className="gp-glass gp-panel">
         {error ? <><PanelError>{error}</PanelError><MessageHost /></> : <p className="flex items-center gap-2" role="status"><SpinnerIcon className="animate-spin" /> One moment…</p>}
       </section>
+      {children}
     </GuestShell>
   );
 
@@ -236,7 +242,8 @@ export default function PreArrival() {
   const fixing = accepted.length > 0;
   const who = `${(lookup.booking.guestName ?? 'Guest').split(/\s+/)[0]}, ${stayDates(lookup.booking.checkIn, lookup.booking.checkOut)} · ${booked} guest${booked === 1 ? '' : 's'}${lookup.booking.pets ? ` · ${lookup.booking.pets} pet${lookup.booking.pets === 1 ? '' : 's'}` : ''}`;
 
-  const done = saved || (lookup.complete && !cards.some((c) => c.added || c.reason) ? 'verified' : false);
+  // Nothing left to add (all sent, being checked) reads as received, not as an empty form.
+  const done = saved || (lookup.complete && !cards.some((c) => c.added || c.reason) ? 'verified' : embedded && ids === 'checking' && !cards.length ? 'submitted' : false);
   if (done) return (
     <GuestShell pane="done">
       <Lead bangla big="ধন্যবাদ" name={done === 'verified' ? 'IDs verified' : 'IDs received'} sub={who} />
@@ -244,10 +251,11 @@ export default function PreArrival() {
         <p className="mb-4">{done === 'verified'
           ? 'Every ID is verified. Your check-in details open on check-in day, once the refundable deposit is paid too.'
           : 'Your documents have been submitted for review. Please keep your phone available in case we need clarification. Your check-in details open once they pass and the deposit is paid.'}</p>
-        {next && <a href={next} className="gp-go" data-testid="link-continue">Continue</a>}
+        {next && !embedded && <a href={next} className="gp-go" data-testid="link-continue">Continue</a>}
         {!saved && <button type="button" className="gp-or" onClick={addGuest}>+ Someone extra is coming</button>}
-        <MessageHost />
+        {!embedded && <MessageHost />}
       </section>
+      {children}
     </GuestShell>
   );
 
@@ -260,8 +268,9 @@ export default function PreArrival() {
 
   return <>
     <GuestShell pane="ids">
-      <Lead bangla big="নমস্কার" name="Verify your stay" sub={who} />
+      <Lead bangla big="নমস্কার" name={embedded ? 'Check in' : 'Verify your stay'} sub={who} />
       <section className="gp-glass gp-panel">
+        {embedded && <p className="gp-strong mb-2">Step 1: photo IDs</p>}
         <p className="mb-4">Please add one photo ID for each guest staying at Raj Kuthir Homestays – Sobuj Potro. Photos are checked on your phone first, so you can retake any that will not be accepted.</p>
         <p className="gp-strong">Complete at least 48 hours before check-in</p>
         <p>Deadline: <b className="gp-strong">{deadline.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}</b>.{lookup.deadlinePassed && ' It has passed, so please add the IDs now.'}</p>
@@ -343,10 +352,11 @@ export default function PreArrival() {
           {error && <PanelError>{error}</PanelError>}
           <button disabled={saving || !ready} className="gp-go" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
           {!ready && !tooBig && cards.length > 0 && <p className="gp-small mt-4">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</p>}
-          {next && <a href={next} className="gp-or">Go to the deposit page</a>}
-          <MessageHost />
+          {next && !embedded && <a href={next} className="gp-or">Go to the deposit page</a>}
+          {!embedded && <MessageHost />}
         </section>
       </form>
+      {children}
     </GuestShell>
     {camera && <IdCamera label={camera.label} onClose={() => setCamera(null)} onCapture={(file) => { const { slot, side } = camera; setCamera(null); void addFile(slot, side, file); }} />}
   </>;

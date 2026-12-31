@@ -7,7 +7,7 @@ import { todayInIndia } from "./guest-lookup";
 import { logger } from "./logger";
 import { stayText } from "./owner-alert-rules";
 import { notifyOwner } from "./owner-alerts";
-import { payLinkProblem, payLinkRequest } from "./pay-link-command-rules";
+import { payLinkProblem, checkoutPrefill, payLinkRequest } from "./pay-link-command-rules";
 import { cancelRazorpayPaymentLink, createRazorpayPaymentLink, createRazorpayRefund, getRazorpayPayment, getRazorpayPaymentLink, getRazorpayPaymentRefunds, razorpayConfig, RazorpayError } from "./razorpay";
 import { claimStayChange, createOrReuseStayChange, getStayChange, openStayChanges, type StayChangeRow } from "./stay-change-repo";
 import {
@@ -102,7 +102,7 @@ async function makeLink(row: StayChangeRow, booking: Booking): Promise<{ ok: tru
   try {
     link = await createRazorpayPaymentLink(
       config,
-      payLinkRequest({ reference: booking.reference ?? "", amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), minutes: STAY_CHANGE_LINK_MINUTES, tag: `SC-${row.id}` }),
+      payLinkRequest({ reference: booking.reference ?? "", amountPaise: row.quotedPaise, note: "Change to your stay", now: new Date(), customer: checkoutPrefill(booking.guestName, booking.guestPhone), minutes: STAY_CHANGE_LINK_MINUTES, tag: `SC-${row.id}` }),
     );
   } catch (error) {
     const message = error instanceof RazorpayError ? error.message : "Razorpay did not answer";

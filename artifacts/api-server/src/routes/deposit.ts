@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { pool } from "@workspace/db";
 
 import { upiIntentUrl } from "../lib/book-pay-rules";
+import { checkoutPrefill } from "../lib/pay-link-command-rules";
 import { DEPOSIT_PAISE, depositPageOpen, existingRefund, isRazorpayPaymentId, otherRefundsPaise, outsidePaymentProblem, looksLikeDepositToken, refundDue, refundRowStatus, refundSplit, settlingPayment } from "../lib/deposit-rules";
 import {
   allowManualRefundNotice,
@@ -19,8 +20,7 @@ import {
 } from "../lib/deposit-repo";
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
-import { encryptionAvailable } from "../lib/secret-box.ts";
-import { idLinkForReminder, onboardingStatusOf, stayIdsVerified } from "../lib/guest-onboarding-repo";
+import { guestContactFor, onboardingStatusOf, stayIdsVerified } from "../lib/guest-onboarding-repo";
 import { getGuestInfo } from "../lib/guest-info-repo";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
 import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
@@ -108,9 +108,6 @@ router.post("/deposit/view", async (req, res) => {
     const balancePaise = await checkinBalancePaise(deposit.bookingId);
     const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified, balancePaid: balancePaise === 0 }, new Date()) === "in_house";
     const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" ? "checking" : "needed";
-    // The link to the ID page, only while an ID is still to be added.
-    // Without the key a link can't be reused, and a page view must never replace the one already sent.
-    const idToken = ids === "needed" && encryptionAvailable() ? await idLinkForReminder(deposit.bookingId, new Date(), false) : null;
     const pack = staying ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
     const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).
@@ -130,7 +127,6 @@ router.post("/deposit/view", async (req, res) => {
       stay,
       ids,
       balancePaise,
-      idUrl: idToken ? `/pre-arrival#${idToken}` : null,
     });
   } catch (error) {
     logger.error({ err: error }, "Deposit page failed");
@@ -191,6 +187,9 @@ router.post("/deposit/order", async (req, res) => {
       res.status(409).json({ error: "Your deposit is already paid. Thank you!" });
       return;
     }
+    // Who is paying, so Razorpay's sheet doesn't ask for what we already hold.
+    const contact = await guestContactFor(deposit.bookingId, deposit.guestPhone ?? null);
+    const prefill = checkoutPrefill(deposit.guestName, deposit.guestPhone ?? null, contact.email);
     // Reuse the guest's open order (second tab, retry): two live orders could both be paid.
     const openId = await openDepositOrder(req.body.token);
     if (openId) {
@@ -198,7 +197,7 @@ router.post("/deposit/order", async (req, res) => {
         res.status(409).json({ error: "We are confirming your payment. Please check again in a few minutes." });
         return;
       }
-      res.json({ keyId: config.keyId, orderId: openId, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName) });
+      res.json({ keyId: config.keyId, orderId: openId, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName), prefill });
       return;
     }
     const order = await createRazorpayOrder(config, {
@@ -207,7 +206,7 @@ router.post("/deposit/order", async (req, res) => {
       notes: { kind: "security_deposit", bookingId: deposit.bookingId },
     });
     await recordDepositOrder(req.body.token, order.id);
-    res.json({ keyId: config.keyId, orderId: order.id, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName) });
+    res.json({ keyId: config.keyId, orderId: order.id, amountPaise: deposit.amountPaise, name: firstName(deposit.guestName), prefill });
   } catch (error) {
     logger.error({ err: error }, "Deposit order failed");
     res.status(502).json({ error: "Could not open the payment just now. Please try again in a minute." });
