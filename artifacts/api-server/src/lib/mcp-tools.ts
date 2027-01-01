@@ -14,7 +14,8 @@ import { createEnquiry, getEnquiry, listEnquiries, setEnquiryStatus, updateEnqui
 import { auditCalendar, listAllEvents, releaseEvent } from "./calendar-repo";
 import { createOrRefreshOnboarding, listAdminGuestStays, moveDocumentToGuest } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots";
-import { runNotifications } from "./notifications";
+import { approveMessage, runNotifications } from "./notifications";
+import { getMessageById, listRecentMessages } from "./notifications-repo";
 import { isWhatsappConfigured, toWhatsappNumber } from "./whatsapp-client";
 import { listWaMessages } from "./wa-webhook";
 import { sendOwnerWhatsappReply } from "./wa-owner-reply";
@@ -810,6 +811,44 @@ export function buildMcpServer(): McpServer {
       if (!out.ok) return fail(out.reason);
       await logChange("booking.chat_id_rechecked", { bookingId: out.bookingId, outcome: out.outcome });
       return json(out);
+    },
+  );
+
+  server.registerTool(
+    "list_stay_messages",
+    {
+      title: "List a stay's WhatsApp messages",
+      description:
+        "The messages queued or sent for a booking (id from list_bookings): confirmation, pre-arrival (checkin_reminder), check-in, check-out (checkout_today) and the rest, with status, time and wording. Use it to preview before send_stay_message.",
+      inputSchema: { bookingId: z.string().uuid() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ bookingId }) =>
+      json(
+        (await listRecentMessages(500))
+          .filter((m) => m.bookingId === bookingId)
+          .map((m) => ({ messageId: m.id, kind: m.kind, status: m.status, sendAfter: m.sendAfter, sentAt: m.sentAt, delivery: m.deliveryStatus, preview: m.preview })),
+      ),
+  );
+
+  server.registerTool(
+    "send_stay_message",
+    {
+      title: "Send a stay's WhatsApp message now",
+      description:
+        "Only when the owner says to send that message: releases it (messageId from list_stay_messages) so it goes to the guest now, like Send in the console. Previews unless apply: true.",
+      inputSchema: { messageId: z.string().uuid(), apply: APPLY },
+      annotations: { destructiveHint: true },
+    },
+    async ({ messageId, apply }) => {
+      if (!apply) {
+        const m = await getMessageById(messageId);
+        return m ? preview({ kind: m.kind, status: m.status, sentAt: m.sentAt }, { sends: m.preview }) : fail("No message has that id.");
+      }
+      const out = await approveMessage(messageId);
+      if (!out.ok) return fail(out.error);
+      await logChange("whatsapp.stay_message_sent", { messageId, kind: out.message.kind, status: out.message.status });
+      return json({ kind: out.message.kind, status: out.message.status, sentAt: out.message.sentAt });
     },
   );
 

@@ -8,7 +8,7 @@ import { balanceRemindersOn, firstBalanceReminder, nextBalanceReminder, owedBala
 import { idReminderSlot, nextRepeat } from "./notifications-repeat";
 import { autoRetryOn, classifyFailure, MAX_AUTO_ATTEMPTS, retryWhenFixed } from "./outbox-rules";
 import { confirmationProblem } from "./invoice-rules";
-import {
+import { isWhatsappConfigured,
   sendTemplate,
   toWhatsappNumber,
   uploadMedia,
@@ -19,7 +19,7 @@ import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
 import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview, v2TemplateName } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable } from "./review-requests";
-import {
+import { getMessageById,
   bookingsNeedingMessages,
   claimDueMessages,
   confirmationAlreadySent,
@@ -47,7 +47,7 @@ import {
 import { ensureOnboarding, idLinkForReminder, stayIdsVerified } from "./guest-onboarding-repo";
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
-import { autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
+import { whatsappMode, autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { cafePhone, collabMessagesOn, collabWelcomeAt, collabWelcomeTemplate, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules";
 import { collabStayOf } from "./coupons-repo";
@@ -827,4 +827,28 @@ async function retryFixedFailures(): Promise<void> {
     if (!retryWhenFixed(m.error, problem)) continue;
     if (await retryMessage(m.id)) logger.info({ messageId: m.id }, "Failed message queued again: its missing detail was filled in");
   }
+}
+
+const SEND_DEDUPE_WINDOW_MS = 5 * 60_000;
+
+/** Releases a draft or scheduled message so it sends now; the console's Send and the connector's both come here. */
+export async function approveMessage(id: string) {
+  const no = (status: number, error: string, code?: string) => ({ ok: false as const, status, error, code });
+  const gone = no(404, "That message no longer exists.");
+  const existing = await getMessageById(id);
+  if (!existing) return gone;
+  // Meta took it but could not deliver it: resending cannot duplicate anything, so no wait.
+  const undelivered = existing.deliveryStatus === "failed";
+  if (!undelivered && existing.sentAt && Date.now() - existing.sentAt.getTime() < SEND_DEDUPE_WINDOW_MS) {
+    return no(409, "This message was just sent. Wait a few minutes before sending again.");
+  }
+  // In "manual" mode the owner sends from their own phone.
+  if (whatsappMode() === "manual") {
+    return no(409, "WhatsApp is in manual mode. Send this message from your own WhatsApp using the provided link, then mark it sent.", "WHATSAPP_MANUAL_MODE");
+  }
+  const updated = undelivered ? await retryMessage(id) : await setMessageStatus(id, "pending", true);
+  if (!updated) return gone;
+  // Send now rather than at the next 2-minute run, and wait so the caller sees the new status.
+  if (isWhatsappConfigured()) await runNotifications().catch(() => undefined);
+  return { ok: true as const, message: (await getMessageById(id)) ?? updated };
 }
