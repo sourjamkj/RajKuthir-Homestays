@@ -73,8 +73,8 @@ function cardSides(card: Card): string[] {
   return pdfFront && sides.includes('Back') ? sides.filter((s) => s !== 'Back') : sides;
 }
 
-/** Problems that stop this card going up, by side; empty when the card is complete. */
-function cardProblems(card: Card, allCards: Card[]): { complete: boolean; dupes: Record<string, string> } {
+/** What stops this card going up: repeated files by side, and everything still missing in words; complete when nothing is. */
+function cardProblems(card: Card, allCards: Card[]): { complete: boolean; dupes: Record<string, string>; missing: string[] } {
   const dupes: Record<string, string> = {};
   const sides = cardSides(card);
   for (const side of sides) {
@@ -90,11 +90,15 @@ function cardProblems(card: Card, allCards: Card[]): { complete: boolean; dupes:
       }
     }
   }
-  const complete = Boolean(card.name.trim()) && sides.every((side) => {
+  const missing = card.name.trim() ? [] : ['name'];
+  for (const side of sides) {
     const file = card.files[side];
-    return file && 'ok' in file && file.ok && !dupes[side];
-  });
-  return { complete, dupes };
+    const label = side === 'Indian visa' ? side : side.toLowerCase();
+    if (!file) missing.push(label);
+    else if ('checking' in file) missing.push(`${label} (still checking)`);
+    else if (!file.ok || dupes[side]) missing.push(`a new ${label}`);
+  }
+  return { complete: missing.length === 0, dupes, missing };
 }
 
 /** Set when the check-in page holds this form: its own link, and the deposit step shown under it. */
@@ -123,7 +127,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
   const [camera, setCamera] = useState<{ slot: number; side: string; label: string } | null>(null);
 
   useEffect(() => {
-    document.title = embedded ? 'Check in | Raj Kuthir Homestays' : 'Pre-arrival verification | Raj Kuthir Homestays';
+    document.title = `${embedded ? 'Check in' : 'Pre-arrival verification'} | Raj Kuthir Homestays – Sobuj Potro`;
     document.querySelector('meta[name="robots"]')?.remove();
     const meta = document.createElement('meta'); meta.name = 'robots'; meta.content = 'noindex, nofollow'; document.head.appendChild(meta);
 
@@ -354,7 +358,10 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
           {tooBig && <PanelError>These files add up to {sizeText(totalBytes)}, more than one upload can carry. Use camera photos instead of large PDFs.</PanelError>}
           {error && <PanelError>{error}</PanelError>}
           <button disabled={saving || !ready} className="gp-go" data-testid="button-submit-verification">{saving ? <SpinnerIcon className="animate-spin" /> : <CheckCircleIcon />} {saving ? 'Checking your IDs…' : 'Submit verification'}</button>
-          {!ready && !tooBig && cards.length > 0 && <p className="gp-small mt-4">Add a clear ID for every guest to submit ({cards.length - doneCount} left).</p>}
+          {!ready && !tooBig && cards.length > 0 && <div className="gp-small mt-4" role="status" data-testid="text-missing">
+            <p className="gp-strong">Still needed before you can submit:</p>
+            {cards.map((c, i) => status[i]!.missing.length > 0 && <p key={c.slot}>Guest {c.slot}: {status[i]!.missing.join(', ')}</p>)}
+          </div>}
           {next && !embedded && <a href={next} className="gp-or">Go to the deposit page</a>}
           {!embedded && <MessageHost />}
         </section>

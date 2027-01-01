@@ -30,7 +30,7 @@ html[data-daylight="night"] .gp {
   transition: background-color .9s ease, border-color .9s ease;
 }
 .gp-head { width: 100%; max-width: 560px; margin: 0 auto; padding: 16px 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
-.gp .gp-lights { min-height: 44px; padding: 0 12px; border-radius: 22px; border-color: var(--edge); color: var(--ink); font-size: var(--t4); }
+.gp .gp-lights { flex: none; min-height: 44px; padding: 0 12px; border-radius: 22px; border-color: var(--edge); color: var(--ink); font-size: var(--t4); }
 .gp-big { margin: 16px 0 0; font: 700 var(--t1)/1.25 "Noto Serif Bengali", serif; white-space: nowrap; }
 .gp-num { font: 600 var(--t1)/1.25 "Anek Bangla", sans-serif; letter-spacing: -.02em; }
 .gp-name { font-size: var(--t2); line-height: 32px; font-weight: 500; overflow-wrap: anywhere; }

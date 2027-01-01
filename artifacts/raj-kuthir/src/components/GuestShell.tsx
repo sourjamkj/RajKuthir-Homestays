@@ -35,7 +35,7 @@ export function GuestShell({ children, pane, dock, testId }: { children: ReactNo
     <div className="gp" style={useScreenFit()} data-testid={testId}>
       <HeroPhotos day={asset('stay-day.jpg')} night={asset('stay-night.jpg')} />
       <header className="gp-head">
-        <a href="/">Raj Kuthir Homestays</a>
+        <a href="/">Raj Kuthir Homestays <span className="whitespace-nowrap">– Sobuj Potro</span></a>
         <LightsSwitch className="gp-glass gp-lights" />
       </header>
       <main key={pane} className="gp-in">

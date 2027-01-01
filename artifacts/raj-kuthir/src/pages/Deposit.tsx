@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
-import { MapPinIcon, SpinnerIcon } from '@/components/icons';
+import { LockIcon, MapPinIcon, SpinnerIcon } from '@/components/icons';
 import { formatRupees } from '@/lib/rates';
 import { CONFIG } from '@/lib/site';
 import { shortDay, stayDates, todayInIndia } from '@/lib/stay-view';
@@ -117,7 +117,7 @@ export default function Deposit() {
   }, [load]);
 
   // Back on an open page (another app, a locked phone): fetch it again, so a changed Wi-Fi password or a checked ID shows at once.
-  const staying = Boolean(view?.stay) || Boolean(view?.paid && view.ids !== 'done');
+  const staying = Boolean(view?.stay) || Boolean(view && view.ids !== 'done');
   useEffect(() => {
     if (!staying) return;
     const refresh = () => {
@@ -272,19 +272,27 @@ export default function Deposit() {
     );
   }
 
+  const locked = view.ids !== 'done';
+  const lockedWhy = view.ids === 'checking'
+    ? 'Your IDs are being checked. Payment opens here once they pass.'
+    : idsDue
+      ? 'Payment opens once every guest’s ID above has passed.'
+      : 'A guest’s photo ID is still missing, so payment is closed. Message us on WhatsApp.';
+
   const depositPanel = (
       <Panel>
         {idsDue && <p className="gp-strong mb-2">Step 2: {amount} refundable deposit</p>}
-        <p className="mb-4">Pay it once. Your stay page opens with the Wi-Fi on check-in day, once every guest's ID is in too{owed > 0 ? ' and your balance is paid' : ''}. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
+        {locked && <p className="gp-strong mb-4" role="status" data-testid="text-deposit-locked">{lockedWhy}</p>}
+        <p className="mb-4">Pay it once{locked ? ', after the IDs' : ''}. Your stay page opens with the Wi-Fi on check-in day{owed > 0 ? ', once your balance is paid too' : ''}. The deposit comes back after check-out, once the caretaker has checked the villa with you.</p>
         {payBalance}
         {error && <PanelError>{error}</PanelError>}
         {view.online && (
-          <button type="button" onClick={() => void pay()} disabled={busy} className="gp-go" data-testid="button-pay-deposit">
-            {busy && <SpinnerIcon className="animate-spin" />} Pay {amount} securely
+          <button type="button" onClick={() => void pay()} disabled={busy || locked} className="gp-go" data-testid="button-pay-deposit">
+            {locked ? <LockIcon /> : busy && <SpinnerIcon className="animate-spin" />} Pay {amount} securely
           </button>
         )}
-        {!view.online && <UpiPay view={view} />}
-        {!view.online && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
+        {!view.online && !locked && <UpiPay view={view} />}
+        {!view.online && !locked && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
         {view.online && <p className="gp-small mt-4">Razorpay takes the payment. We never see your card details or UPI PIN.</p>}
         <CollabPosts collab={view.collab} />
         {ref}
