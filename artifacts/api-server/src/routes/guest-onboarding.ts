@@ -23,6 +23,7 @@ import {
   partyCoverageLookup,
   guestContactFor,
   stayIdsVerified,
+  moveDocumentToGuest,
 } from "../lib/guest-onboarding-repo";
 import { depositTokenFor } from "../lib/deposit-repo";
 import { emailConfirmationFirstTime, guestEmailFor } from "../lib/invoices";
@@ -342,6 +343,26 @@ router.get("/admin/guest-stays/:bookingId/documents/:documentId/file", requireAd
   // Fixed octet-stream + attachment: the uploader's MIME claim is never echoed.
   res.set(documentDownloadHeaders(document));
   res.send(document.fileData);
+});
+
+/** Move one ID file to another guest of the same stay (filed under the wrong person). Body: { slot } or { guestName }. */
+router.post("/admin/guest-stays/:bookingId/documents/:documentId/move", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const bookingId = bookingIdOf(req.params.bookingId);
+  const documentId = bookingIdOf(req.params.documentId);
+  if (!bookingId || !documentId) {
+    res.status(400).json({ error: "Invalid id." });
+    return;
+  }
+  const slot = Number.isInteger(req.body?.slot) && req.body.slot > 0 ? (req.body.slot as number) : null;
+  const result = await moveDocumentToGuest(bookingId, documentId, slot, clean(req.body?.guestName, 120) ?? "");
+  if (!result.ok) {
+    res.status(409).json({ error: result.reason });
+    return;
+  }
+  res.json(result);
+  // Messages held for the IDs go now rather than at the next 15-minute run.
+  if (result.stayVerified && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Send after moving an ID failed"));
 });
 
 /**

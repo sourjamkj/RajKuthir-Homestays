@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { assignmentsFromRead, parseRead, type FileRead } from "./id-read-rules.ts";
+import { assignmentsFromRead, parseRead, sameName, type FileRead } from "./id-read-rules.ts";
 import { stackProblem, type StackGuest } from "./stack-sort.ts";
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => ({ filename: `10000427${i}.jpg` }));
@@ -94,4 +94,19 @@ test("an ID sent later for a new person goes to the next guest with no ID, never
   // The same guest resending their own ID still lands on their own place.
   const again = assignmentsFromRead([read(1, 1, "Pramit Basak", "aadhaar", "front")], files(1), party, "Pramit Basak");
   assert.deepEqual(again?.map((a) => a.slot), [1]);
+});
+
+test("a relative with the same surname never gets another guest's place", () => {
+  const party: StackGuest[] = [
+    { slot: 1, name: "Asha Sen", age: "adult", filled: true },
+    { slot: 2, name: "Guest 2", age: "adult" },
+  ];
+  const out = assignmentsFromRead([read(1, 1, "Ravi Sen", "aadhaar", "front")], files(1), party, "Meena Sen");
+  assert.deepEqual(out!.map((a) => [a.slot, a.guestName]), [[2, "Ravi Sen"]]);
+  // A rejected file keeps its owner's place too.
+  party[0]!.filled = false;
+  assert.equal(assignmentsFromRead([read(1, 1, "Ravi Sen", "aadhaar", "front")], files(1), party, null)![0]!.slot, 2);
+  // The same person written differently still matches.
+  for (const name of ["ASHA SEN", "Asha Kumari Sen", "A. Sen", "Sen Asha"]) assert.equal(sameName(name, "Asha Sen"), true, name);
+  for (const name of ["Ravi Sen", "R Sen", ""]) assert.equal(sameName(name, "Asha Sen"), false, name);
 });

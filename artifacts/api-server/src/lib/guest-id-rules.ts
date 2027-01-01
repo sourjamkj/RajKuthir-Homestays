@@ -132,6 +132,33 @@ export function replacedRejections(
   }).map((r) => r.documentId);
 }
 
+/**
+ * Where the owner's "move this file to another guest" lands: a guest already on the stay keeps their
+ * name, and a new place needs one, so a file is never left under someone else's.
+ */
+export function moveTarget(
+  rows: ReadonlyArray<{ documentId: string; slot: number; guestName: string }>,
+  documentId: string,
+  slot: number | null,
+  newName: string,
+  booked: number,
+): { slot: number; name: string } | { problem: string } {
+  const doc = rows.find((row) => row.documentId === documentId);
+  if (!doc) return { problem: "That file is not filed under a guest." };
+  if (slot !== null) {
+    const guest = rows.find((row) => row.slot === slot && row.documentId !== documentId);
+    if (!guest || slot === doc.slot) return { problem: "Pick a different guest." };
+    return { slot, name: guest.guestName };
+  }
+  const name = newName.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!name) return { problem: "Enter the guest's name." };
+  const taken = new Set(rows.filter((row) => row.documentId !== documentId).map((row) => row.slot));
+  let free = 1;
+  while (taken.has(free)) free += 1;
+  if (free > Math.max(1, booked)) return { problem: "Every booked guest already has a place. Add the guest to the booking first." };
+  return { slot: free, name };
+}
+
 /** How the extra charge is worked out, sent to the page with the booking. */
 export type ExtraGuestRates = {
   includedGuests: number;

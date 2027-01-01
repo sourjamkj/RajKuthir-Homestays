@@ -80,6 +80,13 @@ async function pairedAssignment(
     [phone, bookingId],
   );
   if (!rows.length) return null;
+  // Another photo from this chat that was never read or filed could be the side that belongs there: don't guess.
+  const { rowCount: unread } = await pool.query(
+    `SELECT 1 FROM wa_chat_ids WHERE phone = $1 AND outcome IN ('waiting', 'failed') AND resolved_at IS NULL
+        AND created_at > now() - interval '15 minutes' LIMIT 1`,
+    [phone],
+  );
+  if (unread) return null;
   const onStay = await slotsForBooking(bookingId);
   const sides = new Map<number, Set<string>>();
   for (const row of onStay) {
@@ -195,6 +202,26 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Filing an ID from WhatsApp failed");
     return await settle(input, null, "failed", "something went wrong while filing it").catch(() => chatIdNote("failed"));
   }
+}
+
+/** An image the reader's daily limit turned away: remembered so it is tried again, and the owner is told. */
+export async function holdUnreadImage(phone: string, waId: string): Promise<void> {
+  await settle({ phone, waId }, null, "waiting", "daily photo-reading limit");
+}
+
+export async function waitingImages(): Promise<Array<{ waId: string; phone: string; payload: unknown }>> {
+  await ensureChatIdsTable();
+  const { rows } = await pool.query<{ waId: string; phone: string; payload: unknown }>(
+    `SELECT c.wa_id AS "waId", c.phone, m.payload FROM wa_chat_ids c JOIN wa_inbound_messages m ON m.wa_id = c.wa_id
+      WHERE c.outcome = 'waiting' AND c.resolved_at IS NULL AND c.created_at > now() - interval '3 days'
+      ORDER BY m.created_at LIMIT 20`,
+  );
+  return rows;
+}
+
+/** Forgets what was decided about a waiting image, so it can be filed now that it has been read. */
+export async function releaseWaitingImage(waId: string): Promise<void> {
+  await pool.query("DELETE FROM wa_chat_ids WHERE wa_id = $1 AND outcome = 'waiting'", [waId]);
 }
 
 /** Whether a PDF (or photo) sent as a WhatsApp document is an ID: Claude reads it as a known ID type. */

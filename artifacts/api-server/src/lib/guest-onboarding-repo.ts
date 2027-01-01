@@ -33,7 +33,7 @@ import {
 } from "./document-security.ts";
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
-import { documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
+import { moveTarget, documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
@@ -956,6 +956,27 @@ function listAdminDocumentRows(bookingId: string) {
     .from(guestDocuments)
     .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)))
     .orderBy(desc(guestDocuments.uploadedAt));
+}
+
+/**
+ * The owner's correction of a file filed under the wrong guest. Its status stays; the stay is then
+ * counted again, so it reads as verified only when every booked guest has a verified ID.
+ */
+export async function moveDocumentToGuest(bookingId: string, documentId: string, slot: number | null, newName: string) {
+  const booking = (await db.select({ guests: bookings.guests }).from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
+  if (!booking) return { ok: false as const, reason: "Booking not found" };
+  const rows = await slotsForBooking(bookingId);
+  const target = moveTarget(rows, documentId, slot, newName, booking.guests ?? 1);
+  if ("problem" in target) return { ok: false as const, reason: target.problem };
+  const doc = rows.find((row) => row.documentId === documentId)!;
+  const age = rows.find((row) => row.slot === target.slot && row.documentId !== documentId)?.guestAge ?? doc.guestAge;
+  await pool.query("UPDATE guest_document_slots SET slot = $2, guest_name = $3, guest_age = $4 WHERE document_id = $1", [documentId, target.slot, target.name, age]);
+  await db.update(guestDocuments)
+    .set({ documentType: documentLabel(target.slot, doc.idType, doc.side, target.name) })
+    .where(and(eq(guestDocuments.id, documentId), eq(guestDocuments.bookingId, bookingId)));
+  const stayVerified = await markStayVerifiedFromDocuments(bookingId, "admin");
+  if (!stayVerified && !(await partyCovered(bookingId))) await markStayAwaitingGuests(bookingId);
+  return { ok: true as const, slot: target.slot, guestName: target.name, stayVerified };
 }
 
 /** One document's bytes, scoped to its booking so an id alone is not enough. */

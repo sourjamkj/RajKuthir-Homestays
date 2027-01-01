@@ -1,3 +1,4 @@
+import { moveTarget } from "./guest-id-rules.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -97,4 +98,17 @@ test("a rejected ID is replaced side by side, or by a whole new ID, and never by
   assert.deepEqual(replacedRejections([...old, row("n", 3, "Front and back (PDF)", "verified")]), ["f", "b"]);
   assert.deepEqual(replacedRejections([...old, row("n", 3, "Photo page", "verified", "passport")]), ["f", "b"], "another ID type");
   assert.deepEqual(replacedRejections([row("p", 1, "Photo page", "verified", "passport"), row("v", 1, "Indian visa", "rejected", "passport")]), [], "a visa is still needed");
+});
+
+test("a moved file takes the other guest's name, and a new place needs one", () => {
+  const rows = [
+    { documentId: "a", slot: 1, guestName: "Asha Sen" },
+    { documentId: "b", slot: 1, guestName: "Ravi Sen" },
+    { documentId: "c", slot: 2, guestName: "Meena Sen" },
+  ];
+  assert.deepEqual(moveTarget(rows, "b", null, " Ravi  Sen ", 5), { slot: 3, name: "Ravi Sen" });
+  assert.deepEqual(moveTarget(rows, "b", 2, "", 5), { slot: 2, name: "Meena Sen" });
+  for (const bad of [moveTarget(rows, "b", 1, "", 5), moveTarget(rows, "b", 4, "", 5), moveTarget(rows, "b", null, "", 5), moveTarget(rows, "b", null, "X", 2), moveTarget(rows, "z", 2, "", 5)]) {
+    assert.ok("problem" in bad);
+  }
 });

@@ -58,3 +58,9 @@ test("an ID side that can't be matched is held and the guest is asked for both s
   // A file nobody could read is the host's, never guessed onto a guest by its file name.
   assert.match(intake, /if \(!reads\) return await settle\(input, stay\.bookingId, "failed"/);
 });
+
+test("a nameless side two places could take is held", () => {
+  const sides = new Map([[1, new Set(["Front"])], [2, new Set(["Front"])]]);
+  const recent = [{ slot: 2, idType: "aadhaar" }, { slot: 1, idType: "aadhaar" }];
+  assert.equal(pairSlot({ idType: "aadhaar", side: "Back" }, recent, sides), null);
+});

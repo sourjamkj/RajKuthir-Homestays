@@ -4,7 +4,7 @@
  * told only that it was received, never what is on it. No DB, network or logger.
  */
 
-export type ChatIdOutcome = "filed" | "duplicate" | "complete" | "unmatched" | "failed" | "unclear";
+export type ChatIdOutcome = "filed" | "duplicate" | "complete" | "unmatched" | "failed" | "unclear" | "waiting";
 
 /** Mime types the stay's ID store takes, from what WhatsApp reports; null for anything else. */
 export function idMime(mime: string | null | undefined): "image/jpeg" | "image/png" | "application/pdf" | null {
@@ -26,6 +26,9 @@ export function chatIdFilename(mime: "image/jpeg" | "image/png" | "application/p
 /** The note Hermes gets in place of the file. Never the contents; never a hand-off; never "send it again". */
 export function chatIdNote(outcome: ChatIdOutcome): string {
   switch (outcome) {
+    // Only reached if Meta redelivers an image that is still waiting for the reader.
+    case "waiting":
+      return "[Image note: the guest's image is received and will be read shortly. Thank them. Do not ask them to send it again and do not hand off.]";
     case "filed":
       return "[Image note: the guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
     case "duplicate":
@@ -44,21 +47,24 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
 }
 
 /**
- * The guest place a nameless side belongs to: the latest place filed from this
- * chat in the last few minutes with the same ID type, which has the other side
- * but not this one. Null when no place fits, so the file is held, not guessed.
+ * The guest place a nameless side belongs to: the only place filed from this chat in the last few
+ * minutes with the same ID type that has the other side but not this one. Null when none or more
+ * than one fits, so the file is held, not guessed.
  */
 export function pairSlot(
   lone: { idType: string; side: string },
   recent: ReadonlyArray<{ slot: number; idType: string }>,
   sidesBySlot: ReadonlyMap<number, ReadonlySet<string>>,
 ): number | null {
-  for (const filed of recent) {
-    if (filed.idType !== lone.idType) continue;
-    const sides = sidesBySlot.get(filed.slot);
-    if (sides && sides.size > 0 && !sides.has(lone.side)) return filed.slot;
-  }
-  return null;
+  const fits = new Set(
+    recent
+      .filter((filed) => {
+        const sides = sidesBySlot.get(filed.slot);
+        return filed.idType === lone.idType && sides && sides.size > 0 && !sides.has(lone.side);
+      })
+      .map((filed) => filed.slot),
+  );
+  return fits.size === 1 ? [...fits][0]! : null;
 }
 
 /** The owner's card for an ID the site could not file by itself. Null when nothing needs the owner. */
@@ -68,6 +74,9 @@ export function chatIdCard(outcome: ChatIdOutcome, reason: string | null): { tit
   }
   if (outcome === "failed") {
     return { title: "ID sent on WhatsApp could not be filed", body: `A guest sent an ID in the WhatsApp chat and it matched their stay, but it could not be filed${reason ? `: ${reason}` : ""}. It is on your Needs you list.` };
+  }
+  if (outcome === "waiting") {
+    return { title: "A guest photo is waiting to be read", body: "The daily photo-reading limit is used up, so a photo in the WhatsApp chat has not been read or filed yet. It is tried again every 15 minutes for 3 days. If it is an ID and check-in is near, upload it from the console." };
   }
   return null;
 }

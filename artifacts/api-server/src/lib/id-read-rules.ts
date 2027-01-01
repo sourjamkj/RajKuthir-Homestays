@@ -151,6 +151,24 @@ function bestByName<T>(name: string, candidates: T[], nameOf: (candidate: T) => 
 }
 
 /**
+ * Whether two written names can be one person: every word of the shorter is in the longer, an initial
+ * standing for a word. A shared surname is not enough (seen 1 Jan 2027).
+ */
+export function sameName(a: string, b: string): boolean {
+  const words = (name: string) => name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const [short, long] = [words(a), words(b)].sort((x, y) => x.length - y.length) as [string[], string[]];
+  if (!short.length) return false;
+  const left = [...long];
+  // Full words first, so an initial can't use up the word another part of the name needs.
+  return [...short].sort((x, y) => y.length - x.length).every((word) => {
+    const i = left.findIndex((other) => other === word || ((word.length === 1 || other.length === 1) && other[0] === word[0]));
+    if (i < 0) return false;
+    left.splice(i, 1);
+    return true;
+  });
+}
+
+/**
  * One assignment per file, in file order, or null when any file cannot be
  * placed (then the caller sorts by file name instead).
  *
@@ -184,7 +202,7 @@ export function assignmentsFromRead(
   const slotOf = new Map<number, number>();
   const taken = new Set<number>();
   for (const person of people.values()) {
-    const match = bestByName(person.name, named.filter((guest) => !taken.has(guest.slot)), (guest) => guest.name);
+    const match = bestByName(person.name, named.filter((guest) => !taken.has(guest.slot) && sameName(person.name, guest.name)), (guest) => guest.name);
     if (match) {
       slotOf.set(person.person, match.slot);
       taken.add(match.slot);
@@ -199,7 +217,8 @@ export function assignmentsFromRead(
   }
   // A person whose name matches nobody on the stay goes to the first guest with no ID on file yet,
   // never onto a guest who already has one (an ID sent later in the chat is the next guest's).
-  const filled = new Set(party.filter((guest) => guest.filled).map((guest) => guest.slot));
+  // Nor onto a place another name's file holds, even a rejected one. `filled` is set only for places read from files.
+  const filled = new Set(party.filter((guest) => guest.filled || (guest.filled === false && named.includes(guest))).map((guest) => guest.slot));
   let next = 1;
   for (const person of [...people.values()].sort((a, b) => a.person - b.person)) {
     if (slotOf.has(person.person)) continue;
