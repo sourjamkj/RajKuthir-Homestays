@@ -1,10 +1,10 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bookings, db, guestDocuments, pool } from "@workspace/db";
 
-import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
+import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments, retireRejections } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
-import { slotReasons, type ExpectedFile } from "./id-check-rules.ts";
+import { fileProblem, slotReasons, type ExpectedFile } from "./id-check-rules.ts";
 import { rearmIdReminder } from "./notifications-repo";
 import { guestGotLine, lastRejectionNotice } from "./id-rejection";
 import { rejectionSendAt, type IdUploadVia } from "./id-rejection-rules.ts";
@@ -35,7 +35,8 @@ export type IdCheckResult =
  *
  * No image, name read off an ID, or ID number is logged or sent to Telegram.
  */
-export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page"): Promise<IdCheckResult> {
+/** `batched`: a chat photo whose answer comes once for the whole batch (wa-id-batch), so nothing is sent from here. */
+export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page", batched = false): Promise<IdCheckResult> {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
   if (!booking) return { ran: false };
   const all = await slotsForBooking(bookingId);
@@ -68,11 +69,25 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
     return { ran: false };
   }
 
-  const reasons = slotReasons(files.map((f) => f.expected), checks);
+  // An ID already accepted is only re-read to find its other side: a second opinion never turns it down.
+  const reasons = slotReasons(files.map((f) => f.expected), checks.filter((k) => rows[k.index - 1]?.status !== "verified"));
   const rejected: Array<{ slot: number; name: string; reason: string }> = [];
   for (const [slot, reason] of reasons) {
-    const result = await rejectGuestDocuments(bookingId, reason, VERIFIED_BY_CLAUDE, slot);
-    if (result.rejected) rejected.push({ slot, name: rows.find((r) => r.slot === slot)?.guestName ?? `Guest ${slot}`, reason });
+    const accepted = all.filter((r) => r.slot === slot && r.status === "verified");
+    if (!accepted.length) {
+      const result = await rejectGuestDocuments(bookingId, reason, VERIFIED_BY_CLAUDE, slot);
+      if (result.rejected) rejected.push({ slot, name: rows.find((r) => r.slot === slot)?.guestName ?? `Guest ${slot}`, reason });
+      continue;
+    }
+    // A worse later photo never takes away a side already accepted: only the new files are turned down.
+    const fresh = rows.filter((r) => r.slot === slot && r.status === "submitted").map((r) => r.documentId);
+    if (!fresh.length) continue;
+    await db.update(guestDocuments)
+      .set({ status: "rejected", rejectionReason: reason, verifiedAt: new Date(), verifiedBy: VERIFIED_BY_CLAUDE })
+      .where(and(inArray(guestDocuments.id, fresh), eq(guestDocuments.status, "submitted"), isNull(guestDocuments.deletedAt)));
+    // With the ID already whole there is nothing to ask for: markStayVerifiedFromDocuments retires these files.
+    if (missingSides(accepted).length) rejected.push({ slot, name: accepted[0]!.guestName, reason });
+    else await retireRejections(fresh);
   }
 
   const cleanIds = rows.filter((r) => !reasons.has(r.slot)).map((r) => r.documentId);
@@ -83,7 +98,8 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
   }
 
   // One photo with both sides of the card counts as both, only because the check saw both.
-  const whole = rows.filter((r, i) => !reasons.has(r.slot) && checks[i]?.bothSides && ["Front", "Back"].includes(r.side) && ID_TYPES[r.idType as IdTypeKey]?.sides.includes("Back"));
+  const passed = (i: number) => checks.some((k) => k.index === i + 1 && k.bothSides && !fileProblem(files[i]!.expected, k));
+  const whole = rows.filter((r, i) => !reasons.has(r.slot) && passed(i) && ["Front", "Back"].includes(r.side) && ID_TYPES[r.idType as IdTypeKey]?.sides.includes("Back"));
   if (whole.length) await pool.query("UPDATE guest_document_slots SET side = $2 WHERE document_id = ANY($1::uuid[])", [whole.map((r) => r.documentId), PDF_BOTH_SIDES]);
 
   let missingGuests = false;
@@ -101,14 +117,18 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
       await allowReupload(booking, since);
       sendAfter = rejectionSendAt((await lastRejectionNotice(bookingId))?.at ?? null, via, since);
     }
+    // The outbox is only the fallback for a batch whose answer never runs.
+    if (batched) sendAfter = new Date(Math.max(sendAfter.getTime(), since.getTime() + (rejected.length ? 60_000 : 24 * 3_600_000)));
     if (!(await rearmIdReminder(bookingId, auto, sendAfter))) await scheduleForBooking(booking);
   }
 
   logger.info({ bookingId, files: rows.length, rejectedGuests: rejected.length, verifiedFiles: cleanIds.length, stayVerified, missingGuests }, "Claude checked guest IDs");
   // Not awaited: the guest's page is waiting for the result. The owner hears after the send, so the alert states what really went.
   void (async () => {
-    if (isWhatsappConfigured()) await runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
-    const got = rejected.length || missingGuests
+    if (!batched && isWhatsappConfigured()) await runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
+    const got = batched && (rejected.length || missingGuests)
+      ? "The guest gets one reply once their photos are in."
+      : rejected.length || missingGuests
       ? await guestGotLine(bookingId, since, via, rejected.length > 0).catch(() => "Could not confirm what the guest got on WhatsApp; check the chat.")
       : "";
     await notifyOwner({

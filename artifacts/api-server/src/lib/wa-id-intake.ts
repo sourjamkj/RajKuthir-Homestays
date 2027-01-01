@@ -8,6 +8,7 @@ import { checkUploadedIds } from "./id-check";
 import { idCheckOn } from "./id-check-rules";
 import { assignmentsFromRead, placeOf } from "./id-read-rules";
 import { missingSides, documentLabel } from "./guest-id-rules";
+import { inOrder } from "./wa-id-batch-rules.ts";
 import { slotsForBooking } from "./guest-id-slots";
 import type { StackAssignment } from "./stack-sort";
 import { readIdFiles } from "./id-reader";
@@ -63,9 +64,6 @@ async function remember(waId: string, phone: string, bookingId: string | null, o
   );
   return (rowCount ?? 0) > 0;
 }
-
-/** How long a nameless side waits for the other side from the same chat before the guest is asked for both. */
-const PAIR_WAIT_MS = 15_000;
 
 /** The filing for a nameless side that belongs with the other side this chat sent in the last 15 minutes. */
 async function pairedAssignment(
@@ -148,11 +146,23 @@ async function owedIds(bookingId: string): Promise<string[]> {
   return owed;
 }
 
+/** Whether this number has a stay still waiting for IDs: its photos are read past the per-number daily count. */
+export async function awaitsIds(phone: string): Promise<boolean> {
+  const stay = await stayForPhone(phone).catch(() => null);
+  return stay ? !(await stayIdsVerified(stay.bookingId).catch(() => true)) : false;
+}
+
 /**
  * Files one ID file from the chat and returns the note Hermes gets in its place. Never throws:
  * a failure still gives Hermes a "received" note and puts the file on the Needs you list.
  */
-export async function fileChatId(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
+type ChatFile = { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null; batched?: boolean };
+
+export function fileChatId(input: ChatFile): Promise<string> {
+  return inOrder(input.phone, () => fileNext(input));
+}
+
+async function fileNext(input: ChatFile): Promise<string> {
   try {
     const before = await seen(input.waId);
     if (before) return chatIdNote(before);
@@ -170,18 +180,13 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     const files = [{ filename: chatIdFilename(mime, input.filename, input.waId), mimeType: mime, fileData: input.bytes }];
     const reads = await readIdFiles(files).catch(() => null);
     if (!reads) return await settle(input, stay.bookingId, "failed", "the ID could not be read automatically");
-    // One side with no name on it (usually a back): it goes with the other side this chat just sent,
-    // waiting a moment in case that side is still on its way; otherwise it is held and the guest is
-    // asked for both sides together (owner's rule, 14 Dec 2026). Never guessed onto a guest, never rejected.
+    // One side with no name on it (usually a back): it goes with the other side this chat just sent;
+    // otherwise it is held (and read again once that side is filed) and the guest is asked for both sides together (owner's rule, 14 Dec 2026). Never guessed onto a guest, never rejected.
     let paired: StackAssignment[] | null = null;
     const lone = reads.length === 1 && !reads[0]!.name.trim() ? placeOf(reads[0]!) : null;
     if (reads.length === 1 && !reads[0]!.name.trim()) {
       if (!lone) return await settle(input, stay.bookingId, "unclear");
       paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
-      if (!paired) {
-        await new Promise((resolve) => setTimeout(resolve, PAIR_WAIT_MS));
-        paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
-      }
       if (!paired) return await settle(input, stay.bookingId, "unclear");
     }
     const upload = await adminUploadStack({
@@ -211,11 +216,16 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     // Claude's check runs after Hermes has its note, so the guest isn't kept waiting; it messages only a rejected guest.
     if (idCheckOn()) {
       const slots = [...new Set(upload.assignments.map((a) => a.slot))];
-      const check = checkUploadedIds(stay.bookingId, slots, "chat").catch((err) => {
+      const check = checkUploadedIds(stay.bookingId, slots, "chat", input.batched).catch((err) => {
         logger.warn({ err: err instanceof Error ? err.message : "unknown", bookingId: stay.bookingId }, "ID check after a WhatsApp ID failed");
         return null;
       });
       // The guest gets the answer in this reply; a slow check carries on and messages them if it turns the ID down.
+      // A batched photo waits for the check: nothing replies until the whole batch is done.
+      if (input.batched) {
+        await check;
+        return note;
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       const done = await Promise.race([check, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); })]);
       clearTimeout(timer);
@@ -255,8 +265,8 @@ export async function recheckChatImage(waId: string): Promise<{ ok: false; reaso
 }
 
 /** An image the reader's daily limit turned away: remembered so it is tried again, and the owner is told. */
-export async function holdUnreadImage(phone: string, waId: string): Promise<void> {
-  await settle({ phone, waId }, null, "waiting", "daily photo-reading limit");
+export async function holdUnreadImage(phone: string, waId: string): Promise<string> {
+  return settle({ phone, waId }, null, "waiting", "daily photo-reading limit");
 }
 
 export async function waitingImages(): Promise<Array<{ waId: string; phone: string; payload: unknown }>> {

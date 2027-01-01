@@ -824,7 +824,7 @@ export async function partyCovered(bookingId: string): Promise<boolean> {
  * A rejected ID stops counting once a newer one for that guest is accepted, however it arrived (upload page,
  * chat, email or console). Soft-deleted: the file and its reason stay on record.
  */
-async function retireRejections(ids: string[]): Promise<void> {
+export async function retireRejections(ids: string[]): Promise<void> {
   if (!ids.length) return;
   await db.update(guestDocuments).set({ deletedAt: new Date() })
     .where(and(inArray(guestDocuments.id, ids), eq(guestDocuments.status, "rejected"), isNull(guestDocuments.deletedAt)));

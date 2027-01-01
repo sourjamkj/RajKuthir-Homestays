@@ -41,6 +41,7 @@ import { isWhatsappPaymentError, whatsappPaymentAlert } from "../lib/reply-watch
 import { ownerReplyFailedAlert } from "../lib/handoff-rules";
 import { pool } from "@workspace/db";
 import { noteWhatsappImages } from "../lib/media-read";
+import { answerIdBatch, filedIdMessages } from "../lib/wa-id-batch";
 import { annotateImageCaptions } from "../lib/media-read-rules";
 import { waLog } from "../lib/wa-log";
 import { phoneEnd } from "../lib/wa-log-rules.ts";
@@ -258,6 +259,11 @@ async function dispatchNewMessages(
         }
         waLog.warn({ retryable: result.retryable }, "Could not launch the WhatsApp booking Flow; passing the message on");
       }
+      // WhatsApp adds an "unsupported" item to some albums; on its own it still goes to the AI.
+      if (msg.type === "unsupported" && (await cameWithMedia(msg.phone))) {
+        waLog.info({ event: "wa_route", waId: msg.waId, phoneEnd: phoneEnd(msg.phone), route: "none", reason: "album_unsupported" }, "WhatsApp album extra not sent to the AI");
+        continue;
+      }
       eligible.push(msg);
     } catch (error) {
       waLog.error({ err: error, waId: msg.waId, phoneEnd: phoneEnd(msg.phone) }, "Could not check WhatsApp conversation ownership");
@@ -275,7 +281,18 @@ async function dispatchNewMessages(
 
   if (hermesUrl) {
     // Screenshots: Claude reads each image and Hermes gets a short note in its caption (off unless MEDIA_READER=on).
-    const notes = await noteWhatsappImages(eligible);
+    const notes = await noteWhatsappImages(eligible, true);
+    // ID files for a stay are answered by the site, once per batch, not photo by photo. A caption still reaches the AI.
+    const ids = await filedIdMessages([...notes.keys()]).catch(() => new Map<string, string>());
+    for (let i = eligible.length - 1; i >= 0; i -= 1) {
+      const msg = eligible[i]!;
+      const bookingId = ids.get(msg.waId);
+      const media = (msg.payload as Record<string, { caption?: string } | undefined> | null)?.[msg.type];
+      if (!bookingId || media?.caption?.trim()) continue;
+      answerIdBatch(msg.phone, bookingId);
+      eligible.splice(i, 1);
+    }
+    if (!eligible.length) return;
     if (notes.size) {
       body = annotateImageCaptions(body, notes);
       rawBody = Buffer.alloc(0);
@@ -313,6 +330,17 @@ async function dispatchNewMessages(
       waLog.error({ err: error, waId: msg.waId, phoneEnd: phoneEnd(msg.phone) }, "Failed to dispatch to WhatsApp bot");
     }
   }
+}
+
+/** Whether this chat sent a photo, video or file within a few seconds of now (an album arrives as separate messages). */
+async function cameWithMedia(phone: string): Promise<boolean> {
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  const { rowCount } = await pool.query(
+    `SELECT 1 FROM wa_inbound_messages WHERE phone = $1 AND direction = 'inbound'
+       AND msg_type IN ('image', 'video', 'document') AND created_at > now() - interval '30 seconds' LIMIT 1`,
+    [phone],
+  );
+  return Boolean(rowCount);
 }
 
 /** Forwards a filtered webhook body to Hermes, re-signed with the same Meta app secret. */

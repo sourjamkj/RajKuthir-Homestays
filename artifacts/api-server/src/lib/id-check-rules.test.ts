@@ -54,7 +54,7 @@ test("reasons are per guest: one guest's bad photo does not touch another guest"
 
 test("two problems on one guest's ID are joined into one reason", () => {
   const reasons = slotReasons([front(1), back(1)], [clean(1, { isIdentityDocument: false }), clean(2, { allCornersVisible: false })]);
-  assert.match(reasons.get(1)!, /not a photo of an ID\. Please upload a clear photo of the Aadhaar\. Part of the back is cut off/);
+  assert.match(reasons.get(1)!, /not a photo of an ID\. Part of the back is cut off/);
 });
 
 test("an answer that misses a file, repeats one or invents a value is not used", () => {
@@ -81,4 +81,12 @@ test("wiring · guest and emailed uploads are checked only when switched on, and
   assert.match(check, /markStayVerifiedFromDocuments\(bookingId, VERIFIED_BY_CLAUDE\)/, "the stay follows once every ID is verified");
   assert.match(check, /rearmIdReminder\(bookingId, auto, sendAfter\)/, "the link goes back to the guest");
   assert.doesNotMatch(check, /logger\.\w+\([^)]*(fileData|checks|reason)/, "no image or finding is logged");
+});
+
+test("a file with both sides is named as the ID, never by its stored side label", () => {
+  const both = { ...front(1), side: "Front and back (PDF)" };
+  for (const over of [{ readable: false }, { allCornersVisible: false }, { matchesExpected: false }, { isIdentityDocument: false }]) {
+    const said = fileProblem(both, clean(1, { bothSides: true, ...over }))!;
+    assert.doesNotMatch(said, /pdf|front and back/i);
+  }
 });

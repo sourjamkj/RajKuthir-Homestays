@@ -9,7 +9,7 @@ import { downloadWhatsappMedia, isWhatsappConfigured } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
-import { documentIsId, ensureChatIdsTable, fileChatId, holdUnreadImage, releaseWaitingImage, waitingImages } from "./wa-id-intake";
+import { awaitsIds, documentIsId, ensureChatIdsTable, fileChatId, holdUnreadImage, releaseWaitingImage, waitingImages } from "./wa-id-intake";
 import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead, type ReaderShare } from "./media-read-rules";
 
 /**
@@ -75,7 +75,7 @@ export async function saveRead(sha256: string, read: MediaRead): Promise<void> {
 }
 
 /** Null when the switch is off, every model's limit is hit, the file is not a usable image or every call fails. */
-export async function readImage(bytes: Buffer, who: string, onLimit?: () => void): Promise<MediaRead | null> {
+export async function readImage(bytes: Buffer, who: string, onLimit?: () => void, expected = false): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
   if (!mime) return null;
@@ -92,7 +92,7 @@ export async function readImage(bytes: Buffer, who: string, onLimit?: () => void
   ];
   let tried = false;
   for (const { share, model } of order) {
-    if (!allowMediaRead(who, share)) continue;
+    if (!allowMediaRead(who, share, Date.now(), expected)) continue;
     if (!(await takeMediaBudget())) return null;
     tried = true;
     const raw = await askAboutFiles([{ filename: "image", mimeType: mime, fileData: bytes }], ["Image:"], MEDIA_PROMPT, MEDIA_SCHEMA, "Reading a chat image", model);
@@ -117,15 +117,15 @@ type WaImageMsg = { waId: string; phone: string; type: string; payload: unknown 
  * caption. An ID (photo or PDF) is filed to the guest's stay and checked; a deposit screenshot is checked with
  * Razorpay; anything else that needs a person sends the owner a card. Never throws.
  */
-export async function noteWhatsappImages(messages: WaImageMsg[]): Promise<Map<string, string>> {
+export async function noteWhatsappImages(messages: WaImageMsg[], batched = false): Promise<Map<string, string>> {
   const notes = new Map<string, string>();
   for (const msg of messages) {
     try {
       if (msg.type === "image" && mediaReaderOn()) {
-        const note = await noteImage(msg);
+        const note = await noteImage(msg, batched);
         if (note) notes.set(msg.waId, note);
       } else if (msg.type === "document") {
-        const note = await noteDocument(msg);
+        const note = await noteDocument(msg, batched);
         if (note) notes.set(msg.waId, note);
       }
     } catch (error) {
@@ -135,7 +135,7 @@ export async function noteWhatsappImages(messages: WaImageMsg[]): Promise<Map<st
   return notes;
 }
 
-async function noteImage(msg: WaImageMsg): Promise<string | null> {
+async function noteImage(msg: WaImageMsg, batched = false): Promise<string | null> {
   const mediaId = (msg.payload as { image?: { id?: unknown } })?.image?.id;
   if (typeof mediaId !== "string") return null;
   let read: MediaRead | null = null;
@@ -145,7 +145,7 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
     const got = await downloadWhatsappMedia(mediaId);
     if (got.ok) {
       file = got;
-      read = await readImage(got.bytes, msg.phone, () => (limited = true));
+      read = await readImage(got.bytes, msg.phone, () => (limited = true), await awaitsIds(msg.phone));
     }
   } catch (error) {
     logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
@@ -156,11 +156,12 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
   // The two never cross: only an image read as an ID is filed, only one read as a payment is checked.
   let handled: string | null = null;
   if (read?.klass === "id_document" && read.confidence >= 0.5 && file) {
-    handled = await fileChatId({ phone: msg.phone, waId: msg.waId, bytes: file.bytes, mimeType: file.mimeType });
+    handled = await fileChatId({ phone: msg.phone, waId: msg.waId, bytes: file.bytes, mimeType: file.mimeType, batched });
   } else if (read?.klass === "payment_proof" && read.confidence >= 0.5) {
     handled = await handleDepositScreenshot({ phone: msg.phone, waId: msg.waId, read });
   }
-  if (limited) await holdUnreadImage(msg.phone, msg.waId).catch(() => undefined);
+  // The note for a held photo promises only that it will be read; the owner card is raised with it.
+  if (limited) handled = await holdUnreadImage(msg.phone, msg.waId).catch(() => null);
   const card = handled || limited ? null : ownerCardFor(read);
   if (card) {
     void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${msg.waId}` }).catch(() => undefined);
@@ -179,7 +180,7 @@ export async function retryUnreadImages(): Promise<void> {
     if (typeof mediaId !== "string") continue;
     const got = await downloadWhatsappMedia(mediaId);
     if (!got.ok) continue;
-    const read = await readImage(got.bytes, row.phone);
+    const read = await readImage(got.bytes, row.phone, undefined, await awaitsIds(row.phone));
     if (!read) continue;
     await releaseWaitingImage(row.waId);
     if (read.klass === "id_document" && read.confidence >= 0.5) {
@@ -194,7 +195,7 @@ export async function retryUnreadImages(): Promise<void> {
 }
 
 /** A PDF or photo sent as a document: filed and checked when it reads as an ID, otherwise left to Hermes as before. */
-async function noteDocument(msg: WaImageMsg): Promise<string | null> {
+async function noteDocument(msg: WaImageMsg, batched = false): Promise<string | null> {
   const doc = (msg.payload as { document?: { id?: unknown; mime_type?: unknown; filename?: unknown } })?.document;
   if (typeof doc?.id !== "string") return null;
   const mime = typeof doc.mime_type === "string" ? doc.mime_type : null;
@@ -204,7 +205,7 @@ async function noteDocument(msg: WaImageMsg): Promise<string | null> {
   const isId = await documentIsId(got.bytes, mime ?? got.mimeType, filename);
   logger.info({ who: tag(msg.phone), isId }, "WhatsApp document read");
   if (!isId) return null;
-  return fileChatId({ phone: msg.phone, waId: msg.waId, bytes: got.bytes, mimeType: mime ?? got.mimeType, filename });
+  return fileChatId({ phone: msg.phone, waId: msg.waId, bytes: got.bytes, mimeType: mime ?? got.mimeType, filename, batched });
 }
 
 /**
