@@ -16,7 +16,7 @@ import {
 } from "../lib/notifications-repo";
 import { previewWith, validateParams, validateReschedule } from "../lib/outbox-rules";
 import { pool } from "@workspace/db";
-import { runNotifications, scheduleUpcoming } from "../lib/notifications";
+import { approveMessage, runNotifications, scheduleUpcoming } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { guestApiSendingOn } from "../lib/whatsapp-mode";
 import { whatsappMode } from "../lib/owner-settings-state";
@@ -66,8 +66,6 @@ router.post("/notifications/drain", async (_req, res) => {
   res.json(result);
 });
 
-const SEND_DEDUPE_WINDOW_MS = 5 * 60_000;
-
 /** Releases a draft or scheduled message so it sends immediately. Guards against rapid double-sends. */
 router.post("/notifications/:id/approve", async (req, res) => {
   const id = idFrom(req.params.id);
@@ -77,39 +75,12 @@ router.post("/notifications/:id/approve", async (req, res) => {
     return;
   }
 
-  const existing = await getMessageById(id);
-  if (!existing) {
-    res.status(404).json({ error: "That message no longer exists." });
+  const out = await approveMessage(id);
+  if (!out.ok) {
+    res.status(out.status).json({ error: out.error, ...(out.code ? { code: out.code } : {}) });
     return;
   }
-  // Meta took it but could not deliver it: resending cannot duplicate anything, so no wait.
-  const undelivered = existing.deliveryStatus === "failed";
-  if (!undelivered && existing.sentAt && Date.now() - existing.sentAt.getTime() < SEND_DEDUPE_WINDOW_MS) {
-    res.status(409).json({ error: "This message was just sent. Wait a few minutes before sending again." });
-    return;
-  }
-
-  // Refuse to approve when WhatsApp mode is "manual" — the owner must send from their own phone.
-  const currentMode = whatsappMode();
-  if (currentMode === "manual") {
-    res.status(409).json({
-      error: "WhatsApp is in manual mode. Send this message from your own WhatsApp using the provided link, then mark it sent.",
-      code: "WHATSAPP_MANUAL_MODE",
-    });
-    return;
-  }
-
-  const updated = undelivered ? await retryMessage(id) : await setMessageStatus(id, "pending", true);
-
-  if (!updated) {
-    res.status(404).json({ error: "That message no longer exists." });
-    return;
-  }
-
-  // Send now rather than at the next 2-minute run (quiet hours still apply),
-  // and wait for the drain so the caller's immediate refresh shows the updated status.
-  if (isWhatsappConfigured()) await runNotifications().catch(() => undefined);
-  res.json((await getMessageById(id)) ?? updated);
+  res.json(out.message);
 });
 
 router.post("/notifications/:id/cancel", async (req, res) => {

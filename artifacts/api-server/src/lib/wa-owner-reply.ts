@@ -14,7 +14,7 @@ export type OwnerReplyResult =
  * source "owner_inbox", which is what the auto-learning miner reads. Free text only
  * inside the 24-hour customer-service window.
  */
-export async function sendOwnerWhatsappReply(phone: string, text: string, via: "console" | "telegram"): Promise<OwnerReplyResult> {
+export async function sendOwnerWhatsappReply(phone: string, text: string, via: "console" | "telegram" | "claude"): Promise<OwnerReplyResult> {
   if (!isWhatsappEnabled()) return { ok: false, status: 503, error: "WhatsApp sending is disabled or not configured." };
   const conversation = await getOrCreateConversation(phone);
   if (!isWithin24h(conversation.lastInboundAt)) {
