@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CameraIcon, CaretDownIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
 import { stayDates, todayInIndia } from '@/lib/stay-view';
@@ -42,7 +42,7 @@ type Lookup = {
   party?: {
     booked: number;
     accepted: PartyGuest[];
-    rejected: Array<PartyGuest & { reason: string | null }>;
+    rejected: Array<PartyGuest & { reason: string | null; removable?: boolean }>;
     extraRates: ExtraGuestRates | null;
   };
 };
@@ -172,11 +172,33 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
 
   const update = (slot: number, change: (card: Card) => Card) => setCards((all) => all.map((c) => (c.slot === slot ? change(c) : c)));
 
+  // The latest pick per slot and side: a slower earlier check never overwrites it.
+  const picks = useRef<Record<string, number>>({});
   const addFile = async (slot: number, side: string, file: File | undefined) => {
     if (!file) return;
-    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: { checking: true } } }));
-    const result = await checkIdPhoto(file);
-    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: result } }));
+    const key = `${slot}:${side}`;
+    const pick = (picks.current[key] = (picks.current[key] ?? 0) + 1);
+    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: { checking: true } }, ...(side === 'Front' ? { both: false } : {}) }));
+    let result = await checkIdPhoto(file);
+    let both = false;
+    const card = cards.find((c) => c.slot === slot);
+    if (result.ok && card) {
+      // Is it really that ID? Asked at once; no answer means it is checked after submit.
+      const answer = await blobToBase64(result.blob)
+        .then((dataBase64) => fetch('/api/guest/onboarding/check', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000),
+          body: JSON.stringify({ token, name: card.name.trim(), idType: card.idType, side, filename: (result as Extract<PhotoCheck, { ok: true }>).filename, mimeType: (result as Extract<PhotoCheck, { ok: true }>).mimeType, dataBase64 }),
+        }))
+        .then((r) => r.json() as Promise<{ checked?: boolean; ok?: boolean; reason?: string | null; bothSides?: boolean }>)
+        .catch(() => null);
+      if (answer?.checked && !answer.ok) result = { ok: false, message: `${answer.reason ?? 'That is not the ID asked for'}.`, previewUrl: result.previewUrl };
+      else if (answer?.checked) {
+        both = Boolean(answer.bothSides) && side === 'Front';
+        result = { ...result, note: both ? 'Checked: this shows both front and back.' : 'Checked: looks right.' };
+      } else result = { ...result, note: `${result.note} We couldn't check it just now, so it is checked after you submit.` };
+    }
+    if (picks.current[key] !== pick) return;
+    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: result }, ...(both ? { both: true } : {}) }));
   };
 
   const accepted = lookup?.party?.accepted ?? [];
@@ -350,7 +372,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
                 return <div key={side} className="mt-4">
                   <div className="flex items-center justify-between gap-2"><span className="gp-strong">{sideLabel}</span>{file && !checking && <span className="flex gap-3"><button type="button" onClick={openCamera} className="gp-mark min-h-11">Retake</button><label htmlFor={inputId} className="gp-mark cursor-pointer min-h-11 flex items-center">Choose file</label></span>}</div>
                   {preview && <img src={preview} alt={`${side} of ${card.name || `guest ${card.slot}`}'s ID`} className="aspect-[1.6] w-full max-w-full rounded-2xl object-cover"/>}
-                  {checking ? <p className="gp-small flex items-center gap-2"><SpinnerIcon className="animate-spin"/> Checking the photo…</p>
+                  {checking ? <p className="gp-small flex items-center gap-2"><SpinnerIcon className="animate-spin"/> Checking your ID…</p>
                     : file && 'ok' in file ? <p className={ok ? 'gp-small' : 'gp-small gp-strong'} role={bad ? 'alert' : undefined}>{dupes[side] ?? (file.ok ? (file.mimeType === 'application/pdf' && side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? `${file.note} · covers front and back` : file.warn ?? file.note) : file.message)}</p>
                     : <div className="gp-two mt-2"><button type="button" onClick={openCamera} className="gp-go" data-testid={`button-camera-${card.slot}-${side.replace(/\W/g, '')}`}><CameraIcon /> Use camera</button><label htmlFor={inputId} className="gp-go gp-line cursor-pointer"><UploadIcon /> Choose file</label></div>}
                   {side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') && file && 'ok' in file && file.ok && file.mimeType !== 'application/pdf' && <label className="gp-small flex items-center gap-2 min-h-11"><input type="checkbox" checked={Boolean(card.both)} onChange={(e) => update(card.slot, (c) => ({ ...c, both: e.target.checked }))} data-testid={`check-both-${card.slot}`} /> This one photo shows both front and back</label>}

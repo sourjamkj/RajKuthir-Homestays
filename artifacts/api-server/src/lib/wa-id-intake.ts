@@ -7,13 +7,13 @@ import { adminUploadStack, stayIdsVerified } from "./guest-onboarding-repo";
 import { checkUploadedIds } from "./id-check";
 import { idCheckOn } from "./id-check-rules";
 import { assignmentsFromRead, placeOf } from "./id-read-rules";
-import { documentLabel } from "./guest-id-rules";
+import { missingSides, documentLabel } from "./guest-id-rules";
 import { slotsForBooking } from "./guest-id-slots";
 import type { StackAssignment } from "./stack-sort";
 import { readIdFiles } from "./id-reader";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
-import { chatIdCard, chatIdFilename, chatIdNote, idMime, pairSlot, type ChatIdOutcome } from "./wa-id-intake-rules.ts";
+import { checkedIdNote, chatIdCard, chatIdFilename, chatIdNote, idMime, pairSlot, type ChatIdOutcome } from "./wa-id-intake-rules.ts";
 import { extractWaMedia } from "./wa-crm-rules";
 import { downloadWhatsappMedia } from "./whatsapp-client";
 import { stayForPhone } from "./wa-stay";
@@ -134,6 +134,20 @@ async function settle(
   return chatIdNote(outcome);
 }
 
+/** What the stay still waits for, in words with no names or numbers from any document. */
+async function owedIds(bookingId: string): Promise<string[]> {
+  const rows = await slotsForBooking(bookingId);
+  const slots = [...new Set(rows.map((r) => r.slot))];
+  const owed = slots.flatMap((slot) => {
+    const mine = rows.filter((r) => r.slot === slot);
+    if (mine.some((r) => r.status === "rejected")) return [`guest ${slot}: a new ID photo`];
+    return missingSides(mine).map((side) => `guest ${slot}: the ${side.toLowerCase()}`);
+  });
+  const booked = (await pool.query<{ guests: number | null }>("SELECT guests FROM bookings WHERE id = $1", [bookingId])).rows[0]?.guests ?? 0;
+  if (booked > slots.length) owed.push(`an ID for ${booked - slots.length} more guest(s)`);
+  return owed;
+}
+
 /**
  * Files one ID file from the chat and returns the note Hermes gets in its place. Never throws:
  * a failure still gives Hermes a "received" note and puts the file on the Needs you list.
@@ -197,9 +211,15 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     // Claude's check runs after Hermes has its note, so the guest isn't kept waiting; it messages only a rejected guest.
     if (idCheckOn()) {
       const slots = [...new Set(upload.assignments.map((a) => a.slot))];
-      void checkUploadedIds(stay.bookingId, slots, "chat").catch((err) => {
+      const check = checkUploadedIds(stay.bookingId, slots, "chat").catch((err) => {
         logger.warn({ err: err instanceof Error ? err.message : "unknown", bookingId: stay.bookingId }, "ID check after a WhatsApp ID failed");
+        return null;
       });
+      // The guest gets the answer in this reply; a slow check carries on and messages them if it turns the ID down.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = await Promise.race([check, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); })]);
+      clearTimeout(timer);
+      if (done?.ran) return checkedIdNote(done.rejected.length, await owedIds(stay.bookingId), await stayIdsVerified(stay.bookingId));
     }
     return note;
   } catch (error) {

@@ -40,10 +40,13 @@ import { logger } from "../lib/logger";
 import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
-import { idCheckOn } from "../lib/id-check-rules";
+import { fileProblem, idCheckOn } from "../lib/id-check-rules";
+import { checkIdFiles } from "../lib/id-reader";
+import { checkDocumentUpload } from "../lib/document-security";
+import { createLimiter } from "../lib/rate-limit";
 import { notifyOwner } from "../lib/owner-alerts";
 import { checkUploadedIds } from "../lib/id-check";
-import { digilockerHelpOn, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
+import { digilockerHelpOn, isIdType, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
 import { EXTRA_GUEST_PAISE } from "../lib/party";
 
@@ -141,6 +144,48 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
       extraRates: await extraRates(),
     },
   });
+});
+
+// 60 looks an hour per booking: a big party retaking photos fits, a script can't run up the bill.
+const checkLimiter = createLimiter(60, 60 * 60 * 1000);
+
+/**
+ * One photo, checked as it is added, so the guest retakes it there and then. Nothing is stored; submit checks
+ * again. `checked: false` (switch off, reader slow or down) lets the upload go on and be checked later.
+ */
+router.post("/guest/onboarding/check", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const token = cleanToken(req.body?.token);
+  const found = token ? await findOnboarding(token) : null;
+  if (!found) {
+    res.status(404).json({ error: "This verification link is invalid or has expired." });
+    return;
+  }
+  const idType = clean(req.body?.idType, 20) ?? "";
+  const side = clean(req.body?.side, 30) ?? "";
+  if (!idCheckOn() || !isIdType(idType) || !side || !checkLimiter(found.booking.id)) {
+    res.json({ checked: false });
+    return;
+  }
+  const doc = await checkDocumentUpload({ documentType: "ID", mimeType: req.body?.mimeType, dataBase64: req.body?.dataBase64 });
+  if (!doc.ok) {
+    res.json({ checked: false });
+    return;
+  }
+  const expected = { slot: 1, name: clean(req.body?.name, 120) ?? "", idType, side };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const checks = await Promise.race([
+    checkIdFiles([{ filename: clean(req.body?.filename, 180) ?? "id", mimeType: doc.mimeType, fileData: doc.bytes, expected }]),
+    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 25_000); }),
+  ]).catch(() => null);
+  clearTimeout(timer);
+  if (!checks?.[0]) {
+    res.json({ checked: false });
+    return;
+  }
+  // With no name typed yet there is nothing to compare it with; submit compares.
+  const problem = fileProblem(expected, expected.name ? checks[0] : { ...checks[0], nameMatches: "not_shown" });
+  res.json({ checked: true, ok: !problem, reason: problem, bothSides: Boolean(checks[0].bothSides) });
 });
 
 router.post("/guest/onboarding/remove", async (req, res) => {

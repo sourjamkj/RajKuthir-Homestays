@@ -90,15 +90,13 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
   // Also when another guest was just turned down: it clears the rejections these IDs replaced.
   const stayVerified = await markStayVerifiedFromDocuments(bookingId, VERIFIED_BY_CLAUDE);
   // Every listed guest needs an ID: when some of the group has none yet, the ID request goes out again for the rest.
-  // Also when every file is checked and something is still owed (a side, or an earlier turned-down one): never silence.
-  if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId)) || !(await slotsForBooking(bookingId)).some((r) => r.status === "submitted");
+  if (!rejected.length && !stayVerified) missingGuests = !(await partyCovered(bookingId));
   // The stay waits on the guest again, so the reminder goes out with the link they already have.
   if (missingGuests) await markStayAwaitingGuests(bookingId);
   const since = new Date();
   if (rejected.length || missingGuests) {
     const auto = autoSendKinds().includes("verification_reminder");
-    // In the chat the other photo may be seconds behind: give it two minutes before saying anything is missing.
-    let sendAfter = !rejected.length && via === "chat" ? new Date(since.getTime() + 2 * 60_000) : since;
+    let sendAfter = since;
     if (rejected.length) {
       await allowReupload(booking, since);
       sendAfter = rejectionSendAt((await lastRejectionNotice(bookingId))?.at ?? null, via, since);
