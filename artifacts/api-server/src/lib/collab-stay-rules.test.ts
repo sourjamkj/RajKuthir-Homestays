@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { cafePhone, collabMessagesOn, collabWelcomeAt, deliverablesParam, dueDateOf, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep } from "./collab-stay-rules.ts";
+import { cafePhone, collabMessagesOn, collabWelcomeAt, deliverablesParam, postsList, postsNote, dueDateOf, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep, reminderPosts } from "./collab-stay-rules.ts";
 import { buildTemplate } from "./whatsapp-templates.ts";
 import type { Booking } from "@workspace/db";
 
@@ -17,18 +17,23 @@ test("check-in notes queued for the 12 noon check-in; posts due 7 days after che
   assert.equal(dueDateOf("2027-01-20"), "2027-01-27");
 });
 
-test("post reminders: day 1, day 5, day 7 at 11 am, then the day-8 owner alert, then nothing", () => {
-  const out = "2027-01-20";
-  assert.equal(firstDeliverablesReminder(out).getTime(), ist("2027-01-21T11:00:00").getTime());
-  const second = nextDeliverablesStep(out, ist("2027-01-21T11:00:05"));
-  assert.equal(second?.getTime(), ist("2027-01-25T11:00:00").getTime());
-  const third = nextDeliverablesStep(out, second!);
-  assert.equal(third?.getTime(), ist("2027-01-27T11:00:00").getTime());
-  const alert = nextDeliverablesStep(out, third!);
-  assert.equal(alert?.getTime(), ist("2027-01-28T11:00:00").getTime());
-  assert.equal(isOwnerAlertStep(out, third!), false);
-  assert.equal(isOwnerAlertStep(out, alert!), true);
-  assert.equal(nextDeliverablesStep(out, alert!), null);
+test("post notes: day before check-in, check-out day, day 5, day 7, then the day-8 owner alert, then nothing", () => {
+  const [cin, out] = ["2027-01-18", "2027-01-20"];
+  const first = firstDeliverablesReminder(cin, out, ist("2027-01-01T09:00:00"));
+  assert.equal(first.getTime(), ist("2027-01-17T10:00:00").getTime());
+  const steps = [first];
+  for (let next = nextDeliverablesStep(cin, out, first); next; next = nextDeliverablesStep(cin, out, next)) steps.push(next);
+  assert.deepEqual(steps.map((d) => d.getTime()), ["2027-01-17T10", "2027-01-20T10", "2027-01-25T11", "2027-01-27T11", "2027-01-28T11"].map((t) => ist(`${t}:00:00`).getTime()));
+  assert.equal(isOwnerAlertStep(out, steps[3]!), false);
+  assert.equal(isOwnerAlertStep(out, steps[4]!), true);
+  // Booked on check-out day: the pre-arrival note is long gone, so the check-out one is next.
+  assert.equal(firstDeliverablesReminder(cin, out, ist("2027-01-20T09:00:00")).getTime(), steps[1]!.getTime());
+});
+
+test("only the note before the stay asks the guest to confirm", () => {
+  assert.match(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-17T10:00:00")), /^1 Reel \(please reply to confirm/);
+  assert.equal(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-20T10:00:00")), "1 Reel");
+  assert.equal(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-17T12:00:00"), true), "1 Reel", "already sent once");
 });
 
 test("deliverables go in as one line; the standard list when the code has none", () => {
@@ -60,4 +65,11 @@ test("a code without the dinner: the check-in note has the posts and no dinner",
   assert.deepEqual(spec.params, buildTemplate("collab_welcome", booking, "1 Reel; 1 carousel").params);
   assert.doesNotMatch(spec.preview, /dinner|cafe/i);
   assert.match(spec.preview, /the posts agreed for your booking are 1 Reel; 1 carousel, due by 27 Jan 2027/);
+});
+
+test("the agreed posts: console lines in, one list out", () => {
+  assert.equal(postsNote(" • 1 Reel\n\n- 1 carousel; 5+ Stories "), "1 Reel; 1 carousel; 5+ Stories");
+  assert.equal(postsNote("  \n"), null);
+  assert.deepEqual(postsList("1 Reel; 1 carousel"), ["1 Reel", "1 carousel"]);
+  assert.ok(postsList(null).length > 1, "no list on the code: the standard one");
 });

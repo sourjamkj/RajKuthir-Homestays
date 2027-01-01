@@ -28,6 +28,8 @@ import { wifiQrSvg } from "../lib/wifi-qr";
 import { depositPaidProblem, parseDepositPaidCommand } from "../lib/deposit-paid-command-rules";
 import { guestTokenMatches } from "../lib/mcp-guest-rules";
 import { todayInIndia } from "../lib/guest-lookup";
+import { dueDateOf, postsList } from "../lib/collab-stay-rules";
+import { collabStayOf } from "../lib/coupons-repo";
 import { logger } from "../lib/logger";
 import { notifyOwner } from "../lib/owner-alerts";
 import { sosAlert } from "../lib/sos-rules";
@@ -112,7 +114,10 @@ router.post("/deposit/view", async (req, res) => {
     const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).
     if (stay && !stay.wifiPassword) void notifyOwner({ event: "guest_wants_host", ...wifiMissingAlert(deposit, todayInIndia()), href: "/admin/guest-info", urgent: true });
+    // Collab-code stays only: the posts agreed for the stay. Never holds up the page.
+    const collab = await collabStayOf(deposit.reference).catch((error) => (logger.warn({ err: error }, "Collab posts not read"), null));
     res.json({
+      collab: collab && { posts: postsList(collab.deliverablesNote), due: dueDateOf(deposit.checkOut) },
       firstName: firstName(deposit.guestName),
       reference: deposit.reference,
       checkIn: deposit.checkIn,

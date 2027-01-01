@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { CollabPosts, type Collab } from '@/components/CollabPosts';
 import { GuestShell, Lead, Sheet } from '@/components/GuestShell';
 import { BasketIcon, CaretDownIcon, CompassIcon, CopyIcon, FoodIcon, HouseIcon, KeyIcon, LifebuoyIcon, MapPinIcon, PhoneIcon, ScrollIcon, WhatsappIcon } from '@/components/icons';
 import { copyText } from '@/lib/copy-text';
@@ -68,7 +69,7 @@ const askHost = (stay: Stay, text: string) => `${stay.hostWhatsappUrl}?text=${en
 const plain = (label: string) => label.replace(/\s*\(.*\)$/, '');
 
 type Contact = Stay['contacts'][number];
-type View = { firstName: string; reference: string | null; checkIn: string; checkOut: string; amountPaise: number; stay: Stay };
+type View = { firstName: string; reference: string | null; checkIn: string; checkOut: string; amountPaise: number; stay: Stay; collab?: Collab | null };
 
 export function StayApp({ view, token }: { view: View; token: string }) {
   const [tab, setTab] = useState<Tab>('home');
@@ -111,6 +112,7 @@ export function StayApp({ view, token }: { view: View; token: string }) {
         <>
           <Lead bangla big="স্বাগতম" name={view.firstName} sub={`Check-out ${weekDay(view.checkOut)}, ${clock(stay.checkOut)}`} />
           <Wifi stay={stay} />
+          <CollabPosts collab={view.collab} />
           <section className="gp-glass gp-three mt-2" aria-label="Ask for something">
             <a href={cafe ? orderLink(cafe) : stay.cafe.orderUrl} target="_blank" rel="noreferrer"><FoodIcon size="md" className="gp-icon" />Order food</a>
             {grocer

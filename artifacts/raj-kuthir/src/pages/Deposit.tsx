@@ -5,6 +5,7 @@ import { formatRupees } from '@/lib/rates';
 import { CONFIG } from '@/lib/site';
 import { shortDay, stayDates, todayInIndia } from '@/lib/stay-view';
 import { StayApp, type Stay } from '@/components/StayApp';
+import { CollabPosts, type Collab } from '@/components/CollabPosts';
 import PreArrival from '@/pages/PreArrival';
 
 /**
@@ -32,6 +33,8 @@ type View = {
   stay?: Stay | null;
   /** Whether every guest's ID is in: the stay page stays closed until it is. */
   ids?: 'needed' | 'checking' | 'done';
+  /** Collab-code stays only: the agreed posts. */
+  collab?: Collab | null;
   /** Still to pay on the stay, asked for with the deposit at check-in. */
   balancePaise?: number;
 };
@@ -256,6 +259,7 @@ export default function Deposit() {
           </p>
           {before && payBalance}
           {before && <a href={CONFIG.mapsUrl} target="_blank" rel="noreferrer" className="gp-go"><MapPinIcon size="md" /> Directions to the villa</a>}
+          <CollabPosts collab={view.collab} />
           {ref}
           <MessageHost />
         </Panel>
@@ -282,6 +286,7 @@ export default function Deposit() {
         {!view.online && <UpiPay view={view} />}
         {!view.online && !view.upiUrl && <p>Online payment isn't open just now. Message us and we'll send you a way to pay.</p>}
         {view.online && <p className="gp-small mt-4">Razorpay takes the payment. We never see your card details or UPI PIN.</p>}
+        <CollabPosts collab={view.collab} />
         {ref}
         <MessageHost />
       </Panel>

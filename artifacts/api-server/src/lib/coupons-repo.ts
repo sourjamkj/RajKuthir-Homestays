@@ -1,3 +1,4 @@
+import { postsList } from "./collab-stay-rules";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS coupon_redemptions (
 CREATE INDEX IF NOT EXISTS coupon_redemptions_coupon_idx ON coupon_redemptions (coupon_id);
 ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS deliverables_done_at timestamptz;
 ALTER TABLE coupons ADD COLUMN IF NOT EXISTS cafe_dinner boolean NOT NULL DEFAULT true;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS deliverables text;
 `;
 
 let migration: Promise<boolean> | null = null;
@@ -128,19 +130,21 @@ export async function setCouponDinner(id: string, cafeDinner: boolean): Promise<
   await db.execute(sql`UPDATE coupons SET cafe_dinner = ${cafeDinner} WHERE id = ${id}`);
 }
 
-export type CouponListing = Coupon & { used: number; references: string[]; deliverablesReceived: boolean };
+export type CouponListing = Coupon & { used: number; references: string[]; deliverablesReceived: boolean; posts: string[] };
 
 /** Every code with how many live or confirmed uses it has and the booking references. */
 export async function listCoupons(): Promise<CouponListing[]> {
   const result = await db.execute(sql`
-    SELECT ${COLUMNS},
+    SELECT ${COLUMNS}, deliverables,
       (SELECT count(*)::int FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id
         WHERE r.coupon_id = coupons.id AND p.status IN ('submitted', 'confirmed', 'awaiting_payment')) AS used,
       coalesce((SELECT array_agg(p.reference ORDER BY r.created_at) FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id
         WHERE r.coupon_id = coupons.id), '{}') AS refs,
       EXISTS (SELECT 1 FROM coupon_redemptions r WHERE r.coupon_id = coupons.id AND r.deliverables_done_at IS NOT NULL) AS received
     FROM coupons ORDER BY created_at DESC`);
-  return (result.rows as (Row & { used: number; refs: string[]; received: boolean })[]).map((r) => ({ ...toCoupon(r), used: r.used, references: r.refs, deliverablesReceived: r.received }));
+  return Promise.all((result.rows as (Row & { used: number; refs: string[]; received: boolean; deliverables: string | null })[]).map(async (r) => ({
+    ...toCoupon(r), used: r.used, references: r.refs, deliverablesReceived: r.received, posts: postsList(r.deliverables ?? (await offerPosts(r.id))),
+  })));
 }
 
 /** The code a hold was priced with, if any. */
@@ -161,19 +165,27 @@ export type CollabStay = { couponId: string; code: string; free: boolean; cafeDi
 /** The collab code a confirmed booking was paid with (by its RK- reference), or null for every other stay. */
 export async function collabStayOf(reference: string | null): Promise<CollabStay | null> {
   if (!reference || !(await ensureCouponTables())) return null;
-  const { rows } = await pool.query<{ coupon_id: string; code: string; free: boolean; dinner: boolean; done: boolean }>(
-    `SELECT c.id AS coupon_id, c.code, c.kind = 'free' AS free, c.cafe_dinner AS dinner, r.deliverables_done_at IS NOT NULL AS done
+  const { rows } = await pool.query<{ coupon_id: string; code: string; free: boolean; dinner: boolean; deliverables: string | null; done: boolean }>(
+    `SELECT c.id AS coupon_id, c.code, c.kind = 'free' AS free, c.cafe_dinner AS dinner, c.deliverables, r.deliverables_done_at IS NOT NULL AS done
      FROM coupon_redemptions r JOIN payment_requests p ON p.id = r.payment_request_id JOIN coupons c ON c.id = r.coupon_id
      WHERE p.reference = $1 AND p.status = 'confirmed' LIMIT 1`,
     [reference],
   );
   const row = rows[0];
   if (!row) return null;
-  // The agreed posts from the creator's approved offer; a code made by hand in the console has none (standard list).
-  const note = await pool
-    .query<{ deliverables_note: string | null }>("SELECT deliverables_note FROM collab_offers WHERE coupon_id = $1 AND deliverables_note IS NOT NULL LIMIT 1", [row.coupon_id])
-    .then((r) => r.rows[0]?.deliverables_note ?? null, () => null);
+  // The agreed posts: the owner's list on the code, else the creator's approved offer, else none (standard list).
+  const note = row.deliverables ?? (await offerPosts(row.coupon_id));
   return { couponId: row.coupon_id, code: row.code, free: row.free, cafeDinner: row.dinner, deliverablesNote: note, deliverablesDone: row.done };
+}
+
+const offerPosts = (couponId: string): Promise<string | null> =>
+  pool
+    .query<{ deliverables_note: string | null }>("SELECT deliverables_note FROM collab_offers WHERE coupon_id = $1 AND deliverables_note IS NOT NULL LIMIT 1", [couponId])
+    .then((r) => r.rows[0]?.deliverables_note ?? null, () => null);
+
+/** The owner's agreed posts for a code; null goes back to the offer's or the standard list. */
+export async function setCouponPosts(id: string, deliverables: string | null): Promise<void> {
+  await db.execute(sql`UPDATE coupons SET deliverables = ${deliverables} WHERE id = ${id}`);
 }
 
 /** The owner has the creator's posts: stops the reminders for every stay on this code. */

@@ -12,7 +12,7 @@ type Coupon = {
   id: string; code: string; label: string; kind: 'percent' | 'nightly' | 'free'; value: number;
   minNights: number; maxNights: number | null; allowPets: boolean; weekdaysOnly: boolean;
   stayFrom: string | null; stayTo: string | null; hermesAllowed: boolean; maxUses: number; expiresOn: string | null;
-  active: boolean; cafeDinner: boolean; used: number; references: string[]; deliverablesReceived: boolean;
+  active: boolean; cafeDinner: boolean; used: number; references: string[]; deliverablesReceived: boolean; posts: string[];
 };
 
 const KEY = ['/api/admin/coupons'];
@@ -83,6 +83,11 @@ export function AdminCoupons() {
     onSuccess: refresh,
   });
 
+  const posts = useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) => adminFetch(`/api/admin/coupons/${id}/posts`, { method: 'POST', body: JSON.stringify({ posts: text }) }),
+    onSuccess: refresh,
+  });
+
   const set = (patch: Partial<typeof empty>) => setForm({ ...form, ...patch });
   const belowFloor = form.kind === 'nightly' && Number(form.value) > 0 && Number(form.value) < FLOOR_RUPEES;
 
@@ -137,6 +142,14 @@ export function AdminCoupons() {
               <input type="checkbox" checked={c.cafeDinner} disabled={dinner.isPending} onChange={() => dinner.mutate(c)} data-testid={`input-dinner-${c.code}`} />
               Free Cafe Soi dinner
             </label>
+            <form className="mt-2" onSubmit={(e) => { e.preventDefault(); posts.mutate({ id: c.id, text: String(new FormData(e.currentTarget).get('posts')) }); }}>
+              <label className="block">Agreed posts, one per line (the guest sees these)
+                <textarea key={c.posts.join()} name="posts" defaultValue={c.posts.join('\n')} rows={c.posts.length + 1} maxLength={500} className={`${input} block w-full`} data-testid={`input-posts-${c.code}`} />
+              </label>
+              <button type="submit" disabled={posts.isPending} className="mt-1 rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-primary disabled:opacity-50" data-testid={`button-posts-save-${c.code}`}>Save posts</button>
+              {posts.isError && posts.variables?.id === c.id && <p className="mt-1 text-[#A65E45]" role="alert">{(posts.error as Error).message}</p>}
+              {posts.isSuccess && posts.variables?.id === c.id && <span className="ml-2" role="status">Saved</span>}
+            </form>
             {dinner.isError && dinner.variables?.id === c.id && <p className="mt-1 text-[#A65E45]" role="alert">{(dinner.error as Error).message}</p>}
             {c.references.length > 0 && (
               <p className="mt-1 flex flex-wrap items-center gap-2">
