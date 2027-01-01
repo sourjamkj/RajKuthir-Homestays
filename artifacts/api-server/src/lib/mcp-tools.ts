@@ -46,7 +46,8 @@ import { postsNote } from "./collab-stay-rules";
 import { getBookPaySettings, saveBookPaySettings } from "./book-pay-repo";
 import { MAX_AGENT_OFFER_PERCENT, settingsProblem } from "./book-pay-rules";
 import { withoutTestStays } from "./test-stay-filter";
-import { endTestStay, startTestStay } from "./test-stays";
+import { endTestStay, sendTestPostsNote, startTestStay } from "./test-stays";
+import { createCollabBooking } from "../routes/book";
 
 /**
  * The Claude connector's tools: enquiries, bookings, which guest an ID file is
@@ -894,18 +895,69 @@ export function buildMcpServer(): McpServer {
   );
 
   server.registerTool(
+    "create_collab_booking",
+    {
+      title: "Book a creator's free stay",
+      description:
+        "Only when the owner approves that booking. Makes a one-use free code and confirms the stay through the website's own checks (no peak dates, dates must be free), so the creator gets the confirmation and collab messages. For a paying guest use add_enquiry then book_enquiry. Previews unless apply: true.",
+      inputSchema: {
+        name: z.string().min(2).max(120),
+        phone: z.string().max(40).describe("The creator's mobile, as the owner gave it"),
+        checkIn: ISO,
+        checkOut: ISO,
+        adults: z.number().int().min(1).max(MAX_HEADS_INPUT),
+        children: z.number().int().min(0).max(MAX_HEADS_INPUT).default(0),
+        pets: z.number().int().min(0).max(4).default(0),
+        posts: z.string().max(2000).optional().describe("Agreed posts, one per line; leave out for the standard list"),
+        cafeDinner: z.boolean().default(true),
+        apply: APPLY,
+      },
+    },
+    async ({ apply, ...booking }) => {
+      const out = await createCollabBooking(booking, apply === true);
+      if (!out.ok) return fail(out.error);
+      if (!out.saved) return preview(null, out);
+      await logChange("collab.booked", { reference: out.reference });
+      return json(out);
+    },
+  );
+
+  server.registerTool(
     "start_test_stay",
     {
-      title: "Start a test stay on the owner's own number",
+      title: "Start a test stay on a number the owner gives",
       description:
-        "Only when the owner asks to test the guest flow. Makes tonight's one-night stay for Sourja Mukherjee, 2 guests, on the owner's personal number, with the IDs left to upload, so the owner gets what a guest gets: the booking confirmation, the ID request, the deposit message at 10 am (or at once if later), then Stay details with the Wi-Fi page once the IDs are verified and the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. With collab: true it is a creator's stay instead, on the host number (from Settings): confirmed on a new free one-use code with the booking confirmation a creator gets, then the check-in note with the agreed posts (the café's dinner note also comes to the owner, never to the café). Returns the stay, its deposit link and, for collab, the confirmation page. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
-      inputSchema: { collab: z.boolean().optional().describe("Test a creator (free code) stay on the host number"), apply: APPLY },
+        "Only when the owner asks to test the guest flow, with the WhatsApp number they give; never pick one yourself. Makes tonight's one-night stay for Sourja Mukherjee, 2 guests, with the IDs left to upload, so that number gets what a guest gets: the booking confirmation, the ID request, the deposit message at 10 am (or at once if later), then Stay details with the Wi-Fi page once the IDs are verified and the deposit is paid. It is on no calendar and blocks no nights, and the caretaker, review asks, the management pack and the register never see it. With collab: true it is a creator's stay instead: confirmed on a new free one-use code with the confirmation a creator gets, then the check-in note with the agreed posts (the café's dinner note also goes to the test number, never to the café). Returns the stay, its deposit link and, for collab, the confirmation page. One test stay at a time; end it with end_test_stay. Previews unless apply: true.",
+      inputSchema: {
+        phone: z.string().max(40).describe("The WhatsApp number to test on, as the owner gave it"),
+        collab: z.boolean().optional().describe("Test a creator (free code) stay"),
+        apply: APPLY,
+      },
     },
-    async ({ collab, apply }) => {
-      if (!apply) return preview(null, { collab: collab === true, stay: "tonight, one night, Sourja Mukherjee, 2 guests", to: collab ? "the host number" : "the owner's personal number", calendars: "none" });
-      const out = await startTestStay({ collab });
+    async ({ phone, collab, apply }) => {
+      const mobile = normaliseMobile(phone);
+      if (!mobile) return fail("That does not look like a mobile number we can reach.");
+      if (!apply) return preview(null, { collab: collab === true, stay: "tonight, one night, Sourja Mukherjee, 2 guests", to: mobile, calendars: "none" });
+      const out = await startTestStay({ phone: mobile, collab });
       if (!out.ok) return fail(out.error);
       await logChange("booking.test_stay_started", { bookingId: out.bookingId });
+      return json(out);
+    },
+  );
+
+  server.registerTool(
+    "send_test_posts_note",
+    {
+      title: "Send a collab test stay's post note",
+      description:
+        "Only when the owner asks: sends the open collab test stay's agreed-posts note now, worded as before arrival (asks to confirm) or as at check-out, to that test's number. Previews unless apply: true.",
+      inputSchema: { stage: z.enum(["pre_arrival", "check_out"]), apply: APPLY },
+    },
+    async ({ stage, apply }) => {
+      if (!apply) return preview(null, { sends: `the ${stage.replace("_", "-")} post note to the open collab test stay` });
+      const out = await sendTestPostsNote(stage);
+      if (!out.ok) return fail(out.error);
+      await logChange("booking.test_posts_note_sent", { stage });
       return json(out);
     },
   );

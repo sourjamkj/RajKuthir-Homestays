@@ -58,7 +58,9 @@ import { bookingSummaryMessages, confirmedMessage, expiredMessage, ownerUtrAlert
 import { ownerEmail, sendEmail } from "../lib/book-pay-notify";
 import { confirmPaymentRequest, waLink } from "../lib/book-pay-confirm";
 import { quoteWithCoupon } from "../lib/coupon-checkout";
-import { redemptionFor } from "../lib/coupons-repo";
+import { createCoupon, ensureCouponTables, redemptionFor, setCouponActive, setCouponPosts } from "../lib/coupons-repo";
+import { windowPeakProblem } from "../lib/coupon-rules";
+import { postsList, postsNote } from "../lib/collab-stay-rules";
 import { db } from "@workspace/db";
 import { buildBookingSummary, buildConfirmation, sendConfirmation } from "../lib/invoices";
 import { CashfreeError, cashfreeConfig } from "../lib/cashfree-client";
@@ -753,6 +755,73 @@ router.post("/book/offer/start", async (req, res) => {
 
 /** Summary PDF to the guest (if they gave an email) and a new-booking note to the owner. Never throws. */
 /** The owner's alert for a stay a free code confirmed (Sourja, 27 Dec 2026: "I should be getting notified about the booking and the number of guests"). Never throws. */
+export type CollabBooking = {
+  name: string;
+  phone: string;
+  checkIn: string;
+  checkOut: string;
+  adults: number;
+  children: number;
+  pets: number;
+  /** Agreed posts, one per line; none means the standard list. */
+  posts?: string;
+  cafeDinner: boolean;
+};
+
+/**
+ * The owner books a creator through the connector: a new one-use free code, then the website's own free-code
+ * path (same price, peak, date and clash checks, same confirmation and messages). Without apply it only checks.
+ */
+export async function createCollabBooking(input: CollabBooking, apply: boolean) {
+  const no = (error: string) => ({ ok: false as const, error });
+  const read = readParty(input);
+  if (!read.ok) return no(read.error);
+  const phone = normaliseMobile(input.phone);
+  if (!phone) return no("That does not look like a mobile number we can reach.");
+  const name = input.name.trim();
+  if (name.length < 2) return no("Give the creator's name.");
+  const posts = input.posts === undefined ? null : postsNote(input.posts);
+  if ((posts?.length ?? 0) > 500) return no("Write the posts, one per line, in 500 characters or fewer.");
+  const [plan, settings] = await Promise.all([getRatePlan(), getBookPaySettings()]);
+  const now = new Date();
+  const quote = priceParty(plan, read.party, settings);
+  if (!quote.ok) return no(quote.reason);
+  const { checkIn, checkOut, adults, children, pets } = read.party;
+  const peak = windowPeakProblem(checkIn, checkOut, plan.peaks);
+  if (peak) return no(peak);
+  if (clashesWith({ startDate: checkIn, endDate: checkOut }, await readTakenRanges())) return no("Those dates are taken.");
+  const summary = { name, phone, checkIn, checkOut, adults, children, pets, posts: postsList(posts), cafeDinner: input.cafeDinner, total: 0 };
+  if (!apply) return { ok: true as const, saved: false as const, ...summary };
+
+  if (!(await ensureCouponTables())) return no("Coupon storage is not ready.");
+  const nights = nightsOf(checkIn, checkOut).length;
+  const coupon = await createCoupon({
+    label: `Collab ${name}`.slice(0, 80), kind: "free", value: 0, minNights: nights, maxNights: nights, maxGuests: null, allowPets: pets > 0,
+    weekdaysOnly: false, stayFrom: checkIn, stayTo: checkOut, hermesAllowed: false, maxUses: 1, expiresOn: checkOut, cafeDinner: input.cafeDinner,
+  });
+  let done = false;
+  try {
+    if (posts) await setCouponPosts(coupon.id, posts);
+    const coded = await quoteWithCoupon({ raw: coupon.code, quote, peaks: plan.peaks, today: todayInIndia(now), channel: "web" });
+    if (!coded.ok) return no(coded.error);
+    const party = { ...read.party, name, phone, email: null, requests: `Collaborator code ${coupon.code} (${coupon.label})` };
+    const hold = await startHold(pgStartStore, party, coded.quote, settings, now, todayInIndia(now), coded.use);
+    if (!hold.ok) return no(hold.error);
+    const found = await findById(hold.paymentRequestId);
+    const confirmed = found ? await confirmPaymentRequest(found, { eventDetail: "complimentary stay (booked by the owner through Claude)" }).catch(() => null) : null;
+    if (!confirmed?.ok) {
+      await cancelByGuest(hold.paymentRequestId, hold.enquiryId).catch(() => undefined);
+      return no(confirmed && "error" in confirmed.body ? String(confirmed.body.error) : "Could not confirm the stay.");
+    }
+    done = true;
+    void alertFreeStay(hold.paymentRequestId, coupon.label);
+    return { ok: true as const, saved: true as const, reference: hold.reference, code: coupon.code, delivery: confirmed.body.deliverySummary, ...summary };
+  } finally {
+    // A code whose booking failed must not stay usable.
+    if (!done) await setCouponActive(coupon.id, false).catch(() => undefined);
+  }
+}
+
 async function alertFreeStay(paymentRequestId: string, codeLabel: string): Promise<void> {
   try {
     const found = await findById(paymentRequestId);
