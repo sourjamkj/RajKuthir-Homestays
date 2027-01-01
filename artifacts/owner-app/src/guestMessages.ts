@@ -277,36 +277,28 @@ export function canAskForReview(stay: GuestStay): boolean {
 export function buildReviewMessage(stay: GuestStay): string {
   const first = (stay.guestName ?? '').trim().split(/\s+/)[0] || 'there';
   const url = LEAVE_REVIEW_URL;
-  const lines = (...paragraphs: string[]) =>
-    [...paragraphs, 'Warm Regards,\nSourja Mukherjee\nRaj Kuthir Homestays – Sobuj Potro'].join('\n\n');
+  const instagram = 'https://www.instagram.com/rajkuthirhomestays';
+  const signOff = 'Team Raj Kuthir Homestays – Sobuj Potro';
   if (stay.checkOut > todayInIndia()) {
-    return lines(
+    return [
       `Hello ${first},`,
       `We hope you are enjoying your stay at Sobuj Potro. Whenever you have a minute, a short Google review would mean a lot and helps other travellers find us:\n${url}`,
-    );
+      signOff,
+    ].join('\n\n');
   }
-  if ((stay.pets ?? 0) > 0) {
-    return lines(
-      `Hi ${first},`,
-      `It was a pleasure hosting you and your pet at Raj Kuthir Homestays – Sobuj Potro. We hope the drive home was smooth.`,
-      `Finding a genuinely pet-friendly stay in Bolpur is hard for many pet parents, so your review would help them a lot:\n${url}`,
-      `Feel free to mention how your pet took to the garden.`,
-    );
-  }
-  if (nightsBetween(stay.checkIn, stay.checkOut) === 1) {
-    return lines(
-      `Namaskar ${first},`,
-      `Thank you for choosing Raj Kuthir Homestays – Sobuj Potro for your Santiniketan getaway.`,
-      `Could you share a quick Google review of your stay?\n${url}`,
-      `Your favourite part, in a line, helps other travellers find us on Google Maps.`,
-    );
-  }
-  return lines(
-    `Hi ${first},`,
-    `Thank you for staying with us at Raj Kuthir Homestays – Sobuj Potro. We hope you reached home safely and enjoyed your time in Santiniketan.`,
-    `Google reviews help other travellers find our private 2-bedroom villa. If you have a minute, we'd really appreciate a few words about your stay:\n${url}`,
-    `Even a line about what you liked most helps future guests know what to expect.`,
-  );
+  const pets = (stay.pets ?? 0) > 0;
+  const hosted = pets
+    ? 'It was lovely hosting you and your pet, and we hope the drive home was smooth.'
+    : nightsBetween(stay.checkIn, stay.checkOut) === 1
+      ? 'It was lovely hosting you, even for a short stay, and we hope you enjoyed your time in Santiniketan.'
+      : 'It was lovely hosting you, and we hope you had a relaxing time in Santiniketan.';
+  return [
+    `Hi ${first}, thank you so much for staying with us at Raj Kuthir Homestays – Sobuj Potro. ${hosted}`,
+    `We'd really love to hear how your stay was. If you have a minute, a Google review would mean a lot to us:\n${url}`,
+    `If you post any photos or reels from your stay, please tag us at @rajkuthirhomestays so we can share them too:\n${instagram}`,
+    `And if friends or family${pets ? ' with pets' : ''} are planning a trip to Santiniketan, we'd be grateful if you sent them our way. They can book directly on WhatsApp at +91 84201 13934.`,
+    `Hope to welcome you back soon!\n${signOff}`,
+  ].join('\n\n');
 }
 
 /* ------------------------------------------------------------ sorting */
