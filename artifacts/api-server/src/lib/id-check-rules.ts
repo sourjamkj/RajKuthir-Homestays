@@ -84,7 +84,7 @@ export function checkPrompt(fileCount: number, today: string): string {
     "- isIdentityDocument: true only if the file shows a real government or school identity document (Aadhaar, passport, OCI card, driving licence, voter ID, school ID, birth certificate, Indian visa). A photo of a room, a person, a screen with no document, or any other object is false.",
     "- matchesExpected: true if it is the document type and side the guest said. A single photo or PDF that holds both the front and the back of the card counts as the front. The back of an Aadhaar card counts even though it shows no photo.",
     "- bothSides: true only if this one file shows both the front and the back of the same card (side by side, one above the other, or on two pages).",
-    "- readable: true if the printed text and photo are sharp and bright enough to read.",
+    "- readable: true if the holder's name, photo and ID number can be made out. Fine print (address lines, disclaimers, a second language) does not count, and two sides shown small in one picture are still readable when those can be made out.",
     "- allCornersVisible: true if no part of the document is cut off by the edge of the picture.",
     "- nameMatches: yes if the holder's name printed on it is the guest's name given (allow spelling, initials, a missing middle name or a different order), no if it is clearly someone else, not_shown if this side shows no name.",
     `- expired: yes if a printed expiry or validity date is before ${today}, no if it is on or after, not_shown if it shows none.`,

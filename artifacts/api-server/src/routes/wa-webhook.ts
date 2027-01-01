@@ -281,7 +281,7 @@ async function dispatchNewMessages(
 
   if (hermesUrl) {
     // Screenshots: Claude reads each image and Hermes gets a short note in its caption (off unless MEDIA_READER=on).
-    const notes = await noteWhatsappImages(eligible);
+    const notes = await noteWhatsappImages(eligible, true);
     // ID files for a stay are answered by the site, once per batch, not photo by photo. A caption still reaches the AI.
     const ids = await filedIdMessages([...notes.keys()]).catch(() => new Map<string, string>());
     for (let i = eligible.length - 1; i >= 0; i -= 1) {

@@ -35,7 +35,8 @@ export type IdCheckResult =
  *
  * No image, name read off an ID, or ID number is logged or sent to Telegram.
  */
-export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page"): Promise<IdCheckResult> {
+/** `batched`: a chat photo whose answer comes once for the whole batch (wa-id-batch), so nothing is sent from here. */
+export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page", batched = false): Promise<IdCheckResult> {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
   if (!booking) return { ran: false };
   const all = await slotsForBooking(bookingId);
@@ -116,16 +117,18 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
       await allowReupload(booking, since);
       sendAfter = rejectionSendAt((await lastRejectionNotice(bookingId))?.at ?? null, via, since);
     }
-    // Chat photos get one answer per batch (wa-id-batch); the outbox is only the fallback if that never runs.
-    if (via === "chat") sendAfter = new Date(Math.max(sendAfter.getTime(), since.getTime() + (rejected.length ? 60_000 : 24 * 3_600_000)));
+    // The outbox is only the fallback for a batch whose answer never runs.
+    if (batched) sendAfter = new Date(Math.max(sendAfter.getTime(), since.getTime() + (rejected.length ? 60_000 : 24 * 3_600_000)));
     if (!(await rearmIdReminder(bookingId, auto, sendAfter))) await scheduleForBooking(booking);
   }
 
   logger.info({ bookingId, files: rows.length, rejectedGuests: rejected.length, verifiedFiles: cleanIds.length, stayVerified, missingGuests }, "Claude checked guest IDs");
   // Not awaited: the guest's page is waiting for the result. The owner hears after the send, so the alert states what really went.
   void (async () => {
-    if (isWhatsappConfigured()) await runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
-    const got = rejected.length || missingGuests
+    if (!batched && isWhatsappConfigured()) await runNotifications().catch((err) => logger.warn({ err, bookingId }, "Send after the ID check failed"));
+    const got = batched && (rejected.length || missingGuests)
+      ? "The guest gets one reply once their photos are in."
+      : rejected.length || missingGuests
       ? await guestGotLine(bookingId, since, via, rejected.length > 0).catch(() => "Could not confirm what the guest got on WhatsApp; check the chat.")
       : "";
     await notifyOwner({

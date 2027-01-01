@@ -89,16 +89,16 @@ if (!url) {
     );
   });
 
-  const upload = async (slot: number, via: "page" | "chat" = "page") => {
+  const upload = async (slot: number, via: "page" | "chat" = "page", side = "Back", batched = false) => {
     await pool.query("UPDATE guest_documents SET deleted_at = now() WHERE booking_id = $1 AND status = 'rejected'", [bookingId]);
     const id = (await pool.query(
       `INSERT INTO guest_documents (booking_id, document_type, source, original_filename, mime_type, file_data, status) VALUES ($1, 'Aadhaar', 'upload', 'id.jpg', 'image/jpeg', $2, 'submitted') RETURNING id`,
       [bookingId, Buffer.from("photo")],
     )).rows[0].id;
-    await pool.query("INSERT INTO guest_document_slots VALUES ($1, $2, $3, $4, 'adult', 'aadhaar', 'Back')", [id, bookingId, slot, `Guest ${slot} Name`]);
+    await pool.query("INSERT INTO guest_document_slots VALUES ($1, $2, $3, $4, 'adult', 'aadhaar', $5)", [id, bookingId, slot, `Guest ${slot} Name`, side]);
     await pool.query("UPDATE guest_onboarding SET status = 'submitted' WHERE booking_id = $1", [bookingId]);
     const before = (await alerts()).length;
-    await checkUploadedIds(bookingId, [slot], via);
+    await checkUploadedIds(bookingId, [slot], via, batched);
     for (let i = 0; i < 200 && (await alerts()).length === before; i += 1) await new Promise((r) => setTimeout(r, 25));
     return (await alerts()).at(-1)!.body as string;
   };
@@ -158,6 +158,30 @@ if (!url) {
     await upload(1);
     await runNotifications();
     assert.equal(sent.filter((m) => m.type === "interactive").length, 2, "every ID verified: nothing more is sent about it");
+  });
+
+  test("a worse later photo never takes away an ID already accepted", async () => {
+    await pool.query("UPDATE bookings SET guests = 1 WHERE id = $1", [bookingId]);
+    readable = true;
+    await upload(1, "chat", "Front");
+    await upload(1, "chat", "Back");
+    sent = [];
+    readable = false;
+    await upload(1, "chat", "Back");
+    const live = (await pool.query("SELECT status::text FROM guest_documents WHERE booking_id = $1 AND deleted_at IS NULL", [bookingId])).rows;
+    assert.deepEqual(live.map((r) => r.status), ["verified", "verified"]);
+    assert.equal(sent.length, 0);
+  });
+
+  test("photos sent together in the chat are answered once, after the last one", async () => {
+    await guestWrote();
+    await upload(1, "chat", "Back", true);
+    await upload(2, "chat", "Back", true);
+    assert.equal(sent.length, 0);
+    const { replyToIdBatch } = await import("./wa-id-batch");
+    await replyToIdBatch(PHONE, bookingId);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!.interactive.body.text, /need a new photo/);
   });
 
   test("in the chat, where no page shows the reason, a retake minutes later is answered", async () => {

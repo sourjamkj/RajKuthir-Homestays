@@ -146,15 +146,23 @@ async function owedIds(bookingId: string): Promise<string[]> {
   return owed;
 }
 
+/** Whether this number has a stay still waiting for IDs: its photos are read past the per-number daily count. */
+export async function awaitsIds(phone: string): Promise<boolean> {
+  const stay = await stayForPhone(phone).catch(() => null);
+  return stay ? !(await stayIdsVerified(stay.bookingId).catch(() => true)) : false;
+}
+
 /**
  * Files one ID file from the chat and returns the note Hermes gets in its place. Never throws:
  * a failure still gives Hermes a "received" note and puts the file on the Needs you list.
  */
-export function fileChatId(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
+type ChatFile = { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null; batched?: boolean };
+
+export function fileChatId(input: ChatFile): Promise<string> {
   return inOrder(input.phone, () => fileNext(input));
 }
 
-async function fileNext(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
+async function fileNext(input: ChatFile): Promise<string> {
   try {
     const before = await seen(input.waId);
     if (before) return chatIdNote(before);
@@ -208,11 +216,16 @@ async function fileNext(input: { phone: string; waId: string; bytes: Buffer; mim
     // Claude's check runs after Hermes has its note, so the guest isn't kept waiting; it messages only a rejected guest.
     if (idCheckOn()) {
       const slots = [...new Set(upload.assignments.map((a) => a.slot))];
-      const check = checkUploadedIds(stay.bookingId, slots, "chat").catch((err) => {
+      const check = checkUploadedIds(stay.bookingId, slots, "chat", input.batched).catch((err) => {
         logger.warn({ err: err instanceof Error ? err.message : "unknown", bookingId: stay.bookingId }, "ID check after a WhatsApp ID failed");
         return null;
       });
       // The guest gets the answer in this reply; a slow check carries on and messages them if it turns the ID down.
+      // A batched photo waits for the check: nothing replies until the whole batch is done.
+      if (input.batched) {
+        await check;
+        return note;
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       const done = await Promise.race([check, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); })]);
       clearTimeout(timer);
@@ -252,8 +265,8 @@ export async function recheckChatImage(waId: string): Promise<{ ok: false; reaso
 }
 
 /** An image the reader's daily limit turned away: remembered so it is tried again, and the owner is told. */
-export async function holdUnreadImage(phone: string, waId: string): Promise<void> {
-  await settle({ phone, waId }, null, "waiting", "daily photo-reading limit");
+export async function holdUnreadImage(phone: string, waId: string): Promise<string> {
+  return settle({ phone, waId }, null, "waiting", "daily photo-reading limit");
 }
 
 export async function waitingImages(): Promise<Array<{ waId: string; phone: string; payload: unknown }>> {

@@ -125,3 +125,10 @@ test("mergeCreatorReads: Insights and profile screenshots read as one creator, f
   assert.equal(mergeCreatorReads([parseMediaRead(pay)!]), null);
   assert.equal(parseMediaRead(pay)!.creator, null);
 });
+
+test("a guest whose IDs are awaited is not held to the per-number count", () => {
+  const t = Date.now() + 100 * 24 * 3600_000;
+  for (let i = 0; i < 5; i++) assert.equal(allowMediaRead("919000000777", "claude", t + i), true);
+  assert.equal(allowMediaRead("919000000777", "claude", t + 6), false);
+  assert.equal(allowMediaRead("919000000777", "claude", t + 7, true), true);
+});

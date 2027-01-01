@@ -151,12 +151,14 @@ export type ReaderShare = "gemini" | "claude";
  * 20 + 20 for Instagram. Instagram ("ig:" callers) has its own pool, so Instagram scans never use up WhatsApp guests' reads.
  * In memory: a restart resets it, shortcut: use the DB if abuse shows up.
  */
-export function allowMediaRead(who: string, share: ReaderShare = "claude", now = Date.now()): boolean {
+// A guest whose stay still waits for IDs (`expected`) is not held to the per-number count: front and back for a
+// group, plus retakes, passes it, and the photos then went unread. The totals and the money budget still apply.
+export function allowMediaRead(who: string, share: ReaderShare = "claude", now = Date.now(), expected = false): boolean {
   const mineKey = `${share}|${who}`;
   const poolKey = `${share}|${who.startsWith("ig:") ? "ig:*" : "*"}`;
   const mine = recent(mineKey, now);
   const all = recent(poolKey, now);
-  if (mine.length >= PER_NUMBER_DAILY || all.length >= GLOBAL_DAILY) return false;
+  if ((!expected && mine.length >= PER_NUMBER_DAILY) || all.length >= GLOBAL_DAILY) return false;
   log.set(mineKey, [...mine, now]);
   log.set(poolKey, [...all, now]);
   return true;
