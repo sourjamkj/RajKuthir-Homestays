@@ -956,6 +956,18 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
    * documents still read as verified, so a caretaker checking the stay in that
    * gap would be told everything was in order.
    */
+  const moveDocument = async (bookingId: string, documentId: string, to: string) => {
+    const guestName = to === 'new' ? window.prompt("The guest's name, as on the ID:")?.trim() : undefined;
+    if (!to || (to === 'new' && !guestName)) return;
+    if (!window.confirm('Move this file? If every booked guest then has a verified ID, messages held for the IDs are sent to the guest now.')) return;
+    await adminFetch(`/api/admin/guest-stays/${bookingId}/documents/${documentId}/move`, {
+      method: 'POST',
+      body: JSON.stringify(to === 'new' ? { guestName } : { slot: Number(to) }),
+    });
+    await queryClient.invalidateQueries({ queryKey: GUEST_STAYS_KEY });
+    await documents.refetch();
+  };
+
   /**
    * Reject one guest's ID (or, for an earlier ungrouped upload, all of it),
    * then open WhatsApp naming exactly which guest must re-upload and why.
@@ -2061,6 +2073,21 @@ export function GuestsView({ phone, part }: { phone?: string; part?: 'enquiries'
                                                 {doc.status === 'verified' && doc.verifiedBy === VERIFIED_ON_UPLOAD ? ' · not yet opened by anyone' : ''}
                                               </p>
                                             </div>
+                                            {doc.guest && (
+                                              <select
+                                                value=""
+                                                onChange={(event) => moveDocument(stay.bookingId, doc.id, event.target.value).catch((error) => window.alert(error instanceof Error ? error.message : 'Could not move the file.'))}
+                                                className="ml-auto rounded-lg border border-border bg-transparent px-2 py-2 text-xs text-primary"
+                                                aria-label={`Move ${group.name}'s ${doc.guest.side} to another guest`}
+                                                data-testid={`select-move-document-${doc.id}`}
+                                              >
+                                                <option value="">Move to…</option>
+                                                {groupByGuest(documents.data?.documents ?? []).filter((g) => g.slot !== null && g.slot !== group.slot).map((g) => (
+                                                  <option key={g.slot} value={String(g.slot)}>Guest {g.slot} · {g.name}</option>
+                                                ))}
+                                                <option value="new">Another guest…</option>
+                                              </select>
+                                            )}
                                             <a href={`/api/admin/guest-stays/${stay.bookingId}/documents/${doc.id}/file`} download className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-[.07em] text-primary transition-colors hover:border-primary" data-testid={`link-open-document-${doc.id}`}>
                                               <ExternalLink size={12} /> Download
                                             </a>

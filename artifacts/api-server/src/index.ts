@@ -47,7 +47,7 @@ import { startOpsWatch } from "./lib/ops-watch";
 import { scrapeAndCategorizeGuestsToCrm } from "./lib/guest-crm-sync";
 import { ensureGuestConsentColumns } from "./lib/guest-consent";
 import { ensureCampaignTables, startCampaignCron } from "./lib/campaign-repo";
-import { backfillChatIdsOnce, saveRecentChatMedia } from "./lib/media-read";
+import { backfillChatIdsOnce, retryUnreadImages, saveRecentChatMedia } from "./lib/media-read";
 import { clearReplacedRejectionsOnce, recheckPartyCoverageOnce } from "./lib/guest-onboarding-repo";
 
 const rawPort = process.env["PORT"];
@@ -170,6 +170,8 @@ app.listen(port, (err) => {
     void saveRecentChatMedia().catch((error) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Saving chat files failed"));
   setTimeout(saveChatMedia, 90_000);
   setInterval(saveChatMedia, 15 * 60_000);
+  // Photos the reader's daily limit turned away are read and filed once there is room.
+  setInterval(() => void retryUnreadImages().catch((error) => logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Reading held photos failed")), 15 * 60_000);
   // Stays marked verified with a guest's ID still missing wait on the guest again; once, and it sends nothing.
   setTimeout(() => void recheckPartyCoverageOnce(), 30_000);
   // Rejected IDs a newer accepted one has already replaced stop holding their stay back; once, and it sends nothing.

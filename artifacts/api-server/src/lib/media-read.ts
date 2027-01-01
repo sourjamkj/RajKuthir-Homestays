@@ -9,7 +9,7 @@ import { downloadWhatsappMedia, isWhatsappConfigured } from "./whatsapp-client";
 import { notifyOwner } from "./owner-alerts";
 import { takeMediaBudget } from "./media-usage";
 import { handleDepositScreenshot } from "./deposit-claim";
-import { documentIsId, ensureChatIdsTable, fileChatId } from "./wa-id-intake";
+import { documentIsId, ensureChatIdsTable, fileChatId, holdUnreadImage, releaseWaitingImage, waitingImages } from "./wa-id-intake";
 import { allowMediaRead, createReadCache, MEDIA_PROMPT, MEDIA_SCHEMA, ownerCardFor, parseMediaRead, sniffImage, summaryNote, type MediaRead, type ReaderShare } from "./media-read-rules";
 
 /**
@@ -75,7 +75,7 @@ export async function saveRead(sha256: string, read: MediaRead): Promise<void> {
 }
 
 /** Null when the switch is off, every model's limit is hit, the file is not a usable image or every call fails. */
-export async function readImage(bytes: Buffer, who: string): Promise<MediaRead | null> {
+export async function readImage(bytes: Buffer, who: string, onLimit?: () => void): Promise<MediaRead | null> {
   if (!mediaReaderOn() || bytes.length > MAX_BYTES) return null;
   const mime = sniffImage(bytes);
   if (!mime) return null;
@@ -103,7 +103,10 @@ export async function readImage(bytes: Buffer, who: string): Promise<MediaRead |
       return read;
     }
   }
-  if (!tried) logger.warn({ who: tag(who) }, "Image not read: daily read limit reached for every model");
+  if (!tried) {
+    logger.warn({ who: tag(who) }, "Image not read: daily read limit reached for every model");
+    onLimit?.();
+  }
   return null;
 }
 
@@ -137,11 +140,12 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
   if (typeof mediaId !== "string") return null;
   let read: MediaRead | null = null;
   let file: { bytes: Buffer; mimeType: string } | null = null;
+  let limited = false;
   try {
     const got = await downloadWhatsappMedia(mediaId);
     if (got.ok) {
       file = got;
-      read = await readImage(got.bytes, msg.phone);
+      read = await readImage(got.bytes, msg.phone, () => (limited = true));
     }
   } catch (error) {
     logger.warn({ who: tag(msg.phone), err: error instanceof Error ? error.message : "unknown" }, "WhatsApp image read failed");
@@ -156,11 +160,37 @@ async function noteImage(msg: WaImageMsg): Promise<string | null> {
   } else if (read?.klass === "payment_proof" && read.confidence >= 0.5) {
     handled = await handleDepositScreenshot({ phone: msg.phone, waId: msg.waId, read });
   }
-  const card = handled ? null : ownerCardFor(read);
+  if (limited) await holdUnreadImage(msg.phone, msg.waId).catch(() => undefined);
+  const card = handled || limited ? null : ownerCardFor(read);
   if (card) {
     void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${msg.waId}` }).catch(() => undefined);
   }
   return handled ?? summaryNote(read);
+}
+
+/**
+ * Images the daily limit turned away are read again; one that is an ID is filed and checked like any other.
+ * Anything else only raises the usual owner card: no payment is matched this late.
+ */
+export async function retryUnreadImages(): Promise<void> {
+  if (!mediaReaderOn() || !isWhatsappConfigured()) return;
+  for (const row of await waitingImages()) {
+    const mediaId = (row.payload as { image?: { id?: unknown } })?.image?.id;
+    if (typeof mediaId !== "string") continue;
+    const got = await downloadWhatsappMedia(mediaId);
+    if (!got.ok) continue;
+    const read = await readImage(got.bytes, row.phone);
+    if (!read) continue;
+    await releaseWaitingImage(row.waId);
+    if (read.klass === "id_document" && read.confidence >= 0.5) {
+      await fileChatId({ phone: row.phone, waId: row.waId, bytes: got.bytes, mimeType: got.mimeType });
+      continue;
+    }
+    const card = ownerCardFor(read);
+    if (card) {
+      void notifyOwner({ event: "guest_wants_host", ...card, href: "/admin/whatsapp", dedupeKey: `media:${row.waId}` }).catch(() => undefined);
+    }
+  }
 }
 
 /** A PDF or photo sent as a document: filed and checked when it reads as an ID, otherwise left to Hermes as before. */
