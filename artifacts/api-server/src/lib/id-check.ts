@@ -4,7 +4,7 @@ import { bookings, db, guestDocuments, pool } from "@workspace/db";
 import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
-import { slotReasons, type ExpectedFile } from "./id-check-rules.ts";
+import { fileProblem, slotReasons, type ExpectedFile } from "./id-check-rules.ts";
 import { rearmIdReminder } from "./notifications-repo";
 import { guestGotLine, lastRejectionNotice } from "./id-rejection";
 import { rejectionSendAt, type IdUploadVia } from "./id-rejection-rules.ts";
@@ -68,7 +68,8 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
     return { ran: false };
   }
 
-  const reasons = slotReasons(files.map((f) => f.expected), checks);
+  // An ID already accepted is only re-read to find its other side: a second opinion never turns it down.
+  const reasons = slotReasons(files.map((f) => f.expected), checks.filter((k) => rows[k.index - 1]?.status !== "verified"));
   const rejected: Array<{ slot: number; name: string; reason: string }> = [];
   for (const [slot, reason] of reasons) {
     const result = await rejectGuestDocuments(bookingId, reason, VERIFIED_BY_CLAUDE, slot);
@@ -83,7 +84,8 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
   }
 
   // One photo with both sides of the card counts as both, only because the check saw both.
-  const whole = rows.filter((r, i) => !reasons.has(r.slot) && checks[i]?.bothSides && ["Front", "Back"].includes(r.side) && ID_TYPES[r.idType as IdTypeKey]?.sides.includes("Back"));
+  const passed = (i: number) => checks.some((k) => k.index === i + 1 && k.bothSides && !fileProblem(files[i]!.expected, k));
+  const whole = rows.filter((r, i) => !reasons.has(r.slot) && passed(i) && ["Front", "Back"].includes(r.side) && ID_TYPES[r.idType as IdTypeKey]?.sides.includes("Back"));
   if (whole.length) await pool.query("UPDATE guest_document_slots SET side = $2 WHERE document_id = ANY($1::uuid[])", [whole.map((r) => r.documentId), PDF_BOTH_SIDES]);
 
   let missingGuests = false;

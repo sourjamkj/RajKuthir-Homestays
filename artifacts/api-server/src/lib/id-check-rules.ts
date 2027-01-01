@@ -120,11 +120,14 @@ export function parseCheck(raw: unknown, fileCount: number): FileCheck[] | null 
 /** Why one file will not do, in words the guest can act on; null when it is fine. */
 export function fileProblem(file: ExpectedFile, check: FileCheck): string | null {
   const label = ID_TYPES[file.idType]?.label ?? "ID";
-  if (!check.isIdentityDocument) return `The ${file.side.toLowerCase()} is not a photo of an ID. Please upload a clear photo of the ${label}`;
-  if (!check.matchesExpected) return `The ${file.side.toLowerCase()} is not the ${file.side.toLowerCase()} of ${withArticle(label)}. Upload that side, or pick the right ID type`;
+  // A file with both sides has no one side to name: "the front and back (pdf)" meant nothing to a guest with a photo.
+  const both = file.side === PDF_BOTH_SIDES;
+  const part = both ? "ID" : file.side.toLowerCase();
+  if (!check.isIdentityDocument) return `The ${both ? "file" : part} is not a photo of an ID. Please upload a clear photo of the ${label}`;
+  if (!check.matchesExpected) return both ? `That file is not ${withArticle(label)}. Upload it, or pick the right ID type` : `The ${part} is not the ${part} of ${withArticle(label)}. Upload that side, or pick the right ID type`;
   if (file.side === PDF_BOTH_SIDES && !check.bothSides) return `Only one side of the ${label} is in that file. Add both the front and the back`;
-  if (!check.readable) return `The ${file.side.toLowerCase()} is blurred or too dark to read`;
-  if (!check.allCornersVisible) return `Part of the ${file.side.toLowerCase()} is cut off; all four corners must be visible`;
+  if (!check.readable) return `The ${part} is blurred or too dark to read`;
+  if (!check.allCornersVisible) return `Part of the ${part} is cut off; all four corners must be visible`;
   if (check.expired === "yes") return `The ${label} has expired`;
   if (check.nameMatches === "no") return `The name on the ${label} does not match ${file.name || "the guest"}`;
   return null;

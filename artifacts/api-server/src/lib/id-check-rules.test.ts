@@ -82,3 +82,11 @@ test("wiring · guest and emailed uploads are checked only when switched on, and
   assert.match(check, /rearmIdReminder\(bookingId, auto, sendAfter\)/, "the link goes back to the guest");
   assert.doesNotMatch(check, /logger\.\w+\([^)]*(fileData|checks|reason)/, "no image or finding is logged");
 });
+
+test("a file with both sides is named as the ID, never by its stored side label", () => {
+  const both = { ...front(1), side: "Front and back (PDF)" };
+  for (const over of [{ readable: false }, { allCornersVisible: false }, { matchesExpected: false }, { isIdentityDocument: false }]) {
+    const said = fileProblem(both, clean(1, { bothSides: true, ...over }))!;
+    assert.doesNotMatch(said, /pdf|front and back/i);
+  }
+});

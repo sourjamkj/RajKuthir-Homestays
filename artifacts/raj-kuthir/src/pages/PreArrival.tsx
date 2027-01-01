@@ -338,7 +338,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
         </section>
 
         <section className="gp-glass gp-tight">
-          <div className="gp-li"><span><b>{doneCount} of {cards.length} guest{cards.length === 1 ? '' : 's'} ready</b><span className="gp-small">Booked for {booked} · {listed} listed</span></span></div>
+          <div className="gp-li"><span><b>{accepted.length + doneCount} of {accepted.length + cards.length} guest{accepted.length + cards.length === 1 ? '' : 's'} ready</b><span className="gp-small">Booked for {booked} · {listed} listed</span></span></div>
           {accepted.map((g) => <div key={`ok-${g.slot}`} className="gp-li" data-testid={`card-accepted-${g.slot}`}><span><b>{g.name}</b><span className="gp-small">Guest {g.slot} · {ID_TYPES[g.idType]?.label ?? 'ID'}</span></span><span className="gp-mark"><CheckCircleIcon /> Received</span></div>)}
         </section>
 
@@ -347,7 +347,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
           const types = (Object.entries(ID_TYPES) as Array<[IdTypeKey, (typeof ID_TYPES)[IdTypeKey]]>).filter(([, t]) => (card.age === 'child' ? t.child : t.adult));
           return <fieldset key={card.slot} className="gp-glass gp-panel" data-testid={`card-guest-${card.slot}`}>
             <div className="gp-li">
-              <legend className="contents"><span className="gp-strong">Guest {card.slot}{card.added ? ' · extra' : ''}</span></legend>
+              <legend className="contents"><span className="gp-strong">Guest {card.slot}{card.added && listed > booked ? ' · extra' : ''}</span></legend>
               <span className="flex items-center gap-2">{complete ? <span className="gp-mark">Ready</span> : <span className="gp-mark">Needs ID</span>}{((card.added && !card.reason) || (card.removable && listed > booked)) && <button type="button" onClick={() => (card.removable ? void removeEntry(card.slot) : setCards((all) => all.filter((c) => c.slot !== card.slot)))} className="gp-small underline min-h-11">Remove</button>}</span>
             </div>
             {card.reason && <p className="gp-strong mb-2" role="alert">Not accepted: {card.reason}</p>}
