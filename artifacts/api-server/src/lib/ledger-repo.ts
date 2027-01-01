@@ -10,7 +10,10 @@ import {
 } from "@workspace/db";
 import { buildReference } from "./booking-reference";
 import { editVia, type EditVia } from "./booking-edits-rules";
-import { calendarEvents } from "@workspace/db";
+import { calendarEvents, pool } from "@workspace/db";
+import { summariseLedger, type LedgerSummary } from "./ledger-summary-rules";
+import { testStayIds } from "./test-stay-filter";
+import { todayInIndia } from "./guest-lookup";
 import {
   ASSUMED_CHECKOUT_NOTE,
   resolveNoticeCheckOut,
@@ -356,153 +359,38 @@ export async function recordPayout(input: {
   await db.insert(payouts).values(input).onConflictDoNothing();
 }
 
-export type MonthlySummary = {
-  month: string;
-  grossPaise: number;
-  commissionPaise: number;
-  taxPaise: number;
-  receivedPaise: number;
-  expensePaise: number;
-  netPaise: number;
-  nights: number;
-  bookingCount: number;
-};
+export type { LedgerSummary, MonthlySummary } from "./ledger-summary-rules";
 
-export type LedgerSummary = {
-  months: MonthlySummary[];
-  bySource: Array<{
-    source: BookingSource;
-    grossPaise: number;
-    bookingCount: number;
-    nights: number;
-  }>;
-  totals: {
-    grossPaise: number;
-    commissionPaise: number;
-    taxPaise: number;
-    expensePaise: number;
-    netPaise: number;
-    bookingCount: number;
-    awaitingAmount: number;
-  };
-};
-
-const monthOf = (isoDate: string) => isoDate.slice(0, 7);
-
-function nightsBetween(checkIn: string, checkOut: string): number {
-  const start = Date.parse(`${checkIn}T00:00:00Z`);
-  const end = Date.parse(`${checkOut}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
-  return Math.round((end - start) / 86_400_000);
+/** Damage kept from security deposits (deposit-rules refundSplit). No refund table yet: none kept. */
+async function depositDeductions(): Promise<Array<{ on: string; amountPaise: number }>> {
+  try {
+    const { rows } = await pool.query<{ on: string; amountPaise: number }>(
+      `SELECT to_char(created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "on", deduction_paise AS "amountPaise"
+         FROM security_deposit_refunds
+        WHERE deduction_paise > 0 AND status IN ('pending', 'processed')`,
+    );
+    return rows;
+  } catch (error) {
+    if ((error as { code?: string }).code === "42P01") return [];
+    throw error;
+  }
 }
 
-/**
- * Rolls bookings and expenses into per-month and per-channel figures.
- *
- * Cancelled bookings are excluded from revenue entirely — they represent money
- * that never arrived, and counting them would flatter every total. Bookings
- * with no amount entered yet contribute nothing but are counted in
- * `awaitingAmount` so the dashboard can prompt for them.
- */
+/** Every booking, expense and deposit deduction, rolled up by ledger-summary-rules.ts. */
 export async function getLedgerSummary(): Promise<LedgerSummary> {
-  const [allBookings, allExpenses] = await Promise.all([
+  const [allBookings, allExpenses, deductions, tests] = await Promise.all([
     listBookings(),
     listExpenses(),
+    depositDeductions(),
+    testStayIds(),
   ]);
-
-  const months = new Map<string, MonthlySummary>();
-  const bySource = new Map<BookingSource, LedgerSummary["bySource"][number]>();
-
-  const emptyMonth = (month: string): MonthlySummary => ({
-    month,
-    grossPaise: 0,
-    commissionPaise: 0,
-    taxPaise: 0,
-    receivedPaise: 0,
-    expensePaise: 0,
-    netPaise: 0,
-    nights: 0,
-    bookingCount: 0,
+  return summariseLedger({
+    bookings: allBookings,
+    expenses: allExpenses,
+    deductions,
+    testStayIds: tests,
+    today: todayInIndia(new Date()),
   });
-
-  const totals = {
-    grossPaise: 0,
-    commissionPaise: 0,
-    taxPaise: 0,
-    expensePaise: 0,
-    netPaise: 0,
-    bookingCount: 0,
-    awaitingAmount: 0,
-  };
-
-  for (const booking of allBookings) {
-    if (booking.status === "cancelled") continue;
-
-    const month = monthOf(booking.checkIn);
-    const entry = months.get(month) ?? emptyMonth(month);
-    const nights = nightsBetween(booking.checkIn, booking.checkOut);
-
-    const gross = booking.grossPaise ?? 0;
-    const commission = booking.commissionPaise ?? 0;
-    const tax = booking.taxPaise ?? 0;
-
-    entry.grossPaise += gross;
-    entry.commissionPaise += commission;
-    entry.taxPaise += tax;
-    entry.receivedPaise += booking.receivedPaise ?? 0;
-    entry.nights += nights;
-    entry.bookingCount += 1;
-    months.set(month, entry);
-
-    const source = bySource.get(booking.source) ?? {
-      source: booking.source,
-      grossPaise: 0,
-      bookingCount: 0,
-      nights: 0,
-    };
-    source.grossPaise += gross;
-    source.bookingCount += 1;
-    source.nights += nights;
-    bySource.set(booking.source, source);
-
-    totals.grossPaise += gross;
-    totals.commissionPaise += commission;
-    totals.taxPaise += tax;
-    totals.bookingCount += 1;
-    if (booking.grossPaise === null) totals.awaitingAmount += 1;
-  }
-
-  for (const expense of allExpenses) {
-    const month = monthOf(expense.spentOn);
-    const entry = months.get(month) ?? emptyMonth(month);
-    entry.expensePaise += expense.amountPaise;
-    months.set(month, entry);
-    totals.expensePaise += expense.amountPaise;
-  }
-
-  for (const entry of months.values()) {
-    entry.netPaise =
-      entry.grossPaise -
-      entry.commissionPaise -
-      entry.taxPaise -
-      entry.expensePaise;
-  }
-
-  totals.netPaise =
-    totals.grossPaise -
-    totals.commissionPaise -
-    totals.taxPaise -
-    totals.expensePaise;
-
-  return {
-    months: [...months.values()].sort((left, right) =>
-      right.month.localeCompare(left.month),
-    ),
-    bySource: [...bySource.values()].sort(
-      (left, right) => right.grossPaise - left.grossPaise,
-    ),
-    totals,
-  };
 }
 
 /* ------------------------------------------------------------------ *
