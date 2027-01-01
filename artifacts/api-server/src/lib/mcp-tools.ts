@@ -36,6 +36,8 @@ import {
   PET_SHORT_STAY_PAISE,
 } from "./party";
 import { manualWhatsappLinkFor } from "./mcp-whatsapp";
+import { ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponPosts } from "./coupons-repo";
+import { postsNote } from "./collab-stay-rules";
 import { getBookPaySettings, saveBookPaySettings } from "./book-pay-repo";
 import { MAX_AGENT_OFFER_PERCENT, settingsProblem } from "./book-pay-rules";
 import { withoutTestStays } from "./test-stay-filter";
@@ -743,6 +745,45 @@ export function buildMcpServer(): McpServer {
       await logChange("booking.id_moved", { bookingId, documentId, toSlot: out.slot });
       if (out.stayVerified && isWhatsappConfigured()) void runNotifications().catch((err) => logger.warn({ err }, "Send after moving an ID failed"));
       return json(out);
+    },
+  );
+
+  server.registerTool(
+    "list_collabs",
+    {
+      title: "List collaborator codes and their posts",
+      description: "Every coupon code with the posts agreed on it, the bookings that used it and whether the posts are in. couponId is for update_collab.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      if (!(await ensureCouponTables())) return fail("Coupon storage is not ready.");
+      return json(
+        (await listCoupons()).map((c) => ({ couponId: c.id, code: c.code, label: c.label, posts: c.posts, postsReceived: c.deliverablesReceived, bookings: c.references })),
+      );
+    },
+  );
+
+  server.registerTool(
+    "update_collab",
+    {
+      title: "Change a collab's agreed posts, or mark them received",
+      description:
+        "Only when the owner asks. posts replaces the agreed list (one per line; the guest sees it on the confirmation, stay page and collab messages; empty goes back to the offer's or standard list). received: true marks the posts as in, which stops the reminders and cannot be undone. Previews unless apply: true.",
+      inputSchema: { couponId: z.string().uuid(), posts: z.string().max(2000).optional(), received: z.literal(true).optional(), apply: APPLY },
+    },
+    async ({ couponId, posts, received, apply }) => {
+      if (!(await ensureCouponTables())) return fail("Coupon storage is not ready.");
+      const coupon = (await listCoupons()).find((c) => c.id === couponId);
+      if (!coupon) return fail("No code has that id. list_collabs shows them.");
+      if (posts === undefined && !received) return fail("Say what to change: posts, or received.");
+      const note = posts === undefined ? undefined : postsNote(posts);
+      if ((note?.length ?? 0) > 500) return fail("Write the posts, one per line, in 500 characters or fewer.");
+      if (!apply) return preview({ code: coupon.code, posts: coupon.posts, received: coupon.deliverablesReceived }, { posts: posts === undefined ? "unchanged" : note, received: received ?? "unchanged" });
+      if (note !== undefined) await setCouponPosts(couponId, note);
+      if (received) await markDeliverablesReceived(couponId);
+      await logChange("collab.updated", { couponId, posts: note !== undefined, received: received === true });
+      return json({ saved: true, code: coupon.code });
     },
   );
 
