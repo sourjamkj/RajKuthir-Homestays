@@ -73,11 +73,12 @@ export const firstDeliverablesReminder = (checkIn: string, checkOut: string, now
   return slots.find((slot) => slot.getTime() >= now.getTime() - 24 * 60 * 60 * 1000) ?? slots.at(-1)!;
 };
 
-/** The posts as a note sent at `at` words them: before the stay it also asks the guest to confirm. */
-export function reminderPosts(note: string | null | undefined, checkIn: string, at: Date): string {
+/** The posts as a note sent at `at` words them: the first one, before the stay, also asks the guest to confirm. */
+export function reminderPosts(note: string | null | undefined, checkIn: string, at: Date, sentBefore = false): string {
   const posts = deliverablesParam(note);
-  return at.getTime() < istMoment(checkIn, 0).getTime() ? `${posts} (please reply to confirm these before your stay)` : posts;
+  return !sentBefore && at.getTime() < istMoment(checkIn, 0).getTime() ? `${posts}${CONFIRM_ASK}` : posts;
 }
+export const CONFIRM_ASK = " (please reply to confirm these before your stay)";
 
 /** The next step after one done at `now`: the next reminder, then the day-8 owner alert, then nothing. */
 export function nextDeliverablesStep(checkIn: string, checkOut: string, now: Date): Date | null {
