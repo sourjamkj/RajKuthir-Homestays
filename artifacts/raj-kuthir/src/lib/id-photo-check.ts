@@ -118,7 +118,7 @@ export async function checkIdPhoto(file: File): Promise<PhotoCheck> {
     filename,
     previewUrl,
     hash: await sha256(file),
-    note: `Clear photo · made smaller ${sizeText(file.size)} → ${sizeText(blob.size)}`,
+    note: `Sharp photo, made smaller ${sizeText(file.size)} → ${sizeText(blob.size)}. The ID itself is checked when you submit.`,
     ...(sharpness < BLUR_WARN ? { warn: 'This photo looks a little soft. If the name and number are hard to read, please retake it.' } : {}),
   };
 }

@@ -100,13 +100,14 @@ router.post("/deposit/view", async (req, res) => {
       res.status(404).json({ error: "This deposit link has expired or is not valid. Please message us on WhatsApp." });
       return;
     }
-    const upi = deposit.paidAt ? null : upiDetails();
+    const idsVerified = await stayIdsVerified(deposit.bookingId);
+    // Deposit only after every ID passes (owner, 2 Jan 2027): no way to pay is sent before that.
+    const upi = deposit.paidAt || !idsVerified ? null : upiDetails();
     const upiUrl = upi
       ? upiIntentUrl({ upiId: upi.id, payeeName: upi.name, amountPaise: deposit.amountPaise, note: `Deposit ${deposit.reference ?? ""}`.trim() })
       : null;
     // Owner's step 8: once paid, this same link carries the Wi-Fi, contacts and arrival
     // notes, from check-in day until the 11 am check-out, then they are gone.
-    const idsVerified = await stayIdsVerified(deposit.bookingId);
     const balancePaise = await checkinBalancePaise(deposit.bookingId);
     const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified, balancePaid: balancePaise === 0 }, new Date()) === "in_house";
     const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" ? "checking" : "needed";
@@ -190,6 +191,10 @@ router.post("/deposit/order", async (req, res) => {
     }
     if (deposit.paidAt) {
       res.status(409).json({ error: "Your deposit is already paid. Thank you!" });
+      return;
+    }
+    if (!(await stayIdsVerified(deposit.bookingId))) {
+      res.status(409).json({ error: "The deposit opens once every guest's photo ID has passed. Please add the IDs first, or message us on WhatsApp." });
       return;
     }
     // Who is paying, so Razorpay's sheet doesn't ask for what we already hold.
