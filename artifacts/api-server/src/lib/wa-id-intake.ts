@@ -14,6 +14,8 @@ import { readIdFiles } from "./id-reader";
 import { logger } from "./logger";
 import { notifyOwner } from "./owner-alerts";
 import { chatIdCard, chatIdFilename, chatIdNote, idMime, pairSlot, type ChatIdOutcome } from "./wa-id-intake-rules.ts";
+import { extractWaMedia } from "./wa-crm-rules";
+import { downloadWhatsappMedia } from "./whatsapp-client";
 import { stayForPhone } from "./wa-stay";
 
 /**
@@ -202,6 +204,32 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     logger.warn({ err: error instanceof Error ? error.message : "unknown" }, "Filing an ID from WhatsApp failed");
     return await settle(input, null, "failed", "something went wrong while filing it").catch(() => chatIdNote("failed"));
   }
+}
+
+/**
+ * The owner asks for a photo or PDF already in a chat to be read and checked again: it is filed like a new one.
+ * A file already on the stay and still unchecked goes through the ID check instead. Returns what happened.
+ */
+export async function recheckChatImage(waId: string): Promise<{ ok: false; reason: string } | { ok: true; outcome: ChatIdOutcome; bookingId: string | null }> {
+  await ensureChatIdsTable();
+  const { rows } = await pool.query<{ phone: string; msg_type: string; payload: unknown }>(
+    "SELECT phone, msg_type, payload FROM wa_inbound_messages WHERE wa_id = $1 AND direction = 'inbound' AND msg_type IN ('image', 'document')",
+    [waId],
+  );
+  const row = rows[0];
+  const media = row ? extractWaMedia(row.msg_type, row.payload) : null;
+  if (!row || !media) return { ok: false, reason: "No photo or document from a guest has that message id." };
+  const got = await downloadWhatsappMedia(media.mediaId);
+  if (!got.ok) return { ok: false, reason: "WhatsApp no longer has that file (it keeps them 7 days). Upload it from the console." };
+  await pool.query("DELETE FROM wa_chat_ids WHERE wa_id = $1", [waId]);
+  await fileChatId({ phone: row.phone, waId, bytes: got.bytes, mimeType: media.mimeType ?? got.mimeType, filename: media.filename });
+  const done = (await pool.query<{ outcome: ChatIdOutcome; booking_id: string | null }>("SELECT outcome, booking_id FROM wa_chat_ids WHERE wa_id = $1", [waId])).rows[0];
+  if (!done) return { ok: false, reason: "The file could not be processed. Try again." };
+  if (done.outcome === "duplicate" && done.booking_id && idCheckOn()) {
+    const slots = [...new Set((await slotsForBooking(done.booking_id)).map((r) => r.slot))];
+    await checkUploadedIds(done.booking_id, slots, "chat");
+  }
+  return { ok: true, outcome: done.outcome, bookingId: done.booking_id };
 }
 
 /** An image the reader's daily limit turned away: remembered so it is tried again, and the owner is told. */

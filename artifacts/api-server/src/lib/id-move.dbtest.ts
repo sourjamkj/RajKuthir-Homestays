@@ -39,4 +39,11 @@ if (!url) {
     await releaseWaitingImage("w1");
     assert.equal((await waitingImages()).length, 0);
   });
+
+  test("the connector's tools register, and an unknown chat file is refused", async () => {
+    const { buildMcpServer } = await import("./mcp-tools");
+    const { recheckChatImage } = await import("./wa-id-intake");
+    assert.ok(buildMcpServer());
+    assert.equal((await recheckChatImage("nope")).ok, false);
+  });
 }
