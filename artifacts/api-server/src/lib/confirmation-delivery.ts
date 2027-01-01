@@ -5,7 +5,8 @@
  * stops the other.
  */
 
-export type ChannelStatus = "sent" | "skipped" | "failed";
+/** "queued": the outbox sends it (the WhatsApp PDF of a booking). */
+export type ChannelStatus = "sent" | "queued" | "skipped" | "failed";
 
 export type ConfirmationDelivery = {
   email: ChannelStatus;
@@ -64,13 +65,13 @@ export async function deliverOnChannels(email: string | null, deps: DeliveryDeps
 }
 
 export function delivered(result: Pick<ConfirmationDelivery, "email" | "whatsapp">): boolean {
-  return result.email === "sent" || result.whatsapp === "sent";
+  return result.email === "sent" || result.whatsapp === "sent" || result.whatsapp === "queued";
 }
 
 /** One line for the payment events log and the owner's alert. */
 export function deliverySummary(result: ConfirmationDelivery): string {
   const part = (channel: string, status: ChannelStatus, to: string | null) =>
-    status === "sent" ? `${channel} sent${to ? ` to ${to}` : ""}` : null;
+    status === "sent" || status === "queued" ? `${channel} ${status}${to ? ` to ${to}` : ""}` : null;
   const sent = [part("email", result.email, result.emailTo), part("whatsapp", result.whatsapp, result.whatsappTo)].filter(Boolean);
   const problems = result.notes.filter((note) => !note.startsWith("email sent") && !note.startsWith("whatsapp sent"));
   return [sent.length ? sent.join(", ") : "not delivered", ...problems].join("; ");

@@ -34,7 +34,7 @@ export async function queueDepositOnArrival(bookingId: string, now = new Date())
       checkOut: booking.checkOut,
       depositPaid: Boolean(deposit?.paid),
       hasPhone: Boolean(to),
-      idsVerified: true, // the deposit ask never waits for IDs (owner, 31 Dec 2026)
+      idsVerified: true, // someone's own tap (Guest arrived, arrival QR) still gets the ask; only the scheduled one waits for IDs
     },
     todayInIndia(now),
   );

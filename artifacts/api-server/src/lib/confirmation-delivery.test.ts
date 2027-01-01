@@ -123,3 +123,9 @@ test("receipt line: a card payment's convenience fee is shown, and marked not re
     "Paid online · UPI",
   );
 });
+
+test("a PDF queued in the outbox counts as on its way", () => {
+  const result = { email: "skipped" as const, whatsapp: "queued" as const, emailTo: null, whatsappTo: "919999900001", notes: ["email skipped (no address)"] };
+  assert.equal(delivered(result), true);
+  assert.equal(deliverySummary(result), "whatsapp queued to 919999900001; email skipped (no address)");
+});

@@ -15,6 +15,7 @@ import { prettyDate, rupees } from "./whatsapp-templates";
 /** "Payment received, booking confirmed" + Upload ID button (URL ends in the pre-arrival token). */
 export const PAYMENT_RECEIVED_TEMPLATE = "rk_payment_received_id";
 import { delivered, deliverySummary } from "./confirmation-delivery";
+import { autoSendKinds } from "./owner-settings-state";
 
 /**
  * Turning a paid Book & Pay request into a booking. Shared by the owner's
@@ -145,10 +146,8 @@ export async function confirmPaymentRequest(
     balancePaise: request.totalPaise - request.advancePaise,
     preArrivalUrl,
   });
-  // Email: the message above with the confirmation PDF attached. WhatsApp:
-  // "payment received, booking confirmed" with an Upload ID button, sent at
-  // once whatever the hour; the PDF with the house rules follows on WhatsApp
-  // once the ID is verified (the outbox's booking_confirmed).
+  // Email: the message above with the confirmation PDF attached. WhatsApp: one message, the PDF from the
+  // outbox, then the ID request (owner, 2 Jan 2027: two confirmations seconds apart were one too many).
   const emailMessage = {
     subject: message.subject,
     text: message.text.replace(
@@ -158,7 +157,11 @@ export async function confirmPaymentRequest(
   };
   const delivery = await deliverConfirmation(booking.id, { emailMessage, paymentRequestId: request.id, whatsapp: false });
   const whatsappTo = toWhatsappNumber(enquiry.phone);
-  if (guestApiSendingOn() && whatsappTo && onboarding) {
+  if (guestApiSendingOn() && whatsappTo && autoSendKinds().includes("booking_confirmed")) {
+    delivery.whatsapp = "queued";
+    delivery.whatsappTo = whatsappTo;
+  } else if (guestApiSendingOn() && whatsappTo && onboarding) {
+    // The PDF is not on auto-send, so it waits for the owner: the guest still hears at once.
     // A complimentary stay has no advance to acknowledge: send the plain "booking received"
     // (deposit + ID to follow) instead; the ID request follows a minute later from the outbox.
     const free = request.totalPaise === 0;
@@ -201,7 +204,7 @@ export async function confirmPaymentRequest(
         receivedPaise: booking.receivedPaise,
       },
       emailed: delivery.email === "sent",
-      confirmationSentOnWhatsapp: delivery.whatsapp === "sent",
+      confirmationSentOnWhatsapp: delivery.whatsapp === "sent" || delivery.whatsapp === "queued",
       confirmationDelivered: delivered(delivery),
       deliverySummary: summary,
       // Today's delivery path for WhatsApp: the owner presses send.
