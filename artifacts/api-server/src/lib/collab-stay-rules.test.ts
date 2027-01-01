@@ -33,6 +33,7 @@ test("post notes: day before check-in, check-out day, day 5, day 7, then the day
 test("only the note before the stay asks the guest to confirm", () => {
   assert.match(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-17T10:00:00")), /^1 Reel \(please reply to confirm/);
   assert.equal(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-20T10:00:00")), "1 Reel");
+  assert.equal(reminderPosts("1 Reel", "2027-01-18", ist("2027-01-17T12:00:00"), true), "1 Reel", "already sent once");
 });
 
 test("deliverables go in as one line; the standard list when the code has none", () => {
