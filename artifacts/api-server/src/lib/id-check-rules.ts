@@ -1,4 +1,4 @@
-import { ID_TYPES, type IdTypeKey } from "./guest-id-rules.ts";
+import { ID_TYPES, PDF_BOTH_SIDES, type IdTypeKey } from "./guest-id-rules.ts";
 
 /**
  * Claude's check of each uploaded ID, before management looks.
@@ -29,6 +29,7 @@ export type FileCheck = {
   matchesExpected: boolean;
   readable: boolean;
   allCornersVisible: boolean;
+  bothSides?: boolean;
   nameMatches: Answer;
   expired: Answer;
 };
@@ -43,13 +44,14 @@ export const CHECK_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["index", "isIdentityDocument", "matchesExpected", "readable", "allCornersVisible", "nameMatches", "expired"],
+        required: ["index", "isIdentityDocument", "matchesExpected", "readable", "allCornersVisible", "bothSides", "nameMatches", "expired"],
         properties: {
           index: { type: "integer" },
           isIdentityDocument: { type: "boolean" },
           matchesExpected: { type: "boolean" },
           readable: { type: "boolean" },
           allCornersVisible: { type: "boolean" },
+          bothSides: { type: "boolean" },
           nameMatches: { type: "string", enum: [...CHECK_ANSWERS] },
           expired: { type: "string", enum: [...CHECK_ANSWERS] },
         },
@@ -70,7 +72,8 @@ export function checkBatches<T>(files: T[]): T[][] {
 
 /** One line per file telling the model what the guest said it is. */
 export function expectedLine(index: number, file: ExpectedFile): string {
-  return `File ${index}: should be the ${file.side.toLowerCase()} of ${withArticle(ID_TYPES[file.idType]?.label ?? "photo ID")} for a guest named "${file.name}".`;
+  const side = file.side === PDF_BOTH_SIDES ? "both the front and the back, in one file," : `the ${file.side.toLowerCase()}`;
+  return `File ${index}: should be ${side} of ${withArticle(ID_TYPES[file.idType]?.label ?? "photo ID")} for a guest named "${file.name}".`;
 }
 
 export function checkPrompt(fileCount: number, today: string): string {
@@ -79,7 +82,8 @@ export function checkPrompt(fileCount: number, today: string): string {
     "For every file, answer:",
     "- index: its number.",
     "- isIdentityDocument: true only if the file shows a real government or school identity document (Aadhaar, passport, OCI card, driving licence, voter ID, school ID, birth certificate, Indian visa). A photo of a room, a person, a screen with no document, or any other object is false.",
-    "- matchesExpected: true if it is the document type and side the guest said. A single PDF that holds both the front and the back of the card counts as the front. The back of an Aadhaar card counts even though it shows no photo.",
+    "- matchesExpected: true if it is the document type and side the guest said. A single photo or PDF that holds both the front and the back of the card counts as the front. The back of an Aadhaar card counts even though it shows no photo.",
+    "- bothSides: true only if this one file shows both the front and the back of the same card (side by side, one above the other, or on two pages).",
     "- readable: true if the printed text and photo are sharp and bright enough to read.",
     "- allCornersVisible: true if no part of the document is cut off by the edge of the picture.",
     "- nameMatches: yes if the holder's name printed on it is the guest's name given (allow spelling, initials, a missing middle name or a different order), no if it is clearly someone else, not_shown if this side shows no name.",
@@ -105,6 +109,7 @@ export function parseCheck(raw: unknown, fileCount: number): FileCheck[] | null 
       matchesExpected: entry.matchesExpected === true,
       readable: entry.readable === true,
       allCornersVisible: entry.allCornersVisible === true,
+      bothSides: entry.bothSides === true,
       nameMatches: entry.nameMatches as Answer,
       expired: entry.expired as Answer,
     });
@@ -117,6 +122,7 @@ export function fileProblem(file: ExpectedFile, check: FileCheck): string | null
   const label = ID_TYPES[file.idType]?.label ?? "ID";
   if (!check.isIdentityDocument) return `The ${file.side.toLowerCase()} is not a photo of an ID. Please upload a clear photo of the ${label}`;
   if (!check.matchesExpected) return `The ${file.side.toLowerCase()} is not the ${file.side.toLowerCase()} of ${withArticle(label)}. Upload that side, or pick the right ID type`;
+  if (file.side === PDF_BOTH_SIDES && !check.bothSides) return `Only one side of the ${label} is in that file. Add both the front and the back`;
   if (!check.readable) return `The ${file.side.toLowerCase()} is blurred or too dark to read`;
   if (!check.allCornersVisible) return `Part of the ${file.side.toLowerCase()} is cut off; all four corners must be visible`;
   if (check.expired === "yes") return `The ${label} has expired`;

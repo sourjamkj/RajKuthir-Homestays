@@ -30,7 +30,7 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
     case "waiting":
       return "[Image note: the guest's image is received and will be read shortly. Thank them. Do not ask them to send it again and do not hand off.]";
     case "filed":
-      return "[Image note: the guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
+      return "[Image note: do not ask for the security deposit; it opens only after every ID has passed. The guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
     case "duplicate":
       return "[Image note: the guest sent an ID document that is already on their stay. Thank them and say it is already received. Do not discuss what is on it and do not hand off.]";
     case "complete":

@@ -187,6 +187,8 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
       await rememberFile({ documentId: placed.documentId, sha, subject: "WhatsApp chat", from: `whatsapp:${input.phone.replace(/\D/g, "").slice(-4)}` }).catch(() => undefined);
     }
     const note = await settle(input, stay.bookingId, "filed");
+    const held = await pool.query<{ wa_id: string }>("SELECT wa_id FROM wa_chat_ids WHERE phone = $1 AND outcome = 'unclear' AND created_at > now() - interval '30 minutes'", [input.phone]);
+    for (const row of held.rows) void recheckChatImage(row.wa_id).catch(() => undefined);
     const placed = upload.assignments[0];
     const idType = placed ? (await slotsForBooking(stay.bookingId)).find((row) => row.documentId === placed.documentId)?.idType : undefined;
     if (placed && idType) {

@@ -16,6 +16,7 @@ import {
   rejectGuestDocuments,
   currentRejection,
   partyForPage,
+  removeTurnedDownGuest,
   submitGuestOnboarding,
   verifyGuestDocuments,
   adminUploadDocument,
@@ -40,6 +41,7 @@ import { runNotifications } from "../lib/notifications";
 import { isWhatsappConfigured } from "../lib/whatsapp-client";
 import { rejectionReasonProblem } from "../lib/document-rejection-rules";
 import { idCheckOn } from "../lib/id-check-rules";
+import { notifyOwner } from "../lib/owner-alerts";
 import { checkUploadedIds } from "../lib/id-check";
 import { digilockerHelpOn, MAX_FILES_PER_SUBMIT, PDF_BOTH_SIDES, RATE_LADDER_MAX, type GuestAge } from "../lib/guest-id-rules";
 import { getLadder } from "../lib/rates-repo";
@@ -141,6 +143,31 @@ router.post("/guest/onboarding/lookup", async (req, res) => {
   });
 });
 
+router.post("/guest/onboarding/remove", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const token = cleanToken(req.body?.token);
+  const found = token ? await findOnboarding(token) : null;
+  if (!found) {
+    res.status(404).json({ error: "This verification link is invalid or has expired." });
+    return;
+  }
+  const slot = Number(req.body?.slot);
+  const out = await removeTurnedDownGuest(found.booking.id, found.booking.guests ?? 1, slot);
+  if (out !== "removed") {
+    res.status(409).json({ error: out === "needed" ? "Your booking needs an ID for this guest. Change the name if it is wrong, and upload it again." : "That entry can't be removed." });
+    return;
+  }
+  void notifyOwner({
+    event: "documents_uploaded",
+    title: "A guest removed a turned-down ID entry",
+    body: `${found.booking.guestName ?? "Guest"} (${found.booking.checkIn} → ${found.booking.checkOut}): guest ${slot}. The files stay on record.`,
+    href: `/admin/guests#stay-${found.booking.id}`,
+    dedupeKey: `id-entry-removed:${found.booking.id}:${slot}:${Date.now()}`,
+  }).catch(() => undefined);
+  void runNotifications().catch((err) => logger.warn({ err, bookingId: found.booking.id }, "Send after removing an ID entry failed"));
+  res.json({ ok: true });
+});
+
 /** The booking's deposit page, where the guest goes after the IDs; it opens the stay page once everything is in. */
 async function depositPagePath(bookingId: string): Promise<string | null> {
   const deposit = await depositTokenFor(bookingId).catch(() => null);
@@ -177,7 +204,8 @@ router.post("/guest/onboarding/submit", async (req, res) => {
       side: (() => {
         const side = clean(f?.side, 30) ?? "";
         const isPdf = f?.mimeType === "application/pdf" || /\.pdf$/i.test(String(f?.originalFilename ?? ""));
-        return side === PDF_BOTH_SIDES && !isPdf ? "Front" : side;
+        // A photo may claim both sides only while the ID check is there to see them.
+        return side === PDF_BOTH_SIDES && !isPdf && !idCheckOn() ? "Front" : side;
       })(),
       documentType: "",
       source: "upload",

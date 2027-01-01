@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { assignmentsFromRead, parseRead, sameName, type FileRead } from "./id-read-rules.ts";
+import { assignmentsFromRead, parseRead, placeOf, sameName, type FileRead } from "./id-read-rules.ts";
 import { stackProblem, type StackGuest } from "./stack-sort.ts";
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => ({ filename: `10000427${i}.jpg` }));
@@ -109,4 +109,8 @@ test("a relative with the same surname never gets another guest's place", () => 
   // The same person written differently still matches.
   for (const name of ["ASHA SEN", "Asha Kumari Sen", "A. Sen", "Sen Asha"]) assert.equal(sameName(name, "Asha Sen"), true, name);
   for (const name of ["Ravi Sen", "R Sen", ""]) assert.equal(sameName(name, "Asha Sen"), false, name);
+});
+
+test("one photo showing both sides is filed as both", () => {
+  assert.equal(placeOf({ index: 1, person: 1, name: "A", idType: "aadhaar", side: "both", indianNational: true, under18: false })?.side, "Front and back (PDF)");
 });

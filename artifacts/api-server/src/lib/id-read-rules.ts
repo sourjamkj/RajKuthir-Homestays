@@ -1,4 +1,4 @@
-import { ID_TYPES, PASSPORT_EXTRA_PAGE, VISA_SIDE, documentLabel, type GuestAge, type IdTypeKey } from "./guest-id-rules.ts";
+import { ID_TYPES, PASSPORT_EXTRA_PAGE, PDF_BOTH_SIDES, VISA_SIDE, documentLabel, type GuestAge, type IdTypeKey } from "./guest-id-rules.ts";
 import type { StackAssignment, StackGuest } from "./stack-sort.ts";
 
 /**
@@ -13,7 +13,7 @@ import type { StackAssignment, StackGuest } from "./stack-sort.ts";
  */
 
 export const READ_ID_TYPES = ["aadhaar", "passport", "oci", "dl", "voter", "school", "birth", "other"] as const;
-export const READ_SIDES = ["front", "back", "photo_page", "visa", "other"] as const;
+export const READ_SIDES = ["front", "back", "both", "photo_page", "visa", "other"] as const;
 
 export type FileRead = {
   index: number;
@@ -59,7 +59,7 @@ export function readPrompt(fileCount: number, today: string): string {
     "- person: a number shared by every file of the same person's ID (1 for the first person who appears, 2 for the next, and so on). The back of a card belongs to the same person as its front, even when no name is printed on it.",
     "- name: the holder's full name as printed, or an empty string if this file shows none.",
     "- idType: aadhaar, passport, oci (Overseas Citizen of India card or booklet), dl (driving licence), voter, school (school ID), birth (birth certificate), or other if it is not one of these or not an ID.",
-    "- side: front or back for cards; for a passport, photo_page for the page with the photo and visa for an Indian visa, back for any other page; for an OCI card, front for the page with the photo and back for the other; other if none fits.",
+    "- side: front or back for cards, or both when this one file shows the front and the back of the same card; for a passport, photo_page for the page with the photo and visa for an Indian visa, back for any other page; for an OCI card, front for the page with the photo and back for the other; other if none fits.",
     "- indianNational: false when the document shows the holder is not an Indian citizen (a foreign passport, an OCI card, a foreign visa holder), otherwise true.",
     `- under18: true when the date of birth shows the holder is under 18 on ${today}.`,
     "Do not copy any ID number or date of birth into your answer.",
@@ -99,6 +99,7 @@ export function placeOf(read: FileRead): { idType: IdTypeKey; side: string; fore
     case "aadhaar":
     case "dl":
     case "voter":
+      if (read.side === "both") return { idType: read.idType, side: PDF_BOTH_SIDES, foreign: false };
       if (read.side === "front" || read.side === "back") {
         return { idType: read.idType, side: read.side === "front" ? "Front" : "Back", foreign: false };
       }
@@ -108,7 +109,7 @@ export function placeOf(read: FileRead): { idType: IdTypeKey; side: string; fore
       return { idType: read.idType, side: ID_TYPES[read.idType].sides[0], foreign: false };
     case "passport": {
       const foreign = !read.indianNational;
-      if (read.side === "photo_page" || read.side === "front") return { idType: "passport", side: "Photo page", foreign };
+      if (read.side === "photo_page" || read.side === "front" || read.side === "both") return { idType: "passport", side: "Photo page", foreign };
       if (read.side === "visa") return { idType: "passport", side: VISA_SIDE, foreign };
       if (read.side === "back") return { idType: "passport", side: PASSPORT_EXTRA_PAGE, foreign };
       return null;

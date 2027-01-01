@@ -5,6 +5,7 @@ import {
   documentLabel,
   extraGuestPerNightPaise,
   partyProblem,
+  missingSides,
   replacedRejections,
   requiredSides,
   type GuestSlotInput,
@@ -111,4 +112,11 @@ test("a moved file takes the other guest's name, and a new place needs one", () 
   for (const bad of [moveTarget(rows, "b", 1, "", 5), moveTarget(rows, "b", 4, "", 5), moveTarget(rows, "b", null, "", 5), moveTarget(rows, "b", null, "X", 2), moveTarget(rows, "z", 2, "", 5)]) {
     assert.ok("problem" in bad);
   }
+});
+
+test("an extra guest covers a place, and a side still owed is named", () => {
+  assert.equal(partyProblem({ booked: 2, keptSlots: [3], slots: [card(1)] }), null);
+  const front = { idType: "aadhaar", side: "Front", status: "verified" };
+  assert.deepEqual(missingSides([front, { ...front, side: "Back", status: "rejected" }]), ["Back"]);
+  assert.deepEqual(missingSides([{ ...front, side: "Front and back (PDF)" }]), []);
 });
