@@ -71,9 +71,10 @@ export const V2_BODIES: Readonly<Record<string, string>> = {
     "Hello {{1}}, we look forward to welcoming you tomorrow, {{2}}.\n\n" +
     "*Check-in:* from 12 noon\n*Caretaker:* {{3}}, please let them know when you expect to arrive\n*Security deposit:* ₹2,500, paid online when you arrive. We send you the link at check-in.\n\n" +
     "Directions are on the button below. To share your arrival time or ask anything, just reply here.",
+  // The rk_checkin_v4 wording: the ask now goes only once the IDs have passed, so it no longer asks for them.
   rk_deposit_due_v2:
-    "Hello {{1}}, to complete your check-in at Raj Kuthir Homestays – Sobuj Potro, please open *Check in* below. Add a photo ID for every guest if you haven't yet, then pay the refundable security deposit of *₹2,500*.\n\n" +
-    "Your Wi-Fi details and contacts open on the same page once both are done. Our caretaker is on {{2}} if you need anything meanwhile.\n\n" +
+    "Hello {{1}}, to complete your check-in at Raj Kuthir Homestays – Sobuj Potro, please open *Check in* below and pay the refundable security deposit of *₹2,500*.\n\n" +
+    "Your Wi-Fi details and contacts open on the same page once you're done. Our caretaker is on {{2}} if you need anything meanwhile.\n\n" +
     "The deposit is refunded after check-out, once the villa is checked. Any trouble? Just reply here.",
   rk_stay_details_v2:
     "Hello {{1}}, thank you, your security deposit is received. Welcome to Raj Kuthir Homestays – Sobuj Potro!\n\n" +
@@ -117,6 +118,9 @@ export const NO_REPLY_NAMES: Readonly<Record<string, string>> = {
   // Not _v3: Meta already holds rk_deposit_refunded_v3 with 4 variables (submitted 29 Dec, used by PR 390).
   rk_deposit_refunded_v2: "rk_deposit_refunded_plain_v1",
 };
+
+/** A rewording on top of the button-free one, tried ahead of it; until Meta approves it the send moves down the list. */
+export const NEWEST_NAMES: Readonly<Record<string, string>> = { rk_deposit_due_v2: "rk_checkin_v4" };
 
 /**
  * Meta's codes for a template it can't send as given: not found or not approved yet, paused, disabled, or

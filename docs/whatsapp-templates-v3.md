@@ -158,3 +158,17 @@ Use the button below, or send clear photos of the front and back here in this ch
 
 Need a hand? Just reply here.
 ```
+
+## rk_checkin_v4
+
+- **Replaces:** rk_checkin_v3 (no photo ID line: the ask goes after the IDs pass)
+- **Header:** None
+- **Button:** Visit website, **Check in** → https://rajkuthirhomestays.casa/deposit/{{1}}
+
+```
+Hello {{1}}, to complete your check-in at Raj Kuthir Homestays – Sobuj Potro, please open *Check in* below and pay the refundable security deposit of *₹2,500*.
+
+Your Wi-Fi details and contacts open on the same page once you're done. Our caretaker is on {{2}} if you need anything meanwhile.
+
+The deposit is refunded after check-out, once the villa is checked. Any trouble? Just reply here.
+```
