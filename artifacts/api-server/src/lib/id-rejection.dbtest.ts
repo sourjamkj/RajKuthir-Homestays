@@ -181,7 +181,7 @@ if (!url) {
     const { replyToIdBatch } = await import("./wa-id-batch");
     await replyToIdBatch(PHONE, bookingId);
     assert.equal(sent.length, 1);
-    assert.match(sent[0]!.interactive.body.text, /need a new photo/);
+    assert.match(sent[0]!.interactive.body.text, /needs? a new photo/);
   });
 
   test("in the chat, where no page shows the reason, a retake minutes later is answered", async () => {
