@@ -32,7 +32,7 @@ const TEMPLATES: { name: string; use: string }[] = [
   { name: 'rk_id_reminder_v2', use: 'ID still pending: 10 am, 3 pm and 8 pm in the 48 hours before check-in' },
   { name: 'rk_id_rejected', use: "An ID was turned down and the guest's 24-hour window is closed: which guest, the reason and an Upload IDs button. Inside the window a chat message with an Upload again button goes instead. Until Meta approves it, rk_id_reminder_v2 carries the link" },
   { name: 'rk_checkin_reminder_v2', use: 'Day before check-in, 10 am, with a Get directions button' },
-  { name: 'rk_deposit_due_v2', use: 'Check-in day, 12 noon, or at once from Guest arrived / the arrival QR: Pay deposit button, every 3 h until paid' },
+  { name: 'rk_deposit_due_v2', use: 'Check-in day, 10 am once every ID has passed, or at once from Guest arrived / the arrival QR: Check in button, every 3 h until paid' },
   { name: 'rk_stay_details_v2', use: 'Check-in welcome once the deposit is paid: Stay details button to the guest portal, which stops at check-out' },
   { name: 'rk_checkout_v2', use: 'Check-out day, 10 am' },
   { name: 'rk_deposit_refunded_v2', use: 'After you approve the deposit refund: tells the guest it is on its way back' },

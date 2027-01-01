@@ -59,6 +59,7 @@ test("the inbox copy reads the v2 body with its values", () => {
   const text = v2Preview("rk_deposit_due_v2", ["Riya", "+91 78726 85558"]);
   assert.match(text ?? "", /^Hello Riya, to complete your check-in[\s\S]*open \*Check in\*/);
   assert.match(text ?? "", /caretaker is on \+91 78726 85558/);
+  assert.doesNotMatch(text ?? "", /photo ID/);
   assert.equal(v2Preview("rk_checkin_welcome", ["Riya"]), null);
   assert.match(renderTemplatePreview("rk_booking_confirmation_v2", ["Riya", "RK-1"], "c.pdf"), /confirmation \(ref RK-1\)[\s\S]*\[Attachment: c\.pdf\]/);
 });

@@ -351,13 +351,17 @@ type TemplateSend = {
 
 export async function sendTemplate(given: TemplateSend): Promise<SendResult> {
   // The 10-step flow's rewritten guest templates go out under their new names (templates-v2.ts).
-  const { v2TemplateName, NO_REPLY_NAMES, TEMPLATE_UNAVAILABLE } = await import("./templates-v2");
+  const { v2TemplateName, NEWEST_NAMES, NO_REPLY_NAMES, TEMPLATE_UNAVAILABLE } = await import("./templates-v2");
   const input = { ...given, templateName: v2TemplateName(given.templateName) };
   // The version without the old buttons once Meta has approved it; the approved one until then. The stored
   // name stays the same either way, so manual-send rules keep matching.
-  const newer = NO_REPLY_NAMES[input.templateName];
-  let result = await postTemplate(newer ? { ...input, templateName: newer } : input);
-  if (newer && !result.ok && result.code !== undefined && TEMPLATE_UNAVAILABLE.has(result.code)) result = await postTemplate(input);
+  const [first = input.templateName, ...older] = [NEWEST_NAMES[input.templateName], NO_REPLY_NAMES[input.templateName], input.templateName]
+    .filter((name): name is string => Boolean(name));
+  let result = await postTemplate({ ...input, templateName: first });
+  for (const templateName of older) {
+    if (result.ok || result.code === undefined || !TEMPLATE_UNAVAILABLE.has(result.code)) break;
+    result = await postTemplate({ ...input, templateName });
+  }
   if (result.ok) {
     const { renderTemplatePreview } = await import("./whatsapp-templates");
     await mirrorToInbox(

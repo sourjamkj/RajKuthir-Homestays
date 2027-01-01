@@ -23,8 +23,8 @@ if (!url) {
   const { ensureWaInboundTables } = await import("./wa-webhook");
   const { runNotifications } = await import("./notifications");
   const { setOwnerSettingsState } = await import("./owner-settings-state");
-  const { NO_REPLY_NAMES } = await import("./templates-v2");
-  const NEWER = new Set(Object.values(NO_REPLY_NAMES));
+  const { NEWEST_NAMES, NO_REPLY_NAMES } = await import("./templates-v2");
+  const NEWER = new Set([...Object.values(NO_REPLY_NAMES), ...Object.values(NEWEST_NAMES)]);
   setOwnerSettingsState({ whatsappMode: "api", whatsappAutoSend: ["verification_reminder"] } as never);
   await ensureGuestDocumentSlots();
   await ensureWaInboundTables();
@@ -295,6 +295,11 @@ if (!url) {
   test("once Meta approves it, the template without the old buttons is the one sent", async () => {
     v3Approved = true;
     const { sendTemplate } = await import("./whatsapp-client");
+    await sendTemplate({ to: PHONE, templateName: "rk_deposit_due_v2", params: ["Asha", "+91 1"], urlButtonParam: "x" });
+    assert.deepEqual(sent.map((m) => m.template.name), ["rk_checkin_v4"]);
+
+    sent = [];
+    refusedNames.add("rk_checkin_v4");
     await sendTemplate({ to: PHONE, templateName: "rk_deposit_due_v2", params: ["Asha", "+91 1"], urlButtonParam: "x" });
     assert.deepEqual(sent.map((m) => m.template.name), ["rk_checkin_v3"]);
   });
