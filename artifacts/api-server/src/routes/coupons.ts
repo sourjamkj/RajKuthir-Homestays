@@ -2,7 +2,8 @@ import { Router, type IRouter } from "express";
 
 import { requireAdmin } from "../lib/admin-auth";
 import { parseNewCoupon, windowPeakProblem } from "../lib/coupon-rules";
-import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive, setCouponDinner } from "../lib/coupons-repo";
+import { createCoupon, ensureCouponTables, listCoupons, markDeliverablesReceived, setCouponActive, setCouponDinner, setCouponPosts } from "../lib/coupons-repo";
+import { postsNote } from "../lib/collab-stay-rules";
 import { logger } from "../lib/logger";
 import { getPeaks } from "../lib/rates-repo";
 
@@ -76,6 +77,27 @@ router.post("/admin/coupons/:id/cafe-dinner", requireAdmin, async (req, res) => 
   } catch (error) {
     logger.error({ err: error }, "Could not change coupon dinner");
     res.status(500).json({ error: "Could not change the dinner." });
+  }
+});
+
+/** The posts agreed on a code: what the confirmation, the stay page and the collab WhatsApp notes list. */
+router.post("/admin/coupons/:id/posts", requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = String(req.params.id);
+  const posts = typeof req.body?.posts === "string" ? postsNote(req.body.posts) : undefined;
+  // 500: it has to fit in one WhatsApp template variable beside the rest of the message.
+  if (!/^[0-9a-f-]{36}$/.test(id) || posts === undefined || (posts?.length ?? 0) > 500) {
+    res.status(400).json({ error: "Write the posts, one per line, in 500 characters or fewer." });
+    return;
+  }
+  try {
+    if (!(await ensureCouponTables())) throw new Error("coupon tables missing");
+    await setCouponPosts(id, posts);
+    logger.info({ couponId: id }, "Coupon agreed posts changed");
+    res.status(204).end();
+  } catch (error) {
+    logger.error({ err: error }, "Could not change coupon posts");
+    res.status(500).json({ error: "Could not save the posts." });
   }
 });
 

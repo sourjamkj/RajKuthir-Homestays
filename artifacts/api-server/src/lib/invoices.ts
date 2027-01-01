@@ -5,6 +5,8 @@ import { logger } from "./logger";
 import { sendEmail } from "./book-pay-notify";
 import QRCode from "qrcode";
 import { renderInvoicePdf } from "./invoice-pdf";
+import { dueDateOf, postsList } from "./collab-stay-rules";
+import { collabStayOf } from "./coupons-repo";
 import { withHouseRules } from "./house-rules";
 import { upiIntentUrl } from "./book-pay-rules";
 import { rupees, upiDetails } from "./whatsapp-templates";
@@ -322,7 +324,8 @@ export async function buildConfirmation(
       : null;
   // The receipt is the advance's own; next to later payments it has to say so.
   const receiptLine = receipt && payments.length > 0 ? `Advance: ${receipt}` : receipt;
-  const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt: receiptLine, money, asOf: now }));
+  const collab = await collabStayOf(booking.reference);
+  const pdf = await withHouseRules(await renderInvoicePdf(content, { kind: "confirmation", payment, receipt: receiptLine, money, asOf: now, collab: collab && { posts: postsList(collab.deliverablesNote), due: dueDateOf(booking.checkOut) } }));
   return { ok: true, invoice: { content, pdf, filename: pdfFilename(`Booking-Confirmation-${reference}`, now) } };
 }
 

@@ -31,6 +31,15 @@ if (!url) {
     const { rows } = await pool.query<{ kind: string; to_phone: string }>("SELECT kind::text, to_phone FROM whatsapp_messages WHERE booking_id = $1", [out.bookingId]);
     const to = new Map(rows.map((r) => [r.kind, r.to_phone]));
     assert.ok(to.has("verification_reminder") && to.has("collab_welcome"), [...to.keys()].join());
+    assert.ok(to.has("collab_deliverables"), "the posts note is queued from booking");
+    // The owner's list on the code replaces the standard one, in the queued note too.
+    const { setCouponPosts } = await import("./coupons-repo");
+    const stay = await collabStayOf(out.reference);
+    await setCouponPosts(stay!.couponId, "1 Reel; 1 carousel");
+    assert.equal((await collabStayOf(out.reference))?.deliverablesNote, "1 Reel; 1 carousel");
+    await scheduleForBooking(booking!);
+    const queued = await pool.query<{ preview: string }>("SELECT preview FROM whatsapp_messages WHERE booking_id = $1 AND kind = 'collab_deliverables'", [out.bookingId]);
+    assert.match(queued.rows[0]!.preview, /1 Reel; 1 carousel/);
     assert.equal(to.get("collab_cafe_dinner"), to.get("collab_welcome"), "the café note goes to the owner");
     assert.ok((await endTestStay()).ok);
   });

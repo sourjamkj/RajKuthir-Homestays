@@ -41,21 +41,47 @@ export function deliverablesParam(note: string | null | undefined): string {
  */
 export const collabWelcomeAt = (checkIn: string): Date => istMoment(checkIn, 12);
 
-/** Post reminders: 11 am the day after check-out, on day 5 and on the due day (day 7). */
-const REMINDER_DAYS = [1, 5, DUE_DAYS] as const;
+/** The same agreed posts, one per line, for the confirmation PDF, the stay page and the console. */
+export const postsList = (note: string | null | undefined): string[] =>
+  deliverablesParam(note).split(";").map((p) => p.trim()).filter(Boolean);
+
+/** What the owner types in the console (a post per line) as stored; empty goes back to the offer's or the standard list. */
+export const postsNote = (text: string): string | null =>
+  text.split(/[\n;]/).map((p) => p.replace(/^\s*[•*-]\s*/, "").trim()).filter(Boolean).join("; ") || null;
+
+/**
+ * The guest's post notes (owner, 1 Jan 2027): the day before check-in to reconfirm the list (10 am, with the arrival
+ * reminder), on check-out day as what is now due (10 am, with the check-out note), then 11 am on day 5 and on the due day.
+ */
+const CHASE_DAYS = [5, DUE_DAYS] as const;
 const REMINDER_HOUR = 11;
-/** The owner is told on day 8 if the posts aren't marked received, instead of a 4th reminder. */
+const STAY_NOTE_HOUR = 10;
+/** The owner is told on day 8 if the posts aren't marked received, instead of another reminder. */
 export const OWNER_ALERT_DAY = DUE_DAYS + 1;
 
-export function reminderSlots(checkOut: string): Date[] {
-  return REMINDER_DAYS.map((d) => istMoment(addDays(checkOut, d), REMINDER_HOUR));
+export function reminderSlots(checkIn: string, checkOut: string): Date[] {
+  return [
+    istMoment(addDays(checkIn, -1), STAY_NOTE_HOUR),
+    istMoment(checkOut, STAY_NOTE_HOUR),
+    ...CHASE_DAYS.map((d) => istMoment(addDays(checkOut, d), REMINDER_HOUR)),
+  ];
 }
 
-export const firstDeliverablesReminder = (checkOut: string): Date => reminderSlots(checkOut)[0]!;
+/** The first note still worth sending: a late booking skips one that is more than a day old. */
+export const firstDeliverablesReminder = (checkIn: string, checkOut: string, now: Date): Date => {
+  const slots = reminderSlots(checkIn, checkOut);
+  return slots.find((slot) => slot.getTime() >= now.getTime() - 24 * 60 * 60 * 1000) ?? slots.at(-1)!;
+};
+
+/** The posts as a note sent at `at` words them: before the stay it also asks the guest to confirm. */
+export function reminderPosts(note: string | null | undefined, checkIn: string, at: Date): string {
+  const posts = deliverablesParam(note);
+  return at.getTime() < istMoment(checkIn, 0).getTime() ? `${posts} (please reply to confirm these before your stay)` : posts;
+}
 
 /** The next step after one done at `now`: the next reminder, then the day-8 owner alert, then nothing. */
-export function nextDeliverablesStep(checkOut: string, now: Date): Date | null {
-  const slots = [...reminderSlots(checkOut), istMoment(addDays(checkOut, OWNER_ALERT_DAY), REMINDER_HOUR)];
+export function nextDeliverablesStep(checkIn: string, checkOut: string, now: Date): Date | null {
+  const slots = [...reminderSlots(checkIn, checkOut), istMoment(addDays(checkOut, OWNER_ALERT_DAY), REMINDER_HOUR)];
   return slots.find((slot) => slot.getTime() > now.getTime() + 60 * 60 * 1000) ?? null;
 }
 

@@ -104,6 +104,8 @@ export async function renderInvoicePdf(
     money?: ConfirmationMoney;
     /** Kind "confirmation": when it was made, so an older copy can be told from the latest. */
     asOf?: Date;
+    /** Kind "confirmation", collab-code stays only: the agreed posts and their due date. */
+    collab?: { posts: string[]; due: string } | null;
   } = {},
 ): Promise<Uint8Array> {
   // A summary shares the confirmation's layout (guest, stay, QR) but is about
@@ -295,6 +297,23 @@ export async function renderInvoicePdf(
     y -= 26;
     page.drawRectangle({ x: totalsX - 8, y: y - 6, width: right - totalsX + 8, height: 22, color: GREEN });
     page.drawText(pdfSafe("PAID IN FULL"), { x: totalsX, y, size: 10, font: bold, color: rgb(1, 1, 1) });
+  }
+
+  if (!summary && confirmation && options.collab) {
+    const rows = options.collab.posts.flatMap((post) => wrap(pdfSafe(post), regular, 9.5, right - left - 12).map((text, i) => ({ text, bullet: i === 0 })));
+    let target = page;
+    y -= 30;
+    // The footer starts at 72; a long bill sends the list to its own page.
+    if (y - 14 * rows.length < 96) {
+      target = pdf.addPage([595.28, 841.89]);
+      y = 841.89 - 72;
+    }
+    target.drawText(pdfSafe(`YOUR COLLAB: AGREED POSTS, DUE BY ${prettyDate(options.collab.due).toUpperCase()}`), { x: left, y, size: 8, font: bold, color: MUTED });
+    for (const row of rows) {
+      y -= 14;
+      if (row.bullet) target.drawText("•", { x: left, y, size: 9.5, font: regular, color: GREEN });
+      target.drawText(row.text, { x: left + 12, y, size: 9.5, font: regular, color: INK });
+    }
   }
 
   // Footer
