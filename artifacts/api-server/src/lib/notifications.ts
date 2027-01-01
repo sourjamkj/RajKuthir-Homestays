@@ -49,7 +49,7 @@ import { guestApiSendingOn } from "./whatsapp-mode";
 import { pool } from "@workspace/db";
 import { whatsappMode, autoSendKinds, waTakeoverHoldOn } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
-import { cafePhone, collabMessagesOn, collabWelcomeAt, collabWelcomeTemplate, deliverablesParam, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep, reminderPosts } from "./collab-stay-rules";
+import { CONFIRM_ASK, cafePhone, collabMessagesOn, collabWelcomeAt, collabWelcomeTemplate, deliverablesParam, firstDeliverablesReminder, isOwnerAlertStep, nextDeliverablesStep, reminderPosts } from "./collab-stay-rules";
 import { collabStayOf } from "./coupons-repo";
 import { ensureReviewTables } from "./reviews-migrate";
 import { ID_REJECTED, sendRejection, untoldRejection, type Rejection } from "./id-rejection";
@@ -597,9 +597,10 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
         // The dinner and the agreed posts as they stand now, not as they were when the note was queued.
         if (message.kind !== "collab_cafe_dinner") {
           const name = message.kind === "collab_welcome" ? collabWelcomeTemplate(collab.cafeDinner) : message.templateName;
-          const posts = message.ownerEditedAt
+          // The owner's own edit stands; "Send now" alone must not carry the ask-to-confirm into a later note.
+          const posts = message.ownerEditedAt && !(message.sentAt && message.templateParams[1]?.endsWith(CONFIRM_ASK))
             ? message.templateParams[1]!
-            : message.kind === "collab_deliverables" ? reminderPosts(collab.deliverablesNote, stay.check_in, now) : deliverablesParam(collab.deliverablesNote);
+            : message.kind === "collab_deliverables" ? reminderPosts(collab.deliverablesNote, stay.check_in, now, Boolean(message.sentAt)) : deliverablesParam(collab.deliverablesNote);
           if (name !== message.templateName || posts !== message.templateParams[1]) {
             message.templateName = name;
             message.templateParams = message.templateParams.map((p, i) => (i === 1 ? posts : p));
