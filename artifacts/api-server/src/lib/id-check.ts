@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { bookings, db, guestDocuments } from "@workspace/db";
+import { bookings, db, guestDocuments, pool } from "@workspace/db";
 
 import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
@@ -13,7 +13,7 @@ import { autoSendKinds } from "./owner-settings-state";
 import { notifyOwner } from "./owner-alerts";
 import { isWhatsappConfigured } from "./whatsapp-client";
 import { logger } from "./logger";
-import type { IdTypeKey } from "./guest-id-rules.ts";
+import { ID_TYPES, PDF_BOTH_SIDES, missingSides, type IdTypeKey } from "./guest-id-rules.ts";
 
 /** Recorded in guest_documents.verified_by when Claude's check accepted or rejected an ID. */
 export const VERIFIED_BY_CLAUDE = "claude";
@@ -38,7 +38,9 @@ export type IdCheckResult =
 export async function checkUploadedIds(bookingId: string, slots: number[], via: IdUploadVia = "page"): Promise<IdCheckResult> {
   const booking = (await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1))[0];
   if (!booking) return { ran: false };
-  const rows = (await slotsForBooking(bookingId)).filter((r) => r.status === "submitted" && slots.includes(r.slot));
+  const all = await slotsForBooking(bookingId);
+  const owes = (slot: number) => missingSides(all.filter((r) => r.slot === slot)).length > 0;
+  const rows = all.filter((r) => slots.includes(r.slot) && (r.status === "submitted" || (r.status === "verified" && owes(r.slot))));
   if (!rows.length) return { ran: false };
 
   const files: Array<{ filename: string; mimeType: string; fileData: Buffer; expected: ExpectedFile }> = [];
@@ -79,6 +81,10 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
       .set({ status: "verified", verifiedAt: new Date(), verifiedBy: VERIFIED_BY_CLAUDE })
       .where(and(inArray(guestDocuments.id, cleanIds), eq(guestDocuments.status, "submitted"), isNull(guestDocuments.deletedAt)));
   }
+
+  // One photo with both sides of the card counts as both, only because the check saw both.
+  const whole = rows.filter((r, i) => !reasons.has(r.slot) && checks[i]?.bothSides && ["Front", "Back"].includes(r.side) && ID_TYPES[r.idType as IdTypeKey]?.sides.includes("Back"));
+  if (whole.length) await pool.query("UPDATE guest_document_slots SET side = $2 WHERE document_id = ANY($1::uuid[])", [whole.map((r) => r.documentId), PDF_BOTH_SIDES]);
 
   let missingGuests = false;
   // Also when another guest was just turned down: it clears the rejections these IDs replaced.

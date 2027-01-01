@@ -20,7 +20,7 @@ import {
 } from "../lib/deposit-repo";
 import { requireAdmin } from "../lib/admin-auth";
 import { guestTier } from "../lib/booking-flow-rules";
-import { guestContactFor, onboardingStatusOf, stayIdsVerified } from "../lib/guest-onboarding-repo";
+import { currentRejection, guestContactFor, onboardingStatusOf, stayIdsVerified } from "../lib/guest-onboarding-repo";
 import { getGuestInfo } from "../lib/guest-info-repo";
 import { caretakerWhatsappNumber, ownerWhatsappNumber } from "../lib/owner-settings-state";
 import { stayPack, wifiMissingAlert } from "../lib/stay-pack-rules";
@@ -110,7 +110,8 @@ router.post("/deposit/view", async (req, res) => {
     // notes, from check-in day until the 11 am check-out, then they are gone.
     const balancePaise = await checkinBalancePaise(deposit.bookingId);
     const staying = guestTier({ status: deposit.status, checkIn: deposit.checkIn, checkOut: deposit.checkOut, depositPaid: deposit.paidAt !== null, idsVerified, balancePaid: balancePaise === 0 }, new Date()) === "in_house";
-    const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" ? "checking" : "needed";
+    // A turned-down file waits on the guest, not on a check.
+    const ids = idsVerified ? "done" : (await onboardingStatusOf(deposit.bookingId)) === "submitted" && !(await currentRejection(deposit.bookingId)) ? "checking" : "needed";
     const pack = staying ? stayPack(await getGuestInfo(), { host: ownerWhatsappNumber(), caretaker: caretakerWhatsappNumber() }) : null;
     const stay = pack && { ...pack, wifiQrSvg: await wifiQrSvg(pack) };
     // Not awaited: the guest's page never waits on an alert (notifyOwner doesn't throw).

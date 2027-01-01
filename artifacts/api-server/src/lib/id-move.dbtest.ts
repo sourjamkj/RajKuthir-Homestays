@@ -24,7 +24,7 @@ if (!url) {
     const ids: string[] = [];
     for (const name of ["Asha Sen", "Ravi Sen"]) {
       const id = (await pool.query("INSERT INTO guest_documents (id, booking_id, guest_id, document_type, status) VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'x', 'verified') RETURNING id", [booking])).rows[0].id;
-      await pool.query("INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side) VALUES ($1, $2, 1, $3, 'adult', 'aadhaar', 'Front')", [id, booking, name]);
+      await pool.query("INSERT INTO guest_document_slots (document_id, booking_id, slot, guest_name, guest_age, id_type, side) VALUES ($1, $2, 1, $3, 'adult', 'passport', 'Photo page')", [id, booking, name]);
       ids.push(id);
     }
     const out = await moveDocumentToGuest(booking, ids[1]!, null, "Ravi Sen");

@@ -457,7 +457,7 @@ export function buildGuestMcpServer(): McpServer {
       title: "Send the staying guest their stay page button",
       description:
         "Use when a guest checking in today or staying now asks for the Wi-Fi, contacts, house rules or their stay page, or for help with check-in. Pass messageId (their latest WhatsApp message id); the stay comes from their number, never from you. " +
-        "The server sends them a WhatsApp button to their stay page: the deposit payment until it is paid, then the Wi-Fi, contacts and house rules once every guest's ID is verified and no balance is left, which close at the 11 am check-out. " +
+        "The server sends them a WhatsApp button to their stay page: the ID upload, the deposit payment once every ID has passed, then the Wi-Fi, contacts and house rules once every guest's ID is verified and no balance is left, which close at the 11 am check-out. " +
         "It opens on check-in day only. After it is sent, say in one line that the button is just above; never type the Wi-Fi, contacts or link yourself. If it is not sent, pass the reason on kindly.",
       inputSchema: { messageId: z.string().min(5).max(128) },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -482,9 +482,12 @@ export function buildGuestMcpServer(): McpServer {
       if (!stays[0]) return json({ sent: false, reason: "No stay checks in today or is under way on this number; the stay page opens on check-in day." });
       const deposit = await depositTokenFor(stays[0].id);
       if (!deposit) return { content: [{ type: "text" as const, text: "This stay has no stay page yet; hand off." }], isError: true };
+      const idsVerified = await stayIdsVerified(stays[0].id);
       const body = !deposit.paid
-        ? "Here is your stay page. Add a photo ID for every guest, then pay the refundable ₹2,500 security deposit there; the Wi-Fi, contacts and house rules open on the same page once it is paid and every guest's ID is verified."
-        : (await stayIdsVerified(stays[0].id))
+        ? idsVerified
+          ? "Here is your stay page. Your IDs have passed: pay the refundable ₹2,500 security deposit there, and the Wi-Fi, contacts and house rules open on the same page."
+          : "Here is your stay page. Add a photo ID for every guest there. The security deposit opens on the same page once every ID has passed."
+        : idsVerified
           ? (await balanceSettled(stays[0].id))
             ? "Here is your stay page with the Wi-Fi, contacts and house rules. It works until check-out at 11 am."
             : "Here is your stay page. A balance is still to be paid: pay it from the page, and the Wi-Fi, contacts and house rules open there once it is received."
@@ -495,7 +498,7 @@ export function buildGuestMcpServer(): McpServer {
       await getOrCreateConversation(to)
         .then(() => storeOutbound({ waId: sent.providerMessageId, phone: to, type: "interactive", text: body, payload: { source: "hermes", kind: "stay_page", bookingId: stays[0]!.id, depositPaid: deposit.paid } }))
         .catch((error) => logger.warn({ err: error }, "Could not record the stay page send"));
-      return json({ sent: true, depositPaid: deposit.paid });
+      return json({ sent: true, depositPaid: deposit.paid, idsVerified, ...(idsVerified ? {} : { note: "IDs are not all passed: ask only for the IDs. Do not ask them to pay the deposit yet." }) });
     },
   );
 

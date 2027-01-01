@@ -55,6 +55,15 @@ export function requiredSides(idType: IdTypeKey, foreign: boolean): string[] {
   return sides;
 }
 
+/** Sides one guest's ID still lacks: what their type needs, less the files not turned down. */
+export function missingSides(files: ReadonlyArray<{ idType: string; side: string; status: string }>): string[] {
+  const have = files.filter((f) => f.status !== "rejected");
+  const type = have[0]?.idType;
+  const sides = have.map((f) => f.side);
+  if (!isIdType(type) || sides.includes(PDF_BOTH_SIDES)) return [];
+  return requiredSides(type, sides.includes(VISA_SIDE)).filter((s) => !sides.includes(s));
+}
+
 export type SlotFile = { side: string };
 export type GuestSlotInput = {
   slot: number;
@@ -105,7 +114,8 @@ export function partyProblem(input: { booked: number; keptSlots: number[]; slots
   }
 
   for (let n = 1; n <= booked; n += 1) {
-    if (!seen.has(n)) return `Your booking is for ${booked} guest${booked === 1 ? "" : "s"}. Add an ID for Guest ${n}.`;
+    // Enough guests is enough: an extra one may stand in for a place number.
+    if (!seen.has(n) && seen.size < booked) return `Your booking is for ${booked} guest${booked === 1 ? "" : "s"}. Add an ID for Guest ${n}.`;
   }
   return null;
 }

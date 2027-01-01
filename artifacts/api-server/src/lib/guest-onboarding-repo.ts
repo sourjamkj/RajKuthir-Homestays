@@ -33,7 +33,7 @@ import {
 } from "./document-security.ts";
 import { openFile, sealFile } from "./id-file-crypto.ts";
 import { guestLookupPhones, whatsappReadyPhone } from "./phone-format.ts";
-import { moveTarget, documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
+import { missingSides, moveTarget, documentLabel, partyProblem, replacedRejections, MAX_FILES_PER_SUBMIT, type GuestSlotInput, type IdTypeKey } from "./guest-id-rules.ts";
 import { sortStack, stackProblem, type StackAssignment, type StackGuest } from "./stack-sort.ts";
 import { ensureGuestDocumentSlots, slotsForBooking, documentIdsForSlot, listedGuestCounts, verifiedGuestCoverage, verifiedGuestCoverageAll } from "./guest-id-slots.ts";
 import { logger } from "./logger";
@@ -740,12 +740,18 @@ export async function stayIdsVerified(bookingId: string): Promise<boolean> {
   // Every guest the booking lists needs a verified ID, whatever the row says (owner's rule, 14 Dec 2026).
   if (!(await partyCovered(bookingId))) return false;
   if (row?.status === "verified") return true;
+  if (await someSideMissing(bookingId)) return false;
 
   const documents = await db
     .select({ status: guestDocuments.status })
     .from(guestDocuments)
     .where(and(eq(guestDocuments.bookingId, bookingId), isNull(guestDocuments.deletedAt)));
   return documentsSayVerified(documents);
+}
+
+async function someSideMissing(bookingId: string): Promise<boolean> {
+  const rows = await slotsForBooking(bookingId);
+  return [...new Set(rows.map((r) => r.slot))].some((slot) => missingSides(rows.filter((r) => r.slot === slot)).length > 0);
 }
 
 /**
@@ -880,6 +886,8 @@ export async function markStayVerifiedFromDocuments(bookingId: string, admin: st
   if (!documentsSayVerified(rows)) return false;
   // Every guest the booking lists needs a verified ID, not just every file on hand (owner's rule, 14 Dec 2026).
   if (!(await partyCovered(bookingId))) return false;
+  // The owner's own Verify always wins; Claude's check also needs every side.
+  if (admin === "claude" && (await someSideMissing(bookingId))) return false;
 
   const existing = (
     await db.select({ id: guestOnboarding.id, status: guestOnboarding.status })
@@ -1066,17 +1074,34 @@ export async function allowReupload(booking: { id: string; checkOut: string }, n
  */
 export async function partyForPage(bookingId: string) {
   const rows = await slotsForBooking(bookingId);
-  const bySlot = new Map<number, { slot: number; name: string; age: string; idType: string; rejected: boolean; reason: string | null }>();
-  for (const row of rows) {
-    const cur = bySlot.get(row.slot) ?? { slot: row.slot, name: row.guestName, age: row.guestAge, idType: row.idType, rejected: false, reason: null };
-    if (row.status === "rejected") { cur.rejected = true; cur.reason = cur.reason ?? row.rejectionReason; }
-    bySlot.set(row.slot, cur);
-  }
-  const all = [...bySlot.values()].sort((a, b) => a.slot - b.slot);
+  const verified = (await db.select({ status: guestOnboarding.status }).from(guestOnboarding).where(eq(guestOnboarding.bookingId, bookingId)).limit(1))[0]?.status === "verified";
+  const all = [...new Set(rows.map((r) => r.slot))].sort((a, b) => a - b).map((slot) => {
+    const mine = rows.filter((r) => r.slot === slot);
+    const down = mine.find((r) => r.status === "rejected");
+    const owed = down || verified ? [] : missingSides(mine);
+    return {
+      slot, name: mine[0]!.guestName, age: mine[0]!.guestAge, idType: mine[0]!.idType,
+      rejected: Boolean(down) || owed.length > 0,
+      reason: down ? down.rejectionReason : owed.length ? `The ${owed.join(" and ").toLowerCase()} is still needed. Add both sides here; one photo showing both is fine.` : null,
+      // Nothing of theirs has been accepted, so the guest may remove the entry if the booking doesn't need it.
+      removable: mine.every((r) => r.status === "rejected"),
+    };
+  });
   return {
     accepted: all.filter((g) => !g.rejected).map(({ slot, name, age, idType }) => ({ slot, name, age, idType })),
-    rejected: all.filter((g) => g.rejected).map(({ slot, name, age, idType, reason }) => ({ slot, name, age, idType, reason })),
+    rejected: all.filter((g) => g.rejected).map(({ slot, name, age, idType, reason, removable }) => ({ slot, name, age, idType, reason, removable })),
   };
+}
+
+/** The guest drops a turned-down entry the booking doesn't need: a wrong name or a duplicate. The files stay on record. */
+export async function removeTurnedDownGuest(bookingId: string, booked: number, slot: number): Promise<"removed" | "needed" | "no"> {
+  const rows = await slotsForBooking(bookingId);
+  const mine = rows.filter((r) => r.slot === slot);
+  if (!mine.length || mine.some((r) => r.status !== "rejected")) return "no";
+  if (new Set(rows.map((r) => r.slot)).size - 1 < Math.max(1, booked)) return "needed";
+  await retireRejections(mine.map((r) => r.documentId));
+  await markStayVerifiedFromDocuments(bookingId, "claude");
+  return "removed";
 }
 
 export async function currentRejection(bookingId: string): Promise<{ reason: string | null } | null> {

@@ -22,6 +22,8 @@ COPY rk_cache.py test_rk_cache.py patch_cache.py /opt/rk/
 RUN cd /opt/rk && python -m unittest -q test_rk_cache && python patch_cache.py
 
 ENV HERMES_HOME=/data/hermes
+# Dates in the chat are India's: in UTC, "tomorrow" is a day off until 5:30 am.
+ENV TZ=Asia/Kolkata
 # Owner's chat as home channel, so guests never see the "No home channel" setup prompt.
 ENV WHATSAPP_CLOUD_HOME_CHANNEL=916290399165
 # No "⚡ Interrupting current task" reply when a guest sends two messages quickly.

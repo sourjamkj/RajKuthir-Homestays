@@ -6,7 +6,7 @@ import { hashesOnStay } from "./document-hashes";
 import { notifyOwner } from "./owner-alerts";
 import { logger } from "./logger";
 import { MAX_FILES_PER_SUBMIT } from "./guest-id-rules";
-import { assignmentsFromRead } from "./id-read-rules";
+import { assignmentsFromRead, placeOf } from "./id-read-rules";
 import { readIdFiles } from "./id-reader";
 import { idCheckOn } from "./id-check-rules";
 import { checkUploadedIds } from "./id-check";
@@ -154,7 +154,7 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
       if (!attachments.length) continue;
 
       const names = attachments.map((file) => file.filename);
-      if (!looksLikeIdMail(message.subject, names)) continue;
+      const named = looksLikeIdMail(message.subject, names);
 
       const shas = attachments.map((file) => createHash("sha256").update(file.content).digest("hex"));
       const key = idMailKey(message, shas);
@@ -164,6 +164,8 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
         { from: message.from, subject: message.subject, body: message.body, filenames: names },
         list,
       );
+      // Without those words, only a mail from the guest's own address or quoting our reference is looked into.
+      if (!named && match?.via !== "sender" && match?.via !== "reference") continue;
       if (!match) {
         result.unmatched += 1;
         logger.info({ subject: message.subject, files: names.length }, "ID-like email matched no booking, left alone");
@@ -193,19 +195,32 @@ export async function fileGuestIdEmails(messages: MailMessage[]): Promise<IdMail
         continue;
       }
 
-      const batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
-      const files = batch.map(({ file }) => ({
+      let batch = fresh.slice(0, MAX_FILES_PER_SUBMIT);
+      let files = batch.map(({ file }) => ({
         filename: file.filename,
         mimeType: file.contentType || "application/octet-stream",
         fileData: file.content,
       }));
+      let reads: Awaited<ReturnType<typeof readIdFiles>> = null;
+      if (!named) {
+        reads = await readIdFiles(files);
+        if (!reads) continue; // the reader is out for now: the next sync tries again
+        const isId = reads.map((read) => Boolean(placeOf(read)));
+        batch = batch.filter((_, i) => isId[i]);
+        files = files.filter((_, i) => isId[i]);
+        reads = reads.filter((_, i) => isId[i]).map((read, i) => ({ ...read, index: i + 1 }));
+        if (!files.length) {
+          await markMailDone(key, "not_an_id", match.bookingId);
+          continue;
+        }
+      }
       const upload = await adminUploadStack({
         bookingId: match.bookingId,
         uploadedBy: `email:${message.from || "unknown"}`.slice(0, 100),
         checkRules: true,
         // File names like 1000042771.jpg say nothing, so the photos themselves are read for name, type and side.
         sortWith: async (party, leadName) => {
-          const reads = await readIdFiles(files);
+          reads ??= await readIdFiles(files);
           return reads ? assignmentsFromRead(reads, files, party, leadName) : null;
         },
         files,

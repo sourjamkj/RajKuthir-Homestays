@@ -231,6 +231,8 @@ if (!url) {
     )).rows[0].id;
     await pool.query("INSERT INTO guest_document_slots VALUES ($1, $2, $3, $4, 'adult', 'aadhaar', $5)", [id, bookingId, slot, `Guest ${slot} Name`, side]);
   };
+  /** Both sides accepted: a front alone no longer counts as a guest's whole ID. */
+  const whole = async (slot: number) => { await onFile(slot, "Front", "verified"); await onFile(slot, "Back", "verified"); };
   const live = async () => (await pool.query(
     `SELECT s.slot, s.side, d.status::text FROM guest_documents d JOIN guest_document_slots s ON s.document_id = d.id
       WHERE d.booking_id = $1 AND d.deleted_at IS NULL ORDER BY s.slot, s.side, d.status::text`, [bookingId])).rows.map((r) => `${r.slot} ${r.side} ${r.status}`);
@@ -238,16 +240,16 @@ if (!url) {
 
   test("IDs resent in the chat replace the rejected ones, and the stay is verified once all are in", async () => {
     readable = true;
-    await onFile(1, "Front", "verified");
+    await whole(1);
     await onFile(2, "Front", "rejected");
     await onFile(2, "Back", "rejected");
     await onFile(2, "Front", "submitted");
     await checkUploadedIds(bookingId, [2], "chat");
-    assert.deepEqual(await live(), ["1 Front verified", "2 Back rejected", "2 Front verified"], "the back is still asked for");
+    assert.deepEqual(await live(), ["1 Back verified", "1 Front verified", "2 Back rejected", "2 Front verified"], "the back is still asked for");
     assert.notEqual(await stayStatus(), "verified");
     await onFile(2, "Back", "submitted");
     await checkUploadedIds(bookingId, [2], "chat");
-    assert.deepEqual(await live(), ["1 Front verified", "2 Back verified", "2 Front verified"]);
+    assert.deepEqual(await live(), ["1 Back verified", "1 Front verified", "2 Back verified", "2 Front verified"]);
     assert.equal(await stayStatus(), "verified");
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM guest_documents WHERE booking_id = $1 AND status = 'rejected' AND file_data IS NOT NULL", [bookingId]);
     assert.equal(rows[0].n, 2, "the rejected files stay on record");
@@ -257,17 +259,18 @@ if (!url) {
     const { clearReplacedRejectionsOnce, partyForPage } = await import("./guest-onboarding-repo");
     await pool.query("CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz)");
     await pool.query("UPDATE bookings SET guests = 4 WHERE id = $1", [bookingId]);
-    for (const slot of [1, 2, 3]) await onFile(slot, "Front", "verified");
+    for (const slot of [1, 2, 3]) await whole(slot);
     await onFile(3, "Front", "rejected");
     await onFile(3, "Back", "rejected");
     await clearReplacedRejectionsOnce();
-    assert.deepEqual(await live(), ["1 Front verified", "2 Front verified", "3 Front verified"]);
+    assert.deepEqual(await live(), ["1 Back verified", "1 Front verified", "2 Back verified", "2 Front verified", "3 Back verified", "3 Front verified"]);
     const page = await partyForPage(bookingId);
     assert.deepEqual([page.accepted.map((g) => g.slot), page.rejected], [[1, 2, 3], []], "guest 4 is the only one asked for");
     assert.notEqual(await stayStatus(), "verified", "guest 4 has no ID");
     assert.equal(sent.length, 0);
     readable = true;
     await onFile(4, "Front", "submitted");
+    await onFile(4, "Back", "submitted");
     await checkUploadedIds(bookingId, [4], "chat");
     assert.equal(await stayStatus(), "verified");
     await onFile(4, "Back", "rejected");
@@ -277,7 +280,7 @@ if (!url) {
 
   test("the page takes the guest it asks for again, though one side came in the chat", async () => {
     const { submitGuestOnboarding, partyForPage } = await import("./guest-onboarding-repo");
-    await onFile(1, "Front", "verified");
+    await whole(1);
     await onFile(2, "Front", "verified");
     await onFile(2, "Back", "rejected");
     assert.deepEqual((await partyForPage(bookingId)).rejected.map((g) => g.slot), [2]);
@@ -289,7 +292,7 @@ if (!url) {
       ] }],
     } as never);
     assert.equal(result.ok, true, JSON.stringify(result));
-    assert.deepEqual(await live(), ["1 Front verified", "2 Back submitted", "2 Front submitted"]);
+    assert.deepEqual(await live(), ["1 Back verified", "1 Front verified", "2 Back submitted", "2 Front submitted"]);
   });
 
   test("once Meta approves it, the template without the old buttons is the one sent", async () => {

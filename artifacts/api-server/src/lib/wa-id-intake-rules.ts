@@ -30,7 +30,7 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
     case "waiting":
       return "[Image note: the guest's image is received and will be read shortly. Thank them. Do not ask them to send it again and do not hand off.]";
     case "filed":
-      return "[Image note: the guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
+      return "[Image note: do not ask for the security deposit; it opens only after every ID has passed. The guest sent an ID document in the chat. It has been filed to their stay and is being checked under the West Bengal Government guidelines. Thank the guest and say the ID is received; if anything else is needed they will get a message with a link. Do not discuss what is on it, do not ask them to upload it again, and do not hand off.]";
     case "duplicate":
       return "[Image note: the guest sent an ID document that is already on their stay. Thank them and say it is already received. Do not discuss what is on it and do not hand off.]";
     case "complete":
@@ -44,6 +44,14 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
     case "unclear":
       return "[Image note: the guest sent one side of an ID in the chat, and it could not be matched to a guest on the booking (no name on that side). It has not been filed and it is not rejected. Thank them, and politely ask them to send the front and the back of that ID together, one right after the other, or as one photo or PDF showing both sides, so it can be matched to the right guest. Do not discuss what is on it and do not hand off.]";
   }
+}
+
+/** The note once the check has already answered: what Hermes tells the guest in this very reply. */
+export function checkedIdNote(turnedDown: number, owed: string[], verified: boolean): string {
+  const end = " Do not discuss what is on the document, do not hand off, and do not ask for the security deposit.]";
+  if (turnedDown) return "[Image note: the ID was checked just now and not accepted. A message with the reason and an upload button has already been sent. In one short line ask them to send it again as that message says; do not repeat the reason." + end;
+  if (verified) return "[Image note: the ID was checked just now and every ID for the stay is accepted. Thank them and say their IDs are done." + end;
+  return `[Image note: the ID was checked just now and accepted. Thank them and say what is still needed: ${owed.join("; ") || "the remaining IDs"}. A photo showing both sides is fine.` + end;
 }
 
 /**

@@ -188,7 +188,14 @@ test("auth · both repo read paths go through the booking-scoped check", () => {
 test("auth · guests have no document read path at all", () => {
   const routes = strip(read("../routes/guest-onboarding.ts"));
   const guestRoutes = routes.match(/router\.\w+\("\/guest\/[^"]*"/g) ?? [];
-  assert.deepEqual(guestRoutes.sort(), ['router.post("/guest/onboarding/lookup"', 'router.post("/guest/onboarding/submit"']);
+  assert.deepEqual(guestRoutes.sort(), ['router.post("/guest/onboarding/check"', 'router.post("/guest/onboarding/lookup"', 'router.post("/guest/onboarding/remove"', 'router.post("/guest/onboarding/submit"']);
+  // check looks only at the file just sent, remove only drops an entry: neither reads a stored one, and both act on the token's own booking.
+  for (const path of ["check", "remove"]) {
+    const from = routes.indexOf(`"/guest/onboarding/${path}"`);
+    const route = routes.slice(from, routes.indexOf("\n});", from));
+    assert.doesNotMatch(route, /getAdminDocument|listAdminDocuments|slotsForBooking/, `the guest ${path} route started reading documents`);
+    assert.match(route, /findOnboarding\(token\)/);
+  }
   const lookup = routes.slice(routes.indexOf('"/guest/onboarding/lookup"'), routes.indexOf('"/guest/onboarding/submit"'));
   assert.doesNotMatch(lookup, /document|fileData/i, "the guest lookup started returning documents");
   // A guest's token can only ever write to its own booking.

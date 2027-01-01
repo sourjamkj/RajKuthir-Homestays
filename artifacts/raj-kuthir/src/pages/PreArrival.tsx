@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CameraIcon, CaretDownIcon, CheckCircleIcon, ExternalIcon, SpinnerIcon, UploadIcon } from '@/components/icons';
 import { GuestShell, Lead, MessageHost, PanelError } from '@/components/GuestShell';
 import { stayDates, todayInIndia } from '@/lib/stay-view';
@@ -42,7 +42,7 @@ type Lookup = {
   party?: {
     booked: number;
     accepted: PartyGuest[];
-    rejected: Array<PartyGuest & { reason: string | null }>;
+    rejected: Array<PartyGuest & { reason: string | null; removable?: boolean }>;
     extraRates: ExtraGuestRates | null;
   };
 };
@@ -54,7 +54,7 @@ type Lookup = {
 const DOCUMENT_ACCEPT = 'image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf';
 
 type SlotFile = { checking: true } | PhotoCheck;
-type Card = { slot: number; name: string; age: 'adult' | 'child'; idType: IdTypeKey; foreign: boolean; files: Record<string, SlotFile>; reason?: string | null; added?: boolean };
+type Card = { slot: number; name: string; age: 'adult' | 'child'; idType: IdTypeKey; foreign: boolean; files: Record<string, SlotFile>; reason?: string | null; added?: boolean; removable?: boolean; both?: boolean };
 
 const blankCard = (slot: number, name = '', added = false): Card => ({ slot, name, age: 'adult', idType: 'aadhaar', foreign: false, files: {}, added });
 
@@ -70,7 +70,7 @@ function cardSides(card: Card): string[] {
   const sides = requiredSides(card.idType, card.foreign);
   const front = card.files.Front;
   const pdfFront = front && 'ok' in front && front.ok && front.mimeType === 'application/pdf';
-  return pdfFront && sides.includes('Back') ? sides.filter((s) => s !== 'Back') : sides;
+  return (pdfFront || card.both) && sides.includes('Back') ? sides.filter((s) => s !== 'Back') : sides;
 }
 
 /** What stops this card going up: repeated files by side, and everything still missing in words; complete when nothing is. */
@@ -158,15 +158,12 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
         const rejected = new Map((data.party?.rejected ?? []).map((g) => [g.slot, g]));
         // One card per guest still to do: the rejected ones (with the reason),
         // then any booked guest not yet uploaded. Accepted guests stay locked.
-        const todo: Card[] = [];
-        const slots = new Set<number>([...Array.from({ length: booked }, (_, i) => i + 1), ...rejected.keys()]);
-        for (const slot of [...slots].sort((a, b) => a - b)) {
-          if (accepted.has(slot)) continue;
-          const r = rejected.get(slot);
-          todo.push(r
-            ? { ...blankCard(slot, r.name), age: r.age, idType: r.idType, reason: r.reason, added: slot > booked }
-            : blankCard(slot, slot === 1 && accepted.size === 0 ? data.booking.guestName ?? '' : ''));
+        const todo: Card[] = [...rejected.values()].map((r) => ({ ...blankCard(r.slot, r.name), age: r.age, idType: r.idType, reason: r.reason, added: r.slot > booked, removable: r.removable }));
+        // Blank cards only for guests still short: an extra guest already accepted counts.
+        for (let slot = 1; accepted.size + todo.length < booked; slot += 1) {
+          if (!accepted.has(slot) && !rejected.has(slot)) todo.push(blankCard(slot, slot === 1 && accepted.size === 0 ? data.booking.guestName ?? '' : ''));
         }
+        todo.sort((a, b) => a.slot - b.slot);
         setCards(todo);
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'This link is unavailable.'));
@@ -175,11 +172,33 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
 
   const update = (slot: number, change: (card: Card) => Card) => setCards((all) => all.map((c) => (c.slot === slot ? change(c) : c)));
 
+  // The latest pick per slot and side: a slower earlier check never overwrites it.
+  const picks = useRef<Record<string, number>>({});
   const addFile = async (slot: number, side: string, file: File | undefined) => {
     if (!file) return;
-    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: { checking: true } } }));
-    const result = await checkIdPhoto(file);
-    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: result } }));
+    const key = `${slot}:${side}`;
+    const pick = (picks.current[key] = (picks.current[key] ?? 0) + 1);
+    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: { checking: true } }, ...(side === 'Front' ? { both: false } : {}) }));
+    let result = await checkIdPhoto(file);
+    let both = false;
+    const card = cards.find((c) => c.slot === slot);
+    if (result.ok && card) {
+      // Is it really that ID? Asked at once; no answer means it is checked after submit.
+      const answer = await blobToBase64(result.blob)
+        .then((dataBase64) => fetch('/api/guest/onboarding/check', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000),
+          body: JSON.stringify({ token, name: card.name.trim(), idType: card.idType, side, filename: (result as Extract<PhotoCheck, { ok: true }>).filename, mimeType: (result as Extract<PhotoCheck, { ok: true }>).mimeType, dataBase64 }),
+        }))
+        .then((r) => r.json() as Promise<{ checked?: boolean; ok?: boolean; reason?: string | null; bothSides?: boolean }>)
+        .catch(() => null);
+      if (answer?.checked && !answer.ok) result = { ok: false, message: `${answer.reason ?? 'That is not the ID asked for'}.`, previewUrl: result.previewUrl };
+      else if (answer?.checked) {
+        both = Boolean(answer.bothSides) && side === 'Front';
+        result = { ...result, note: both ? 'Checked: this shows both front and back.' : 'Checked: looks right.' };
+      } else result = { ...result, note: `${result.note} We couldn't check it just now, so it is checked after you submit.` };
+    }
+    if (picks.current[key] !== pick) return;
+    update(slot, (c) => ({ ...c, files: { ...c.files, [side]: result }, ...(both ? { both: true } : {}) }));
   };
 
   const accepted = lookup?.party?.accepted ?? [];
@@ -203,6 +222,17 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
     setCards((all) => [...all, blankCard(slot, '', true)]);
   };
 
+  const removeEntry = async (slot: number) => {
+    setError(null);
+    try {
+      const r = await fetch('/api/guest/onboarding/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, slot }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error ?? 'Could not remove that entry.');
+      setLookup(null);
+      setReload((n) => n + 1);
+      onSaved?.();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not remove that entry.'); }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!lookup || saving || !ready) return;
@@ -216,7 +246,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
         foreign: c.foreign,
         files: await Promise.all(cardSides(c).map(async (side) => {
           const f = c.files[side] as Extract<PhotoCheck, { ok: true }>;
-          const both = side === 'Front' && f.mimeType === 'application/pdf' && requiredSides(c.idType, c.foreign).includes('Back');
+          const both = side === 'Front' && (f.mimeType === 'application/pdf' || c.both) && requiredSides(c.idType, c.foreign).includes('Back');
           return { side: both ? PDF_BOTH_SIDES : side, originalFilename: f.filename, mimeType: f.mimeType, dataBase64: await blobToBase64(f.blob) };
         })),
       })));
@@ -318,7 +348,7 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
           return <fieldset key={card.slot} className="gp-glass gp-panel" data-testid={`card-guest-${card.slot}`}>
             <div className="gp-li">
               <legend className="contents"><span className="gp-strong">Guest {card.slot}{card.added ? ' · extra' : ''}</span></legend>
-              <span className="flex items-center gap-2">{complete ? <span className="gp-mark">Ready</span> : <span className="gp-mark">Needs ID</span>}{card.added && !card.reason && <button type="button" onClick={() => setCards((all) => all.filter((c) => c.slot !== card.slot))} className="gp-small underline min-h-11">Remove</button>}</span>
+              <span className="flex items-center gap-2">{complete ? <span className="gp-mark">Ready</span> : <span className="gp-mark">Needs ID</span>}{((card.added && !card.reason) || (card.removable && listed > booked)) && <button type="button" onClick={() => (card.removable ? void removeEntry(card.slot) : setCards((all) => all.filter((c) => c.slot !== card.slot)))} className="gp-small underline min-h-11">Remove</button>}</span>
             </div>
             {card.reason && <p className="gp-strong mb-2" role="alert">Not accepted: {card.reason}</p>}
             <div>
@@ -337,14 +367,15 @@ export default function PreArrival({ token: stayToken, ids, onSaved, children }:
                 const bad = file && 'ok' in file && (!file.ok || dupes[side]);
                 const preview = file && 'previewUrl' in file ? file.previewUrl : null;
                 const inputId = `id-${card.slot}-${side.replace(/\W/g, '')}`;
-                const sideLabel = side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? 'Front (or one PDF with both sides)' : side;
+                const sideLabel = side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? 'Front (or one photo or PDF with both sides)' : side;
                 const openCamera = () => setCamera({ slot: card.slot, side, label: `${side} of ${card.name.trim() || `Guest ${card.slot}`}'s ${ID_TYPES[card.idType].label}` });
                 return <div key={side} className="mt-4">
                   <div className="flex items-center justify-between gap-2"><span className="gp-strong">{sideLabel}</span>{file && !checking && <span className="flex gap-3"><button type="button" onClick={openCamera} className="gp-mark min-h-11">Retake</button><label htmlFor={inputId} className="gp-mark cursor-pointer min-h-11 flex items-center">Choose file</label></span>}</div>
                   {preview && <img src={preview} alt={`${side} of ${card.name || `guest ${card.slot}`}'s ID`} className="aspect-[1.6] w-full max-w-full rounded-2xl object-cover"/>}
-                  {checking ? <p className="gp-small flex items-center gap-2"><SpinnerIcon className="animate-spin"/> Checking the photo…</p>
+                  {checking ? <p className="gp-small flex items-center gap-2"><SpinnerIcon className="animate-spin"/> Checking your ID…</p>
                     : file && 'ok' in file ? <p className={ok ? 'gp-small' : 'gp-small gp-strong'} role={bad ? 'alert' : undefined}>{dupes[side] ?? (file.ok ? (file.mimeType === 'application/pdf' && side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') ? `${file.note} · covers front and back` : file.warn ?? file.note) : file.message)}</p>
                     : <div className="gp-two mt-2"><button type="button" onClick={openCamera} className="gp-go" data-testid={`button-camera-${card.slot}-${side.replace(/\W/g, '')}`}><CameraIcon /> Use camera</button><label htmlFor={inputId} className="gp-go gp-line cursor-pointer"><UploadIcon /> Choose file</label></div>}
+                  {side === 'Front' && requiredSides(card.idType, card.foreign).includes('Back') && file && 'ok' in file && file.ok && file.mimeType !== 'application/pdf' && <label className="gp-small flex items-center gap-2 min-h-11"><input type="checkbox" checked={Boolean(card.both)} onChange={(e) => update(card.slot, (c) => ({ ...c, both: e.target.checked }))} data-testid={`check-both-${card.slot}`} /> This one photo shows both front and back</label>}
                   <input id={inputId} type="file" accept={DOCUMENT_ACCEPT} className="sr-only" tabIndex={-1} onChange={(e) => { void addFile(card.slot, side, e.target.files?.[0]); e.target.value = ''; }} data-testid={`input-file-${card.slot}-${side.replace(/\W/g, '')}`}/>
                 </div>;
               })}
