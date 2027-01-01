@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import type { Booking } from "@workspace/db";
 import { buildTemplate, renderTemplatePreview, type MessageKind } from "./whatsapp-templates.ts";
-import { NO_REPLY_NAMES, STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
+import { ID_REQUEST_BODY, ID_REQUEST_TEMPLATE, NO_REPLY_NAMES, STAY_DETAILS_TEMPLATE, V2_BODIES, V2_BUTTONS, V2_NAMES, stayDetailsParams, v2Preview, v2TemplateName, variableCount } from "./templates-v2.ts";
 
 test("the flow's guest templates always go out under their new names, and only those", () => {
   assert.equal(v2TemplateName("rk_booking_confirmation_pdf"), "rk_booking_confirmation_v2");
@@ -22,7 +22,7 @@ test("no body says a later step already happened", () => {
 });
 
 test("Meta's rules: no variable at the start or end, none side by side, numbered 1..n", () => {
-  for (const [name, body] of Object.entries(V2_BODIES)) {
+  for (const [name, body] of Object.entries({ ...V2_BODIES, [ID_REQUEST_TEMPLATE]: ID_REQUEST_BODY })) {
     assert.doesNotMatch(body.trim(), /^\{\{\d+\}\}/, `${name} starts with a variable`);
     assert.doesNotMatch(body.trim(), /\{\{\d+\}\}[.!]?$/, `${name} ends with a variable`);
     assert.doesNotMatch(body, /\}\}\s*\{\{/, `${name} has two variables side by side`);
@@ -69,4 +69,10 @@ test("no template tells the guest to tap a reply button, and each has a new Meta
     assert.ok(NO_REPLY_NAMES[name] && NO_REPLY_NAMES[name] !== name, `${name} has a new name`);
   }
   assert.equal(V2_BUTTONS["rk_deposit_due_v2"]?.label, "Check in");
+});
+
+test("the first ID request takes the reminder's variables and never says \"still\"", () => {
+  assert.equal(variableCount(ID_REQUEST_BODY), buildTemplate("verification_reminder", booking).params.length);
+  assert.doesNotMatch(ID_REQUEST_BODY, /still|deposit|\btap\b/i);
+  assert.match(renderTemplatePreview(ID_REQUEST_TEMPLATE, ["Riya", "24 Dec 2026"]), /^Hello Riya, please add a photo ID/);
 });

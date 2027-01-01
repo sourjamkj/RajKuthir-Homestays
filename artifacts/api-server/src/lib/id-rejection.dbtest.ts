@@ -34,6 +34,7 @@ if (!url) {
   let metaRefuses = false;
   let v3Approved = false;
   let newerRefusal = 132001;
+  const refusedNames = new Set<string>();
   let sent: Array<Record<string, any>> = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -47,7 +48,7 @@ if (!url) {
     if (target.includes("graph.facebook.com") && body.messaging_product) {
       if (metaRefuses) return Response.json({ error: { message: "Recipient not on WhatsApp", code: 131026 } }, { status: 400 });
       // A version without the old buttons that Meta hasn't approved is "not found": the approved one must follow.
-      if (!v3Approved && NEWER.has(String(body.template?.name))) return Response.json({ error: { message: "template not usable", code: newerRefusal } }, { status: 400 });
+      if ((!v3Approved && NEWER.has(String(body.template?.name))) || refusedNames.has(String(body.template?.name))) return Response.json({ error: { message: "template not usable", code: newerRefusal } }, { status: 400 });
       sent.push(body);
       return Response.json({ messages: [{ id: `wamid.${Math.random()}` }] });
     }
@@ -68,6 +69,7 @@ if (!url) {
     metaRefuses = false;
     v3Approved = false;
     newerRefusal = 132001;
+    refusedNames.clear();
     sent = [];
     await pool.query("TRUNCATE bookings, guest_onboarding, guest_documents, guest_document_slots, whatsapp_messages, wa_inbound_messages, wa_conversations, owner_alerts CASCADE").catch(async () => {
       // owner_alerts appears with the first alert
@@ -171,6 +173,36 @@ if (!url) {
     const alert = await upload(1);
     assert.equal(sent.length, 0);
     assert.match(alert, /IDs are still missing\. The next ID reminder goes /);
+  });
+
+  test("the first ID request has its own words, and the reminder goes until Meta approves them", async () => {
+    const first = () => pool.query("UPDATE whatsapp_messages SET status = 'pending', sent_at = NULL, attempts = 0, send_after = now() - interval '1 second' WHERE booking_id = $1 AND kind = 'verification_reminder'", [bookingId]);
+    await first();
+    await runNotifications();
+    assert.equal(sent.at(-1)!.template.name, "rk_id_request_v1");
+    const copy = (await pool.query("SELECT body_text FROM wa_inbound_messages WHERE direction = 'outbound' ORDER BY created_at DESC LIMIT 1")).rows[0];
+    assert.match(copy.body_text, /please add a photo ID/);
+
+    sent = [];
+    refusedNames.add("rk_id_request_v1");
+    await first();
+    await runNotifications();
+    assert.deepEqual(sent.map((b) => b.template.name), ["rk_id_reminder_v2"]);
+  });
+
+  test("a confirmation PDF that cannot go still tells the guest they are booked, once", async () => {
+    // An OTA stay with no total: the PDF is refused for the missing detail.
+    const queue = () => pool.query(
+      `INSERT INTO whatsapp_messages (booking_id, kind, status, to_phone, template_name, template_params, preview, send_after)
+       VALUES ($1, 'booking_confirmed', 'pending', $2, 'rk_booking_confirmation_pdf', '[]', 'p', now() - interval '1 second')
+       ON CONFLICT (booking_id, kind) DO UPDATE SET status = 'pending', attempts = 0, send_after = excluded.send_after`,
+      [bookingId, PHONE],
+    );
+    await queue();
+    await runNotifications();
+    await queue();
+    await runNotifications();
+    assert.deepEqual(sent.filter((b) => String(b.template?.name).startsWith("rk_booking_received")).map((b) => b.template.name), ["rk_booking_received_v2"]);
   });
 
   test("a refused send is reported as not sent", async () => {

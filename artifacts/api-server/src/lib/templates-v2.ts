@@ -17,6 +17,13 @@
 export const STAY_DETAILS_TEMPLATE = "rk_stay_details_v2";
 export const CONFIRMATION_V2_TEMPLATE = "rk_booking_confirmation_v2";
 
+/** The first ID request after the confirmation; repeats use rk_id_reminder. Same variables and "Upload IDs" button. */
+export const ID_REQUEST_TEMPLATE = "rk_id_request_v1";
+export const ID_REQUEST_BODY =
+  "Hello {{1}}, please add a photo ID for every guest staying with us on {{2}}. IDs are checked as per West Bengal Government guidelines, and we need them before check-in.\n\n" +
+  "Use the button below, or send clear photos of the front and back here in this chat.\n\n" +
+  "Need a hand? Just reply here.";
+
 /** Old approved name -> its replacement. Staff, review, balance and offer templates are not here: they stay as they are. */
 export const V2_NAMES: Readonly<Record<string, string>> = {
   rk_payment_received_id: "rk_payment_received_v2",
@@ -125,7 +132,7 @@ export function variableCount(body: string): number {
 
 /** The text a guest reads, for the inbox copy; null for a name that is not a v2 template. */
 export function v2Preview(name: string, params: readonly string[]): string | null {
-  const body = V2_BODIES[name];
+  const body = name === ID_REQUEST_TEMPLATE ? ID_REQUEST_BODY : V2_BODIES[name];
   if (!body) return null;
   return body.replace(/\{\{(\d+)\}\}/g, (_, n: string) => (params[Number(n) - 1] ?? "").trim() || "-");
 }

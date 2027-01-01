@@ -144,3 +144,17 @@ Refunds to UPI usually arrive the same day. Card and bank refunds can take 5 to 
 
 Any questions about the refund? Just reply here. Thank you for staying with us.
 ```
+
+## rk_id_request_v1
+
+- **Replaces:** nothing. The first ID request after the confirmation; rk_id_reminder stays for repeats.
+- **Header:** None
+- **Button:** Visit website, **Upload IDs** → same dynamic URL as on rk_verification_reminder
+
+```
+Hello {{1}}, please add a photo ID for every guest staying with us on {{2}}. IDs are checked as per West Bengal Government guidelines, and we need them before check-in.
+
+Use the button below, or send clear photos of the front and back here in this chat.
+
+Need a hand? Just reply here.
+```

@@ -54,7 +54,7 @@ import {
 import { guestApiSendingOn } from "./whatsapp-mode";
 import { onlinePaymentMode } from "./cashfree-service";
 import { showManualUpi } from "./owner-settings-rules";
-import { manualUpiEnabled } from "./owner-settings-state";
+import { autoSendKinds, manualUpiEnabled } from "./owner-settings-state";
 
 /**
  * Guest invoices: issued once per booking with a number that never changes,
@@ -571,7 +571,7 @@ export async function sendBalanceReminderOnWhatsapp(bookingId: string, to: strin
 
 /**
  * The older single-answer shape, for the enquiry routes. Email only: on
- * WhatsApp the PDF goes from the outbox once the ID is verified, so sending it
+ * WhatsApp the PDF goes from the outbox, so sending it
  * here too gave guests two confirmations (Sourav Das, 14 Dec 2026).
  */
 export async function sendConfirmation(
@@ -579,8 +579,8 @@ export async function sendConfirmation(
   now = new Date(),
 ): Promise<{ via: "email" | "whatsapp" | null; to: string | null; note: string | null }> {
   const result = await deliverConfirmation(bookingId, { whatsapp: false }, now);
-  if (result.email === "sent") return { via: "email", to: result.emailTo, note: "On WhatsApp it follows once the ID is verified." };
-  return { via: null, to: null, note: "On WhatsApp the PDF goes once the ID is verified." };
+  if (result.email === "sent") return { via: "email", to: result.emailTo, note: "On WhatsApp the confirmation PDF follows from the Outbox." };
+  return { via: null, to: null, note: "On WhatsApp the confirmation PDF goes from the Outbox." };
 }
 
 /**
@@ -592,7 +592,8 @@ export async function retryConfirmations(now = new Date()): Promise<number> {
   let retried = 0;
   for (const row of await recentUndelivered(now)) {
     if (!dueForRetry(row, now)) continue;
-    const result = await deliverConfirmation(row.bookingId, { paymentRequestId: row.paymentRequestId }, now);
+    // On auto-send the outbox owns the WhatsApp PDF: a retry for a failed email must not send a second one.
+    const result = await deliverConfirmation(row.bookingId, { paymentRequestId: row.paymentRequestId, whatsapp: !autoSendKinds().includes("booking_confirmed") }, now);
     retried += 1;
     logger.info({ bookingId: row.bookingId, email: result.email, whatsapp: result.whatsapp }, "Retried a booking confirmation");
   }

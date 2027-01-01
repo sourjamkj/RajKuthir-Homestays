@@ -79,6 +79,8 @@ export const overdueOutboxSql = (takeoverHold = false, confirmationWaitsForId = 
       AND (c.scope = 'global' OR c.scope = 'kind:' || m.kind::text))
     AND NOT (m.kind IN ('checkin_reminder', 'checkin_welcome', 'balance_due') AND EXISTS (
       SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
+    AND NOT (m.kind::text = 'checkin_deposit' AND m.owner_edited_at IS NULL AND EXISTS (
+      SELECT 1 FROM guest_onboarding o WHERE o.booking_id = m.booking_id AND o.status <> 'verified'))
     AND (m.kind::text NOT IN ('collab_welcome', 'collab_cafe_dinner') OR EXISTS (
       SELECT 1 FROM whatsapp_messages w WHERE w.booking_id = m.booking_id AND w.kind = 'checkin_welcome' AND w.status = 'sent'))
 ${confirmationWaitsForId ? `    AND (m.kind <> 'booking_confirmed' OR EXISTS (
@@ -133,6 +135,10 @@ export async function claimDueMessages(
           // Never claim a row with nobody to send to (an ID reminder queued before the number is known).
           sql`${whatsappMessages.toPhone} <> ''`,
           sql`not (${whatsappMessages.kind} in ('checkin_reminder', 'checkin_welcome', 'balance_due') and exists (
+            select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
+          // No deposit ask before the IDs pass (owner, 2 Jan 2027). "Guest arrived", the arrival QR and "Send now"
+          // are someone's own tap (owner_edited_at) and still go.
+          sql`not (${whatsappMessages.kind}::text = 'checkin_deposit' and ${whatsappMessages.ownerEditedAt} is null and exists (
             select 1 from guest_onboarding o where o.booking_id = ${whatsappMessages.bookingId} and o.status <> 'verified'))`,
           // A collab guest's dinner notes wait until check-in is completed: the stay's check-in welcome has gone out (ID verified, deposit paid).
           // As text: the outbox keeps working even where the newer enum values aren't added yet.

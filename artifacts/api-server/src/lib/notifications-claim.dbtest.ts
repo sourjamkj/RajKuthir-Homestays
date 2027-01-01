@@ -39,12 +39,21 @@ if (!url) {
     pool.query("UPDATE whatsapp_messages SET claimed_until = now() - interval '1 second' WHERE id = $1", [id]);
   const reset = () => pool.query("DELETE FROM whatsapp_messages");
 
-  test("an unverified stay still gets the deposit ask, never the welcome", async () => {
+  test("no deposit ask before the IDs pass, unless someone tapped for it", async () => {
     await reset();
     const ask = await queue("919999900001", "checkin_deposit");
     const welcome = await queue("919999900001", "checkin_welcome");
-    await pool.query("INSERT INTO guest_onboarding SELECT booking_id, 'pending' FROM whatsapp_messages WHERE id = ANY($1::uuid[])", [[ask, welcome]]);
+    await pool.query("INSERT INTO guest_onboarding SELECT booking_id, 'submitted' FROM whatsapp_messages WHERE id = ANY($1::uuid[])", [[ask, welcome]]);
+    assert.equal((await repo.claimDueMessages(5)).length, 0);
+    await pool.query("UPDATE whatsapp_messages SET send_after = now() - interval '20 minutes' WHERE id = $1", [ask]);
+    assert.equal((await pool.query<{ n: string }>(repo.overdueOutboxSql())).rows[0]!.n, "0", "waiting on IDs is not a stuck outbox");
+
+    await pool.query("UPDATE whatsapp_messages SET owner_edited_at = now() WHERE id = $1", [ask]); // Guest arrived
     assert.deepEqual((await repo.claimDueMessages(5)).map((m) => m.id), [ask]);
+    await expireLease(ask);
+    await pool.query("UPDATE whatsapp_messages SET owner_edited_at = null WHERE id = $1", [ask]);
+    await pool.query("UPDATE guest_onboarding SET status = 'verified'");
+    assert.ok((await repo.claimDueMessages(5)).some((m) => m.id === ask), "goes once the IDs pass");
   });
 
   test("two drains at once get different messages", async () => {

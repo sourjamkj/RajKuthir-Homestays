@@ -16,7 +16,7 @@ import { isWhatsappConfigured,
 } from "./whatsapp-client";
 import { MANUAL_WINDOW_HOURS, manualSendCovers } from "./manual-sends-rules";
 import { depositTemplatesOn, welcomeAllowedForDeposit } from "./deposit-rules";
-import { STAY_DETAILS_TEMPLATE, stayDetailsParams, v2Preview, v2TemplateName } from "./templates-v2";
+import { ID_REQUEST_TEMPLATE, STAY_DETAILS_TEMPLATE, TEMPLATE_UNAVAILABLE, stayDetailsParams, v2Preview, v2TemplateName } from "./templates-v2";
 import { depositPaidAtFor, depositRefundReference, depositTokenFor, ensureDepositsTable } from "./deposit-repo";
 import { reviewStillSendable } from "./review-requests";
 import { getMessageById,
@@ -121,7 +121,8 @@ function scheduleFor(kind: MessageKind, booking: Booking, now: Date): Date | nul
       return depositTemplatesOn(process.env) ? now : null; // scheduleForBooking checks the refund itself
 
     case "checkin_deposit":
-      // 10 am on check-in day (owner, 31 Dec 2026), or sooner from "Guest arrived" / the arrival QR (arrival.ts).
+      // 10 am on check-in day (owner, 31 Dec 2026), and never before every ID passes (claimDueMessages, owner, 2 Jan 2027),
+      // or sooner from "Guest arrived" / the arrival QR (arrival.ts).
       return depositTemplatesOn(process.env) ? istMoment(booking.checkIn, 10) : null;
 
     case "balance_due":
@@ -326,7 +327,7 @@ async function expireArrivalMessages(now = new Date()): Promise<void> {
      FROM bookings b
      WHERE m.booking_id = b.id AND m.status = 'pending'
        AND ((m.kind = 'checkin_reminder' AND $1::timestamptz > (b.check_in + time '12:00') AT TIME ZONE 'Asia/Kolkata')
-         OR (m.kind::text IN ('booking_confirmed', 'checkin_welcome', 'balance_due', 'collab_welcome', 'collab_cafe_dinner') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
+         OR (m.kind::text IN ('booking_confirmed', 'checkin_welcome', 'checkin_deposit', 'balance_due', 'collab_welcome', 'collab_cafe_dinner') AND $1::timestamptz > (b.check_out + time '11:00') AT TIME ZONE 'Asia/Kolkata'))`,
     [now],
   );
   // ID reminders that no longer have a job: the ID is uploaded or verified, or check-in day is over.
@@ -448,14 +449,14 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
      WHERE m.booking_id = b.id AND b.status = 'cancelled' AND m.status IN ('draft', 'pending')`,
   );
   // Nothing stays scheduled from before today (IST). The confirmation PDF is the exception
-  // while the stay is still on: it waits for a verified ID, however late that comes, and the check-in
-  // welcome likewise waits for a deposit paid after midnight (expireArrivalMessages ends it at check-out).
+  // while the stay is still on, and so are the deposit ask (it waits for every ID, however late they come) and
+  // the check-in welcome, which waits for a deposit paid after midnight (expireArrivalMessages ends them at check-out).
   await pool.query(
     `UPDATE whatsapp_messages m
        SET status = 'cancelled', error = 'Not sent: scheduled before today', updated_at = now()
      WHERE m.status IN ('draft', 'pending')
        AND (m.send_after AT TIME ZONE 'Asia/Kolkata')::date < ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND NOT (m.kind IN ('booking_received', 'booking_confirmed', 'verification_reminder', 'checkin_welcome') AND EXISTS (
+       AND NOT (m.kind::text IN ('booking_received', 'booking_confirmed', 'verification_reminder', 'checkin_welcome', 'checkin_deposit') AND EXISTS (
          SELECT 1 FROM bookings b WHERE b.id = m.booking_id
            AND b.check_out >= ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date))`,
     [now],
@@ -646,9 +647,16 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
     const told = rejection && idLinkToken
       ? await sendRejection(send, { to: message.toPhone, params: message.templateParams, token: idLinkToken, rejection })
       : null;
+    // The first ID request has its own words; "we still need" is for repeats. Until Meta approves it, the reminder goes.
+    const asked = !told && message.kind === "verification_reminder" && !message.sentAt
+      ? await send({ to: message.toPhone, templateName: ID_REQUEST_TEMPLATE, languageCode: "en", params: sendParams, urlButtonParam: idLinkToken })
+      : null;
+    const firstAsk = asked && (asked.ok || asked.code === undefined || !TEMPLATE_UNAVAILABLE.has(asked.code)) ? asked : null;
     const outcome = told
       ? told.outcome
-      : message.kind === "checkin_welcome"
+      : firstAsk
+        ? firstAsk
+        : message.kind === "checkin_welcome"
         ? await sendStayDetails(send, message.toPhone, message.bookingId, message.templateParams)
         : message.kind === "booking_confirmed" && message.bookingId
           ? await sendConfirmationOnWhatsapp(message.bookingId, message.toPhone, now)
@@ -684,6 +692,8 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
           // The row's preview was written when it was queued: a welcome sent as Stay details shows what the guest got.
           text: told
             ? told.copy.text
+            : firstAsk
+            ? v2Preview(ID_REQUEST_TEMPLATE, sendParams) ?? message.preview
             : message.kind === "checkin_welcome"
               ? v2Preview(STAY_DETAILS_TEMPLATE, stayDetailsParams(message.templateParams)) ?? message.preview
               : message.preview,
@@ -733,11 +743,29 @@ export async function drainOutbox(now = new Date(), send: typeof sendTemplate = 
           ? `Outcome unknown: ${outcome.error}. Check the chat, then Retry or Mark sent.` : outcome.error;
         await markFailed(message.id, text, false, message.attempts, MAX_ATTEMPTS, message.claimToken);
       }
+      // The PDF is the only confirmation. If it isn't just being retried, the guest still hears that they are booked.
+      if (message.kind === "booking_confirmed" && message.bookingId && action?.kind !== "retry" && !("unknownOutcome" in outcome && outcome.unknownOutcome)) {
+        await sendBookedText(send, message.bookingId, message.toPhone).catch((err) => logger.warn({ err, bookingId: message.bookingId }, "Booked message after a failed PDF did not go"));
+      }
       result.failed += 1;
     }
   }
 
   return result;
+}
+
+/** The text "booked" message, once per booking, for when the confirmation PDF cannot be sent. */
+async function sendBookedText(send: typeof sendTemplate, bookingId: string, to: string): Promise<void> {
+  if (await confirmationAlreadySent(bookingId, to, v2TemplateName("rk_booking_received"))) return;
+  const { rows } = await pool.query<{ guest_name: string | null; check_in: string; check_out: string; reference: string | null }>(
+    "SELECT guest_name, check_in::text, check_out::text, reference FROM bookings WHERE id = $1",
+    [bookingId],
+  );
+  const row = rows[0];
+  if (!row) return;
+  const spec = buildTemplate("booking_received", { guestName: row.guest_name, checkIn: row.check_in, checkOut: row.check_out, reference: row.reference } as Booking);
+  const sent = await send({ to, templateName: spec.name, languageCode: "en", params: spec.params });
+  logger.info({ bookingId, ok: sent.ok }, "Booked message sent because the confirmation PDF failed");
 }
 
 /**
