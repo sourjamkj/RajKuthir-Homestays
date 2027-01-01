@@ -123,7 +123,7 @@ export function fileProblem(file: ExpectedFile, check: FileCheck): string | null
   // A file with both sides has no one side to name: "the front and back (pdf)" meant nothing to a guest with a photo.
   const both = file.side === PDF_BOTH_SIDES;
   const part = both ? "ID" : file.side.toLowerCase();
-  if (!check.isIdentityDocument) return `The ${both ? "file" : part} is not a photo of an ID. Please upload a clear photo of the ${label}`;
+  if (!check.isIdentityDocument) return `The ${both ? "file" : part} is not a photo of an ID`;
   if (!check.matchesExpected) return both ? `That file is not ${withArticle(label)}. Upload it, or pick the right ID type` : `The ${part} is not the ${part} of ${withArticle(label)}. Upload that side, or pick the right ID type`;
   if (file.side === PDF_BOTH_SIDES && !check.bothSides) return `Only one side of the ${label} is in that file. Add both the front and the back`;
   if (!check.readable) return `The ${part} is blurred or too dark to read`;

@@ -54,7 +54,7 @@ test("reasons are per guest: one guest's bad photo does not touch another guest"
 
 test("two problems on one guest's ID are joined into one reason", () => {
   const reasons = slotReasons([front(1), back(1)], [clean(1, { isIdentityDocument: false }), clean(2, { allCornersVisible: false })]);
-  assert.match(reasons.get(1)!, /not a photo of an ID\. Please upload a clear photo of the Aadhaar\. Part of the back is cut off/);
+  assert.match(reasons.get(1)!, /not a photo of an ID\. Part of the back is cut off/);
 });
 
 test("an answer that misses a file, repeats one or invents a value is not used", () => {

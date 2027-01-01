@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bookings, db, guestDocuments, pool } from "@workspace/db";
 
-import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments } from "./guest-onboarding-repo";
+import { allowReupload, getAdminDocument, markStayAwaitingGuests, markStayVerifiedFromDocuments, partyCovered, rejectGuestDocuments, retireRejections } from "./guest-onboarding-repo";
 import { slotsForBooking } from "./guest-id-slots.ts";
 import { checkIdFiles } from "./id-reader";
 import { fileProblem, slotReasons, type ExpectedFile } from "./id-check-rules.ts";
@@ -72,8 +72,21 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
   const reasons = slotReasons(files.map((f) => f.expected), checks.filter((k) => rows[k.index - 1]?.status !== "verified"));
   const rejected: Array<{ slot: number; name: string; reason: string }> = [];
   for (const [slot, reason] of reasons) {
-    const result = await rejectGuestDocuments(bookingId, reason, VERIFIED_BY_CLAUDE, slot);
-    if (result.rejected) rejected.push({ slot, name: rows.find((r) => r.slot === slot)?.guestName ?? `Guest ${slot}`, reason });
+    const accepted = all.filter((r) => r.slot === slot && r.status === "verified");
+    if (!accepted.length) {
+      const result = await rejectGuestDocuments(bookingId, reason, VERIFIED_BY_CLAUDE, slot);
+      if (result.rejected) rejected.push({ slot, name: rows.find((r) => r.slot === slot)?.guestName ?? `Guest ${slot}`, reason });
+      continue;
+    }
+    // A worse later photo never takes away a side already accepted: only the new files are turned down.
+    const fresh = rows.filter((r) => r.slot === slot && r.status === "submitted").map((r) => r.documentId);
+    if (!fresh.length) continue;
+    await db.update(guestDocuments)
+      .set({ status: "rejected", rejectionReason: reason, verifiedAt: new Date(), verifiedBy: VERIFIED_BY_CLAUDE })
+      .where(and(inArray(guestDocuments.id, fresh), eq(guestDocuments.status, "submitted"), isNull(guestDocuments.deletedAt)));
+    // With the ID already whole there is nothing to ask for: markStayVerifiedFromDocuments retires these files.
+    if (missingSides(accepted).length) rejected.push({ slot, name: accepted[0]!.guestName, reason });
+    else await retireRejections(fresh);
   }
 
   const cleanIds = rows.filter((r) => !reasons.has(r.slot)).map((r) => r.documentId);
@@ -103,6 +116,8 @@ export async function checkUploadedIds(bookingId: string, slots: number[], via: 
       await allowReupload(booking, since);
       sendAfter = rejectionSendAt((await lastRejectionNotice(bookingId))?.at ?? null, via, since);
     }
+    // Chat photos get one answer per batch (wa-id-batch); the outbox is only the fallback if that never runs.
+    if (via === "chat") sendAfter = new Date(Math.max(sendAfter.getTime(), since.getTime() + (rejected.length ? 60_000 : 24 * 3_600_000)));
     if (!(await rearmIdReminder(bookingId, auto, sendAfter))) await scheduleForBooking(booking);
   }
 

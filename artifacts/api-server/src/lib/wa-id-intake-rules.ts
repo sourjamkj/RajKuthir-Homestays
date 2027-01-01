@@ -49,7 +49,7 @@ export function chatIdNote(outcome: ChatIdOutcome): string {
 /** The note once the check has already answered: what Hermes tells the guest in this very reply. */
 export function checkedIdNote(turnedDown: number, owed: string[], verified: boolean): string {
   const end = " Do not discuss what is on the document, do not hand off, and do not ask for the security deposit.]";
-  if (turnedDown) return "[Image note: the ID was checked just now and not accepted. A message with the reason and an upload button has already been sent. In one short line ask them to send it again as that message says; do not repeat the reason." + end;
+  if (turnedDown) return "[Image note: the ID was checked just now and not accepted. A message with the reason and an upload button will follow. In one short line say so; do not guess the reason." + end;
   if (verified) return "[Image note: the ID was checked just now and every ID for the stay is accepted. Thank them and say their IDs are done." + end;
   return `[Image note: the ID was checked just now and accepted. Thank them and say what is still needed: ${owed.join("; ") || "the remaining IDs"}. A photo showing both sides is fine.` + end;
 }

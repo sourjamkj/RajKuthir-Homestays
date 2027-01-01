@@ -8,6 +8,7 @@ import { checkUploadedIds } from "./id-check";
 import { idCheckOn } from "./id-check-rules";
 import { assignmentsFromRead, placeOf } from "./id-read-rules";
 import { missingSides, documentLabel } from "./guest-id-rules";
+import { inOrder } from "./wa-id-batch-rules.ts";
 import { slotsForBooking } from "./guest-id-slots";
 import type { StackAssignment } from "./stack-sort";
 import { readIdFiles } from "./id-reader";
@@ -63,9 +64,6 @@ async function remember(waId: string, phone: string, bookingId: string | null, o
   );
   return (rowCount ?? 0) > 0;
 }
-
-/** How long a nameless side waits for the other side from the same chat before the guest is asked for both. */
-const PAIR_WAIT_MS = 15_000;
 
 /** The filing for a nameless side that belongs with the other side this chat sent in the last 15 minutes. */
 async function pairedAssignment(
@@ -152,7 +150,11 @@ async function owedIds(bookingId: string): Promise<string[]> {
  * Files one ID file from the chat and returns the note Hermes gets in its place. Never throws:
  * a failure still gives Hermes a "received" note and puts the file on the Needs you list.
  */
-export async function fileChatId(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
+export function fileChatId(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
+  return inOrder(input.phone, () => fileNext(input));
+}
+
+async function fileNext(input: { phone: string; waId: string; bytes: Buffer; mimeType: string | null; filename?: string | null }): Promise<string> {
   try {
     const before = await seen(input.waId);
     if (before) return chatIdNote(before);
@@ -170,18 +172,13 @@ export async function fileChatId(input: { phone: string; waId: string; bytes: Bu
     const files = [{ filename: chatIdFilename(mime, input.filename, input.waId), mimeType: mime, fileData: input.bytes }];
     const reads = await readIdFiles(files).catch(() => null);
     if (!reads) return await settle(input, stay.bookingId, "failed", "the ID could not be read automatically");
-    // One side with no name on it (usually a back): it goes with the other side this chat just sent,
-    // waiting a moment in case that side is still on its way; otherwise it is held and the guest is
-    // asked for both sides together (owner's rule, 14 Dec 2026). Never guessed onto a guest, never rejected.
+    // One side with no name on it (usually a back): it goes with the other side this chat just sent;
+    // otherwise it is held (and read again once that side is filed) and the guest is asked for both sides together (owner's rule, 14 Dec 2026). Never guessed onto a guest, never rejected.
     let paired: StackAssignment[] | null = null;
     const lone = reads.length === 1 && !reads[0]!.name.trim() ? placeOf(reads[0]!) : null;
     if (reads.length === 1 && !reads[0]!.name.trim()) {
       if (!lone) return await settle(input, stay.bookingId, "unclear");
       paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
-      if (!paired) {
-        await new Promise((resolve) => setTimeout(resolve, PAIR_WAIT_MS));
-        paired = await pairedAssignment(stay.bookingId, input.phone, lone, files[0]!.filename);
-      }
       if (!paired) return await settle(input, stay.bookingId, "unclear");
     }
     const upload = await adminUploadStack({
